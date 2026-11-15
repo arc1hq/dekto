@@ -112,6 +112,10 @@ export interface HostProps
   onListDisclosure?: (event: import("./protocol.js").Disclosure) => void;
   /** Set by OutlineList on each row wrapper View: the `outline_row` declaration. */
   outlineRow?: import("./protocol.js").OutlineRow;
+  /** View only: the `table` container declaration (v39). */
+  table?: import("./protocol.js").Table;
+  /** View only: the `table_cell` declaration of a body cell (v39). */
+  tableCell?: import("./protocol.js").TableCell;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;

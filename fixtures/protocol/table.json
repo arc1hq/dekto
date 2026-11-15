@@ -1,0 +1,4446 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": [true]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": "x"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": "true"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {
+                  "striped": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true,
+                  "x": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": [0]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 256
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": "1"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 0,
+                  "row": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 4294967296
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": "remove"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": []
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {
+                  "alternating": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {
+                  "x": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {},
+                "x": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {}
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": 256
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": 2.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "table": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "table_cell": {
+                  "column": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "table": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "table_cell": {
+                  "column": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "table": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "table_cell": {
+                  "column": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                },
+                "table": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "table": {}
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "create",
+            "id": 65540,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 0
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65541,
+            "kind": {
+              "view": {
+                "table_cell": {
+                  "column": 255
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65537
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65538
+          },
+          {
+            "op": "append",
+            "parent": 65538,
+            "child": 65539
+          },
+          {
+            "op": "append",
+            "parent": 65539,
+            "child": 65540
+          },
+          {
+            "op": "append",
+            "parent": 65539,
+            "child": 65541
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": []
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "version",
+          "actual": 38,
+          "expected": 39
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          },
+          {
+            "op": "create",
+            "id": 65603,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65603
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          },
+          {
+            "op": "create",
+            "id": 65603,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65603
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "column"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          },
+          {
+            "op": "create",
+            "id": 65603,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "column"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65603
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "horizontal",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "estimated_item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {
+                  "alternating": true
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65601
+          },
+          {
+            "op": "create",
+            "id": 65602,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24,
+                  "outline": true,
+                  "selection": {
+                    "mode": "single"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65600,
+            "child": 65602
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {}
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65601,
+            "kind": {
+              "view": {
+                "table": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65537
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "split": {
+                "set": {
+                  "direction": "column"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "split": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "list": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "horizontal",
+                  "item_extent": 24
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "estimated_item_extent": 20
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65550,
+            "kind": {
+              "view": {
+                "table": {}
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65551,
+            "kind": {
+              "view": {
+                "split": {
+                  "direction": "row"
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65552,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65551
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65552
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65538
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65538
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65550,
+            "child": 65551
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65551
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65538
+          },
+          {
+            "op": "remove",
+            "parent": 65550,
+            "child": 65552
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65552
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65552]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65538]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65552
+          },
+          {
+            "op": "remove",
+            "parent": 65550,
+            "child": 65538
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65538
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65552
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65560,
+            "kind": {
+              "view": {
+                "scroll": "vertical"
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65561,
+            "kind": {
+              "text": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65560
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65561
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {
+                  "alternating": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": true
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": "reset"
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65551, 65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": "reset"
+            }
+          },
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65537
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65550,
+            "props": {
+              "table": "reset"
+            }
+          },
+          {
+            "op": "remove",
+            "parent": 65550,
+            "child": 65551
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": [65552]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65550,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65550
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65550,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65550,
+            "child": 65551
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65540, 65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 0
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 255
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65552, 65551]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65540,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": 7
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65541,
+            "props": {
+              "table_cell": "reset"
+            }
+          },
+          {
+            "op": "remove",
+            "parent": 65539,
+            "child": 65540
+          },
+          {
+            "op": "append",
+            "parent": 65537,
+            "child": 65540
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65540]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 7
+              }
+            }
+          },
+          "parent": 65537,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65552, 65551]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65541,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": 1
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65541,
+            "props": {
+              "table_cell": "keep"
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "table": "keep"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": 0,
+          "children": [65537, 65538, 65560, 65561]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65540]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65536,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65538,
+          "children": [65541]
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 7
+              }
+            }
+          },
+          "parent": 65537,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table_cell": {
+                "column": 1
+              }
+            }
+          },
+          "parent": 65539,
+          "children": []
+        },
+        {
+          "id": 65550,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "table": {
+                "alternating": false
+              }
+            }
+          },
+          "parent": null,
+          "children": [65552, 65551]
+        },
+        {
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "split": {
+                "direction": "row",
+                "thickness": 1.0,
+                "divider_color": [0, 0, 0, 38],
+                "split_change": false
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24.0
+              }
+            }
+          },
+          "parent": 65550,
+          "children": []
+        },
+        {
+          "id": 65560,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "vertical"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65561,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65561,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65561
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 0,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 0
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65561,
+            "props": {
+              "table": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65561
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 0,
+            "props": {
+              "table": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 0
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65561,
+            "props": {
+              "table_cell": {
+                "set": {
+                  "column": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65561
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65561,
+            "props": {
+              "table_cell": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65561
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {},
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 24
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {},
+                "scroll": "both"
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "scroll": {
+                "set": "both"
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65560,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65560
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65600,
+            "kind": {
+              "view": {
+                "table": {},
+                "split": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65600
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "split": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "conflict",
+          "id": 65537
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65560,
+            "props": {
+              "scroll": "reset",
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65560
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "list": "reset",
+              "table": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "table",
+          "id": 65536
+        }
+      }
+    }
+  ]
+}

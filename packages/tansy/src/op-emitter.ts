@@ -16,6 +16,8 @@ import {
   type SetInputStateOp,
   type Split,
   type SplitPane,
+  type Table,
+  type TableCell,
   type TextInputNodeProps,
   type TextSelection,
 } from "./protocol.js";
@@ -283,6 +285,29 @@ function sameOutlineRow(
     left.expandable === right.expandable &&
     left.expanded === right.expanded
   );
+}
+
+/** Only a View can declare a table or a cell; core checks the table's shape at batch end. */
+function validateTable(type: string, props: HostProps): void {
+  if (
+    type !== "View" &&
+    (props.table !== undefined || props.tableCell !== undefined)
+  )
+    throw new TypeError(`${type} cannot be a table or a table cell`);
+}
+
+/** `{}` and `{alternating: false}` are the same declaration. */
+function sameTable(left: Table | undefined, right: Table | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return (left.alternating ?? false) === (right.alternating ?? false);
+}
+
+function sameTableCell(
+  left: TableCell | undefined,
+  right: TableCell | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.column === right.column;
 }
 
 /** Absent fields mean their native defaults, so canonical and full forms compare equal. */
@@ -635,6 +660,9 @@ export function createEmitter(
         validateOutlineRow(current.type, current.props);
         if (current.props.outlineRow)
           props.outline_row = current.props.outlineRow;
+        validateTable(current.type, current.props);
+        if (current.props.table) props.table = current.props.table;
+        if (current.props.tableCell) props.table_cell = current.props.tableCell;
         const layer = current.type === "View" ? current.props.layer : undefined;
         if (layer) {
           if (anchorToken(layer))
@@ -855,6 +883,12 @@ export function createEmitter(
     const outlineRowChanged = !sameOutlineRow(
       props.outlineRow,
       instance.props.outlineRow,
+    );
+    validateTable(instance.type, props);
+    const tableChanged = !sameTable(props.table, instance.props.table);
+    const tableCellChanged = !sameTableCell(
+      props.tableCell,
+      instance.props.tableCell,
     );
     const splitChanged = !sameSplit(props.split, instance.props.split);
     const splitPaneChanged = !sameSplitPane(
@@ -1149,6 +1183,8 @@ export function createEmitter(
         splitChanged ||
         splitPaneChanged ||
         outlineRowChanged ||
+        tableChanged ||
+        tableCellChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
@@ -1197,6 +1233,10 @@ export function createEmitter(
         patch.outline_row = props.outlineRow
           ? { set: props.outlineRow }
           : "reset";
+      if (tableChanged)
+        patch.table = props.table ? { set: props.table } : "reset";
+      if (tableCellChanged)
+        patch.table_cell = props.tableCell ? { set: props.tableCell } : "reset";
       if (entry) entry.patched = patch;
       else if (layerChanged && props.layer)
         patch.layer = { set: wireLayer(props.layer) };

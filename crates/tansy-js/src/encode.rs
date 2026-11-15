@@ -314,6 +314,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::ListSelection { id } => node_reason(&object, *id, "list_selection")?,
         Reason::SplitRange { id } => node_reason(&object, *id, "split_range")?,
         Reason::OutlineRow { id } => node_reason(&object, *id, "outline_row")?,
+        Reason::Table { id } => node_reason(&object, *id, "table")?,
         Reason::SplitRequest { id } => node_reason(&object, *id, "split_request")?,
         Reason::Version { actual, expected } => version_reason(&object, *actual, *expected)?,
         Reason::Limit {
@@ -525,6 +526,10 @@ mod menu_tests {
             let encoded = super::reason(&ctx, &Reason::OutlineRow { id: root })?;
             assert_eq!(encoded.get::<_, String>("code")?, "outline_row");
             assert_eq!(encoded.get::<_, u64>("id")?, root.get());
+            let table = NodeId::new(65_536)?;
+            let encoded = super::reason(&ctx, &Reason::Table { id: table })?;
+            assert_eq!(encoded.get::<_, String>("code")?, "table");
+            assert_eq!(encoded.get::<_, u64>("id")?, table.get());
             Ok(())
         })
     }

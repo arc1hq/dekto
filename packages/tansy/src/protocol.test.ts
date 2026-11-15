@@ -1,8 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { createContext, runInContext, runInNewContext } from "node:vm";
+import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
+import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import type { Host } from "./host.js";
 import {
+  type Batch,
   PROTOCOL_VERSION,
   MAX_KEY_BYTES,
+  MAX_SPLIT_PANES,
+  MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
   MAX_LIST_COUNT,
   MAX_REQUEST_ROWS,
@@ -15,7 +22,10 @@ import {
   eventSchema,
   layer,
   propsPatch,
+  props as propsSchema,
   reasonSchema,
+  table as tableSchema,
+  tableCell as tableCellSchema,
   startupSchema,
   environmentSchema,
   clipboardRequestSchema,
@@ -1157,18 +1167,18 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v37 and v38 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(38);
+  test("v38 and v39 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(39);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 37 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 38 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 37, ops: [] })).toBe(true);
     expect(isBatch({ version: 38, ops: [] })).toBe(true);
+    expect(isBatch({ version: 39, ops: [] })).toBe(true);
   });
 });
 
@@ -1194,4 +1204,204 @@ test("stepper requests reject nonfinite values", () => {
       }),
     ).toBe(false);
   }
+});
+
+describe("table wire v39", () => {
+  test("declarations are exact objects; column is 0..=255", () => {
+    expect(MAX_TABLE_COLUMN).toBe(MAX_SPLIT_PANES - 1);
+    for (const value of [{}, { alternating: true }, { alternating: false }])
+      expect(tableSchema.safeParse(value).success).toBe(true);
+    for (const value of [
+      null,
+      undefined,
+      [],
+      { alternating: undefined },
+      { alternating: 1 },
+      { striped: true },
+    ])
+      expect(tableSchema.safeParse(value).success).toBe(false);
+    for (const column of [0, 1, MAX_TABLE_COLUMN])
+      expect(tableCellSchema.safeParse({ column }).success).toBe(true);
+    for (const value of [
+      null,
+      undefined,
+      [],
+      {},
+      { column: undefined },
+      { column: MAX_TABLE_COLUMN + 1 },
+      { column: -1 },
+      { column: 0.5 },
+      { column: Number.NaN },
+      { column: "0" },
+      { column: 0, row: 0 },
+    ])
+      expect(tableCellSchema.safeParse(value).success).toBe(false);
+    for (const props of [{ table: undefined }, { table_cell: undefined }])
+      expect(propsSchema.safeParse(props).success).toBe(false);
+    for (const patch of [
+      { table: undefined },
+      { table: { set: undefined } },
+      { table_cell: { set: { column: undefined } } },
+    ])
+      expect(propsPatch.safeParse(patch).success).toBe(false);
+  });
+
+  test("table is a batch-level reason with exactly code and id", () => {
+    const reason = { code: "table", id: 65536 };
+    expect(reasonSchema.safeParse(reason).success).toBe(true);
+    expect(applyErrorSchema.safeParse({ level: "batch", reason }).success).toBe(
+      true,
+    );
+    for (const value of [
+      { code: "table" },
+      { code: "table", id: null },
+      { code: "table", id: 65536, parent: 0 },
+    ])
+      expect(reasonSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+// The real reconciler and emitter in a bare realm, rendering host Views directly.
+const emitterSource = `import React from 'react';
+import {createRoot} from './src/index.ts';
+const root = createRoot(0);
+globalThis.api = {render(type, props) { root.render(React.createElement(type, props)); }};`;
+const emitterScript = await (async () => {
+  const compiled = await build({
+    stdin: {
+      contents: emitterSource,
+      resolveDir: new URL("..", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "neutral",
+    target: "es2023",
+    define: hostDefines(true),
+    plugins: hostPlugins(),
+  });
+  const code = compiled.outputFiles[0]?.text;
+  if (!code) throw new Error("Missing emitter test bundle");
+  return code;
+})();
+
+function emitter() {
+  const batches: Batch[] = [];
+  const caught: unknown[] = [];
+  const tasks: (() => void)[] = [];
+  const host: Host = {
+    startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
+      version: PROTOCOL_VERSION,
+      roots: [0],
+    },
+    acknowledge() {},
+    caught(error) {
+      caught.push(error);
+    },
+    commit(batch) {
+      batchSchema.parse(batch);
+      batches.push(JSON.parse(JSON.stringify(batch)));
+    },
+    listen() {},
+  };
+  const schedule = (callback: () => void) => tasks.push(callback);
+  const globals: Record<string, unknown> = {
+    ...runInNewContext(
+      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
+    ),
+    __tansy: host,
+    console: { log() {}, info() {}, warn() {}, debug() {}, error() {} },
+    performance: { now: () => 0 },
+    setTimeout: schedule,
+    clearTimeout() {},
+    setInterval: schedule,
+    clearInterval() {},
+    setImmediate: schedule,
+    clearImmediate() {},
+    queueMicrotask: schedule,
+  };
+  globals.globalThis = globals;
+  runInContext(emitterScript, createContext(globals));
+  const api = globals.api as {
+    render(type: string, props: Record<string, unknown>): void;
+  };
+  return {
+    batches,
+    caught,
+    render(type: string, props: Record<string, unknown>) {
+      api.render(type, props);
+      for (let count = 0; tasks.length; count++) {
+        if (count > 1000) throw new Error("Task queue failed to settle");
+        tasks.shift()?.();
+      }
+    },
+  };
+}
+
+describe("table declarations from host props", () => {
+  const NODE = 65536;
+  test("table is emitted at create, patched on change and reset on removal", () => {
+    const runtime = emitter();
+    runtime.render("View", { table: {} });
+    expect(runtime.batches[0]?.ops[0]).toEqual({
+      op: "create",
+      id: NODE,
+      kind: { view: { table: {} } },
+    });
+    // The full default form is the same declaration: no batch.
+    runtime.render("View", { table: { alternating: false } });
+    expect(runtime.batches).toHaveLength(1);
+    runtime.render("View", { table: { alternating: true } });
+    expect(runtime.batches[1]?.ops).toEqual([
+      {
+        op: "patch",
+        id: NODE,
+        props: { table: { set: { alternating: true } } },
+      },
+    ]);
+    runtime.render("View", {});
+    expect(runtime.batches[2]?.ops).toEqual([
+      { op: "patch", id: NODE, props: { table: "reset" } },
+    ]);
+    expect(runtime.caught).toEqual([]);
+  });
+
+  test("table_cell is emitted at create, patched on change and reset on removal", () => {
+    const runtime = emitter();
+    runtime.render("View", { tableCell: { column: 2 } });
+    expect(runtime.batches[0]?.ops[0]).toEqual({
+      op: "create",
+      id: NODE,
+      kind: { view: { table_cell: { column: 2 } } },
+    });
+    runtime.render("View", { tableCell: { column: 2 } });
+    expect(runtime.batches).toHaveLength(1);
+    runtime.render("View", { tableCell: { column: 0 } });
+    expect(runtime.batches[1]?.ops).toEqual([
+      { op: "patch", id: NODE, props: { table_cell: { set: { column: 0 } } } },
+    ]);
+    runtime.render("View", {});
+    expect(runtime.batches[2]?.ops).toEqual([
+      { op: "patch", id: NODE, props: { table_cell: "reset" } },
+    ]);
+    expect(runtime.caught).toEqual([]);
+  });
+
+  test("only a View declares a table or a cell", () => {
+    for (const props of [{ table: {} }, { tableCell: { column: 0 } }]) {
+      const runtime = emitter();
+      runtime.render("Text", props);
+      expect(String(runtime.caught[0])).toMatch(
+        /Text cannot be a table or a table cell/,
+      );
+      // No create carrying either declaration reaches native.
+      expect(JSON.stringify(runtime.batches)).not.toMatch(/table/);
+    }
+  });
 });

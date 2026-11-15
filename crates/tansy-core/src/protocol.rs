@@ -432,6 +432,26 @@ pub struct ViewDeclarations {
         )
     )]
     pub outline_row: Option<crate::OutlineRow>,
+    /// View-only table container declaration; the shape rule applies at batch end.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub table: Option<crate::Table>,
+    /// View-only body cell declaration, inert unless the View is a body row's child.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub table_cell: Option<crate::TableCell>,
 }
 
 #[cfg(feature = "serde")]
@@ -467,6 +487,10 @@ pub struct ViewPatch {
     pub split_pane: Patch<crate::SplitPane>,
     /// Keep, remove or replace the mounted row declaration.
     pub outline_row: Patch<crate::OutlineRow>,
+    /// Keep, remove or replace the View-only table declaration.
+    pub table: Patch<crate::Table>,
+    /// Keep, remove or replace the View-only body cell declaration.
+    pub table_cell: Patch<crate::TableCell>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -1153,6 +1177,8 @@ mod text_props {
             || props.drop.is_some()
             || !props.drop_style.is_empty()
             || props.outline_row.is_some()
+            || props.table.is_some()
+            || props.table_cell.is_some()
         {
             return Err(serde::ser::Error::custom(
                 "text has no scroll, list, layer or focus_group prop",
@@ -2801,6 +2827,10 @@ mod props_patch {
         split_pane: Patch<crate::SplitPane>,
         #[serde(default)]
         outline_row: Patch<crate::OutlineRow>,
+        #[serde(default)]
+        table: Patch<crate::Table>,
+        #[serde(default)]
+        table_cell: Patch<crate::TableCell>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -2890,6 +2920,8 @@ mod props_patch {
                     split: wire.split,
                     split_pane: wire.split_pane,
                     outline_row: wire.outline_row,
+                    table: wire.table,
+                    table_cell: wire.table_cell,
                 }
                 .into(),
             }
@@ -2984,6 +3016,8 @@ mod props_patch {
                 split: patch.view.split.clone(),
                 split_pane: patch.view.split_pane.clone(),
                 outline_row: patch.view.outline_row.clone(),
+                table: patch.view.table.clone(),
+                table_cell: patch.view.table_cell.clone(),
             }
         }
     }

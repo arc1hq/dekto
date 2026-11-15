@@ -2209,6 +2209,43 @@ fn outline_rejects_explicit_undefined() -> TestResult {
 }
 
 #[test]
+fn table_declarations_reject_explicit_undefined() -> TestResult {
+    for (op, props) in [
+        ("create", "{table:undefined}"),
+        ("create", "{table:{alternating:undefined}}"),
+        ("create", "{table_cell:undefined}"),
+        ("create", "{table_cell:{column:undefined}}"),
+        ("create", "{table_cell:{column:2**32}}"),
+        ("patch", "{table:undefined}"),
+        ("patch", "{table:{set:{alternating:undefined}}}"),
+        ("patch", "{table_cell:{set:undefined}}"),
+        ("patch", "{table_cell:{set:{column:undefined}}}"),
+    ] {
+        let field = if op == "create" {
+            format!("kind:{{view:{props}}}")
+        } else {
+            format!("props:{props}")
+        };
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{ __tansy.commit({{version:__tansy.startup.version,ops:[{{op:'{op}',id:65536,{field}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_))),
+            "{props}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Console { text, .. } if text == "true")),
+            "{props}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn stepper_rejects_nonfinite_and_explicit_undefined() -> TestResult {
     for field in ["min", "max", "step", "value", "default_value"] {
         for value in ["NaN", "Infinity", "-Infinity", "undefined"] {

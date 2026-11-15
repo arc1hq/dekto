@@ -75,6 +75,10 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
     if change.outline_row() {
         old.outline_row = new.outline_row;
     }
+    if change.table() {
+        old.table = new.table;
+        old.table_cell = new.table_cell;
+    }
 }
 
 impl Mirror {

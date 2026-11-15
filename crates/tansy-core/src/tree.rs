@@ -561,12 +561,13 @@ impl NodeChange {
     const SELECTION_CHANGED: u8 = 16;
     const SELECTION_ACK: u8 = 32;
     const SELECTION_RESYNC: u8 = 64;
-    // Shared by split, split_pane and outline_row: the record has no spare bit.
+    // Shared by split, split_pane, outline_row, table and table_cell: the record has
+    // no spare bit.
     const SPLIT_OR_OUTLINE_CHANGED: u8 = 128;
 
-    /// Whether the node's `split`, `split_pane` or `outline_row` declaration changed,
-    /// net over the commit. The three share one bit to keep the 32-byte record; a
-    /// consumer re-reads all three declarations, which costs O(1).
+    /// Whether the node's `split`, `split_pane`, `outline_row`, `table` or `table_cell`
+    /// declaration changed, net over the commit. The five share one bit to keep the
+    /// 32-byte record; a consumer re-reads all five declarations, which costs O(1).
     #[must_use]
     pub const fn split(self) -> bool {
         self.declaration_changes & Self::SPLIT_OR_OUTLINE_CHANGED != 0
@@ -579,6 +580,16 @@ impl NodeChange {
     /// is part of its list configuration and reports through `list` instead.
     #[must_use]
     pub const fn outline_row(self) -> bool {
+        self.split()
+    }
+
+    /// Same shared bit as [`NodeChange::split`], named for table consumers: the
+    /// `table` or `table_cell` declaration may have changed, net over the commit. An
+    /// equal re-declaration or a change reverted within the commit reports nothing.
+    /// Created nodes with a final declaration also report this bit, allowing
+    /// flag-only discovery. A table's shape (its children) reports through `children`.
+    #[must_use]
+    pub const fn table(self) -> bool {
         self.split()
     }
 
@@ -733,6 +744,10 @@ pub struct Tree {
     // Lists whose `outline` flag was removed in this batch; their final children must
     // carry no `outline_row`. Empty outside apply.
     outline_lists_touched: NodeSet,
+    // Views whose table shape may have changed: created or set with `table`, whose
+    // children changed, or a direct child of which changed `split` or `list`. Entries
+    // may have lost the declaration or died since. Empty outside apply.
+    tables_touched: NodeSet,
     panes: crate::split::PaneStates,
     rows_children_changed: NodeSet,
     selection_edges: Vec<SelectionEdge>,
@@ -1148,6 +1163,7 @@ impl Tree {
             .validate_split_counts()
             .and_then(|()| self.validate_list_counts())
             .and_then(|()| self.validate_outline_rows())
+            .and_then(|()| self.validate_tables())
             .and_then(|()| self.apply_selection_requests(&mut journal))
         {
             self.abort(journal, saved);
@@ -1173,6 +1189,7 @@ impl Tree {
         debug_assert!(self.split_touched.is_empty());
         debug_assert!(self.outline_rows_touched.is_empty());
         debug_assert!(self.outline_lists_touched.is_empty());
+        debug_assert!(self.tables_touched.is_empty());
     }
 
     fn clear_requests(&mut self) {
@@ -1185,6 +1202,7 @@ impl Tree {
         self.split_touched.clear();
         self.outline_rows_touched.clear();
         self.outline_lists_touched.clear();
+        self.tables_touched.clear();
         self.rows_touched.clear();
         self.requested.clear();
         self.scroll_requested.clear();
@@ -1666,9 +1684,9 @@ impl Tree {
             let id = node.id;
             // Reuse the creation's existing slot read so consumers can discover
             // outline rows by flag without looking up every ordinary creation.
-            let outline_change =
-                u8::from(common_props(&node.kind).is_some_and(|props| props.outline_row.is_some()))
-                    * NodeChange::SPLIT_OR_OUTLINE_CHANGED;
+            let outline_change = u8::from(common_props(&node.kind).is_some_and(|props| {
+                props.outline_row.is_some() || props.table.is_some() || props.table_cell.is_some()
+            })) * NodeChange::SPLIT_OR_OUTLINE_CHANGED;
             // Only `reply_change` indexes a created node, for its reply.
             if let Some(index) = mark.change {
                 // Only the update methods create indices, and retain runs after all edits.
@@ -2486,13 +2504,14 @@ impl Tree {
         // Read once from the owned kind: ordinary creates then skip the split and
         // outline paths without re-reading the arena slot or calling into pane
         // synchronisation.
-        let (declares_split, declares_pane, declares_outline_row) = match &kind {
+        let (declares_split, declares_pane, declares_outline_row, declares_table) = match &kind {
             Kind::View(props) => (
                 props.split.is_some(),
                 props.split_pane.is_some(),
                 props.outline_row.is_some(),
+                props.table.is_some(),
             ),
-            _ => (false, false, false),
+            _ => (false, false, false, false),
         };
         let (slot, reused) = self.allocate(Node {
             edit_state,
@@ -2513,6 +2532,10 @@ impl Tree {
         }
         if declares_outline_row {
             self.outline_rows_touched.insert(id);
+        }
+        // A new node has no parent yet; attaching it marks the table it joins.
+        if declares_table {
+            self.tables_touched.insert(id);
         }
         self.sync_rows_mode(
             slot,
@@ -2602,6 +2625,23 @@ impl Tree {
             Some(id) => Err(Reason::OutlineRow { id }),
             None => Ok(()),
         }
+    }
+
+    /// Fails with the smallest live table whose direct children break the v39 shape
+    /// rule (see [`crate::table`]). Only a create or set of the declaration, a change of
+    /// a table's children, or a `split` or `list` change on one of them can break an
+    /// accepted table, so this reads the children of touched tables once each.
+    fn validate_tables(&self) -> Result<(), Reason> {
+        self.tables_touched
+            .iter()
+            .filter_map(|id| self.get(*id))
+            .filter(|node| is_table(node.kind()))
+            .filter(|table| {
+                !crate::table::shape_valid(table.children().map(|child| common_props(child.kind())))
+            })
+            .map(NodeRef::id)
+            .min()
+            .map_or(Ok(()), |id| Err(Reason::Table { id }))
     }
 
     /// Returns the retained range count across attached and detached lists in O(1).
@@ -2833,6 +2873,13 @@ impl Tree {
         let pane_reset = props.split_pane == Patch::Reset;
         let split_changed = props.split != Patch::Keep;
         let outline_row_set = matches!(props.outline_row, Patch::Set(_));
+        let table_set = matches!(props.table, Patch::Set(_));
+        // A header or body candidate changed, so its parent's shape may have.
+        let shape_changed = split_changed
+            || props
+                .list
+                .as_deref()
+                .is_some_and(|patch| *patch != Patch::Keep);
         // Only a list patch can remove the flag, so other patches skip the read.
         let was_outline = props
             .list
@@ -2850,6 +2897,15 @@ impl Tree {
         }
         if outline_row_set {
             self.outline_rows_touched.insert(id);
+        }
+        if table_set {
+            self.tables_touched.insert(id);
+        }
+        if shape_changed
+            && let Some(parent) = self.node(slot).parent
+            && is_table(&self.node(parent).kind)
+        {
+            self.tables_touched.insert(self.node(parent).id);
         }
         if was_outline && !list_config(&self.node(slot).kind).is_some_and(|config| config.outline) {
             self.outline_lists_touched.insert(id);
@@ -3392,11 +3448,26 @@ impl Tree {
         }
     }
 
-    fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
-        let id = self.node(parent).id;
-        if is_split(&self.node(parent).kind) {
+    /// Marks a split or table whose direct children are about to change for its
+    /// batch-end check. One declaration read serves both.
+    fn note_container_children(&mut self, parent: Slot) {
+        let node = self.node(parent);
+        let NodeKind::Element(Kind::View(props)) = &node.kind else {
+            return;
+        };
+        let (split, table) = (props.split.is_some(), props.table.is_some());
+        let id = node.id;
+        if split {
             self.split_touched.insert(id);
         }
+        if table {
+            self.tables_touched.insert(id);
+        }
+    }
+
+    fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
+        let id = self.node(parent).id;
+        self.note_container_children(parent);
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
@@ -3449,9 +3520,7 @@ impl Tree {
 
     fn detach(&mut self, parent: Slot, child: Slot) {
         let id = self.node(parent).id;
-        if is_split(&self.node(parent).kind) {
-            self.split_touched.insert(id);
-        }
+        self.note_container_children(parent);
         // The parent's flags decide, so detaching ordinary rows reads no child
         // declaration. A list that lost the flag earlier in this batch may still hold
         // declared rows, and may no longer be a list at all.
@@ -3674,6 +3743,7 @@ impl Tree {
         self.split_touched.clear();
         self.outline_rows_touched.clear();
         self.outline_lists_touched.clear();
+        self.tables_touched.clear();
     }
 }
 
@@ -3724,6 +3794,8 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch(&mut current.selected_style, update.selected_style);
     patch_optional(&mut current.split, update.split);
     patch_optional(&mut current.outline_row, update.outline_row);
+    patch_optional(&mut current.table, update.table);
+    patch_optional(&mut current.table_cell, update.table_cell);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}
@@ -3750,11 +3822,13 @@ fn apply_split_pane_patch(current: &mut Option<crate::SplitPane>, update: Patch<
     }
 }
 
-/// A View cannot combine `list` with non-none `scroll`, nor `split` with either.
+/// A View cannot combine `list` with non-none `scroll`, nor `split` with either, nor
+/// `table` with any of the three.
 fn view_conflict(props: &Props) -> bool {
     let scrolls = props.scroll != Scroll::None;
     (props.list.is_some() && scrolls)
         || (props.split.is_some() && (scrolls || props.list.is_some()))
+        || (props.table.is_some() && (scrolls || props.list.is_some() || props.split.is_some()))
         || props
             .list
             .as_deref()
@@ -3797,7 +3871,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         | (u8::from(
             props.split != current.split
                 || props.split_pane != current.split_pane
-                || props.outline_row != current.outline_row,
+                || props.outline_row != current.outline_row
+                || props.table != current.table
+                || props.table_cell != current.table_cell,
         ) * NodeChange::SPLIT_OR_OUTLINE_CHANGED)
         | (change.declaration_changes
             & (NodeChange::SELECTION_CHANGED
@@ -3989,6 +4065,8 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.split.is_some()
                 || props.outline_row.is_some()
                 || props.split_pane.is_some()
+                || props.table.is_some()
+                || props.table_cell.is_some()
         })
     {
         return Err(Reason::Kind { id });
@@ -4102,6 +4180,10 @@ fn is_split(kind: &NodeKind) -> bool {
     matches!(kind, NodeKind::Element(Kind::View(props)) if props.split.is_some())
 }
 
+fn is_table(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Element(Kind::View(props)) if props.table.is_some())
+}
+
 // Leaf state owners and windowed Views are disjoint; each owns one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     match kind {
@@ -4128,12 +4210,14 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 }
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
-/// `drop`, `drop_style`, `split`, `split_pane`) unchanged, as a patch must on every
-/// other kind with props.
+/// `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`)
+/// unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep
+        && props.table == Patch::Keep
+        && props.table_cell == Patch::Keep
         && props.split_pane == Patch::Keep
         && props.drop_style == Patch::Keep
         && props.focus_group == Patch::Keep

@@ -111,6 +111,14 @@ pub enum Reason {
         /// Rejected wrapper.
         id: NodeId,
     },
+    /// At batch end, a live `table` View does not have exactly one row-split header
+    /// and one vertical fixed-extent non-outline list body among its direct children;
+    /// names the smallest such ID.
+    #[error("invalid table shape at {id:?}")]
+    Table {
+        /// Rejected table.
+        id: NodeId,
+    },
     /// A `split_pane` declaration's `max` is below its `min`.
     #[error("invalid split pane range at {id:?}")]
     SplitRange {
@@ -342,6 +350,9 @@ enum ReasonWire {
     OutlineRow {
         id: NodeId,
     },
+    Table {
+        id: NodeId,
+    },
     SplitRange {
         id: NodeId,
     },
@@ -434,6 +445,7 @@ impl From<crate::protocol::MapOnly<ReasonWire>> for Reason {
             ReasonWire::ListRows { id } => Self::ListRows { id },
             ReasonWire::ListSelection { id } => Self::ListSelection { id },
             ReasonWire::OutlineRow { id } => Self::OutlineRow { id },
+            ReasonWire::Table { id } => Self::Table { id },
             ReasonWire::SplitRange { id } => Self::SplitRange { id },
             ReasonWire::SplitRequest { id } => Self::SplitRequest { id },
             ReasonWire::StepperMode { id } => Self::StepperMode { id },

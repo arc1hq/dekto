@@ -264,6 +264,10 @@ pub(crate) struct Keys {
     split: Persistent<Atom<'static>>,
     outline: Persistent<Atom<'static>>,
     outline_row: Persistent<Atom<'static>>,
+    table: Persistent<Atom<'static>>,
+    table_cell: Persistent<Atom<'static>>,
+    alternating: Persistent<Atom<'static>>,
+    column: Persistent<Atom<'static>>,
     expandable: Persistent<Atom<'static>>,
     split_pane: Persistent<Atom<'static>>,
     thickness: Persistent<Atom<'static>>,
@@ -482,6 +486,10 @@ impl Keys {
             split: key("split")?,
             outline: key("outline")?,
             outline_row: key("outline_row")?,
+            table: key("table")?,
+            table_cell: key("table_cell")?,
+            alternating: key("alternating")?,
+            column: key("column")?,
             expandable: key("expandable")?,
             split_pane: key("split_pane")?,
             thickness: key("thickness")?,
@@ -1586,11 +1594,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(kind)
     }
 
-    /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
-    /// names one fails as an unknown field.
-    fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
-        // Shared keys first, so their presence bits agree between the two shapes.
-        let view_keys = [
+    /// The View props scan list. Keys shared with Text come first, so their presence
+    /// bits agree between the two shapes; rare declarations follow at bits 16..=20.
+    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 21] {
+        [
             &self.keys.style,
             &self.keys.hover_style,
             &self.keys.pressed_style,
@@ -1610,7 +1617,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.split,
             &self.keys.split_pane,
             &self.keys.outline_row,
-        ];
+            &self.keys.table,
+            &self.keys.table_cell,
+        ]
+    }
+
+    /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
+    /// names one fails as an unknown field.
+    fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
+        let view_keys = self.view_keys();
         let text_keys = [
             &self.keys.style,
             &self.keys.hover_style,
@@ -1692,7 +1707,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(props)
     }
 
-    /// Decodes rare View declarations at presence bits 16 through 18.
+    /// Decodes rare View declarations at presence bits 16 through 20.
     fn view_declarations(
         &self,
         object: &Object<'_>,
@@ -1717,7 +1732,37 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("outline_row")?,
             );
         }
+        if present & (1 << 19) != 0 {
+            props.table = Some(
+                self.table(self.get(object, &self.keys.table)?)
+                    .field("table")?,
+            );
+        }
+        if present & (1 << 20) != 0 {
+            props.table_cell = Some(
+                self.table_cell(self.get(object, &self.keys.table_cell)?)
+                    .field("table_cell")?,
+            );
+        }
         Ok(())
+    }
+
+    fn table(&self, value: Value<'_>) -> Result<tansy_core::Table, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.alternating])?;
+        let mut table = tansy_core::Table::default();
+        if present & 1 != 0 {
+            table.alternating =
+                boolean(self.get(&object, &self.keys.alternating)?).field("alternating")?;
+        }
+        Ok(table)
+    }
+
+    fn table_cell(&self, value: Value<'_>) -> Result<tansy_core::TableCell, DecodeError> {
+        let object = self.fields(value, &[&self.keys.column])?;
+        let column = list_integer(self.get(&object, &self.keys.column)?).field("column")?;
+        tansy_core::TableCell::new(column)
+            .map_err(|error| fail(error.into()))
+            .field("column")
     }
 
     fn outline_row(&self, value: Value<'_>) -> Result<tansy_core::OutlineRow, DecodeError> {
@@ -2771,6 +2816,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.outline_row,
                 &self.keys.wraps,
                 &self.keys.autorepeat,
+                &self.keys.table,
+                &self.keys.table_cell,
             ],
         )
     }
@@ -2836,29 +2883,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("selected_style")?;
         }
-        if present & (1 << 40) != 0 {
-            result.split = self
-                .patch(self.get(&object, &self.keys.split)?, |decoder, value| {
-                    decoder.split(value)
-                })
-                .field("split")?;
-        }
-        if present & (1 << 41) != 0 {
-            result.split_pane = self
-                .patch(
-                    self.get(&object, &self.keys.split_pane)?,
-                    |decoder, value| decoder.split_pane(value),
-                )
-                .field("split_pane")?;
-        }
-        if present & (1 << 42) != 0 {
-            result.outline_row = self
-                .patch(
-                    self.get(&object, &self.keys.outline_row)?,
-                    |decoder, value| decoder.outline_row(value),
-                )
-                .field("outline_row")?;
-        }
+        self.view_declarations_patch(&object, present, &mut result)?;
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {
             result.selectable = self
@@ -2870,6 +2895,55 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("selectable")?;
         }
         Ok(result)
+    }
+
+    /// Decodes rare View declaration patches at presence bits 40 through 42, 45 and 46
+    /// of the `props_patch` scan list.
+    fn view_declarations_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        result: &mut PropsPatch,
+    ) -> Result<(), DecodeError> {
+        if present & (1 << 40) != 0 {
+            result.split = self
+                .patch(self.get(object, &self.keys.split)?, |decoder, value| {
+                    decoder.split(value)
+                })
+                .field("split")?;
+        }
+        if present & (1 << 41) != 0 {
+            result.split_pane = self
+                .patch(
+                    self.get(object, &self.keys.split_pane)?,
+                    |decoder, value| decoder.split_pane(value),
+                )
+                .field("split_pane")?;
+        }
+        if present & (1 << 42) != 0 {
+            result.outline_row = self
+                .patch(
+                    self.get(object, &self.keys.outline_row)?,
+                    |decoder, value| decoder.outline_row(value),
+                )
+                .field("outline_row")?;
+        }
+        if present & (1 << 45) != 0 {
+            result.table = self
+                .patch(self.get(object, &self.keys.table)?, |decoder, value| {
+                    decoder.table(value)
+                })
+                .field("table")?;
+        }
+        if present & (1 << 46) != 0 {
+            result.table_cell = self
+                .patch(
+                    self.get(object, &self.keys.table_cell)?,
+                    |decoder, value| decoder.table_cell(value),
+                )
+                .field("table_cell")?;
+        }
+        Ok(())
     }
 
     /// Bit 34 is `context_menu` in the scan list of `props_patch`, past the 32-bit

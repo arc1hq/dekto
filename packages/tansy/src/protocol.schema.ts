@@ -18,6 +18,7 @@ import {
   MAX_SELECTION_RANGES,
   MAX_SPLIT_PANES,
   MAX_SPLIT_THICKNESS,
+  MAX_TABLE_COLUMN,
   MAX_REQUEST_ROWS,
   MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
@@ -345,6 +346,15 @@ export const outlineRow = z
     expanded: z.boolean(),
   })
   .refine((row) => row.expandable || !row.expanded);
+export const table = z
+  .strictObject({ alternating: z.boolean() })
+  .partial()
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+export const tableCell = z.strictObject({
+  column: z.number().int().min(0).max(MAX_TABLE_COLUMN),
+});
 export const split = z
   .strictObject({
     direction,
@@ -391,6 +401,8 @@ export const props = z
     split,
     split_pane: splitPane,
     outline_row: outlineRow,
+    table,
+    table_cell: tableCell,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -590,6 +602,8 @@ export const propsPatch = z
     split: patch(split),
     split_pane: patch(splitPane),
     outline_row: patch(outlineRow),
+    table: patch(table),
+    table_cell: patch(tableCell),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -1425,6 +1439,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("split_range"), id }),
   z.strictObject({ code: z.literal("split_request"), id }),
   z.strictObject({ code: z.literal("outline_row"), id }),
+  z.strictObject({ code: z.literal("table"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({

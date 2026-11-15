@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 38 as const;
+export const PROTOCOL_VERSION = 39 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -225,6 +225,10 @@ export interface Props {
   /** View-only pane declaration, inert unless the parent declares `split`. */
   split_pane?: SplitPane;
   outline_row?: OutlineRow;
+  /** View-only table container; its direct children must form a header and a body. */
+  table?: Table;
+  /** View-only body cell, inert unless the View is a child of a table body row. */
+  table_cell?: TableCell;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -238,6 +242,8 @@ export type TextNodeProps = Omit<
   | "split"
   | "split_pane"
   | "outline_row"
+  | "table"
+  | "table_cell"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -319,6 +325,8 @@ export interface PropsPatch {
   split?: Patch<Split>;
   split_pane?: Patch<SplitPane>;
   outline_row?: Patch<OutlineRow>;
+  table?: Patch<Table>;
+  table_cell?: Patch<TableCell>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -697,6 +705,17 @@ export interface OutlineRow {
   expandable: boolean;
   expanded: boolean;
 }
+/** Largest `table_cell.column`; one below the most panes a header split may have. */
+export const MAX_TABLE_COLUMN = 255;
+/** Table container (v39): one row-split header and one vertical fixed-extent body. */
+export interface Table {
+  /** Native alternating row backgrounds; default false. */
+  alternating?: boolean;
+}
+/** Body cell (v39): the in-flow header pane ordinal `0..=MAX_TABLE_COLUMN`. */
+export interface TableCell {
+  column: number;
+}
 /** Ordered revision-bound intent; stale row spaces must be discarded. */
 export interface Disclosure {
   rows_revision: number;
@@ -807,6 +826,7 @@ export type Reason =
         | "split_range"
         | "split_request"
         | "outline_row"
+        | "table"
         | "list_metadata"
         | "input_mode"
         | "input_text"

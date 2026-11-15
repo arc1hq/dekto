@@ -55,6 +55,10 @@ mod split;
 
 pub use split::*;
 
+mod table;
+
+pub use table::{MAX_TABLE_COLUMN, Table, TableCell};
+
 pub use multiline::*;
 
 pub use list::*;
@@ -77,7 +81,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;
