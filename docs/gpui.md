@@ -3878,3 +3878,58 @@ selection before each ordered event, including disclosure; refusal drops the eve
 under the existing capacity or sealed-state budget without retrying in render.
 No new channel, queue capacity or delivery mechanism is added. Pointer chrome and
 accessibility disclosure are separate stages.
+
+## Outline accessibility schema (O-A1, protocol v36)
+
+An outline List (`list.outline: true`) publishes `Tree` instead of `ListBox`, unless
+it declares a role, and its item rows publish `TreeItem` instead of `ListItem`. Core
+rejects row metadata on an outline list, so every row is an item row. macOS maps Tree
+to AXOutline and TreeItem to AXRow with the AXOutlineRow subrole
+(`accesskit_macos-0.26.3/src/node.rs:174`, `:50`, `:281`). The consumer treats Tree as
+a container with selectable children and TreeItem as item-like
+(`accesskit_consumer-0.38.0/src/node.rs:935`, `:913`), so AXRows, AXSelectedRows,
+`multiselectable`, per-row `selected`, the selecting Click and the cursor row as the
+host's active descendant work exactly as LS-6 describes. No wire field or Tansy role
+name was added.
+
+A mounted item row, realized or published without layout, whose outline declaration
+is in O-N1's identity-keyed cache publishes `level` (one-based, `Node::set_level`,
+`accesskit-0.24.1/src/lib.rs:1999`). An expandable row also publishes
+`expanded: Some(state)` (`Node::set_expanded`, `lib.rs:2122`). A leaf's `expanded` is
+absent, not `false`, because `false` means a collapsed branch. These values replace
+any declared `accessibilityState.expanded` on that row. A placeholder or a mounted
+wrapper without a declaration publishes neither, because native does not know its
+structure. A placeholder stays busy and keeps LS-6's Click and ScrollIntoView. Rows
+are named as before, by the declared label or else the bounded row summary. Structure
+is never put into the label.
+
+An expandable mounted row advertises and listens for `Action::Expand` and
+`Action::Collapse` (`lib.rs:296`–`297`). A request revalidates as every action does
+(`a11y/actions.rs`): the row must be live, shown, in the focus scope and not
+accessibility-hidden. It must also still be a direct row of an outline list, still
+declare itself expandable, and sit inside the current row space. It then posts one
+ordered `disclosure` intent on the list: `expand` or `collapse`, `recursive: false`,
+`input: accessibility`, the current `rows_revision`, and the row's current logical
+index. Posting goes through O-N1's path (`Renderer::post_disclosure`, the focus event
+buffer), so the intent is ordered with key intents. The intent is posted whatever the
+declared state is: it names a desired state, and the declaration can lag a disclosure
+JS has already applied. Leaves, undeclared wrappers, placeholders, the list itself and
+stale, destroyed or hidden targets do nothing. A row whose declaration changes from
+branch to leaf stops taking disclosure at once. Neither action moves focus or
+selection.
+
+Cost: a non-outline list does no extra work. An outline list does one hash lookup per
+published mounted row per snapshot build. Publication stays the bounded set LS-6
+publishes (viewport, neighbours, cursor row, pin). A declaration patch is an ordinary
+live change. It sets `a11y_dirty`, so the next frame does one snapshot build of those
+published rows, and the consumer sees only that row's node change.
+
+Platform gap: the pinned macOS adapter maps none of this. It has no expanded state,
+no level or AXDisclosureLevel, no AXDisclosing, no disclosed-row relations and no
+Expand/Collapse selectors (design §1.3), so macOS VoiceOver will not see expanded
+state or level until accesskit_macos is patched. The schema is ready for that patch.
+AT-SPI and UIA consumers read the same schema. The consumer's
+`supports_expand_collapse` is true for every TreeItem, leaves included
+(`accesskit_consumer-0.38.0/src/node.rs:644`); that is the consumer's policy, and the
+actions above refuse a leaf. VoiceOver, Accessibility Inspector and AT-SPI/UIA were
+not exercised. Only consumer-side tree assertions were run.

@@ -1964,7 +1964,12 @@ fn set_value_requires_numeric_data_and_other_requests_ignore_theirs() {
     assert_eq!(request(Action::Focus, None), Some(Focus));
     assert_eq!(request(Action::Blur, None), Some(Blur));
     assert_eq!(request(Action::ScrollIntoView, None), Some(ScrollIntoView));
-    assert_eq!(request(Action::Expand, None), None);
+    // Outline rows take Expand and Collapse (O-A1); unhandled actions stay `None`.
+    assert_eq!(
+        request(Action::Expand, None),
+        Some(AccessibilityAction::Expand)
+    );
+    assert_eq!(request(Action::ShowTooltip, None), None);
 }
 
 #[test]

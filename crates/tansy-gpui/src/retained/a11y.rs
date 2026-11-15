@@ -560,8 +560,7 @@ impl Snapshot {
                 node.set_clips_children();
             }
             lists::set_semantics(&mut node, rows.as_ref(), properties, row);
-            let selects = row.is_some_and(|row| row.selection.is_some());
-            let (actions, slider) = realized_actions(&mut node, core, state, scrolled, selects);
+            let (actions, slider) = realized_actions(&mut node, core, state, scrolled, row);
             let index = self.append(state.id, node, actions, parent);
             if slider {
                 self.sliders.push(index);
@@ -830,14 +829,15 @@ impl Snapshot {
 }
 
 /// Advertises on `node` the actions realized `core` serves, adding a Slider's numeric
-/// semantics and a selecting Click on an item row of a selectable list (`selects`).
+/// semantics, a selecting Click on an item row of a selectable list and Expand and
+/// Collapse on an expandable outline row (`row`'s semantics; `None` off a row).
 /// Returns the actions and whether `core` is a Slider.
 fn realized_actions(
     node: &mut Node,
     core: tansy_core::NodeRef<'_>,
     state: &super::NodeState,
     scrolled: bool,
-    selects: bool,
+    row: Option<lists::RowSemantics>,
 ) -> (actions::Actions, bool) {
     let actions = actions::Actions::of(
         matches!(state.content, Content::Input(_)),
@@ -845,7 +845,8 @@ fn realized_actions(
         super::focus::can_focus(core),
         scrolled,
     )
-    .selects(selects);
+    .selects(row.is_some_and(|row| row.selection.is_some()))
+    .discloses(row.is_some_and(lists::RowSemantics::discloses));
     shared_semantics(node, core, actions)
 }
 
@@ -915,9 +916,11 @@ fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
 /// The role a realized node publishes, before a declared `none` drops it: a declared
 /// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
 /// modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover a
-/// `Dialog` (published without the modal flag), a list that declares `selection` a
-/// `ListBox` (macOS `AXList`, whose rows and selected rows the adapter answers) and
-/// any other list a `List`, a list row a `ListItem`, a multiline input its own role,
+/// `Dialog` (published without the modal flag), an outline list a `Tree` (macOS
+/// `AXOutline`), any other list that declares `selection` a `ListBox` (macOS
+/// `AXList`, whose rows and selected rows the adapter answers) and any other list a
+/// `List`, a list row a `ListItem` (an outline row's semantics make it a `TreeItem`),
+/// a multiline input its own role,
 /// and anything else takes its implicit role.
 fn semantic_role(
     core: tansy_core::NodeRef<'_>,
@@ -1290,6 +1293,10 @@ mod list_selection_a11y;
 #[cfg(test)]
 #[path = "../tests/split_a11y.rs"]
 mod split_a11y;
+
+#[cfg(test)]
+#[path = "../tests/outline_a11y.rs"]
+mod outline_a11y;
 
 mod dividers;
 

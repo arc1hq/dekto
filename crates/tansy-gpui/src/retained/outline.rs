@@ -112,21 +112,94 @@ impl Renderer {
         }) {
             return false;
         }
-        let intent = Disclosure::new(
-            rows.revision(),
+        self.post_disclosure(
+            list,
+            rows,
             index,
             action,
             modifiers.alt,
             DisclosureInput::Keyboard,
-        )
-        .unwrap_or_else(|_| {
-            unreachable!("core row revisions and bounded cursor satisfy disclosure limits")
-        });
+        );
+        true
+    }
+
+    /// The mounted row's current outline declaration, from the identity-keyed cache
+    /// that key routing also reads. Constant time; `None` for every row of a surface
+    /// without declarations.
+    pub(super) fn outline_row(&self, row: NodeId) -> Option<OutlineRow> {
+        self.outline_rows.as_ref()?.rows.get(&row).copied()
+    }
+
+    /// An assistive Expand or Collapse on mounted `row`, which the caller found
+    /// actionable: one non-recursive ordered intent for the row's current logical
+    /// index and row revision, only while `row` is a direct row of a live outline
+    /// list and declares itself expandable. Anything else (a leaf, a wrapper without
+    /// a declaration, a row whose list stopped being an outline) posts nothing.
+    /// The intent is posted whatever the declared state: it names a desired state,
+    /// and the declaration can lag a disclosure JS has already applied.
+    pub(super) fn accessibility_disclose(
+        &mut self,
+        tree: &Tree,
+        row: NodeId,
+        action: DisclosureAction,
+    ) -> bool {
+        debug_assert!(matches!(
+            action,
+            DisclosureAction::Expand | DisclosureAction::Collapse
+        ));
+        let Some(list) = tree
+            .get(row)
+            .and_then(tansy_core::NodeRef::parent)
+            .map(tansy_core::NodeRef::id)
+        else {
+            return false;
+        };
+        let outline = tree
+            .get(list)
+            .and_then(props)
+            .and_then(|props| props.list.as_deref())
+            .is_some_and(|config| config.outline);
+        if !outline || !self.outline_row(row).is_some_and(OutlineRow::expandable) {
+            return false;
+        }
+        let (Some(rows), Some(index)) = (tree.list_rows(list), self.list_row_index(list, row))
+        else {
+            return false;
+        };
+        if index >= rows.count() {
+            return false;
+        }
+        self.post_disclosure(
+            list,
+            rows,
+            index,
+            action,
+            false,
+            DisclosureInput::Accessibility,
+        );
+        true
+    }
+
+    /// Posts one ordered `disclosure` intent on `list` for logical `index` of the
+    /// current row space `rows`, behind every event already queued.
+    fn post_disclosure(
+        &mut self,
+        list: NodeId,
+        rows: &tansy_core::ListRowsState,
+        index: u32,
+        action: DisclosureAction,
+        recursive: bool,
+        input: DisclosureInput,
+    ) {
+        debug_assert!(index < rows.count());
+        let intent = Disclosure::new(rows.revision(), index, action, recursive, input)
+            .unwrap_or_else(|_| {
+                unreachable!("core row revisions and in-range indices satisfy disclosure limits")
+            });
         self.focus.post(Event {
             node: list,
             kind: EventKind::Disclosure(intent),
         });
-        true
     }
 }
 

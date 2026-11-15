@@ -18,7 +18,7 @@ use crate::retained::{
     props,
 };
 use gpui::accesskit::Role;
-use tansy_core::{Accessibility, MAX_ACCESSIBILITY_TEXT_BYTES, NodeId, NodeRef, Tree};
+use tansy_core::{Accessibility, MAX_ACCESSIBILITY_TEXT_BYTES, NodeId, NodeRef, OutlineRow, Tree};
 
 /// Most core nodes one row summary visits. With the byte cap, this bounds the work a
 /// row without layout costs per frame, however large its subtree.
@@ -54,6 +54,13 @@ pub(super) fn queue_rows(
     pending: &mut Vec<Work>,
 ) {
     let section = renderer.section_accessibility(slot);
+    // Core rejects row metadata on an outline list, so every one of its rows is an
+    // item row. Its rows are read from the outline cache, one lookup per published
+    // mounted row; other lists do no lookup.
+    let outline = tree
+        .get(renderer.nodes.get(slot).id)
+        .and_then(props)
+        .is_some_and(outline_list);
     for row in rows.rows.into_iter().rev() {
         let (kind, position, pinned, logical) = if let Some(sticky) = &section.index.sticky {
             let logical = section.row(row.position);
@@ -87,20 +94,25 @@ pub(super) fn queue_rows(
                 continue;
             }
         }
+        let item = kind == tansy_core::ListRowKind::Item;
         let semantics = RowSemantics {
             position,
             role: match kind {
                 tansy_core::ListRowKind::Header => Role::Heading,
+                tansy_core::ListRowKind::Item if outline => Role::TreeItem,
                 tansy_core::ListRowKind::Item => Role::ListItem,
                 tansy_core::ListRowKind::Decoration => Role::Group,
             },
+            // A placeholder's structure is unknown: native never received its
+            // declaration, so it publishes neither level nor expansion.
+            outline: (outline && item && !matches!(row.layout, RowGeometry::Placeholder { .. }))
+                .then(|| renderer.outline_row(row.id))
+                .flatten(),
             // Only item rows are selectable; the logical index is read only for a
             // selectable list, so other lists do no extra row lookup.
-            selection: selection
-                .filter(|_| kind == tansy_core::ListRowKind::Item)
-                .map(|selection| {
-                    selection.row(logical.unwrap_or_else(|| section.row(row.position)))
-                }),
+            selection: selection.filter(|_| item).map(|selection| {
+                selection.row(logical.unwrap_or_else(|| section.row(row.position)))
+            }),
         };
         let transformed =
             pinned.map(|pin| pinned_geometry(tree, renderer, slot, origin, clip, scale, &row, pin));
@@ -205,15 +217,36 @@ pub(super) struct RowSemantics {
     /// selectable list, so other rows publish no `selected` and advertise no
     /// selecting Click.
     pub(super) selection: Option<RowSelection>,
+    /// The row's outline declaration: present exactly for a mounted item row of an
+    /// outline list that declares one, so placeholders and undeclared wrappers
+    /// publish no level or expansion and advertise no Expand or Collapse.
+    outline: Option<OutlineRow>,
 }
 
 impl RowSemantics {
-    /// Publishes the row's selection state on `node`, which the snapshot built from
-    /// the row's declaration: native selection replaces any declared `selected`.
-    pub(super) fn publish_selection(self, node: &mut gpui::accesskit::Node) {
+    /// Publishes the row's native state on `node`, which the snapshot built from the
+    /// row's declaration. Native selection replaces any declared `selected`; an
+    /// outline declaration replaces any declared `expanded` and heading level with
+    /// its one-based level and, for an expandable row only, its expansion. A leaf's
+    /// `expanded` is absent, since `false` would announce a collapsed branch.
+    pub(super) fn publish_state(self, node: &mut gpui::accesskit::Node) {
         if let Some(selection) = self.selection {
             node.set_selected(selection.selected);
         }
+        if let Some(outline) = self.outline {
+            node.set_level(outline.level() as usize);
+            if outline.expandable() {
+                node.set_expanded(outline.expanded());
+            } else {
+                node.clear_expanded();
+            }
+        }
+    }
+
+    /// Whether the row takes Expand and Collapse: a mounted, declared, expandable
+    /// outline row.
+    pub(super) fn discloses(self) -> bool {
+        self.outline.is_some_and(OutlineRow::expandable)
     }
 
     /// Whether the row is its list's cursor while the list is the focus target, so
@@ -265,7 +298,7 @@ pub(super) fn set_semantics(
         if let Some(position) = row.position {
             node.set_position_in_set(position);
         }
-        row.publish_selection(node);
+        row.publish_state(node);
     }
 }
 
@@ -292,10 +325,13 @@ pub(super) fn list_focus<'tree>(
     (selection, focused)
 }
 
-/// The implicit role of a list: `ListBox` when it declares `selection`, so the
-/// platform treats its item rows as selectable, otherwise `List`.
+/// The implicit role of a list: `Tree` for an outline list (macOS `AXOutline`, a
+/// selectable-children container like `ListBox`), `ListBox` when it declares
+/// `selection`, so the platform treats its item rows as selectable, otherwise `List`.
 pub(super) fn list_role(properties: Option<&tansy_core::Props>) -> Role {
-    if selection_config(properties).is_some() {
+    if properties.is_some_and(outline_list) {
+        Role::Tree
+    } else if selection_config(properties).is_some() {
         Role::ListBox
     } else {
         Role::List
@@ -310,6 +346,14 @@ fn multiselectable(node: &mut gpui::accesskit::Node, properties: Option<&tansy_c
     {
         node.set_multiselectable();
     }
+}
+
+/// Whether `properties` declare an outline list.
+fn outline_list(properties: &tansy_core::Props) -> bool {
+    properties
+        .list
+        .as_deref()
+        .is_some_and(|config| config.outline)
 }
 
 fn selection_config(
@@ -544,7 +588,7 @@ impl Snapshot {
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
         }
-        row.semantics.publish_selection(&mut node);
+        row.semantics.publish_state(&mut node);
         let actions =
             Actions::of(false, None, false, true).selects(row.semantics.selection.is_some());
         actions.advertise(&mut node);
@@ -619,9 +663,8 @@ impl Snapshot {
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
         }
-        row.semantics.publish_selection(&mut node);
-        let (actions, slider) =
-            unrealized_actions(&mut node, core, row.semantics.selection.is_some());
+        row.semantics.publish_state(&mut node);
+        let (actions, slider) = unrealized_actions(&mut node, core, Some(row.semantics));
         let index = self.append(row.id, node, actions, row.parent);
         if slider {
             self.sliders.push(index);
@@ -662,7 +705,7 @@ impl Snapshot {
         if let Some(role) = role {
             let mut node = unrealized(tree, renderer, target, role, declared);
             node.set_bounds(bounds);
-            let (actions, slider) = unrealized_actions(&mut node, target, false);
+            let (actions, slider) = unrealized_actions(&mut node, target, None);
             let focused = self.append(target.id(), node, actions, Some(index));
             if slider {
                 self.sliders.push(focused);
@@ -678,11 +721,12 @@ fn declaration(node: NodeRef<'_>) -> Option<&Accessibility> {
 
 /// What a request can serve on a node in a list row that has no layout: everything
 /// a realized node serves except what needs a painted box, plus a selecting Click
-/// where the node is an item row of a selectable list (`selects`).
+/// where the node is an item row of a selectable list and Expand and Collapse where
+/// it is an expandable outline row (`row`'s semantics; `None` off a row).
 fn unrealized_actions(
     published: &mut gpui::accesskit::Node,
     node: NodeRef<'_>,
-    selects: bool,
+    row: Option<RowSemantics>,
 ) -> (Actions, bool) {
     let actions = Actions::of(
         Shape::of_node(node) == Shape::Input,
@@ -691,7 +735,8 @@ fn unrealized_actions(
         true,
     )
     .unpainted()
-    .selects(selects);
+    .selects(row.is_some_and(|row| row.selection.is_some()))
+    .discloses(row.is_some_and(RowSemantics::discloses));
     shared_semantics(published, node, actions)
 }
 

@@ -15,7 +15,9 @@ use super::super::{
     split::{DIVIDER_STEP, DividerIndex, DividerMove},
 };
 use gpui::accesskit::{self, Action, ActionData, Node};
-use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree};
+use tansy_core::{
+    DisclosureAction, Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree,
+};
 
 /// A semantic identity and delayed action destination. Placeholder and divider keys
 /// each have a separate hash domain from all core ids and from each other, and retain
@@ -111,6 +113,10 @@ pub(crate) enum AccessibilityAction {
     SetValue(f64),
     /// Ask for a context menu at the node, as a secondary press does.
     ShowContextMenu,
+    /// Ask JS to expand an expandable outline row, as an ordered `disclosure` intent.
+    Expand,
+    /// Ask JS to collapse an expandable outline row, as an ordered `disclosure` intent.
+    Collapse,
 }
 
 impl AccessibilityAction {
@@ -127,6 +133,8 @@ impl AccessibilityAction {
             (Action::Decrement, _) => Self::Decrement,
             (Action::SetValue, Some(&ActionData::NumericValue(value))) => Self::SetValue(value),
             (Action::ShowContextMenu, _) => Self::ShowContextMenu,
+            (Action::Expand, _) => Self::Expand,
+            (Action::Collapse, _) => Self::Collapse,
             _ => return None,
         })
     }
@@ -144,6 +152,8 @@ pub(crate) struct Actions {
     adjust: bool,
     /// `ShowContextMenu`, where the node declares `context_menu`.
     context_menu: bool,
+    /// Expand and Collapse, on a mounted expandable row of an outline list.
+    disclose: bool,
 }
 
 impl Actions {
@@ -162,6 +172,7 @@ impl Actions {
             scroll_into_view: scrolled,
             adjust: false,
             context_menu: properties.is_some_and(|props| props.context_menu),
+            disclose: false,
         }
     }
 
@@ -190,6 +201,16 @@ impl Actions {
     pub(super) fn selects(self, selects: bool) -> Self {
         Self {
             click: self.click || selects,
+            ..self
+        }
+    }
+
+    /// These actions with Expand and Collapse added where the node is a mounted row
+    /// of an outline list that declares itself expandable (`discloses`). A leaf and
+    /// a placeholder, whose structure native does not know, never get them.
+    pub(super) fn discloses(self, discloses: bool) -> Self {
+        Self {
+            disclose: self.disclose || discloses,
             ..self
         }
     }
@@ -230,6 +251,8 @@ impl Actions {
             (self.adjust, Action::Decrement),
             (self.adjust, Action::SetValue),
             (self.context_menu, Action::ShowContextMenu),
+            (self.disclose, Action::Expand),
+            (self.disclose, Action::Collapse),
             (true, Action::Blur),
         ]
         .into_iter()
@@ -294,7 +317,10 @@ impl Renderer {
     /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
     /// refuses to change while disabled, and post only `value_change`.
     /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
-    /// and posts only `context_menu` at that box's bottom-left corner. Blur only
+    /// and posts only `context_menu` at that box's bottom-left corner. Expand and
+    /// Collapse need a direct row of an outline list that declares itself
+    /// expandable, and post only one non-recursive `disclosure` intent (see
+    /// `accessibility_disclose`); a placeholder never takes them. Blur only
     /// clears: it acts when `target` is the focus target or the surface root (the host
     /// node's request), whatever the target's state. A divider takes only Increment,
     /// Decrement (`DIVIDER_STEP` points toward the end or the start) and `SetValue`,
@@ -375,6 +401,14 @@ impl Renderer {
             }
             AccessibilityAction::ShowContextMenu => {
                 self.actionable(tree, target) && self.context_menu_at_box(tree, target)
+            }
+            AccessibilityAction::Expand => {
+                self.actionable(tree, target)
+                    && self.accessibility_disclose(tree, target, DisclosureAction::Expand)
+            }
+            AccessibilityAction::Collapse => {
+                self.actionable(tree, target)
+                    && self.accessibility_disclose(tree, target, DisclosureAction::Collapse)
             }
         }
     }
