@@ -105,9 +105,9 @@ pub(crate) enum AccessibilityAction {
     Blur,
     /// Reveal the node in every scroll ancestor without moving focus.
     ScrollIntoView,
-    /// Raise a slider by one step, as the Right arrow does.
+    /// Raise a Slider or Stepper by one native step.
     Increment,
-    /// Lower a slider by one step, as the Left arrow does.
+    /// Lower a Slider or Stepper by one native step.
     Decrement,
     /// Move a slider to this value, clamped and snapped by core.
     SetValue(f64),
@@ -150,6 +150,8 @@ pub(crate) struct Actions {
     scroll_into_view: bool,
     /// Increment, Decrement and `SetValue`, on a slider that is not disabled.
     adjust: bool,
+    /// Increment and Decrement only, on an enabled Stepper.
+    stepper_adjust: bool,
     /// `ShowContextMenu`, where the node declares `context_menu`.
     context_menu: bool,
     /// Expand and Collapse, on a mounted expandable row of an outline list.
@@ -171,6 +173,7 @@ impl Actions {
             focus: focusable,
             scroll_into_view: scrolled,
             adjust: false,
+            stepper_adjust: false,
             context_menu: properties.is_some_and(|props| props.context_menu),
             disclose: false,
         }
@@ -191,6 +194,16 @@ impl Actions {
         Self {
             click: false,
             adjust: !slider.disabled,
+            ..self
+        }
+    }
+
+    /// A Stepper serves discrete numeric steps, never activation or value replacement.
+    pub(super) fn on_stepper(self, stepper: &tansy_core::StepperProps) -> Self {
+        Self {
+            click: false,
+            adjust: false,
+            stepper_adjust: !stepper.disabled,
             ..self
         }
     }
@@ -247,8 +260,8 @@ impl Actions {
             (self.click, Action::Click),
             (self.focus, Action::Focus),
             (self.scroll_into_view, Action::ScrollIntoView),
-            (self.adjust, Action::Increment),
-            (self.adjust, Action::Decrement),
+            (self.adjust || self.stepper_adjust, Action::Increment),
+            (self.adjust || self.stepper_adjust, Action::Decrement),
             (self.adjust, Action::SetValue),
             (self.context_menu, Action::ShowContextMenu),
             (self.disclose, Action::Expand),
@@ -312,10 +325,11 @@ impl Renderer {
     /// accessibility-hidden ancestor (itself included), is in the active modal scope,
     /// and is not in a list row the
     /// list cannot lay out (beyond the content cap or in an empty viewport). Click
-    /// additionally needs `press` or a `TextInput` and no Slider, and focuses a
+    /// additionally needs `press` or a `TextInput` and no numeric control, and focuses a
     /// focusable target before its press (see `accessibility_click`); Focus needs a
-    /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
-    /// refuses to change while disabled, and post only `value_change`.
+    /// focusable node; Increment and Decrement need a Slider or Stepper, and
+    /// `SetValue` needs a Slider. Core refuses disabled numeric edits; these actions
+    /// post only `value_change`.
     /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
     /// and posts only `context_menu` at that box's bottom-left corner. Expand and
     /// Collapse need a direct row of an outline list that declares itself
@@ -470,7 +484,23 @@ impl Renderer {
         target: NodeId,
         adjustment: Adjustment,
     ) -> bool {
-        self.actionable(tree, target) && self.adjust_slider(tree, target, adjustment)
+        if !self.actionable(tree, target) {
+            return false;
+        }
+        if matches!(
+            tree.get(target).map(tansy_core::NodeRef::kind),
+            Some(NodeKind::Element(Kind::Stepper(_)))
+        ) {
+            let direction = match adjustment {
+                Adjustment::Step(Direction::Increase) => tansy_core::StepperDirection::Increment,
+                Adjustment::Step(Direction::Decrease) => tansy_core::StepperDirection::Decrement,
+                _ => return false,
+            };
+            return self
+                .adjust_stepper(tree, target, direction)
+                .is_some_and(tansy_core::StepperAdjust::changed);
+        }
+        self.adjust_slider(tree, target, adjustment)
     }
 
     fn accessibility_blur(&mut self, tree: &Tree, target: NodeId) -> bool {
@@ -494,8 +524,11 @@ impl Renderer {
             unreachable!("an actionable target is live");
         };
         let input = matches!(node.kind(), NodeKind::Element(Kind::TextInput(_)));
-        let slider = matches!(node.kind(), NodeKind::Element(Kind::Slider(_)));
-        let press = !slider && props(node).is_some_and(|props| props.press);
+        let numeric = matches!(
+            node.kind(),
+            NodeKind::Element(Kind::Slider(_) | Kind::Stepper(_))
+        );
+        let press = !numeric && props(node).is_some_and(|props| props.press);
         // `actionable` established shown and in scope, so this is pointer eligibility.
         let focusable = can_focus(node);
         debug_assert!(!focusable || self.eligible(tree, target));

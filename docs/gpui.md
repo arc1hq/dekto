@@ -4376,3 +4376,39 @@ progression runs in render, prepaint or paint. Configuration patches cancel afte
 successful application, including equal patches; controlled requests retain cadence.
 Paint can read `stepper_pressed_half` and `stepper_geometry`; accessibility can call
 `adjust_stepper` with a core direction and notify on a changed result.
+
+## Stepper accessibility (ST-5)
+
+The arrows-only Stepper publishes one `SpinButton` (AccessKit's macOS adapter maps
+it to `AXIncrementor`). Its two painted arrows have no accessible children. Native
+`NSStepper` exposes two arrow children; Tansy deliberately uses one node in v1.
+ST-7 must check the resulting platform hierarchy and whether VoiceOver needs those
+child relations before revisiting this choice. The name comes from
+`accessibilityLabel`. Existing explicit role/none overrides remain supported;
+overriding the role can remove expected incrementor semantics.
+
+The node publishes the native numeric value, minimum, maximum and step, disabled
+state and ordinary focus metadata. It has no string value shadowing the number,
+and native state takes precedence over `accessibilityValue`. AccessKit 0.24.1 has
+`numeric_value_step`, but accesskit_macos 0.26.3 does not map it to an AX step
+attribute; no particular spoken increment is promised.
+
+Enabled Steppers advertise Increment and Decrement, plus Focus and ScrollIntoView
+where ordinary policy permits. They never advertise Click or SetValue. Each AT
+increment/decrement uses the same core adjustment, event and cache path as pointer
+and keyboard input: one adjustment, only `value_change` (sync false when subscribed
+or controlled), no focus move and no repeat session. The Surface requests a frame
+when the action changes state. Delayed requests revalidate live identity,
+visibility, accessibility visibility and modal scope; disabled, detached, removed
+or blocked targets do nothing. Unsupported SetValue does nothing.
+
+Native edits refresh cached numeric entries without a tree revision or layout
+change, including mounted controls published from estimated list rows. A row's
+content summary excludes its nested Stepper label. Realized bounds use the same
+clipped, presented geometry as arrow hit testing, including scrolling, sticky
+placement and sheets. No Stepper is invented for an unmounted placeholder row.
+ST-7 should inspect one AXIncrementor, numeric value/min/max, enabled actions,
+disabled focus policy, clipping and sheet/sticky placement, and fresh AX values
+after pointer/key/AT changes while JS is stalled. VoiceOver recognition, speech,
+bound announcements and arrow-child compatibility remain on-screen acceptance
+checks; headless publication/action tests cannot establish them.

@@ -946,6 +946,12 @@ impl Surface {
                 }
             });
         }
+        self.deliver_diagnostics(cx);
+    }
+
+    /// Queues the renderer's pending diagnostics for delivery after the current entity
+    /// lease; costs nothing when none is pending.
+    fn deliver_diagnostics(&mut self, cx: &mut Context<Self>) {
         let diagnostics = self.renderer.take_diagnostics();
         if !diagnostics.is_empty() {
             let callback = self.diagnostic.clone();
@@ -1367,6 +1373,9 @@ pub(crate) fn accessibility_action(
             surface.settle_composition(cx);
             cx.notify();
         }
+        // A refused Stepper step (revision exhaustion) queues a diagnostic but draws no
+        // frame, so deliver it now rather than at the next unrelated frame.
+        surface.deliver_diagnostics(cx);
         (surface.renderer.focus_events(), surface.event.clone())
     });
     if let Ok((events, callback)) = delivery {

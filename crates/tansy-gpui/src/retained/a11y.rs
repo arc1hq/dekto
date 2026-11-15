@@ -41,9 +41,9 @@ struct Shared {
 pub(super) struct Cache {
     key: Option<Key>,
     snapshot: Option<Rc<Snapshot>>,
-    /// A native slider change (drag, key or assistive technology) since the cached
+    /// A native numeric change (pointer, key or assistive technology) since the cached
     /// snapshot read its values. It moves neither the tree revision nor the layout,
-    /// so the next quiet frame refreshes only the published slider values.
+    /// so the next quiet frame refreshes only the published numeric control values.
     stale_values: bool,
     /// Content summaries of unlabelled headings, and of unlabelled nodes with a
     /// tooltip, reused by every build until a batch lands. Interior so a build, which
@@ -132,7 +132,7 @@ impl SharedSnapshot {
             }),
         };
         let stale_values = std::mem::take(&mut renderer.a11y_cache.stale_values);
-        // A refresh rewrites cached slider and divider entries in place, so it needs
+        // A refresh rewrites cached numeric and divider entries in place, so it needs
         // every one of them still live; the layout and focus key alone do not prove
         // that. Divider values are computed once here, for the check and the refresh.
         let divider_values = renderer
@@ -147,7 +147,7 @@ impl SharedSnapshot {
                 .snapshot
                 .as_ref()
                 .is_none_or(|snapshot| {
-                    snapshot.sliders_live(tree)
+                    snapshot.native_values_live(tree)
                         && divider_values.as_ref().is_some_and(Option::is_some)
                 });
         // A popover's placed box follows its anchor's painted box, which no key covers.
@@ -178,12 +178,12 @@ impl SharedSnapshot {
                     let Some(Some(values)) = &divider_values else {
                         unreachable!("refreshable computed the cached snapshot's values");
                     };
-                    // A drag frame costs one write per published slider and divider,
+                    // A drag frame costs one write per published numeric control and divider,
                     // not a build. The previous frame's handoff has normally released
                     // its share; if not, the snapshot is copied rather than changed
                     // under it.
                     let snapshot = Rc::make_mut(snapshot);
-                    snapshot.refresh_slider_values(tree);
+                    snapshot.refresh_native_values(tree);
                     snapshot.refresh_divider_values(values);
                 }
                 Rc::clone(snapshot)
@@ -233,8 +233,8 @@ impl SharedSnapshot {
 }
 
 impl Renderer {
-    /// Records a native slider or split pane change for the accessibility snapshot.
-    /// Call it on every change the renderer makes through `Tree::set_slider_value` or
+    /// Records a native Slider, Stepper or split pane change for the accessibility snapshot.
+    /// Call it on every change the renderer makes through `Tree::set_slider_value`, `Tree::adjust_stepper` or
     /// `Tree::set_pane_state`: the next quiet frame refreshes published values in place.
     pub(super) fn a11y_values_changed(&mut self) {
         self.a11y_cache.stale_values = true;
@@ -329,6 +329,8 @@ struct Realized {
     row: Option<lists::RowSemantics>,
     clip: Option<Bounds<Pixels>>,
     ancestor_clip: Bounds<Pixels>,
+    /// Current padding-box clipping for native arrow bounds, independent of last paint.
+    native_clip: Bounds<Pixels>,
     placement: Option<super::layout::Placement>,
 }
 
@@ -358,9 +360,9 @@ struct Snapshot {
     entries: Vec<Entry>,
     roots: Vec<Index>,
     focus: Option<Index>,
-    /// Entries that publish a Slider's numeric value, refreshed in place after a
+    /// Entries that publish a Slider or Stepper numeric value, refreshed in place after a
     /// native value change.
-    sliders: Vec<Index>,
+    native_values: Vec<Index>,
     /// Split divider entries, whose values are refreshed in place the same way.
     dividers: Vec<Index>,
     /// The surface bounds, in logical points, that popover layers are placed in, as
@@ -411,30 +413,39 @@ impl Snapshot {
         &mut self.entries[index.0]
     }
 
-    /// Whether every published slider is still a live slider in `tree`, so
-    /// `refresh_slider_values` can rewrite them in place.
-    fn sliders_live(&self, tree: &Tree) -> bool {
-        self.sliders.iter().all(|index| {
-            self.entries
-                .get(index.0)
-                .is_some_and(|entry| tree.slider_state(entry.id).is_some())
+    /// Whether every published numeric control is still a live numeric control in `tree`, so
+    /// `refresh_native_values` can rewrite them in place.
+    fn native_values_live(&self, tree: &Tree) -> bool {
+        self.native_values.iter().all(|index| {
+            self.entries.get(index.0).is_some_and(|entry| {
+                tree.slider_state(entry.id).is_some() || tree.stepper_state(entry.id).is_some()
+            })
         })
     }
 
-    /// Rewrites every published slider's numeric value from core. Callers first check
-    /// `sliders_live`; a snapshot that fails it is rebuilt instead.
-    fn refresh_slider_values(&mut self, tree: &Tree) {
+    /// Rewrites every published numeric control's numeric value from core. Callers first check
+    /// `native_values_live`; a snapshot that fails it is rebuilt instead.
+    fn refresh_native_values(&mut self, tree: &Tree) {
         let Self {
-            entries, sliders, ..
+            entries,
+            native_values,
+            ..
         } = self;
-        for index in sliders.iter() {
+        for index in native_values.iter() {
             let Some(entry) = entries.get_mut(index.0) else {
-                unreachable!("slider indices are issued by append");
+                unreachable!("numeric indices are issued by append");
             };
-            let Some(state) = tree.slider_state(entry.id) else {
-                unreachable!("checked by sliders_live before every refresh");
+            let value = tree
+                .slider_state(entry.id)
+                .map(tansy_core::SliderState::value)
+                .or_else(|| {
+                    tree.stepper_state(entry.id)
+                        .map(tansy_core::StepperState::value)
+                });
+            let Some(value) = value else {
+                unreachable!("checked by native_values_live before every refresh");
             };
-            entry.node.set_numeric_value(state.value());
+            entry.node.set_numeric_value(value);
         }
     }
 
@@ -456,6 +467,7 @@ impl Snapshot {
             row: None,
             clip: None,
             ancestor_clip: bounds,
+            native_clip: bounds,
             placement: None,
         })];
         while let Some(work) = pending.pop() {
@@ -520,16 +532,12 @@ impl Snapshot {
         let core = tree
             .get(state.id)
             .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
-        let (absolute, bounds) = origin.place(
+        let (absolute, layout_bounds) = origin.place(
             work.placement.unwrap_or_else(|| renderer.placement(slot)),
             scale,
         );
-        let bounds = clip.map_or(bounds, |clip| bounds.intersect(&clip));
-        let ancestor_clip = if state.clips {
-            work.ancestor_clip.intersect(&bounds)
-        } else {
-            work.ancestor_clip
-        };
+        let bounds = clip.map_or(layout_bounds, |clip| layout_bounds.intersect(&clip));
+        let ancestor_clip = descendant_clip(state, bounds, work.ancestor_clip);
         let list = renderer.is_list(slot);
         let child_origin = scrolled_origin(state, absolute, list, scale);
         let properties = props(core);
@@ -559,15 +567,15 @@ impl Snapshot {
                 node.set_modal();
             }
             input_semantics(&mut node, core);
-            node.set_bounds(physical_bounds(bounds, scale));
+            node.set_bounds(presented_bounds(tree, renderer, core, bounds, work, scale));
             if clips {
                 node.set_clips_children();
             }
             lists::set_semantics(&mut node, rows.as_ref(), properties, row);
-            let (actions, slider) = realized_actions(&mut node, core, state, scrolled, row);
+            let (actions, numeric) = realized_actions(&mut node, core, state, scrolled, row);
             let index = self.append(state.id, node, actions, parent);
-            if slider {
-                self.sliders.push(index);
+            if numeric {
+                self.native_values.push(index);
             }
             // The list is queued before its rows, so a focused list's cursor row
             // replaces it as the focus.
@@ -590,6 +598,7 @@ impl Snapshot {
                 parent,
                 child_origin,
                 ancestor_clip,
+                native_clip(renderer, state, layout_bounds, work, scale),
                 clip,
                 selection,
                 scale,
@@ -603,6 +612,7 @@ impl Snapshot {
                 row: None,
                 placement: None,
                 ancestor_clip,
+                native_clip: native_clip(renderer, state, layout_bounds, work, scale),
                 ..work
             };
             if dividers::prepared(renderer, slot) {
@@ -833,10 +843,69 @@ impl Snapshot {
     }
 }
 
-/// Advertises on `node` the actions realized `core` serves, adding a Slider's numeric
+/// Ordinary semantic descendants preserve the existing border-box clip policy.
+fn descendant_clip(
+    state: &super::NodeState,
+    bounds: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    if state.clips {
+        clip.intersect(&bounds)
+    } else {
+        clip
+    }
+}
+
+/// Arrow hit testing clips at ancestor padding boxes, including the surface root.
+fn native_clip(
+    renderer: &Renderer,
+    state: &super::NodeState,
+    bounds: Bounds<Pixels>,
+    work: Realized,
+    scale: f32,
+) -> Bounds<Pixels> {
+    if state.clips || work.slot == renderer.root {
+        work.native_clip.intersect(&super::paint::padding_box(
+            bounds,
+            renderer.layout.border(state.layout),
+            scale,
+        ))
+    } else {
+        work.native_clip
+    }
+}
+
+/// Prepaint must not reuse a previous frame's bounds after layout or scrolling.
+fn presented_bounds(
+    tree: &Tree,
+    renderer: &Renderer,
+    core: tansy_core::NodeRef<'_>,
+    bounds: Bounds<Pixels>,
+    work: Realized,
+    scale: f32,
+) -> accesskit::Rect {
+    let bounds = if matches!(
+        core.kind(),
+        tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(_))
+    ) {
+        let current = bounds.intersect(&work.native_clip);
+        if !renderer.a11y_dirty && renderer.painted_bounds(core.id()) == Some(bounds) {
+            renderer
+                .stepper_geometry(tree, core.id())
+                .map_or(current, |(bounds, _)| bounds)
+        } else {
+            current
+        }
+    } else {
+        bounds
+    };
+    physical_bounds(bounds, scale)
+}
+
+/// Advertises on `node` the actions realized `core` serves, adding native numeric
 /// semantics, a selecting Click on an item row of a selectable list and Expand and
 /// Collapse on an expandable outline row (`row`'s semantics; `None` off a row).
-/// Returns the actions and whether `core` is a Slider.
+/// Returns the actions and whether `core` owns a native numeric value.
 fn realized_actions(
     node: &mut Node,
     core: tansy_core::NodeRef<'_>,
@@ -871,8 +940,29 @@ fn shared_semantics(
         slider_semantics(node, slider);
         actions = actions.on_slider(slider);
     }
+    let stepper = match core.kind() {
+        tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper)) => Some(stepper),
+        _ => None,
+    };
+    if let Some(stepper) = stepper {
+        node.clear_value();
+        if let Some(label) = props(core)
+            .and_then(|props| props.accessibility.as_deref())
+            .and_then(|declaration| declaration.label.as_ref())
+        {
+            node.set_label(label.as_str());
+        }
+        node.set_numeric_value(stepper.state.value());
+        node.set_min_numeric_value(stepper.min);
+        node.set_max_numeric_value(stepper.max);
+        node.set_numeric_value_step(stepper.step);
+        if stepper.disabled {
+            node.set_disabled();
+        }
+        actions = actions.on_stepper(stepper);
+    }
     actions.advertise(node);
-    (actions, slider.is_some())
+    (actions, slider.is_some() || stepper.is_some())
 }
 
 /// Publishes a focus group's declared axis; `both` publishes none. Estimated list rows and
@@ -1002,6 +1092,7 @@ enum Shape {
     Input,
     Image,
     Slider,
+    Stepper,
     Indicator { animating: bool },
 }
 
@@ -1010,9 +1101,8 @@ impl Shape {
     fn of_node(node: tansy_core::NodeRef<'_>) -> Self {
         match node.kind() {
             tansy_core::NodeKind::Root => Self::Root,
-            tansy_core::NodeKind::Element(
-                tansy_core::Kind::View(_) | tansy_core::Kind::Stepper(_),
-            ) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(_)) => Self::Stepper,
             tansy_core::NodeKind::Element(tansy_core::Kind::Slider(_)) => Self::Slider,
             tansy_core::NodeKind::Element(tansy_core::Kind::ActivityIndicator(indicator)) => {
                 Self::Indicator {
@@ -1049,6 +1139,7 @@ fn implicit_role(
         Shape::Paragraph => Some(Role::Label),
         Shape::Input => Some(Role::TextInput),
         Shape::Slider => Some(Role::Slider),
+        Shape::Stepper => Some(Role::SpinButton),
         Shape::View | Shape::Image if press => Some(Role::Button),
         // A labelled picture is content even when nothing interacts with it, and so is
         // one with a tooltip, which names it as a `title` names an HTML image.
@@ -1197,9 +1288,9 @@ fn describe(
     let Some(declaration) = declaration else {
         return node;
     };
-    // Fields and sliders own live values even when their declared role changes.
+    // Native controls own live values even when their declared role changes.
     if role != Role::Label
-        && !matches!(shape, Shape::Input | Shape::Slider)
+        && !matches!(shape, Shape::Input | Shape::Slider | Shape::Stepper)
         && let Some(value) = &declaration.value
     {
         if let (Some(now), Some(min), Some(max)) = (value.now(), value.min(), value.max()) {
@@ -3086,7 +3177,7 @@ pub mod measurement {
                     let Some(snapshot) = renderer.a11y_cache.snapshot.as_ref() else {
                         unreachable!("published snapshot is cached");
                     };
-                    assert!(snapshot.sliders_live(tree));
+                    assert!(snapshot.native_values_live(tree));
                     // Straight to core, bypassing the renderer: the guard must not rely
                     // on a commit having invalidated the cache key.
                     tree.apply(batch(vec![
@@ -3096,7 +3187,7 @@ pub mod measurement {
                         },
                         Op::Destroy { id: slider },
                     ]))?;
-                    assert!(!snapshot.sliders_live(tree));
+                    assert!(!snapshot.native_values_live(tree));
                     Ok(())
                 })
             })?;

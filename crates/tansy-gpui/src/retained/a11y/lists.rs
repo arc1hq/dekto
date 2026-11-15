@@ -48,6 +48,7 @@ pub(super) fn queue_rows(
     parent: Option<Index>,
     origin: Origin,
     clip: gpui::Bounds<gpui::Pixels>,
+    native_clip: gpui::Bounds<gpui::Pixels>,
     inherited_clip: Option<gpui::Bounds<gpui::Pixels>>,
     selection: Option<ListSelectionView<'_>>,
     scale: f32,
@@ -135,6 +136,7 @@ pub(super) fn queue_rows(
                 origin,
                 scrolled: true,
                 ancestor_clip: clip,
+                native_clip,
                 row: Some(semantics),
                 placement: transformed.map(|value| value.0),
                 clip: transformed.map(|value| value.1).or(inherited_clip),
@@ -664,10 +666,10 @@ impl Snapshot {
             node.set_position_in_set(position);
         }
         row.semantics.publish_state(&mut node);
-        let (actions, slider) = unrealized_actions(&mut node, core, Some(row.semantics));
+        let (actions, numeric) = unrealized_actions(&mut node, core, Some(row.semantics));
         let index = self.append(row.id, node, actions, row.parent);
-        if slider {
-            self.sliders.push(index);
+        if numeric {
+            self.native_values.push(index);
         }
         if row.semantics.active() {
             // The focus target is the list itself, so nothing inside the row holds it.
@@ -705,10 +707,10 @@ impl Snapshot {
         if let Some(role) = role {
             let mut node = unrealized(tree, renderer, target, role, declared);
             node.set_bounds(bounds);
-            let (actions, slider) = unrealized_actions(&mut node, target, None);
+            let (actions, numeric) = unrealized_actions(&mut node, target, None);
             let focused = self.append(target.id(), node, actions, Some(index));
-            if slider {
-                self.sliders.push(focused);
+            if numeric {
+                self.native_values.push(focused);
             }
             self.focus = Some(focused);
         }
@@ -788,7 +790,8 @@ pub(super) enum Scope {
 /// paragraph joins as written; paragraphs, fields and labelled descendants are
 /// separated by one space. A descendant's declared label replaces its subtree, as it
 /// would replace it as a name. Display-hidden and accessibility-hidden subtrees are
-/// skipped, and so are nested controls under [`Scope::Content`]. At most
+/// skipped, as are nested Steppers under either scope and other nested controls
+/// under [`Scope::Content`]. At most
 /// `MAX_SUMMARY_NODES` nodes are visited and the result is cut at a character
 /// boundary to `MAX_ACCESSIBILITY_TEXT_BYTES`.
 pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
@@ -867,7 +870,12 @@ fn walk_summary<'tree>(
             continue;
         }
         let nested = node.id() != root.id();
-        if nested && scope == Scope::Content && is_control(node) {
+        if nested
+            && (matches!(
+                node.kind(),
+                tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(_))
+            ) || (scope == Scope::Content && is_control(node)))
+        {
             continue;
         }
         if nested && let Some(label) = declared.and_then(|declaration| declaration.label.as_ref()) {
@@ -912,14 +920,18 @@ fn walk_summary<'tree>(
     }
 }
 
-/// Whether `node` is a control that publishes as its own element: a field or slider,
+/// Whether `node` is a control that publishes as its own element: a field, slider or stepper,
 /// a node whose declared role is interactive, or, without a declared role, a node that
 /// takes a press or keyboard focus. A declared non-interactive role (or `none`) wins
 /// over `press` and `focusable`, as it does for the published role.
 fn is_control(node: NodeRef<'_>) -> bool {
     if matches!(
         node.kind(),
-        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
+        tansy_core::NodeKind::Element(
+            tansy_core::Kind::TextInput(_)
+                | tansy_core::Kind::Slider(_)
+                | tansy_core::Kind::Stepper(_)
+        )
     ) {
         return true;
     }
