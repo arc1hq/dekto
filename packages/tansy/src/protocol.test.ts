@@ -21,6 +21,7 @@ import {
   batchSchema,
   eventSchema,
   layer,
+  fontWeight,
   propsPatch,
   props as propsSchema,
   reasonSchema,
@@ -1167,17 +1168,17 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v38 and v39 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(39);
+  test("v39 and v40 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(40);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 38 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 39 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 38, ops: [] })).toBe(true);
+    expect(isBatch({ version: 40, ops: [] })).toBe(true);
     expect(isBatch({ version: 39, ops: [] })).toBe(true);
   });
 });
@@ -1404,4 +1405,14 @@ describe("table declarations from host props", () => {
       expect(JSON.stringify(runtime.batches)).not.toMatch(/table/);
     }
   });
+});
+
+test("font weights preserve exact spellings through decode and encode", () => {
+  for (const weight of ["normal", "medium", "semibold", "bold"]) {
+    const decoded = fontWeight.parse(JSON.parse(JSON.stringify(weight)));
+    expect(JSON.stringify(decoded)).toBe(JSON.stringify(weight));
+  }
+  for (const weight of ["SemiBold", 600]) {
+    expect(fontWeight.safeParse(weight).success).toBe(false);
+  }
 });

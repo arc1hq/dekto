@@ -15,6 +15,7 @@ pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
     match value {
         None | Some(core::FontWeight::Normal) => FontWeight::NORMAL,
         Some(core::FontWeight::Medium) => FontWeight::MEDIUM,
+        Some(core::FontWeight::Semibold) => FontWeight::SEMIBOLD,
         Some(core::FontWeight::Bold) => FontWeight::BOLD,
     }
 }

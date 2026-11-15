@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 39 as const;
+export const PROTOCOL_VERSION = 40 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -21,7 +21,7 @@ export type Justify =
   | "space_evenly";
 export type Align = "start" | "center" | "end" | "stretch";
 export type TextAlign = "start" | "center" | "end";
-export type FontWeight = "normal" | "medium" | "bold";
+export type FontWeight = "normal" | "medium" | "semibold" | "bold";
 export type Overflow = "visible" | "hidden";
 /** Pointer cursor over a node and its descendants, innermost first. */
 export type Cursor = "default" | "pointer" | "text";

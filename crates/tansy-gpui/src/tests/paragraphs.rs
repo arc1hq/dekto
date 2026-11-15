@@ -270,3 +270,33 @@ fn opaque_paragraphs_bypass_adapter_including_after_a_fade() -> TestResult {
     assert_eq!(work.layout_writes, 0);
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn paragraph_and_legacy_preserve_each_font_weight() -> TestResult {
+    use fixtures::{append, raw, styled, text};
+    for (weight, expected) in [
+        (tansy_core::FontWeight::Normal, gpui::FontWeight::NORMAL),
+        (tansy_core::FontWeight::Medium, gpui::FontWeight::MEDIUM),
+        (tansy_core::FontWeight::Semibold, gpui::FontWeight::SEMIBOLD),
+        (tansy_core::FontWeight::Bold, gpui::FontWeight::BOLD),
+    ] {
+        let style = Style {
+            font_weight: Some(weight),
+            ..Style::default()
+        };
+        assert_eq!(legacy::text(&style).font_weight, Some(expected));
+        let mut tree = rooted_tree();
+        tree.apply(batch(vec![
+            text(65536, styled(style)),
+            raw(65537, "weight"),
+            append(65536, 65537),
+            append(0, 65536),
+        ]))?;
+        let paragraph = paragraph(tree.get(id(65536)).ok_or("missing paragraph")?);
+        assert_eq!(
+            paragraph.runs.first().ok_or("missing run")?.font.weight,
+            expected
+        );
+    }
+    Ok(())
+}

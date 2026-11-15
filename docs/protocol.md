@@ -1,4 +1,4 @@
-# Tansy protocol version 39
+# Tansy protocol version 40
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":39}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":40}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -1090,7 +1090,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":39,"ops":[]}`. Both fields are required.
+A Batch is `{"version":40,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1119,7 +1119,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 39,
+  "version": 40,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1247,7 +1247,7 @@ to restore the launch title and clear the edited dot.
 | opacity                                      | number in 0..1                                                                        | 1                                         |
 | color                                        | Color                                                                                 | inherited or [0,0,0,255]                  |
 | font_size                                    | nonnegative points                                                                    | inherited or 14                           |
-| font_weight                                  | `"normal"`, `"medium"`, `"bold"` (400, 500, 700)                                      | inherited or normal                       |
+| font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
 | line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
 | text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
 | overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
@@ -1857,7 +1857,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":39}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":40}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -2062,7 +2062,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 39,
+  "version": 40,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2792,3 +2792,8 @@ children reports through `children` as before.
 
 Neither declaration carries text or a variable payload. Wire cost per row is the
 cells JS mounts.
+
+## Version 40: semibold font weight
+
+Host interface remains 3. Version 40 adds `"semibold"` (600) to `font_weight`.
+Version 39 bundles and hosts are incompatible with version 40.

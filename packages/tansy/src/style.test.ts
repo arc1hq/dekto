@@ -158,6 +158,8 @@ const invalid: [string, unknown][] = [
   ["opacity", 1.1],
   ["flex", -1],
   ["fontWeight", "600"],
+  ["fontWeight", 600],
+  ["fontWeight", "SemiBold"],
   ["textAlign", "left"],
   ["flexDirection", "reverse"],
   ["alignItems", "baseline"],
@@ -650,4 +652,15 @@ test("every declared style key has a runtime handler", () => {
     ).not.toThrow();
     expect(unsupportedKeys).not.toContain(key);
   }
+});
+
+test("semibold normalizes for text and interaction overlays", () => {
+  expect(normalizeStyle({ fontWeight: "semibold" }, "Text")).toEqual({
+    font_weight: "semibold",
+  });
+  expect(
+    normalizeOverlay({}, { fontWeight: "semibold" }, "Text", "hoverStyle"),
+  ).toEqual({
+    font_weight: "semibold",
+  });
 });

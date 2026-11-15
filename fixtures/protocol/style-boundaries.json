@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 39,
+        "version": 40,
         "ops": [
           {
             "op": "create",
@@ -107,6 +107,94 @@
           "children": []
         }
       ]
+    },
+    {
+      "batch": {
+        "version": 40,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_weight": "semibold"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "font_weight": "semibold"
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 40,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_weight": "SemiBold"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 40,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_weight": 600
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 39,
+        "ops": []
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "version",
+          "actual": 39,
+          "expected": 40
+        }
+      }
     }
   ]
 }

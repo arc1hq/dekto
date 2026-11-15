@@ -3735,6 +3735,7 @@ fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
     match text(value, 32)?.as_str() {
         "normal" => Ok(FontWeight::Normal),
         "medium" => Ok(FontWeight::Medium),
+        "semibold" => Ok(FontWeight::Semibold),
         "bold" => Ok(FontWeight::Bold),
         _ => Err(fail(Reason::UnknownVariant)),
     }

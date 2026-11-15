@@ -132,6 +132,15 @@ fn maybe<T: std::fmt::Debug>(
     prop::option::weighted(0.25, strategy)
 }
 
+fn font_weight() -> impl Strategy<Value = FontWeight> {
+    prop_oneof![
+        Just(FontWeight::Normal),
+        Just(FontWeight::Medium),
+        Just(FontWeight::Semibold),
+        Just(FontWeight::Bold),
+    ]
+}
+
 fn style() -> impl Strategy<Value = Style> {
     let layout = (
         maybe(prop_oneof![Just(Direction::Row), Just(Direction::Column)]),
@@ -181,11 +190,7 @@ fn style() -> impl Strategy<Value = Style> {
     let text = (
         maybe(color()),
         maybe(nonnegative(0..160)),
-        maybe(prop_oneof![
-            Just(FontWeight::Normal),
-            Just(FontWeight::Medium),
-            Just(FontWeight::Bold),
-        ]),
+        maybe(font_weight()),
         maybe(nonnegative(0..192)),
         maybe(prop_oneof![
             Just(TextAlign::Start),

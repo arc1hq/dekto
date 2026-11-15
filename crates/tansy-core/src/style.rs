@@ -107,6 +107,8 @@ pub enum FontWeight {
     Normal,
     /// Medium text weight (500).
     Medium,
+    /// Semibold text weight (600).
+    Semibold,
     /// Bold text weight (700).
     Bold,
 }
@@ -320,7 +322,7 @@ style! {
     pub color: Option<Color> => decode_style_color => "decode_style_color",
     /// Text size in logical points; inherits, otherwise 14.
     pub font_size: Option<NonNegative> => decode_style_font_size => "decode_style_font_size",
-    /// Text weight 400, 500 or 700; inherits, otherwise normal.
+    /// Text weight 400, 500, 600 or 700; inherits, otherwise normal.
     pub font_weight: Option<FontWeight> => decode_style_font_weight => "decode_style_font_weight",
     /// Text line height in logical points; inherits, otherwise 1.2 times font size.
     pub line_height: Option<NonNegative> => decode_style_line_height => "decode_style_line_height",

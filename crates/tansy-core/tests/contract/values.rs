@@ -686,3 +686,22 @@ fn estimated_list_flat_wire_is_strict_and_round_trips() {
     assert_eq!(size_of::<Op>(), 128);
     assert_eq!(size_of::<Props>(), 64);
 }
+
+#[test]
+fn font_weights_round_trip_with_exact_spellings() {
+    for (weight, spelling) in [
+        (FontWeight::Normal, "normal"),
+        (FontWeight::Medium, "medium"),
+        (FontWeight::Semibold, "semibold"),
+        (FontWeight::Bold, "bold"),
+    ] {
+        assert_eq!(json!(weight), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<FontWeight>(json!(spelling)).unwrap(),
+            weight
+        );
+    }
+    for invalid in [json!("SemiBold"), json!(600)] {
+        assert!(serde_json::from_value::<FontWeight>(invalid).is_err());
+    }
+}

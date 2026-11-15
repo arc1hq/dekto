@@ -304,7 +304,7 @@ export interface TextStyle extends LayoutStyle {
   overflow?: never;
   color?: string;
   fontSize?: number;
-  fontWeight?: "normal" | "medium" | "bold";
+  fontWeight?: "normal" | "medium" | "semibold" | "bold";
   lineHeight?: number;
   textAlign?: "start" | "center" | "end";
 }
@@ -590,6 +590,9 @@ handlers.fontWeight = (output, value, component, key) => {
       return;
     case "medium":
       output.font_weight = "medium";
+      return;
+    case "semibold":
+      output.font_weight = "semibold";
       return;
     case "bold":
       output.font_weight = "bold";

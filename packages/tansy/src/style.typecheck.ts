@@ -58,7 +58,7 @@ const viewKeys: ViewStyle = {
 const textKeys: TextStyle = {
   color: "#fff",
   fontSize: 12,
-  fontWeight: "bold",
+  fontWeight: "semibold",
   lineHeight: 14,
   textAlign: "center",
 };

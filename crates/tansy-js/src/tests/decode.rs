@@ -2267,3 +2267,40 @@ fn stepper_rejects_nonfinite_and_explicit_undefined() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn font_weights_decode_and_serialize_without_loss() -> TestResult {
+    for (spelling, weight) in [
+        ("normal", tansy_core::FontWeight::Normal),
+        ("medium", tansy_core::FontWeight::Medium),
+        ("semibold", tansy_core::FontWeight::Semibold),
+        ("bold", tansy_core::FontWeight::Bold),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{text:{{style:{{font_weight:'{spelling}'}}}}}}}}]}});"
+        ))?;
+        let decoded = outputs
+            .iter()
+            .find_map(|output| match output {
+                Output::Batch(batch) => Some(batch),
+                _ => None,
+            })
+            .ok_or("missing decoded font weight batch")?;
+        let Some(Op::Create {
+            kind: Kind::Text(props),
+            ..
+        }) = decoded.ops.first()
+        else {
+            return Err("expected text create".into());
+        };
+        assert_eq!(props.style.font_weight, Some(weight));
+        let encoded = serde_json::to_value(decoded)?;
+        assert_eq!(
+            encoded
+                .pointer("/ops/0/kind/text/style/font_weight")
+                .ok_or("missing encoded font weight")?,
+            spelling
+        );
+    }
+    Ok(())
+}
