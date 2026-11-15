@@ -167,6 +167,8 @@ mod windowed_accessibility;
 
 mod modal;
 
+mod layer_order;
+
 mod modal_focus;
 mod modal_motion;
 

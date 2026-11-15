@@ -4280,3 +4280,50 @@ presses, four stale-frame cases, placeholders, row content still selecting, a mo
 blocking the slot, the arrow cursor, and a plain list with no chrome and pinned
 region and op counts. `nodes.rs` unit-tests the flag. Not checked: on-screen
 size and colour against NSOutlineView, RTL (v1 is left to right), and VoiceOver.
+
+## Root layer order at commit (LAYER-ORDER)
+
+The protocol's paint order (a root's ordinary children in child order, then its layers in
+child order, later layers on top) is a commit-time product. `attach_children` already
+moved the root's layer slots, in child order, to the end of the root's painted child slot
+list while Taffy keeps core order; `Renderer::order_root_layers` now does that move and
+also records the tail as `root_layers`, one `paint::RootLayer` (slot, and whether it is a
+popover or sheet that `place_layer` places) per painted layer. It runs whenever the root's
+child slot list is rebuilt, which is every commit that changes the root's children or
+any root child's layer declaration, `hidden` or parent: `prepare_layers` runs
+`refresh_layers` for those commits and resyncs the root, and `attach_children` re-reads
+it after `refresh_layers`, so the popover and sheet sets it reads are current. It reads
+each root child once (`Counters::layer_order_reads`); a root without layers clears the
+list and reads nothing.
+
+A frame tests `root_layers.is_empty()`, one length check, where it used to test the
+popover map and the sheet set. A surface with no layer then records exactly what it did
+before. With layers, the cold `queue_layers` truncates the root's slot list to its
+ordinary prefix (slots are `Copy`, so this is a length store), queues every layer in
+order (`Visit::Layer` for a popover or sheet, `Visit::Enter` for a modal) behind the root
+visit, and `restore_layers` appends the tail back after the walk into the capacity the
+truncate left, so it never allocates. That is O(layers) per frame. The old path copied
+the root's child list, did one `layers` lookup per root child and collected the
+filtered list again on every frame: 40,002 reads per drawn frame over 20,000 siblings,
+because a GPUI draw records twice. `place_layer` keeps its sheets-first test; `drain`
+and `record_node` are unchanged. A `debug_assert!` checks that the stored tail matches
+the slot list.
+
+Every root layer kind now takes this path. A modal-only surface used to skip it and
+enter its layers from the root's own child push; because the commit-time move already
+put the layers last, that path painted and hit modals in protocol order too. The gap
+the task described (an ordinary child after a modal painting over it) did not
+reproduce at 51447c7: the new order tests all pass there. Hit order follows paint
+order because the same walk records both. Accessibility walks the same slot list
+(`a11y::Snapshot::queue_children`), so it publishes layers in paint order. Neither had
+the gap and neither changed. The SH-3 sentence "A surface without popovers or sheets
+does not enter `queue_layers`" now reads: a surface without root layers does not
+enter it.
+
+Tests: `tests/layer_order.rs`. They cover a layer declared before an ordinary child
+painting and hitting above it, for each kind with and without an earlier popover; every
+lower and upper kind pair, with both layers painting over ordinary children on either
+side of them; insert, append, move and remove of root children and of the layer;
+hide, show, removing the declaration, switching kind, closing and reopening; a quiet
+frame over 20,000 siblings reading no root child for each kind, with the commit reading
+each child once; and a pinned scene for a page with no layers, recorded on 51447c7.

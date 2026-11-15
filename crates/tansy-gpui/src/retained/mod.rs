@@ -194,6 +194,9 @@ pub(crate) struct Counters {
     pub(crate) growth_child_reads: u64,
     /// Text input scroll offsets recomputed after a text, selection, width or shape change.
     pub(crate) input_reveals: u64,
+    /// Root children examined to derive the root's layer paint order. Only a commit that
+    /// re-reads the root's children while it has layers does this; a frame never does.
+    pub(crate) layer_order_reads: u64,
 }
 
 #[cfg(test)]
@@ -219,6 +222,7 @@ impl std::ops::Sub for Counters {
             list_rows: self.list_rows - earlier.list_rows,
             growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
             input_reveals: self.input_reveals - earlier.input_reveals,
+            layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
         }
     }
 }
@@ -358,6 +362,10 @@ pub(crate) struct Renderer {
     pointer_consumed: bool,
     /// Root child order of popover layers, rebuilt only on relevant commits.
     layer_order: HashMap<NodeId, usize>,
+    /// The root's painted layers in child order: the tail of the root's child slot list,
+    /// rebuilt whenever that list is. Empty exactly when the root paints no layer, so a
+    /// frame without layers tests only that.
+    root_layers: Vec<paint::RootLayer>,
     popovers: HashMap<NodeId, popover::State>,
     /// Rooted sheet layers and the window size their caps were converted for.
     sheets: sheet::Sheets,
@@ -465,6 +473,7 @@ impl Renderer {
             painted_blocking: None,
             pointer_consumed: false,
             layer_order: HashMap::new(),
+            root_layers: Vec::new(),
             popovers: HashMap::new(),
             sheets: sheet::Sheets::default(),
             pending_show: Vec::new(),
@@ -1325,18 +1334,8 @@ impl Renderer {
                     layout_children.push(child_state.layout);
                 }
             }
-            if parent == self.root && !self.layers.is_empty() {
-                // Cache effective paint order per commit; Taffy keeps core child order.
-                let mut layers = Vec::new();
-                visible.retain(|slot| {
-                    if self.layers.contains_key(&self.nodes.get(*slot).id) {
-                        layers.push(*slot);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                visible.extend(layers);
+            if parent == self.root {
+                self.order_root_layers(&mut visible);
             }
             let state = self.nodes.get_mut(parent);
             state.children = visible;
@@ -1344,6 +1343,31 @@ impl Renderer {
             self.layout.set_children(layout, &layout_children);
             self.counters.layout_writes += 1;
         }
+    }
+
+    /// Moves the root's layers, in child order, behind its ordinary children in the
+    /// painted slot list `visible`, and records them with their visit kind in
+    /// `root_layers`; Taffy keeps core child order. Every change to the root's children
+    /// or to its set or kinds of layers resyncs the root (`prepare_layers`), so this runs
+    /// at each such commit, after `refresh_layers`, and a frame only splits the tail off.
+    fn order_root_layers(&mut self, visible: &mut Vec<Slot>) {
+        self.root_layers.clear();
+        if self.layers.is_empty() {
+            return;
+        }
+        let mut layers = std::mem::take(&mut self.root_layers);
+        visible.retain(|&slot| {
+            self.counters.layer_order_reads += 1;
+            let id = self.nodes.get(slot).id;
+            if !self.layers.contains_key(&id) {
+                return true;
+            }
+            let placed = self.popovers.contains_key(&id) || self.sheets.contains(id);
+            layers.push(paint::RootLayer::new(slot, placed));
+            false
+        });
+        visible.extend(layers.iter().map(|layer| layer.slot()));
+        self.root_layers = layers;
     }
 
     /// Frees derived state whose children, if any, were already detached. A scroll

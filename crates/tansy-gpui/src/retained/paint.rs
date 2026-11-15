@@ -276,6 +276,28 @@ struct Context {
     scroller: Option<ScrollerIndex>,
 }
 
+/// One root layer in the root's paint order, derived at commit
+/// (`Renderer::order_root_layers`) so a frame does no per-root-child work.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RootLayer {
+    slot: Slot,
+    /// A popover or sheet, which native places before entering (`Visit::Layer`); a modal
+    /// fills the root and enters like an ordinary child.
+    placed: bool,
+}
+
+impl RootLayer {
+    /// A layer at `slot`, a child of the root, placed by `place_layer` when `placed`.
+    pub(super) fn new(slot: Slot, placed: bool) -> Self {
+        Self { slot, placed }
+    }
+
+    /// The layer's slot, which the root's child slot list ends with.
+    pub(super) fn slot(self) -> Slot {
+        self.slot
+    }
+}
+
 enum Visit {
     /// A root layer native places before entering it as pinned: a popover at its
     /// anchor, or a sheet centred in the window above its backdrop (`place_layer`).
@@ -563,7 +585,7 @@ impl Renderer {
                 popovers: &self.popovers,
                 sheets: &self.sheets,
                 topmost_blocking: self.topmost_blocking,
-                layers: &self.layers,
+                root_layers: &self.root_layers,
                 animation,
                 list_indices: &ListPaint {
                     indices: list_indices,
@@ -692,7 +714,6 @@ impl Renderer {
             save_subtree(nodes, row, &mut buffers.saved);
             buffers.hits.begin(window.content_mask().bounds);
             let none = std::collections::HashMap::new();
-            let layers = std::collections::HashMap::new();
             let sheets = super::sheet::Sheets::default();
             let context = Context {
                 parent: Origin {
@@ -710,7 +731,7 @@ impl Renderer {
                     popovers: &none,
                     sheets: &sheets,
                     topmost_blocking: None,
-                    layers: &layers,
+                    root_layers: &[],
                     animation,
                     list_indices: &ListPaint {
                         indices: list_indices,
@@ -861,7 +882,9 @@ struct Traversal<'a> {
     popovers: &'a std::collections::HashMap<tansy_core::NodeId, super::popover::State>,
     /// Rooted sheet layers; empty unless a root child declares one.
     sheets: &'a super::sheet::Sheets,
-    layers: &'a std::collections::HashMap<tansy_core::NodeId, bool>,
+    /// The root's layers in paint order, the tail of its child slot list; empty when it
+    /// has none, and in a reorder preview.
+    root_layers: &'a [RootLayer],
     list_indices: &'a ListPaint<'a>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
@@ -1180,14 +1203,13 @@ struct Pass {
 
 fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
     let mut stack = begin_stack(scratch, root, origin);
-    let saved_children = if traversal.popovers.is_empty() && traversal.sheets.is_empty() {
-        None
-    } else {
-        Some(queue_layers(traversal, &mut stack, root, origin))
-    };
+    let layered = !traversal.root_layers.is_empty();
+    if layered {
+        queue_layers(traversal, &mut stack, root, origin);
+    }
     let stack = drain(traversal, scratch, stack, root);
-    if let Some(children) = saved_children {
-        traversal.nodes.get_mut(root).children = children;
+    if layered {
+        restore_layers(traversal, root);
     }
     scratch.stack = stack;
 }
@@ -1437,19 +1459,29 @@ fn drain(
     stack
 }
 
-// Only a surface with popovers or sheets takes this path; the ordinary node loop is
-// unchanged.
+/// Queues the root's layers, in paint order, to record after its ordinary children,
+/// and splits them off the end of the root's child slot list so the root's own visit
+/// enters only the ordinary children. O(layers): the order was derived at commit, so
+/// no root child is read here. `restore_layers` puts the tail back after the walk.
+/// Only a surface with layers takes this path; the ordinary node loop is unchanged.
 #[cold]
-fn queue_layers(
-    traversal: &mut Traversal<'_>,
-    stack: &mut Vec<Visit>,
-    root: Slot,
-    origin: Origin,
-) -> Vec<Slot> {
+fn queue_layers(traversal: &mut Traversal<'_>, stack: &mut Vec<Visit>, root: Slot, origin: Origin) {
     let Some(root_visit) = stack.pop() else {
-        unreachable!("begin_stack queued the root before partitioning its layers");
+        unreachable!("begin_stack queued the root before its layers");
     };
-    let children = std::mem::take(&mut traversal.nodes.get_mut(root).children);
+    let layers = traversal.root_layers;
+    let children = &mut traversal.nodes.get_mut(root).children;
+    let Some(ordinary) = children.len().checked_sub(layers.len()) else {
+        unreachable!("the root's layers are the tail of its child slot list");
+    };
+    debug_assert!(children.get(ordinary..).is_some_and(|tail| {
+        tail.iter()
+            .copied()
+            .eq(layers.iter().map(|layer| layer.slot))
+    }));
+    // Slots are `Copy`, so this only shortens the list; its capacity stays for the
+    // restore, which therefore never reallocates.
+    children.truncate(ordinary);
     let context = Context {
         parent: origin,
         row_root: false,
@@ -1457,29 +1489,26 @@ fn queue_layers(
         clip: None,
         scroller: None,
     };
-    for &slot in children.iter().rev() {
-        let id = traversal.nodes.get(slot).id;
-        if traversal.layers.contains_key(&id) {
-            stack.push(
-                if traversal.popovers.contains_key(&id) || traversal.sheets.contains(id) {
-                    Visit::Layer { slot, context }
-                } else {
-                    Visit::Enter { slot, context }
-                },
-            );
-        }
+    for layer in layers.iter().rev() {
+        let slot = layer.slot;
+        stack.push(if layer.placed {
+            Visit::Layer { slot, context }
+        } else {
+            Visit::Enter { slot, context }
+        });
     }
-    traversal.nodes.get_mut(root).children = children
-        .iter()
-        .copied()
-        .filter(|slot| {
-            !traversal
-                .layers
-                .contains_key(&traversal.nodes.get(*slot).id)
-        })
-        .collect();
     stack.push(root_visit);
-    children
+}
+
+/// Appends the layers `queue_layers` split off back onto the root's child slot list.
+#[cold]
+fn restore_layers(traversal: &mut Traversal<'_>, root: Slot) {
+    let layers = traversal.root_layers;
+    traversal
+        .nodes
+        .get_mut(root)
+        .children
+        .extend(layers.iter().map(|layer| layer.slot));
 }
 
 /// The pinned context a `Visit::Layer` enters with, or `None` when it draws nothing.

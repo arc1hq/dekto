@@ -599,6 +599,7 @@ fn difference(before: Counters, after: Counters) -> Counters {
         list_rows: after.list_rows - before.list_rows,
         growth_child_reads: after.growth_child_reads - before.growth_child_reads,
         input_reveals: after.input_reveals - before.input_reveals,
+        layer_order_reads: after.layer_order_reads - before.layer_order_reads,
     }
 }
 
