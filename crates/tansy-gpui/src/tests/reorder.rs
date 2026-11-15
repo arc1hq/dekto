@@ -621,10 +621,10 @@ fn every_cancel_posts_nothing() -> TestResult {
 
 #[test]
 fn escape_ends_a_drag_without_requesting_close_and_still_reaches_js() -> TestResult {
-    escape_in_modal(true)
+    escape_in_modal(true, false)
 }
 
-fn escape_in_modal(dragging: bool) -> TestResult {
+fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
     // The list lives in a modal, so a plain Escape would ask it to close.
     let mut ops = vec![
         view(
@@ -654,10 +654,33 @@ fn escape_in_modal(dragging: bool) -> TestResult {
     }
     assert_eq!(window.probe().map(|(active, _)| active), Some(dragging));
     window.take();
-    window.key("escape", true);
-    window.key("escape", false);
+    if command {
+        window.cx.update(|_, cx| {
+            window.view.update(cx, |surface, _| {
+                for down in [true, false] {
+                    surface.renderer.key(
+                        &mut surface.tree,
+                        ".",
+                        tansy_core::Modifiers {
+                            platform: true,
+                            ..tansy_core::Modifiers::default()
+                        },
+                        down,
+                        false,
+                    );
+                }
+                for event in surface.renderer.focus_events() {
+                    (surface.event)(event);
+                }
+            });
+        });
+        assert!(window.probe().is_some());
+    } else {
+        window.key("escape", true);
+        window.key("escape", false);
+        assert_eq!(window.probe(), None);
+    }
     let events = window.take();
-    assert_eq!(window.probe(), None);
     assert!(
         !events
             .iter()
@@ -674,6 +697,16 @@ fn escape_in_modal(dragging: bool) -> TestResult {
             .iter()
             .any(|event| event.node == id(row(1)) && matches!(event.kind, EventKind::KeyUp { .. }))
     );
+    if command {
+        window.key("escape", true);
+        window.key("escape", false);
+        assert!(
+            !window
+                .take()
+                .iter()
+                .any(|event| event.kind == EventKind::RequestClose)
+        );
+    }
     // With no drag, Escape asks the modal to close again.
     window.key("escape", true);
     assert!(
@@ -1420,7 +1453,7 @@ fn review_escape_cancels_an_armed_reorder() -> TestResult {
 
 #[test]
 fn review_escape_cancels_an_armed_reorder_in_a_modal() -> TestResult {
-    escape_in_modal(false)
+    escape_in_modal(false, false)
 }
 
 #[test]
@@ -2828,4 +2861,10 @@ fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
             .any(|event| matches!(event.kind, EventKind::Disclosure(_)))
     );
     Ok(())
+}
+
+#[test]
+fn command_period_during_reorder_never_requests_layer_close() -> TestResult {
+    escape_in_modal(true, true)?;
+    escape_in_modal(false, true)
 }

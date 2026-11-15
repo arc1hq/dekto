@@ -521,3 +521,6 @@ fn redraw_modal_deadline_draws_without_input() -> TestResult {
     assert_eq!(alpha(cx).to_bits(), 0.0_f32.to_bits());
     Ok(())
 }
+
+#[path = "sheet_motion.rs"]
+mod sheet_motion;

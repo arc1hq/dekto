@@ -1092,12 +1092,8 @@ impl Renderer {
                     });
                 }
             }
-            if name == "escape"
+            if layer_cancel(name, modifiers)
                 && !repeat
-                && !modifiers.control
-                && !modifiers.alt
-                && !modifiers.platform
-                && !modifiers.function
                 && self.reorder.is_none()
                 && let Some(node) = self.topmost_blocking
             {
@@ -1105,6 +1101,8 @@ impl Renderer {
                     node,
                     kind: EventKind::RequestClose,
                 });
+                // Reserve cancel keys ahead of app menu shortcuts while a layer blocks.
+                return true;
             }
             if self.menu_type_ahead(tree, text, modifiers) {
                 return true;
@@ -1462,4 +1460,12 @@ impl Renderer {
     pub(super) fn outline_test_events(&self) -> &[Event] {
         &self.focus.events
     }
+}
+
+/// The platform cancel bindings share modifier rules across every blocking layer.
+fn layer_cancel(name: &str, modifiers: Modifiers) -> bool {
+    !modifiers.control
+        && !modifiers.alt
+        && !modifiers.function
+        && ((name == "escape" && !modifiers.platform) || (name == "." && modifiers.platform))
 }

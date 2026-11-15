@@ -1039,3 +1039,29 @@ fn redraw_divider_release_draws_without_another_input() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn closing_sheet_cancels_a_split_drag_in_its_subtree() -> TestResult {
+    let mut ops = three();
+    ops.push(Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            view: Patch::Set(Layer::Sheet(tansy_core::SheetLayer::default())).into(),
+            ..PropsPatch::default()
+        },
+    });
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, ops)?;
+    window.press(200.0, 50.0);
+    window.drag(190.0, 50.0);
+    assert!(window.dragged().is_some());
+    window.commit(vec![Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            view: Patch::Set(Layer::Sheet(tansy_core::SheetLayer { open: false })).into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert_eq!(window.dragged(), None);
+    Ok(())
+}

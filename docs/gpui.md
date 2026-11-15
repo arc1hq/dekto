@@ -3947,3 +3947,29 @@ Deterministic tests observe the resulting frames without follow-up input. GPUI's
 pinned macOS frame source wakes on invalidation and draws/presents dirty windows.
 Headless draws do not establish compositor presentation or screenshot freshness;
 the gallery's reported stale captures still require an on-screen re-check.
+
+## Sheet lifecycle and blocking (SH-2)
+
+Sheet declarations share the modal visual lifetime executor and the topmost blocking
+scope. Entry starts on first draw and completes after 250 ms ease-out; exit starts
+at apply with a 200 ms ease-in deadline. The existing surface timer posts dismissal
+without drawing and notifies the surface to remove the exit image. Reduce motion
+snaps, reopen cancels dismissal, detach/destroy cancel the lifetime, and mounting
+closed emits neither lifecycle event. Focus closes at apply and follows the existing
+initial-focus, Tab wrapping and return-chain rules. Closed sheets also invalidate
+popover anchors and are excluded from visibility and focus traversal.
+
+The cold layer sample supplies panel opacity `shown`, centre scale
+`0.95 + 0.05 * shown`, backdrop multiplier `shown`, zero translation and full-window
+occlusion. Ordinary-node dispatch is unchanged. SH-3 owns centred placement and
+applying scale/backdrop painting; SH-2 adds no layout or paint implementation.
+`record_node` already consumes sample opacity and records the full-viewport
+occluder from `occludes`; `inherited_opacity` also reads the motion sample for list
+rows. SH-3 must preserve both consumers and the stationary full-window input barrier.
+
+Escape and platform-period cancel the topmost blocking modal, sheet or popover,
+after its focused node's key-down. Shift is allowed; repeat, Control, Alt and
+function modifiers suppress the request. Platform-period requires the platform
+modifier and Escape forbids it. Reorder sessions suppress layer cancellation.
+A consumed cancel key takes precedence over app menu shortcuts while a blocking
+layer exists. Outside presses and deactivation do not request a sheet's dismissal.

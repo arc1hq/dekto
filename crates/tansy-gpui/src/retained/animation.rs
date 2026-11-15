@@ -581,6 +581,12 @@ impl Animations {
 pub(super) struct ModalSample {
     pub(super) opacity: f32,
     pub(super) offset: f32,
+    /// Panel scale about its centre; applied by the sheet paint stage.
+    #[allow(dead_code)] // SH-3 consumes the sample without adding work to ordinary nodes.
+    pub(super) scale: f32,
+    /// Backdrop alpha multiplier; applied by the sheet paint stage.
+    #[allow(dead_code)] // SH-3 owns backdrop painting.
+    pub(super) backdrop: f32,
     pub(super) occludes: bool,
 }
 
@@ -589,13 +595,22 @@ impl ModalSample {
     pub(super) const NONE: Self = Self {
         opacity: 1.0,
         offset: 0.0,
+        scale: 1.0,
+        backdrop: 0.0,
         occludes: false,
     };
 }
 
+/// Only layer sampling dispatches sheet-specific motion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MotionKind {
+    Modal(LayerAnimation),
+    Sheet,
+}
+
 /// Visual lifetime is separate from committed focus and accessibility visibility.
 struct ModalMotion {
-    animation: LayerAnimation,
+    kind: MotionKind,
     open: bool,
     generation: u64,
     deadline: Option<(Instant, u64)>,
@@ -612,43 +627,52 @@ impl Animations {
 
     /// Retargets a net open change and reports only an immediately completed exit.
     pub(super) fn refresh_modal(&mut self, id: NodeId, modal: ModalLayer) -> bool {
+        self.refresh_motion(id, MotionKind::Modal(modal.animation), modal.open)
+    }
+
+    /// Sheets share the modal lifecycle, with fixed fade/scale timing.
+    pub(super) fn refresh_sheet(&mut self, id: NodeId, open: bool) -> bool {
+        self.refresh_motion(id, MotionKind::Sheet, open)
+    }
+
+    fn refresh_motion(&mut self, id: NodeId, kind: MotionKind, open: bool) -> bool {
         let motion = self.modals.entry(id).or_insert(ModalMotion {
-            animation: modal.animation,
+            kind,
             open: false,
             generation: 0,
             deadline: None,
             tween: None,
             shown: 0.0,
         });
-        let changed = motion.open != modal.open;
-        motion.animation = modal.animation;
+        let changed = motion.open != open;
+        motion.kind = kind;
         if !changed {
             return false;
         }
-        motion.open = modal.open;
+        motion.open = open;
         motion.generation = motion.generation.wrapping_add(1);
         motion.deadline = None;
-        let duration = match (modal.animation, modal.open) {
-            (LayerAnimation::None, _) => 0,
-            (LayerAnimation::Fade, _) => 200,
-            (LayerAnimation::Slide, true) => 300,
-            (LayerAnimation::Slide, false) => 250,
+        let duration = match (kind, open) {
+            (MotionKind::Modal(LayerAnimation::None), _) => 0,
+            (MotionKind::Modal(LayerAnimation::Fade), _) | (MotionKind::Sheet, false) => 200,
+            (MotionKind::Modal(LayerAnimation::Slide), true) => 300,
+            (MotionKind::Modal(LayerAnimation::Slide), false) | (MotionKind::Sheet, true) => 250,
         };
         if self.reduce_motion || duration == 0 {
-            motion.shown = if modal.open { 1.0 } else { 0.0 };
+            motion.shown = if open { 1.0 } else { 0.0 };
             motion.tween = None;
-            return !modal.open;
+            return !open;
         }
         let timing = Timing {
             duration: Duration::from_millis(duration),
-            easing: if modal.open {
+            easing: if open {
                 TransitionEasing::EaseOut
             } else {
                 TransitionEasing::EaseIn
             },
         };
         let mut tween = Tween::new(motion.shown, timing);
-        if !modal.open {
+        if !open {
             let now = self
                 .commit_time
                 .unwrap_or_else(|| unreachable!("surface sets the exit clock before apply"));
@@ -735,13 +759,26 @@ impl Animations {
         }
         self.painted |= motion.tween.is_some();
         Some(ModalSample {
-            opacity: if motion.animation == LayerAnimation::Fade {
+            opacity: if matches!(
+                motion.kind,
+                MotionKind::Modal(LayerAnimation::Fade) | MotionKind::Sheet
+            ) {
                 motion.shown
             } else {
                 1.0
             },
-            offset: if motion.animation == LayerAnimation::Slide {
+            offset: if motion.kind == MotionKind::Modal(LayerAnimation::Slide) {
                 1.0 - motion.shown
+            } else {
+                0.0
+            },
+            scale: if motion.kind == MotionKind::Sheet {
+                0.95 + 0.05 * motion.shown
+            } else {
+                1.0
+            },
+            backdrop: if motion.kind == MotionKind::Sheet {
+                motion.shown
             } else {
                 0.0
             },
@@ -754,5 +791,44 @@ impl Animations {
         self.modals
             .get(&id)
             .is_some_and(|motion| motion.open && motion.tween.is_none())
+    }
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    use super::*;
+
+    #[test]
+    fn sheet_sample_fades_scales_and_dims_without_translation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut animation = Animations::default();
+        let node = NodeId::new(65536)?;
+        let start = Instant::now();
+        animation.refresh_sheet(node, true);
+        for (elapsed, shown) in [(0, 0.0), (125, gpui::ease_out_quint()(0.5)), (250, 1.0)] {
+            animation.frame_time = Some(start + Duration::from_millis(elapsed));
+            let sample = animation.layer_sample(node).ok_or("sheet sample missing")?;
+            assert!((sample.opacity - shown).abs() < 0.0001);
+            assert!((sample.scale - (0.95 + 0.05 * shown)).abs() < 0.0001);
+            assert!((sample.backdrop - shown).abs() < 0.0001);
+            assert_eq!(sample.offset.to_bits(), 0.0_f32.to_bits());
+            assert!(sample.occludes);
+            assert_eq!(animation.modal_entered(node), elapsed == 250);
+        }
+        animation.commit_time = Some(start + Duration::from_millis(250));
+        animation.refresh_sheet(node, false);
+        for (elapsed, shown) in [(250, 1.0), (350, 0.75)] {
+            animation.frame_time = Some(start + Duration::from_millis(elapsed));
+            let sample = animation.layer_sample(node).ok_or("sheet sample missing")?;
+            assert!((sample.opacity - shown).abs() < 0.0001);
+            assert!((sample.scale - (0.95 + 0.05 * shown)).abs() < 0.0001);
+            assert!((sample.backdrop - shown).abs() < 0.0001);
+        }
+        let deadline = start + Duration::from_millis(450);
+        assert_eq!(animation.modal_deadline(), Some(deadline));
+        assert_eq!(animation.expire_modals(deadline, false), vec![node]);
+        assert!(animation.layer_sample(node).is_none());
+        assert!(animation.expire_modals(deadline, false).is_empty());
+        Ok(())
     }
 }

@@ -605,20 +605,27 @@ impl Renderer {
                 }
                 continue;
             }
-            let Some(tansy_core::Layer::Modal(modal)) = props.layer.as_deref() else {
-                continue;
+            let (open, dismissed) = match props.layer.as_deref() {
+                Some(tansy_core::Layer::Modal(modal)) => {
+                    (modal.open, self.animation.refresh_modal(child.id(), *modal))
+                }
+                Some(tansy_core::Layer::Sheet(sheet)) => (
+                    sheet.open,
+                    self.animation.refresh_sheet(child.id(), sheet.open),
+                ),
+                _ => continue,
             };
-            self.layers.insert(child.id(), modal.open);
-            if modal.open && !props.hidden {
+            self.layers.insert(child.id(), open);
+            if open && !props.hidden {
                 self.topmost_blocking = Some(child.id());
             }
-            if modal.open
+            if open
                 && (previous.get(&child.id()) != Some(&true)
                     || previous_popovers.contains_key(&child.id()))
             {
                 self.pending_show.push(child.id());
             }
-            if self.animation.refresh_modal(child.id(), *modal) {
+            if dismissed {
                 self.focus.post(tansy_core::Event {
                     node: child.id(),
                     kind: tansy_core::EventKind::Dismiss,
@@ -1922,7 +1929,11 @@ fn scroll_axes(props: &Props) -> Scroll {
 }
 
 fn layer_closed(props: &Props) -> bool {
-    matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(modal)) if !modal.open)
+    match props.layer.as_deref() {
+        Some(tansy_core::Layer::Modal(modal)) => !modal.open,
+        Some(tansy_core::Layer::Sheet(sheet)) => !sheet.open,
+        _ => false,
+    }
 }
 
 #[cfg(all(test, feature = "test-support"))]
