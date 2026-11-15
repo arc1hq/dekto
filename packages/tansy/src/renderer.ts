@@ -469,7 +469,7 @@ function session(host: Host) {
           }
           break;
         case "value_change": {
-          if (instance.type !== "Slider") break;
+          if (instance.type !== "Slider" && instance.type !== "Stepper") break;
           instance.native = { value: event.value, revision: event.revision };
           const callback = event.sync ? undefined : props.onValueChange;
           const reconcile = owesInputRequest(instance)

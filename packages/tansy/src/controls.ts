@@ -295,6 +295,19 @@ const renewSlider = (_: object) => ({});
  * Keyboard focus (Tab, not a click) draws a native ring in minimumTrackTintColor
  * around the thumb, like the Checkbox and Switch rings; a focusStyle replaces it.
  */
+/** Throws unless every value is a finite number within the wire's magnitude bound. */
+function checkNumbers(component: string, values: unknown[]): void {
+  for (const value of values)
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      Math.abs(value) > Number.MAX_SAFE_INTEGER
+    )
+      throw new TypeError(
+        `${component} numbers must be finite and within the safe magnitude bound`,
+      );
+}
+
 export function Slider(props: SliderProps): ReactNode {
   const [, reconcileInput] = useReducer(renewSlider, {});
   const {
@@ -310,21 +323,13 @@ export function Slider(props: SliderProps): ReactNode {
     style,
     ...common
   } = props;
-  for (const value of [
+  checkNumbers("Slider", [
     minimumValue,
     maximumValue,
     step,
     defaultValue === undefined ? minimumValue : defaultValue,
     controlledValue === undefined ? minimumValue : controlledValue,
-  ])
-    if (
-      typeof value !== "number" ||
-      !Number.isFinite(value) ||
-      Math.abs(value) > Number.MAX_SAFE_INTEGER
-    )
-      throw new TypeError(
-        "Slider numbers must be finite and within the safe magnitude bound",
-      );
+  ]);
   if (step < 0 || maximumValue < minimumValue)
     throw new TypeError(
       "Slider requires nonnegative step and maximumValue >= minimumValue",
@@ -376,6 +381,103 @@ export function Slider(props: SliderProps): ReactNode {
         : {
             thumb_color: parseColor(thumbTintColor, "Slider", "thumbTintColor"),
           }),
+    },
+  });
+}
+
+/** Options of the native arrows-only Stepper. */
+interface StepperOptions extends FocusProps<ViewStyle>, AccessibilityProps {
+  /** Lower bound, default 0. */
+  minimumValue?: number;
+  /** Upper bound, default 59 (the AppKit default); at least minimumValue. */
+  maximumValue?: number;
+  /** Amount one arrow press adds or removes; strictly positive, default 1. */
+  step?: number;
+  /**
+   * Whether stepping past an end continues from the other end; default true, as
+   * in AppKit. Without wrapping a press past an end stops at that end.
+   */
+  wraps?: boolean;
+  /** Whether a held arrow repeats (after 500 ms, then every 100 ms); default true. */
+  autorepeat?: boolean;
+  /** Refuses native input and focus, and declares the disabled state. */
+  disabled?: boolean;
+  /** Box style. With no width or height the native leaf keeps its own size. */
+  style?: StyleInput<ViewStyle>;
+  hoverStyle?: StyleInput<ViewStyle>;
+  pressedStyle?: StyleInput<ViewStyle>;
+  hidden?: boolean;
+  /** Called with each native change; never for a reply to the app's own value. */
+  onValueChange?: (value: number) => void;
+}
+
+/**
+ * Mode is fixed at mount; remount with a new key to change it. A controlled
+ * stepper reconciles native changes to `value`; accept a step by updating it in
+ * onValueChange.
+ */
+export type StepperProps = StepperOptions &
+  (
+    | {
+        /** Controlled value, clamped to the declared range. */
+        value: number;
+        defaultValue?: never;
+      }
+    | {
+        value?: never;
+        /** Initial value only, clamped; later changes are ignored. Default minimumValue. */
+        defaultValue?: number;
+      }
+  );
+
+/**
+ * Native up/down arrows that step a number: pressing, holding and arrow keys keep
+ * stepping while JS is busy. The leaf draws no number; show the value beside it,
+ * for example in a Text or TextInput. Set accessibilityLabel to name it.
+ */
+export function Stepper(props: StepperProps): ReactNode {
+  const [, reconcileInput] = useReducer(renewSlider, {});
+  const {
+    value: controlledValue,
+    defaultValue,
+    minimumValue = 0,
+    maximumValue = 59,
+    step = 1,
+    wraps = true,
+    autorepeat = true,
+    disabled = false,
+    ...common
+  } = props;
+  checkNumbers("Stepper", [
+    minimumValue,
+    maximumValue,
+    step,
+    defaultValue === undefined ? minimumValue : defaultValue,
+    controlledValue === undefined ? minimumValue : controlledValue,
+  ]);
+  if (step <= 0 || maximumValue < minimumValue)
+    throw new TypeError(
+      "Stepper requires positive step and maximumValue >= minimumValue",
+    );
+  for (const flag of [wraps, autorepeat, disabled])
+    if (typeof flag !== "boolean")
+      throw new TypeError(
+        "Stepper wraps, autorepeat and disabled must be boolean",
+      );
+  return createElement("Stepper", {
+    ...common,
+    reconcileInput,
+    focusable: !disabled && (props.focusable ?? true),
+    stepper: {
+      min: minimumValue,
+      max: maximumValue,
+      step,
+      ...(controlledValue === undefined ? {} : { value: controlledValue }),
+      ...(defaultValue === undefined ? {} : { default_value: defaultValue }),
+      wraps,
+      autorepeat,
+      disabled,
+      value_change: Boolean(props.onValueChange),
     },
   });
 }

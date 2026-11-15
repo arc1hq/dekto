@@ -39,6 +39,8 @@ import {
   type ParentNode,
   type RawNode,
   type SliderNode,
+  type StepperNode,
+  clampStepper,
   selectedOverlay,
   snapSlider,
   type TextInputNode,
@@ -87,13 +89,24 @@ function multilineEqual(left: Multiline, right: Multiline): boolean {
 }
 
 /**
- * Whether a controlled input or slider differs from the latest native snapshot
- * and has not requested that revision. Text composition defers reconciliation;
- * slider comparison uses native snapping so rounded echoes send nothing.
+ * Whether a controlled input, slider or stepper differs from the latest native
+ * snapshot and has not requested that revision. Text composition defers
+ * reconciliation; numeric comparisons use native snapping or clamping so
+ * rounded and clamped echoes send nothing.
  */
 export function owesInputRequest(
-  instance: TextInputNode | SliderNode,
+  instance: TextInputNode | SliderNode | StepperNode,
 ): boolean {
+  if (instance.type === "Stepper") {
+    const value = instance.props.stepper?.value;
+    return (
+      instance.controlled &&
+      value !== undefined &&
+      clampStepper(instance.props.stepper ?? {}, value) !==
+        instance.native.value &&
+      instance.requested !== instance.native.revision
+    );
+  }
   if (instance.type === "Slider") {
     const value = instance.props.slider?.value;
     return (
@@ -187,11 +200,19 @@ function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
     ),
   };
 }
+/** A numeric control's declaration in `props`, by host type. */
+function numericDeclaration(
+  type: "Slider" | "Stepper",
+  props: HostProps,
+): { value?: number; default_value?: number } | undefined {
+  return type === "Slider" ? props.slider : props.stepper;
+}
+
 /** Requests use observed revisions and share the input commit mechanism. */
-function sliderRequest(
-  instance: SliderNode,
-): Extract<Op, { op: "set_slider_value" }> | undefined {
-  const value = instance.props.slider?.value;
+function numericRequest(
+  instance: SliderNode | StepperNode,
+): Extract<Op, { op: "set_slider_value" | "set_stepper_value" }> | undefined {
+  const value = numericDeclaration(instance.type, instance.props)?.value;
   if (
     instance.id === null ||
     value === undefined ||
@@ -200,7 +221,7 @@ function sliderRequest(
     return undefined;
   instance.requested = instance.native.revision;
   return {
-    op: "set_slider_value",
+    op: instance.type === "Slider" ? "set_slider_value" : "set_stepper_value",
     id: nativeId(instance),
     expected_revision: instance.native.revision,
     value,
@@ -208,24 +229,28 @@ function sliderRequest(
 }
 
 /** Warn once without ever emitting a mounted value patch. */
-function warnSlider(instance: SliderNode, props: HostProps): void {
+function warnNumeric(
+  instance: SliderNode | StepperNode,
+  props: HostProps,
+): void {
   if (process.env.NODE_ENV === "production") return;
+  const declaration = numericDeclaration(instance.type, props);
   if (
     !instance.modeWarned &&
-    (props.slider?.value !== undefined) !== instance.controlled
+    (declaration?.value !== undefined) !== instance.controlled
   ) {
     instance.modeWarned = true;
     console.warn(
-      "Slider: switching between value and defaultValue needs a remount (change its key)",
+      `${instance.type}: switching between value and defaultValue needs a remount (change its key)`,
     );
   }
   if (
     !instance.conflictWarned &&
-    props.slider?.value !== undefined &&
-    props.slider.default_value !== undefined
+    declaration?.value !== undefined &&
+    declaration.default_value !== undefined
   ) {
     instance.conflictWarned = true;
-    console.warn("Slider: defaultValue is ignored when value is set");
+    console.warn(`${instance.type}: defaultValue is ignored when value is set`);
   }
 }
 
@@ -397,6 +422,11 @@ function validateIndicator(props: HostProps): void {
     );
   if (props.animating !== undefined && typeof props.animating !== "boolean")
     throw new TypeError("ActivityIndicator animating must be boolean");
+}
+
+/** Native rejects press on the arrows-only leaf; report it before emission. */
+function validateStepper(props: HostProps): void {
+  if (props.onPress) throw new TypeError("Stepper does not support onPress");
 }
 
 export function createEmitter(
@@ -583,6 +613,7 @@ export function createEmitter(
       if (current.id !== null) continue;
       if (current.type === "ActivityIndicator")
         validateIndicator(current.props);
+      if (current.type === "Stepper") validateStepper(current.props);
       if (!Number.isSafeInteger(nextId))
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
@@ -697,9 +728,20 @@ export function createEmitter(
         default_value: _inputDefault,
         ...common
       } = props;
-      if (current.type === "Slider") warnSlider(current, current.props);
+      if (current.type === "Slider" || current.type === "Stepper")
+        warnNumeric(current, current.props);
       const { default_value: _sliderDefault, ...sliderControlled } =
         current.type === "Slider" ? (current.props.slider ?? {}) : {};
+      const { default_value: _stepperDefault, ...stepperDeclaration } =
+        current.type === "Stepper" ? (current.props.stepper ?? {}) : {};
+      if (
+        process.env.NODE_ENV !== "production" &&
+        current.type === "Stepper" &&
+        !current.accessibility?.label
+      )
+        console.warn(
+          "Stepper: set accessibilityLabel so assistive technology can name it",
+        );
       const kind: Kind =
         current.type === "Slider"
           ? {
@@ -750,7 +792,19 @@ export function createEmitter(
                   ? { text_input: props }
                   : current.type === "Text"
                     ? { text: props }
-                    : { view: props };
+                    : current.type === "Stepper"
+                      ? {
+                          stepper: {
+                            ...common,
+                            // Controlled mode keeps the value and never sends a
+                            // conflicting default.
+                            ...(current.controlled
+                              ? stepperDeclaration
+                              : current.props.stepper),
+                            focusable: current.props.focusable ?? true,
+                          },
+                        }
+                      : { view: props };
       ops.push({
         op: "create",
         id: nativeId(current),
@@ -877,6 +931,7 @@ export function createEmitter(
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
+    if (instance.type === "Stepper") validateStepper(props);
     validateContextMenu(instance.type, props);
     validateSplit(instance.type, props);
     validateOutlineRow(instance.type, props);
@@ -1081,7 +1136,7 @@ export function createEmitter(
         inputPatch.submit = { set: Boolean(props.onSubmit) };
     }
     if (instance.type === "Slider") {
-      warnSlider(instance, props);
+      warnNumeric(instance, props);
       const previous = instance.props.slider ?? {};
       const next = props.slider ?? {};
       for (const key of ["min", "max", "step", "default_value"] as const)
@@ -1094,6 +1149,24 @@ export function createEmitter(
             next[key] === undefined ? "reset" : { set: next[key] };
       for (const key of ["track_color", "fill_color", "thumb_color"] as const)
         if (JSON.stringify(next[key]) !== JSON.stringify(previous[key]))
+          inputPatch[key] =
+            next[key] === undefined ? "reset" : { set: next[key] };
+    }
+    if (instance.type === "Stepper") {
+      warnNumeric(instance, props);
+      const previous = instance.props.stepper ?? {};
+      const next = props.stepper ?? {};
+      for (const key of ["min", "max", "step", "default_value"] as const)
+        if (next[key] !== previous[key])
+          inputPatch[key] =
+            next[key] === undefined ? "reset" : { set: next[key] };
+      for (const key of [
+        "wraps",
+        "autorepeat",
+        "disabled",
+        "value_change",
+      ] as const)
+        if (next[key] !== previous[key])
           inputPatch[key] =
             next[key] === undefined ? "reset" : { set: next[key] };
     }
@@ -1152,8 +1225,8 @@ export function createEmitter(
     const request =
       instance.type === "TextInput"
         ? inputRequest(instance)
-        : instance.type === "Slider"
-          ? sliderRequest(instance)
+        : instance.type === "Slider" || instance.type === "Stepper"
+          ? numericRequest(instance)
           : undefined;
     if (request && requestFirst) ops.push(request);
     instance.style = style;

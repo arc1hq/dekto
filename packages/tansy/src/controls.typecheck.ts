@@ -3,6 +3,7 @@ import type {
   ButtonProps,
   CheckboxProps,
   SliderProps,
+  StepperProps,
   SwitchProps,
 } from "./controls.js";
 
@@ -122,4 +123,48 @@ export const buttonTypeChecks = [
   missingButtonTitle,
   numberButtonTitle,
   styledButton,
+];
+
+const stepper: StepperProps = {
+  value: 3,
+  onValueChange: (value: number) => void value,
+  minimumValue: 1,
+  maximumValue: 99,
+  step: 1,
+  wraps: false,
+  autorepeat: true,
+  disabled: false,
+  hidden: false,
+  focusable: true,
+  focusStyle: { borderColor: "#000" },
+  style: { marginLeft: 4 },
+  accessibilityLabel: "Copies",
+};
+const uncontrolledStepper: StepperProps = { defaultValue: 30 };
+// @ts-expect-error: value and defaultValue are exclusive; the mode is fixed at mount.
+const conflictingStepper: StepperProps = { value: 1, defaultValue: 0 };
+// @ts-expect-error: bounds are numbers.
+const badStepperRange: StepperProps = { maximumValue: "9" };
+// @ts-expect-error: wraps is a boolean.
+const badStepperWraps: StepperProps = { wraps: 1 };
+const badStepperCallback: StepperProps = {
+  // @ts-expect-error: the callback receives a number.
+  onValueChange: (value: string) => void value,
+};
+// @ts-expect-error: the arrows-only leaf has no press handler.
+const pressStepper: StepperProps = { onPress: () => {} };
+// @ts-expect-error: the leaf draws no number, so it formats nothing.
+const formattedStepper: StepperProps = { formatValue: String };
+// @ts-expect-error: Stepper takes no children; show the value beside it.
+const stepperChildren: StepperProps = { children: "3" };
+export const stepperTypeChecks = [
+  stepper,
+  uncontrolledStepper,
+  conflictingStepper,
+  badStepperRange,
+  badStepperWraps,
+  badStepperCallback,
+  pressStepper,
+  formattedStepper,
+  stepperChildren,
 ];

@@ -26,6 +26,8 @@ export {
   type ProgressBarProps,
   Slider,
   type SliderProps,
+  Stepper,
+  type StepperProps,
   Switch,
   type SwitchProps,
 } from "./controls.js";

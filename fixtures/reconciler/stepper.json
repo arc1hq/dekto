@@ -1,0 +1,108 @@
+{
+  "scenario": "stepper",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 39,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "focusable": true,
+              "accessibility": {
+                "label": "Minutes"
+              },
+              "min": 0,
+              "max": 9,
+              "step": 1,
+              "value": 5,
+              "wraps": true,
+              "autorepeat": true,
+              "disabled": false,
+              "value_change": false
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 39,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "wraps": {
+              "set": false
+            },
+            "value_change": {
+              "set": true
+            }
+          }
+        },
+        {
+          "op": "set_stepper_value",
+          "id": 65537,
+          "expected_revision": 0,
+          "value": 7
+        }
+      ]
+    },
+    {
+      "version": 39,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "wraps": {
+              "set": true
+            },
+            "value_change": {
+              "set": false
+            }
+          }
+        },
+        {
+          "op": "set_stepper_value",
+          "id": 65537,
+          "expected_revision": 1,
+          "value": 8
+        }
+      ]
+    },
+    {
+      "version": 39,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

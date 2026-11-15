@@ -122,3 +122,17 @@ test("Sheet reaches only React at runtime", () => {
     new Set(["react"]),
   );
 });
+
+test("Stepper and its emitter and renderer support reach only React and the reconciler at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./shadow-tree.ts", import.meta.url)),
+  ).toEqual(new Set());
+  for (const module of ["./op-emitter.ts", "./renderer.ts"]) {
+    const reached = runtimeDependencies(new URL(module, import.meta.url));
+    expect(
+      [...reached].filter(
+        (name) => name !== "react" && name !== "react-reconciler",
+      ),
+    ).toEqual([]);
+  }
+});

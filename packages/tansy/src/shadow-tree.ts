@@ -140,6 +140,8 @@ export interface HostProps
   /** Set by SplitView.Pane: called when native reports a changed collapsed state. */
   onSplitPaneCollapsedChange?: (collapsed: boolean) => void;
   slider?: import("./protocol.js").SliderNodeProps;
+  /** Set by Stepper: the complete wire declaration, `value` only when controlled. */
+  stepper?: import("./protocol.js").StepperNodeProps;
   onValueChange?: (value: number) => void;
   onSlidingStart?: (value: number) => void;
   onSlidingComplete?: (value: number) => void;
@@ -194,7 +196,7 @@ export interface HostProps
   /** Controlled text; its presence on mount fixes the input's mode. */
   value?: string;
   /**
-   * Set by TextInput and Slider: re-renders the control so a commit can carry its
+   * Set by TextInput, Slider and Stepper: re-renders the control so a commit can carry its
    * conditional request even when no application state changed.
    */
   reconcileInput?: () => void;
@@ -322,6 +324,29 @@ export interface SliderNode extends ChildLinks, Children, Styles, Semantics {
   conflictWarned: boolean;
 }
 
+/** Latest native stepper snapshot; retained independently of callback subscriptions. */
+export interface StepperNode extends ChildLinks, Children, Styles, Semantics {
+  type: "Stepper";
+  props: HostProps;
+  native: { value: number; revision: number };
+  /** Mode fixed at creation, and the last requested reported revision. */
+  controlled: boolean;
+  requested: number | null;
+  modeWarned: boolean;
+  conflictWarned: boolean;
+}
+
+/**
+ * Clamps exactly as native StepperProps.clamp for validated declarations: never
+ * wraps or snaps, and stores negative zero as positive zero (`+ 0`).
+ */
+export function clampStepper(
+  props: import("./protocol.js").StepperNodeProps,
+  requested: number,
+): number {
+  return Math.min(props.max ?? 59, Math.max(props.min ?? 0, requested)) + 0;
+}
+
 /** Clamps and snaps exactly as native SliderProps.snap for validated declarations. */
 export function snapSlider(
   props: import("./protocol.js").SliderNodeProps,
@@ -348,6 +373,7 @@ export function snapSlider(
 
 export type ElementNode =
   | SliderNode
+  | StepperNode
   | ViewNode
   | TextNode
   | TextInputNode
@@ -363,7 +389,8 @@ export function makeElement(
     | "TextInput"
     | "Image"
     | "ActivityIndicator"
-    | "Slider",
+    | "Slider"
+    | "Stepper",
   props: HostProps,
 ): ElementNode {
   const fields = {
@@ -419,6 +446,25 @@ export function makeElement(
         revision: 0,
       },
       controlled: props.slider?.value !== undefined,
+      requested: null,
+      modeWarned: false,
+      conflictWarned: false,
+    };
+  if (type === "Stepper")
+    return {
+      ...fields,
+      type,
+      native: {
+        value: clampStepper(
+          props.stepper ?? {},
+          props.stepper?.value ??
+            props.stepper?.default_value ??
+            props.stepper?.min ??
+            0,
+        ),
+        revision: 0,
+      },
+      controlled: props.stepper?.value !== undefined,
       requested: null,
       modeWarned: false,
       conflictWarned: false,
