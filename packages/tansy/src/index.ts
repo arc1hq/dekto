@@ -131,4 +131,14 @@ export {
 } from "./split-view.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
+export {
+  type SortDescriptor,
+  Table,
+  type TableCellInfo,
+  type TableColumn,
+  type TableHandle,
+  type TableProps,
+  TableText,
+  type TableTextProps,
+} from "./table.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";

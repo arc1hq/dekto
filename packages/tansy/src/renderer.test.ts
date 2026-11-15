@@ -1455,12 +1455,12 @@ test("every golden has a scenario", () => {
   // popover-open-close and popover-nested-open by popover.test.ts; list-selection by
   // list-selection.test.ts; split-view by split-view.test.ts; outline-list by
   // outline-list.test.ts; sheet-open-close by sheet.test.ts; stepper by
-  // stepper.test.ts.
+  // stepper.test.ts; table-mount and table-sort-resize by table.test.ts.
   expect(
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(62);
+  ).toHaveLength(64);
 });
 
 test("dependency probe folding preserves application globals", async () => {

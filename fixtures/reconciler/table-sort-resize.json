@@ -1,0 +1,1376 @@
+{
+  "scenario": "table-sort-resize",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 40,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "column",
+                "overflow": "hidden"
+              },
+              "table": {
+                "alternating": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "shrink": 0,
+                "height": {
+                  "points": 28
+                }
+              },
+              "split": {
+                "divider_color": [0, 0, 0, 25],
+                "split_change": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 10,
+                "default_size": 100
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "direction": "row",
+                "align": "center",
+                "gap": 4,
+                "padding": [0, 8, 0, 8]
+              },
+              "pressed_style": {
+                "background": [0, 0, 0, 13]
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Name",
+                "hint": "Sorted ascending"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "text": {
+              "style": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "start",
+                "color": [0, 0, 0, 216],
+                "font_weight": "semibold"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "raw": "Name"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "text": {
+              "style": {
+                "shrink": 0,
+                "font_size": 9,
+                "color": [127, 127, 127, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "raw": "▲"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 10,
+                "default_size": 80
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "direction": "row",
+                "align": "center",
+                "gap": 4,
+                "padding": [0, 8, 0, 8]
+              },
+              "pressed_style": {
+                "background": [0, 0, 0, 13]
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Size"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "text": {
+              "style": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "end",
+                "color": [0, 0, 0, 216]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "raw": "Size"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65545,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 10,
+                "default_size": 100
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "direction": "row",
+                "align": "center",
+                "gap": 4,
+                "padding": [0, 8, 0, 8]
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Kind"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "text": {
+              "style": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "center",
+                "color": [0, 0, 0, 216]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "raw": "Kind"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65551
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65548
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 10,
+                "priority": 249,
+                "default_size": 100
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "direction": "row",
+                "align": "center",
+                "gap": 4,
+                "padding": [0, 8, 0, 8]
+              },
+              "pressed_style": {
+                "background": [0, 0, 0, 13]
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Date"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "text": {
+              "style": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "start",
+                "color": [0, 0, 0, 216]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "raw": "Date"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65554,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 65553,
+          "child": 65554
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "view": {
+              "style": {
+                "height": {
+                  "points": 1
+                },
+                "shrink": 0,
+                "background": [0, 0, 0, 25]
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65556
+        },
+        {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "shrink": 1,
+                "basis": {
+                  "points": 0
+                },
+                "min_height": {
+                  "points": 0
+                }
+              },
+              "focusable": true,
+              "accessibility": {
+                "label": "Files"
+              },
+              "list": {
+                "axis": "vertical",
+                "item_extent": 24,
+                "selection": {
+                  "mode": "multiple"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65559,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 0
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65560,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65561,
+          "kind": {
+            "raw": "name:1"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65560,
+          "child": 65561
+        },
+        {
+          "op": "append",
+          "parent": 65559,
+          "child": 65560
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65559
+        },
+        {
+          "op": "create",
+          "id": 65562,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "end",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65563,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65564,
+          "kind": {
+            "raw": "size:1"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65563,
+          "child": 65564
+        },
+        {
+          "op": "append",
+          "parent": 65562,
+          "child": 65563
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65562
+        },
+        {
+          "op": "create",
+          "id": 65565,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "center",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 2
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65566,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65567,
+          "kind": {
+            "raw": "kind:1"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65566,
+          "child": 65567
+        },
+        {
+          "op": "append",
+          "parent": 65565,
+          "child": 65566
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65565
+        },
+        {
+          "op": "create",
+          "id": 65568,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 3
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65569,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65570,
+          "kind": {
+            "raw": "date:1"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65569,
+          "child": 65570
+        },
+        {
+          "op": "append",
+          "parent": 65568,
+          "child": 65569
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65568
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "create",
+          "id": 65571,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65572,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 0
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65573,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65574,
+          "kind": {
+            "raw": "name:2"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65573,
+          "child": 65574
+        },
+        {
+          "op": "append",
+          "parent": 65572,
+          "child": 65573
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65572
+        },
+        {
+          "op": "create",
+          "id": 65575,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "end",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65576,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65577,
+          "kind": {
+            "raw": "size:2"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65576,
+          "child": 65577
+        },
+        {
+          "op": "append",
+          "parent": 65575,
+          "child": 65576
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65575
+        },
+        {
+          "op": "create",
+          "id": 65578,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "center",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 2
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65579,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65580,
+          "kind": {
+            "raw": "kind:2"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65579,
+          "child": 65580
+        },
+        {
+          "op": "append",
+          "parent": 65578,
+          "child": 65579
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65578
+        },
+        {
+          "op": "create",
+          "id": 65581,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 3
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65582,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65583,
+          "kind": {
+            "raw": "date:2"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65582,
+          "child": 65583
+        },
+        {
+          "op": "append",
+          "parent": 65581,
+          "child": 65582
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65581
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65571
+        },
+        {
+          "op": "create",
+          "id": 65584,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65585,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 0
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65586,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65587,
+          "kind": {
+            "raw": "name:3"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65586,
+          "child": 65587
+        },
+        {
+          "op": "append",
+          "parent": 65585,
+          "child": 65586
+        },
+        {
+          "op": "append",
+          "parent": 65584,
+          "child": 65585
+        },
+        {
+          "op": "create",
+          "id": 65588,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "end",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65589,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65590,
+          "kind": {
+            "raw": "size:3"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65589,
+          "child": 65590
+        },
+        {
+          "op": "append",
+          "parent": 65588,
+          "child": 65589
+        },
+        {
+          "op": "append",
+          "parent": 65584,
+          "child": 65588
+        },
+        {
+          "op": "create",
+          "id": 65591,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "center",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 2
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65592,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65593,
+          "kind": {
+            "raw": "kind:3"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65592,
+          "child": 65593
+        },
+        {
+          "op": "append",
+          "parent": 65591,
+          "child": 65592
+        },
+        {
+          "op": "append",
+          "parent": 65584,
+          "child": 65591
+        },
+        {
+          "op": "create",
+          "id": 65594,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden",
+                "justify": "center",
+                "align": "start",
+                "padding": [0, 8, 0, 8]
+              },
+              "table_cell": {
+                "column": 3
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65595,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65596,
+          "kind": {
+            "raw": "date:3"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65595,
+          "child": 65596
+        },
+        {
+          "op": "append",
+          "parent": 65594,
+          "child": 65595
+        },
+        {
+          "op": "append",
+          "parent": 65584,
+          "child": 65594
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65584
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65557
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "list_rows",
+          "id": 65557,
+          "revision": 1,
+          "count": 3,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 40,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65543,
+          "text": "▼"
+        },
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "button",
+                "label": "Name",
+                "hint": "Sorted descending"
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "parent": 65557,
+          "child": 65571
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65571
+        },
+        {
+          "op": "remove",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "list_rows",
+          "id": 65557,
+          "revision": 2,
+          "count": 3,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 2
+            },
+            {
+              "at": 3,
+              "remove": 2,
+              "insert": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 40,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65539,
+          "child": 65542
+        },
+        {
+          "op": "destroy",
+          "id": 65542
+        },
+        {
+          "op": "patch",
+          "id": 65540,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "start",
+                "color": [0, 0, 0, 216]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "button",
+                "label": "Name"
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65546,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "shrink": 1,
+                "font_size": 11,
+                "text_align": "end",
+                "color": [0, 0, 0, 216],
+                "font_weight": "semibold"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65597,
+          "kind": {
+            "text": {
+              "style": {
+                "shrink": 0,
+                "font_size": 9,
+                "color": [127, 127, 127, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65598,
+          "kind": {
+            "raw": "▲"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65597,
+          "child": 65598
+        },
+        {
+          "op": "append",
+          "parent": 65545,
+          "child": 65597
+        },
+        {
+          "op": "patch",
+          "id": 65545,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "button",
+                "label": "Size",
+                "hint": "Sorted ascending"
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "parent": 65557,
+          "child": 65571
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65571
+        },
+        {
+          "op": "remove",
+          "parent": 65557,
+          "child": 65584
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65584
+        },
+        {
+          "op": "list_rows",
+          "id": 65557,
+          "revision": 3,
+          "count": 3,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 2
+            },
+            {
+              "at": 3,
+              "remove": 2,
+              "insert": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 40,
+      "ops": [
+        {
+          "op": "set_split_pane",
+          "id": 65552,
+          "size": 160
+        }
+      ]
+    }
+  ]
+}
