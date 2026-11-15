@@ -562,3 +562,174 @@ fn a_popover_or_modal_above_a_sheet_keeps_close_window_withdrawn() -> TestResult
     assert_eq!(window_items(cx), WITHOUT_CLOSE);
     Ok(())
 }
+
+fn record_close_button(
+    entity: &gpui::Entity<Surface>,
+    cx: &mut gpui::VisualTestContext,
+) -> Rc<RefCell<Vec<bool>>> {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let recorded = calls.clone();
+    entity.update(cx, |surface, _| {
+        surface.close_button_effect =
+            Rc::new(move |_, enabled| recorded.borrow_mut().push(enabled));
+    });
+    calls
+}
+
+#[test]
+fn close_button_changes_once_per_presentation_not_per_frame_or_stacked_layer() -> TestResult {
+    let mut app = TestAppContext::single();
+    let MenuWindow { entity, cx, .. } = menu_window(&mut app)?;
+    let calls = record_close_button(&entity, cx);
+    frame(cx);
+    assert!(calls.borrow().is_empty());
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(SHEET, sheet(true, None)),
+            append(0, SHEET),
+            view(CHILD, control()),
+            append(SHEET, CHILD),
+        ],
+    )?;
+    assert_eq!(*calls.borrow(), [false]);
+    for milliseconds in [125, 125, 500] {
+        advance(cx, milliseconds);
+        frame(cx);
+        assert_eq!(*calls.borrow(), [false]);
+    }
+    // A Picker and a modal over the sheet must not release the button.
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(OTHER, popover(CHILD)),
+            append(0, OTHER),
+            view(OTHER + 1, modal()),
+            append(0, OTHER + 1),
+        ],
+    )?;
+    assert_eq!(*calls.borrow(), [false]);
+    // Replace one sheet with another in the same commit; their fades overlap.
+    commit(
+        cx,
+        &entity,
+        vec![
+            set_open(SHEET, false),
+            view(OTHER + 2, sheet(true, None)),
+            append(0, OTHER + 2),
+        ],
+    )?;
+    advance(cx, 200);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false]);
+    commit(cx, &entity, vec![set_open(OTHER + 2, false)])?;
+    advance(cx, 100);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false]);
+    advance(cx, 100);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false, true]);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false, true]);
+    Ok(())
+}
+
+#[test]
+fn close_button_ignores_modal_popover_and_hidden_sheet_without_a_window_menu() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let calls = record_close_button(&entity, cx);
+    let mut hidden = sheet(true, None);
+    hidden.hidden = true;
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(PAGE, control()),
+            append(0, PAGE),
+            view(SHEET, hidden),
+            append(0, SHEET),
+            view(OTHER, modal()),
+            append(0, OTHER),
+            view(OTHER + 1, popover(PAGE)),
+            append(0, OTHER + 1),
+        ],
+    )?;
+    assert!(calls.borrow().is_empty());
+    // Chrome must work even when no application menu was installed.
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(SHEET),
+            props: PropsPatch {
+                hidden: Patch::Set(false),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(*calls.borrow(), [false]);
+    Ok(())
+}
+
+#[test]
+fn close_button_defers_to_alert_then_reconciles_the_remaining_sheet() -> TestResult {
+    let mut app = TestAppContext::single();
+    let MenuWindow { entity, cx, .. } = menu_window(&mut app)?;
+    let calls = record_close_button(&entity, cx);
+    let alert = entity.read_with(cx, |surface, _| surface.alert_open.clone());
+    commit(
+        cx,
+        &entity,
+        vec![view(SHEET, sheet(true, None)), append(0, SHEET)],
+    )?;
+    assert_eq!(*calls.borrow(), [false]);
+    alert.set(true);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false]);
+    alert.set(false);
+    frame(cx);
+    // AppKit may have restored enabled at alert teardown, so reassert disabled.
+    assert_eq!(*calls.borrow(), [false, false]);
+    alert.set(true);
+    frame(cx);
+    commit(cx, &entity, vec![set_open(SHEET, false)])?;
+    advance(cx, 200);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false, false]);
+    alert.set(false);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false, false, true]);
+    // A sheet opened underneath an alert is applied only when AppKit relinquishes it.
+    alert.set(true);
+    frame(cx);
+    commit(cx, &entity, vec![set_open(SHEET, true)])?;
+    assert_eq!(*calls.borrow(), [false, false, true]);
+    alert.set(false);
+    frame(cx);
+    assert_eq!(*calls.borrow(), [false, false, true, false]);
+    Ok(())
+}
+
+#[test]
+fn close_window_rechecks_a_sheet_commit_before_the_next_render() -> TestResult {
+    let mut app = TestAppContext::single();
+    let MenuWindow { entity, cx, .. } = menu_window(&mut app)?;
+    assert_eq!(window_items(cx), ALL);
+    cx.update(|window, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.apply(
+                batch(vec![view(SHEET, sheet(true, None)), append(0, SHEET)]),
+                cx,
+            )
+        })?;
+        // Dispatch against the old rendered listener before GPUI draws the commit.
+        window.dispatch_action(Box::new(CloseWindow), cx);
+        Ok::<(), tansy_core::ApplyError>(())
+    })?;
+    cx.run_until_parked();
+    assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
+    Ok(())
+}

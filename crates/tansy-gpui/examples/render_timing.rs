@@ -52,6 +52,10 @@
 //! over a 10,000-row list, excluding mounting and the first two warm-up edits.
 //! `-- --sheet-only` measures frames of an open sheet over 5,000 siblings, mid-entry
 //! (`fade`, the clock held 100 ms in) and after it (`quiet`).
+//! `-- --outline-only` measures a 10,000-row windowed outline (levels 1 to 4, every
+//! third row expandable) with its first 256 rows mounted: a `quiet` frame and a
+//! `scroll` frame (a 40-point wheel step inside the mounted rows plus its frame). It
+//! fails unless the native gutter placed row content.
 //! `-- --multiline-only` measures a 10,000-paragraph field with a 40-row viewport:
 //! controlled and native typing, then a row move with the caret's rows unpainted,
 //! Page Down, Cmd+Backspace mid-row and a drag step into a row out of view, each
@@ -4680,9 +4684,164 @@ fn report_sheets() -> Result<()> {
     Ok(())
 }
 
+/// The `--outline-only` fixture: a 400-point windowed outline `list` under `root` with
+/// `count` rows, the first `mounted` declared at levels 1 to 4, every third expandable.
+fn outline_ops(
+    root: tansy_core::NodeId,
+    list: tansy_core::NodeId,
+    count: u32,
+    mounted: u32,
+) -> Result<Vec<tansy_core::Op>> {
+    use tansy_core::{
+        ItemExtent, Kind, Length, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowsRequest,
+        ListRun, ListSplice, NonNegative, Op, OutlineRow, Props, SelectionConfig,
+        SelectionHighlight, SelectionMode, Style, ViewDeclarations,
+    };
+    let points = |value: f64| -> Result<Option<Length>> {
+        Ok(Some(Length::Points(NonNegative::new(value)?)))
+    };
+    let mut ops = vec![
+        Op::Create {
+            id: list,
+            kind: Kind::View(Props {
+                focusable: true,
+                list: Some(Box::new(ListConfig {
+                    outline: true,
+                    axis: ListAxis::Vertical,
+                    extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                    windowed: true,
+                    reorder: false,
+                    overscan: None,
+                    row_metadata: ListMetadata::default(),
+                    selection: Some(SelectionConfig {
+                        mode: SelectionMode::Single,
+                        allow_empty: true,
+                        highlight: SelectionHighlight::Native,
+                    }),
+                })),
+                style: Style {
+                    width: points(400.0)?,
+                    height: points(400.0)?,
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: root,
+            child: list,
+        },
+    ];
+    for index in 0..mounted {
+        let row = shapes::node(1 + 2 * usize::try_from(index)?)?;
+        let label = shapes::node(2 + 2 * usize::try_from(index)?)?;
+        let expandable = index % 3 == 0;
+        let declaration = OutlineRow::new(index % 4 + 1, expandable, expandable && index % 2 == 0)?;
+        ops.extend([
+            Op::Create {
+                id: row,
+                kind: Kind::View(Props {
+                    view: ViewDeclarations {
+                        outline_row: Some(declaration),
+                        ..ViewDeclarations::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: list,
+                child: row,
+            },
+            Op::Create {
+                id: label,
+                kind: Kind::View(Props {
+                    style: Style {
+                        width: points(120.0)?,
+                        height: points(12.0)?,
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: row,
+                child: label,
+            },
+        ]);
+    }
+    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+        list,
+        1,
+        count,
+        vec![ListRun {
+            start: 0,
+            count: mounted,
+        }]
+        .into(),
+        vec![ListSplice {
+            at: 0,
+            remove: 0,
+            insert: count,
+        }]
+        .into(),
+    )?)));
+    Ok(ops)
+}
+
+/// See the module documentation for `--outline-only`.
+fn report_outlines() -> Result<()> {
+    use tansy_core::{Batch, PROTOCOL_VERSION};
+    println!("outline,shape,metric,median_ms,p95_ms,samples");
+    let mut native = Headless::new()?;
+    let list = shapes::node(0)?;
+    native.handle().submit(Batch {
+        version: PROTOCOL_VERSION,
+        ops: outline_ops(native.root(), list, 10_000, 256)?,
+    })?;
+    native.apply_next()?;
+    native.render_pass();
+    // Row 1 is level 2: its label starts after one indent and the marker column.
+    let label = native
+        .painted_bounds(shapes::node(4)?)
+        .ok_or("the level-2 label was not painted")?;
+    if (label.x - 36.0).abs() > 1e-3 {
+        return Err(format!("level-2 label starts at {}, not after the gutter", label.x).into());
+    }
+    let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "outline,windowed_10000,quiet,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    let mut samples = Vec::new();
+    for step in 0..120 {
+        // Down then up, staying inside the mounted rows.
+        let delta = if step % 2 == 0 { -40.0 } else { 40.0 };
+        let start = Instant::now();
+        if !native.scroll_node(list, 0.0, delta) {
+            return Err("the outline did not scroll".into());
+        }
+        native.render_pass();
+        if step >= 20 {
+            samples.push(start.elapsed());
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "outline,windowed_10000,scroll,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
 fn report_placement_benchmarks() -> Result<()> {
     if std::env::args().any(|argument| argument == "--popover-only") {
         report_popovers()
+    } else if std::env::args().any(|argument| argument == "--outline-only") {
+        report_outlines()
     } else if std::env::args().any(|argument| argument == "--sheet-only") {
         report_sheets()
     } else if std::env::args().any(|argument| argument == "--menu-keys-only") {
@@ -5024,6 +5183,7 @@ fn placement_benchmark_requested() -> bool {
             argument.as_str(),
             "--position-only"
                 | "--popover-only"
+                | "--outline-only"
                 | "--sheet-only"
                 | "--menu-keys-only"
                 | "--menu-typeahead-only"

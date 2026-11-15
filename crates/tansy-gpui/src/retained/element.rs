@@ -372,8 +372,11 @@ impl Element for SurfaceElement {
                         // first, so the input method may already have committed it.
                         surface.commit_composition(cx);
                         let Surface { tree, renderer, .. } = surface;
-                        // A divider drag focuses, presses, selects and arms nothing.
-                        if renderer.press_divider(tree, event.position) {
+                        // A divider drag focuses, presses, selects and arms nothing; a
+                        // disclosure slot press only focuses its list and posts intent.
+                        if renderer.press_divider(tree, event.position)
+                            || renderer.press_disclosure(tree, event.position, event.modifiers.alt)
+                        {
                             renderer.cancel_selection_press();
                             return (renderer.focus_events(), surface.event.clone());
                         }

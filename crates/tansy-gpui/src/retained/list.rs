@@ -4894,6 +4894,11 @@ impl Renderer {
             RowLayout::Measure => 0.0,
         };
         let local = geometry.row_placement(&effective, position, scale);
+        // Outline lists are vertical, so the row's width is its cross size.
+        if let Some(outline) = row_props.outline_row {
+            let gutter = layout::device(super::outline::gutter(outline), scale);
+            layout::outline_gutter_style(&mut row_style, gutter, local.width);
+        }
         if matches!(operation, RowLayout::Measure) {
             let cross = if horizontal {
                 local.height

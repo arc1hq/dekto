@@ -137,11 +137,19 @@ function texts(batch: Batch | undefined): string[] {
   );
 }
 
+/** Every created row declaration in a batch, as level, expandable and expanded. */
+function declarations(batch: Batch | undefined): string[] {
+  return opsOf(batch, "create").flatMap((op) => {
+    const row = op.kind.view?.outline_row;
+    return row ? [`${row.level}:${row.expandable}:${row.expanded}`] : [];
+  });
+}
+
 function press(runtime: ReturnType<typeof realm>, node: number): void {
   runtime.event({ node, kind: "press", priority: "discrete" });
 }
 
-test("Outline card mounts collapsed with its glyphs and readout", () => {
+test("Outline card mounts collapsed with native row declarations and readout", () => {
   const runtime = realm();
   const first = runtime.batches[0];
   expect(runtime.caught).toEqual([]);
@@ -150,12 +158,17 @@ test("Outline card mounts collapsed with its glyphs and readout", () => {
   expect(rowCount(first, list)).toBe(5);
   expect(texts(first)).toEqual(
     expect.arrayContaining([
-      "▸ src/",
-      "▸ docs/",
-      "▸ tests/",
+      "src/",
+      "docs/",
+      "tests/",
       "package.json",
       "Selected: none · expanded keys: 0",
     ]),
+  );
+  // Native draws indentation and triangles: the row text carries no glyph.
+  expect(texts(first)).not.toContain("▸ src/");
+  expect(declarations(first)).toEqual(
+    expect.arrayContaining(["1:true:false", "1:false:false"]),
   );
 });
 
@@ -171,13 +184,17 @@ test("Expand all reveals the deep items in one batch and Collapse all hides them
   expect(rowCount(expanded, list)).toBe(26);
   expect(texts(expanded)).toEqual(
     expect.arrayContaining([
-      "▾ components/",
+      "components/",
       "Button.tsx",
       "Outline.tsx",
       "hooks/",
     ]),
   );
   expect(JSON.stringify(expanded)).toContain("expanded keys: 9");
+  expect(texts(expanded)).not.toContain("▾ components/");
+  expect(declarations(expanded)).toEqual(
+    expect.arrayContaining(["2:true:true", "3:false:false"]),
+  );
   press(runtime, labelled(first, "Collapse all"));
   expect(runtime.batches).toHaveLength(before + 2);
   expect(rowCount(runtime.batches.at(-1), list)).toBe(5);

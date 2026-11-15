@@ -4173,3 +4173,105 @@ Window withdrawn from open through the exit and restored at dismissal, with Abou
 Minimize and Zoom available and ⌘W inert; a modal, a popover and a hidden sheet leaving
 it available; a popover or modal above a sheet keeping it withdrawn), and the wording
 tests in `packages/tansy/src/sheet.test.ts`.
+
+## Sheet close button (SH-5)
+
+The main-thread `Surface::window_items` update also reconciles the hosting window's
+red close button with `Renderer::sheet_presented`. It starts enabled, disables once
+at presentation, and restores once at dismissal (including the exit fade). Quiet and
+fade frames make no platform call. A hidden sheet, modal or popover alone leaves the
+button enabled; a Picker or modal above a sheet does not release it, and overlapping
+sheet lifetimes do not flicker. This update runs even without an application menu.
+The safe `appkit::close_button_enabled` identity lookup does nothing for GPUI test
+windows. It changes only `standardWindowButton(CloseButton).setEnabled`, never the
+yellow or green control, and never runs from layout, prepaint or paint.
+
+While `alert_open` holds, AppKit owns the button through its real NSAlert sheet:
+Tansy makes no chrome call and invalidates its remembered value. The first render
+after the alert ends reconciles again, because AppKit may have restored enabled.
+It reasserts disabled if a Tansy sheet remains, or enabled if none remains; a sheet
+that opens or finishes dismissal under the alert cannot override AppKit's control.
+Close Window's action also rechecks the committed renderer state and alert flag at
+execution, covering a sheet-opening commit before its next render.
+
+Window removal and Quit keep AL-5's behavior. No enabled write is needed on removal:
+this Surface and its native window are disposed together, never reused. A new
+Surface starts with its own enabled baseline. SH-7 must check red greying and
+AXCloseButton AXEnabled=false during presentation, restoration after dismissal,
+yellow/green remaining enabled, and native-alert handoffs on screen.
+
+Headless tests in `tests/sheet_a11y.rs` count the injected chrome effect across fade
+and quiet frames, dismissal, stacked layers, overlapping sheets, hidden sheets,
+menu-free windows and alert ownership handoffs, and dispatch Close Window against
+the listener rendered before an opening commit.
+
+## Outline gutter, disclosure triangles and their pointer slot (O-N2, protocol v37)
+
+Every mounted item row of an outline List gets a native leading gutter of
+`(level − 1) × 16 + 20` points before its declared leading padding. `list.rs`'s
+`layout_row` adds it to the row island's style (`layout::outline_gutter_style`) from the
+row props it already reads, so JS cannot draw one indent while hits use another, and
+there is no lookup per created node. Leaves reserve the 20-point marker column too, so
+leaf content aligns with sibling branch content. The gutter is device-rounded and
+saturates at the row width. A level patch is an ordinary `outline_row` change
+(`refresh_props` with restyle), which restyles only that row. Placeholders get no
+gutter. These dimensions are Tansy recommendations, not measured AppKit constants.
+
+An expandable mounted row (`Interest::outline`, a sixth flag inside the existing
+`native` mask) queues a `Visit::Disclosure` from the out-of-line `record_native`, so
+it pops after the row's subtree. `record_disclosure` (out of line) reads the row's
+stamped bounds, its committed declaration and its list's rows revision, and records:
+
+- an 8-point chevron centred on the device pixel nearest the centre of the 20-point
+  by row-height marker slot, pointing right when collapsed and down when expanded. It
+  is built from four triangles with `Path::new` and `Path::push_triangle`
+  (`gpui/src/scene.rs:803`, `:876`), so it tessellates nothing. It is drawn under the
+  row's clip, in `outline::CHEVRON_COLOR`, an opaque grey (lightness 0.55) between
+  `secondaryLabelColor` over light and over dark backgrounds, multiplied by the row's
+  opacity. LS-5 has no native selected-text colour: its fills are
+  `selectedTextBackgroundColor`, and rows keep their own text colour (the gallery's is
+  JS `selectedStyle`). Selected rows therefore keep the same grey. There is no rotation
+  animation, and the triangle never flips before JS commits.
+- a hit region with `Role::Disclosure` over the slot, clipped like row content, plus a
+  `PaintedDisclosure {row, rows_revision, expanded}` record. The region neither
+  occludes nor takes presses. Hover and context-menu resolution pass through it as
+  through the row, so a secondary or Control press routes to the row's (or an
+  ancestor's) context menu. Modal and sheet barriers recorded later still block it.
+
+The per-node loop gains no branch or call: the flag rides the existing `native`
+mask test, and `drain` gets one match arm that only disclosure visits reach. No
+`Bounds` or `&Visited` crosses a call from the loop. A surface without outline
+declarations has `outline_rows == None`, so `press_disclosure` and
+`hover_disclosure` return at once and the frame records no path or slot.
+
+Pointer. `element.rs` offers a primary press to `press_disclosure` right after
+`press_divider` and before `press`. When the topmost region under the pointer is a
+disclosure slot, the slot takes the press: no press marks, input or text press,
+slider, list selection, reorder or drag arm, and no `row_action` on a double-click.
+It revalidates first. The row must be live, a direct row of a shown outline list in
+the focus scope, still expandable with the expansion the triangle showed, and the
+list must still have the painted rows revision. If so, it focuses the list
+(`pointer_focus` from the list) and posts one ordered `disclosure` {`collapse` when
+expanded else `expand`, `recursive` = Option, input `pointer`, the current revision,
+the row's logical index}, keeping selection, anchor and cursor. Each press of a
+double-click posts its own intent. A stale slot still takes the press but posts
+nothing and moves no focus. The release completes nothing. While the pointer rests on
+a slot, `Renderer::cursor` returns the arrow; `pointer_moved` (grid) and the frame's
+`rehover` (one region scan, only with outline declarations) keep
+`Interaction::over_disclosure` current. The triangle adds no accessibility node. The
+row owns disclosure state and actions (O-A1).
+
+`render_timing --outline-only` mounts the first 256 rows of a 10,000-row windowed
+outline (levels 1 to 4, every third row expandable). It reports a quiet frame and a
+40-point scroll step plus its frame, and fails unless a level-2 label starts after the
+gutter.
+
+Tests: `tests/outline_chrome.rs` runs through the production element in GPUI's test
+window. It covers the gutter per level, leaf alignment and a one-row restyle on a
+level patch, chevron orientation from the committed declaration at scale 1 and 2, the
+list clip, one pointer intent with selection kept, Option and collapse, no press or
+reorder, no `row_action` on a double-click, the context menu on secondary and Control
+presses, four stale-frame cases, placeholders, row content still selecting, a modal
+blocking the slot, the arrow cursor, and a plain list with no chrome and pinned
+region and op counts. `nodes.rs` unit-tests the flag. Not checked: on-screen
+size and colour against NSOutlineView, RTL (v1 is left to right), and VoiceOver.

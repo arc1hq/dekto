@@ -15,6 +15,9 @@ use tansy_core::{
 
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 
+/// Main-thread chrome effect, replaceable by a counting implementation in tests.
+pub(crate) type CloseButtonEffect = Rc<dyn Fn(&Window, bool)>;
+
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
 pub(crate) struct Surface {
@@ -33,6 +36,8 @@ pub(crate) struct Surface {
     pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
     pub(crate) alert_open: Rc<std::cell::Cell<bool>>,
+    pub(crate) close_button_effect: CloseButtonEffect,
+    close_button_enabled: Option<bool>,
     pub(crate) alerts: std::cell::RefCell<Option<crate::prompt::Controller>>,
     _activation_subscription: gpui::Subscription,
     motion: Option<crate::motion::Preference>,
@@ -156,6 +161,13 @@ impl Surface {
             dropped_files: std::sync::Arc::default(),
             focus_handle,
             alert_open: Rc::default(),
+            close_button_effect: Rc::new(|window, enabled| {
+                #[cfg(target_os = "macos")]
+                crate::appkit::close_button_enabled(window, enabled);
+                #[cfg(not(target_os = "macos"))]
+                let _ = (window, enabled);
+            }),
+            close_button_enabled: Some(true),
             alerts: std::cell::RefCell::default(),
             _activation_subscription: activation_subscription,
             motion: None,
@@ -1087,11 +1099,24 @@ fn menu_edit(
 
 impl Surface {
     fn window_items(
-        &self,
+        &mut self,
         host: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         use crate::app_menu::{About, CloseWindow, Minimize, WindowMenu, Zoom};
+
+        // AppKit owns this control while its native alert sheet is attached. Its
+        // teardown can restore the button, invalidating our last applied value.
+        if self.alert_open.get() {
+            self.close_button_enabled = None;
+        } else {
+            let enabled = !self.renderer.sheet_presented(&self.tree);
+            if self.close_button_enabled != Some(enabled) {
+                (self.close_button_effect)(window, enabled);
+                self.close_button_enabled = Some(enabled);
+            }
+        }
         let Some(menu) = cx.try_global::<WindowMenu>() else {
             return host;
         };
@@ -1109,9 +1134,14 @@ impl Surface {
         let host = if self.renderer.sheet_presented(&self.tree) {
             host
         } else {
-            let gate = self.alert_open.clone();
-            host.on_action(move |_: &CloseWindow, window, _| {
-                if !gate.get() {
+            let surface = cx.entity().downgrade();
+            host.on_action(move |_: &CloseWindow, window, cx| {
+                // A commit may have opened a sheet since this listener was rendered.
+                let can_close = surface.upgrade().is_some_and(|entity| {
+                    let surface = entity.read(cx);
+                    !surface.alert_open.get() && !surface.renderer.sheet_presented(&surface.tree)
+                });
+                if can_close {
                     window.remove_window();
                 }
             })
@@ -1177,7 +1207,7 @@ impl Render for Surface {
                     callback(event);
                 }
             });
-        let host = self.window_items(host, cx);
+        let host = self.window_items(host, window, cx);
         let host = self
             .edit_items(host, cx)
             .child(crate::retained::SurfaceElement::new(

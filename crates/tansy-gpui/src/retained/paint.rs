@@ -247,6 +247,21 @@ impl Scratch {
     }
 }
 
+#[cfg(test)]
+impl Scratch {
+    /// Every path the latest recording queued, in paint order: its bounds, the clip it
+    /// is drawn under and its colour.
+    pub(super) fn recorded_paths(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                PaintOp::Path { path, color, clip } => Some((path.bounds, *clip, *color)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// What a visited node inherits from the ancestors already painted.
 #[derive(Clone, Copy)]
 struct Context {
@@ -286,6 +301,13 @@ enum Visit {
     Dividers {
         slot: Slot,
         origin: Origin,
+        opacity: f32,
+        clip: Option<ClipId>,
+    },
+    /// An expandable outline row's disclosure triangle and hit slot after its subtree:
+    /// the row's accumulated opacity and the clip in effect at it.
+    Disclosure {
+        slot: Slot,
         opacity: f32,
         clip: Option<ClipId>,
     },
@@ -1186,8 +1208,9 @@ fn record_preview(
 }
 
 /// Records the native content a node's `Interest::native` flag stands for: a slider's
-/// parts, and a split container's dividers queued to record after its panes, so they
-/// paint and take the pointer above them and below anything painted later.
+/// parts, and a split container's dividers or an expandable outline row's disclosure
+/// triangle queued to record after its subtree, so they paint and take the pointer
+/// above it and below anything painted later.
 ///
 /// One flag test in the per-node loop covers both, and the work is out of line. It
 /// takes the few values it reads by value rather than `&Visited`: handing the loop's
@@ -1236,6 +1259,79 @@ fn record_native(
             clip,
         });
     }
+    // Likewise after the row's content, so the slot is topmost within the row.
+    if interest.outline() {
+        stack.push(Visit::Disclosure {
+            slot,
+            opacity,
+            clip,
+        });
+    }
+}
+
+/// Records the disclosure triangle of the expandable outline row at `slot`, stamped by
+/// `record_node` earlier in this recording, and its hit slot, under `clip`. The slot is
+/// the gutter's marker column (`outline::disclosure_slot`); the triangle shows the
+/// committed declaration, never a predicted one.
+#[inline(never)]
+fn record_disclosure(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let state = traversal.nodes.get(slot);
+    let id = state.id;
+    let Some(painted) = state.painted else {
+        unreachable!("record_node stamps a row before its disclosure visit pops");
+    };
+    let Some(row) = traversal.tree.get(id) else {
+        unreachable!("outline interest is derived from a live row's props");
+    };
+    let Some(declaration) = super::props(row).and_then(|props| props.outline_row) else {
+        unreachable!("outline interest is set only for a declared expandable row");
+    };
+    let Some(rows_revision) = row
+        .parent()
+        .and_then(|list| traversal.tree.list_rows(list.id()))
+        .map(tansy_core::ListRowsState::revision)
+    else {
+        unreachable!("core keeps outline rows direct children of an outline list");
+    };
+    let border = traversal.layout.border(state.layout).left / traversal.scale;
+    let bounds = super::outline::disclosure_slot(
+        painted.bounds,
+        border,
+        declaration.level(),
+        traversal.scale,
+    );
+    let viewport = traversal.hits.viewport();
+    let clipped = scratch
+        .clips
+        .bounds(clip)
+        .unwrap_or(viewport)
+        .intersect(&viewport);
+    if !traversal.preview {
+        traversal.hits.push_disclosure(
+            super::hit::PaintedDisclosure {
+                row: id,
+                rows_revision,
+                expanded: declaration.expanded(),
+            },
+            bounds,
+            clipped,
+        );
+    }
+    if opacity <= 0.0 || clipped.intersect(&bounds).is_empty() {
+        return;
+    }
+    let path = super::outline::chevron(bounds, declaration.expanded(), traversal.scale);
+    scratch.ops.push(PaintOp::Path {
+        path,
+        color: super::outline::CHEVRON_COLOR.opacity(opacity),
+        clip: clipped,
+    });
 }
 
 /// Fills each drawn divider and records each band of the split at `slot`, whose border
@@ -1325,6 +1421,14 @@ fn drain(
                 clip,
             } => {
                 record_dividers(traversal, scratch, slot, origin, opacity, clip);
+                continue;
+            }
+            Visit::Disclosure {
+                slot,
+                opacity,
+                clip,
+            } => {
+                record_disclosure(traversal, scratch, slot, opacity, clip);
                 continue;
             }
         };

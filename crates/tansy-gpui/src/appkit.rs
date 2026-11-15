@@ -44,3 +44,15 @@ pub(crate) fn native_window(window: &Window) -> Option<NativeWindow> {
             })
         })
 }
+
+/// Changes only the hosting window's close button, on the GPUI main thread.
+/// A test window or a window without a close button needs no platform effect.
+pub(crate) fn close_button_enabled(window: &Window, enabled: bool) {
+    if let Some(native) = native_window(window)
+        && let Some(button) = native
+            .window
+            .standardWindowButton(objc2_app_kit::NSWindowButton::CloseButton)
+    {
+        button.setEnabled(enabled);
+    }
+}

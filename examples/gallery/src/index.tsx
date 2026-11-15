@@ -3458,16 +3458,10 @@ function OutlineSection(): ReactNode {
           setSelected(selection.keys().next().value ?? null)
         }
         style={{ height: 220 }}
-        renderItem={({ item, level, expandable, expanded: open }) => (
-          <Text
-            style={[
-              styles.outlineRow,
-              // Native draws no indentation or triangles yet; leaves line up past the glyph.
-              { paddingLeft: 6 + (level - 1) * 14 + (expandable ? 0 : 13) },
-            ]}
-            selectedStyle={{ color: "#ffffff" }}
-          >
-            {expandable ? `${open ? "▾" : "▸"} ${item}` : item}
+        // Native draws the indentation and disclosure triangles in each row's gutter.
+        renderItem={({ item }) => (
+          <Text style={styles.outlineRow} selectedStyle={{ color: "#ffffff" }}>
+            {item}
           </Text>
         )}
       />

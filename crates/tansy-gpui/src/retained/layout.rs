@@ -1010,6 +1010,21 @@ pub(super) fn sheet_style(style: &mut taffy::Style, window: gpui::Size<f32>, sca
     style.max_size.height = cap(style.max_size.height, window.height);
 }
 
+/// An outline row's native leading gutter (`outline::gutter`), `gutter` device pixels,
+/// added before its declared leading padding, so the row's content starts after the
+/// indentation and marker slot native paints and hits. `width` is the row's border-box
+/// width in device pixels. Core paddings are points; the percentage arm only keeps the
+/// match total, resolving as Taffy would for an island root. The gutter saturates at
+/// `width`, so extreme levels leave the content zero wide instead of widening the row.
+/// V1 is left to right.
+pub(super) fn outline_gutter_style(style: &mut taffy::Style, gutter: f32, width: f32) {
+    let declared = match style.padding.left.expand() {
+        taffy::style::ExpandedLengthPercentage::Length(value) => value,
+        taffy::style::ExpandedLengthPercentage::Percent(fraction) => fraction * width,
+    };
+    style.padding.left = LengthPercentage::length(declared + gutter.min(width.max(0.0)));
+}
+
 /// Split declarations own the main direction and both gaps, independently of style.
 pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split, scale: f32) {
     let row = split.direction == core::Direction::Row;

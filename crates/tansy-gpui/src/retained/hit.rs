@@ -29,6 +29,13 @@
 //! they lie above the panes and below anything painted later; they take no press, and
 //! hover resolves on them to the split.
 //!
+//! An expandable outline row's disclosure slot is a region recorded right after the
+//! row's subtree, so it lies above the row and its content and below anything painted
+//! later, modal and sheet barriers included. It takes no press and does not occlude:
+//! hover and context-menu presses resolve through it as through the row, and a
+//! primary press on it is taken before ordinary press handling
+//! (`Renderer::press_disclosure`).
+//!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
 use super::{nodes::Ticket, text::TextHit};
@@ -72,6 +79,20 @@ enum Role {
     Backdrop,
     /// A split divider's pointer band, which presses start a native drag on.
     Divider(super::split::BandIndex),
+    /// An expandable outline row's disclosure slot; its frame record is in
+    /// `HitIndex::disclosures`.
+    Disclosure,
+}
+
+/// What a frame painted at one disclosure slot, for revalidating a press on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PaintedDisclosure {
+    /// The row wrapper whose triangle was painted.
+    pub(super) row: NodeId,
+    /// The list's row revision when it was painted.
+    pub(super) rows_revision: u64,
+    /// The committed expansion the triangle showed.
+    pub(super) expanded: bool,
 }
 
 pub(super) struct Region {
@@ -202,12 +223,24 @@ pub(super) struct HitIndex {
     pending: Vec<(NodeId, Point<Pixels>)>,
     scrollers: Vec<ScrollRegion>,
     scroll_floor: usize,
+    /// Disclosure slots painted this frame, in paint order; empty without outlines.
+    disclosures: Vec<PaintedDisclosure>,
 }
 
 impl HitIndex {
     #[cfg(test)]
     pub(super) fn region_count(&self) -> usize {
         self.regions.len()
+    }
+
+    /// The disclosure slots the latest frame recorded, in paint order.
+    #[cfg(test)]
+    pub(super) fn painted_disclosures(&self) -> Vec<(NodeId, Bounds<Pixels>)> {
+        self.regions
+            .iter()
+            .filter(|region| region.role == Role::Disclosure)
+            .map(|region| (region.node, region.bounds))
+            .collect()
     }
 
     /// Starts a frame's regions. Pending presses survive, as GPUI keeps them per element.
@@ -217,6 +250,7 @@ impl HitIndex {
         self.scrollers.clear();
         self.scroll_floor = 0;
         self.grid = None;
+        self.disclosures.clear();
     }
 
     /// The window's content mask for this frame, the outermost clip.
@@ -304,7 +338,7 @@ impl HitIndex {
         match region.role {
             Role::Dismiss => Some(PopoverPress::Dismiss(region.node)),
             Role::PopoverBox => Some(PopoverPress::Box),
-            Role::Plain | Role::Divider(_) | Role::Backdrop => None,
+            Role::Plain | Role::Divider(_) | Role::Backdrop | Role::Disclosure => None,
         }
     }
 
@@ -335,8 +369,64 @@ impl HitIndex {
         let region = self.region(index);
         match region.role {
             Role::Divider(band) => Some((region.node, band)),
-            Role::Plain | Role::Dismiss | Role::PopoverBox | Role::Backdrop => None,
+            Role::Plain | Role::Dismiss | Role::PopoverBox | Role::Backdrop | Role::Disclosure => {
+                None
+            }
         }
+    }
+
+    /// Records the disclosure slot `bounds` of expandable outline `row`, painted with
+    /// `rows_revision` and showing `expanded`, above the regions recorded before it
+    /// (the row's subtree), under the frame's effective clip `clip` at the row.
+    #[inline(never)]
+    pub(super) fn push_disclosure(
+        &mut self,
+        painted: PaintedDisclosure,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
+        self.push(painted.row, bounds, clip, RegionKind::View, false);
+        self.regions
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("push added the disclosure region"))
+            .role = Role::Disclosure;
+        self.disclosures.push(painted);
+    }
+
+    /// What the frame painted at the disclosure slot topmost at `position`, if the
+    /// topmost region there is one. O(regions sharing the cell + painted slots).
+    pub(super) fn disclosure_at(&mut self, position: Point<Pixels>) -> Option<PaintedDisclosure> {
+        let index = self.under(position).first().copied()?;
+        self.painted_disclosure(index)
+    }
+
+    /// `disclosure_at` by one reverse scan of the frame's regions, without the grid,
+    /// for the frame's own hover resolution (see `hover_target_scan`).
+    pub(super) fn disclosure_at_scan(&self, position: Point<Pixels>) -> Option<PaintedDisclosure> {
+        if self.disclosures.is_empty() || !self.viewport.contains(&position) {
+            return None;
+        }
+        let topmost = self
+            .regions
+            .iter()
+            .rposition(|region| region.bounds.contains(&position))?;
+        self.painted_disclosure(region_index(topmost))
+    }
+
+    fn painted_disclosure(&self, index: RegionIndex) -> Option<PaintedDisclosure> {
+        let region = self.region(index);
+        if region.role != Role::Disclosure {
+            return None;
+        }
+        let Some(painted) = self
+            .disclosures
+            .iter()
+            .rev()
+            .find(|painted| painted.row == region.node)
+        else {
+            unreachable!("every disclosure region is recorded with its painted slot");
+        };
+        Some(*painted)
     }
 
     /// Records a painted scroll container inside `outer`.

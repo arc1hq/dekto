@@ -165,6 +165,8 @@ pub(super) struct Interaction {
     tooltip_owner: Option<NodeId>,
     button_held: bool,
     pub(super) divider: super::split::DividerInput,
+    /// The pointer rests on an outline disclosure slot, which shows the arrow.
+    pub(super) over_disclosure: bool,
 }
 
 impl Interaction {
@@ -223,7 +225,8 @@ impl Renderer {
         let hover = self.hover(tree, target).repaint;
         let tooltip_changed = self.move_tooltip(position);
         let divider_changed = self.hover_divider(position);
-        hover || focus_changed || tooltip_changed || divider_changed
+        let disclosure_changed = self.hover_disclosure(Some(position), false);
+        hover || focus_changed || tooltip_changed || divider_changed || disclosure_changed
     }
 
     /// The pointer left the window: nothing is hovered. Returns whether a frame must be
@@ -233,7 +236,8 @@ impl Renderer {
         self.interaction.pointer = None;
         let effect = self.hover(tree, None);
         self.hide_tooltip(false);
-        effect.repaint || shown
+        let disclosure = self.hover_disclosure(None, false);
+        effect.repaint || shown || disclosure
     }
 
     /// Primary-button press-down at `position` in window coordinates: marks the press
@@ -306,8 +310,11 @@ impl Renderer {
         effect.repaint || divider
     }
 
-    /// The cursor the latest state resolves to.
+    /// The cursor the latest state resolves to: the arrow over a disclosure slot.
     pub(crate) fn cursor(&self) -> Cursor {
+        if self.interaction.over_disclosure {
+            return Cursor::Default;
+        }
         self.interaction.cursor.unwrap_or(Cursor::Default)
     }
 
@@ -339,6 +346,9 @@ impl Renderer {
             .pointer
             .and_then(|pointer| self.hits.hover_target_scan(pointer));
         let old_owner = self.interaction.tooltip_owner;
+        // Read at render after this pass, so a slot that moved under the pointer
+        // changes the cursor in this frame.
+        self.hover_disclosure(self.interaction.pointer, true);
         let effect = self.hover(tree, target);
         if old_owner != self.interaction.tooltip_owner {
             self.hide_tooltip(self.interaction.button_held);

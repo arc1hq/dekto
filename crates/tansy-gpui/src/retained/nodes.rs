@@ -90,11 +90,15 @@ impl Interest {
     /// Not pointer input: the node declares a split, whose dividers paint records.
     const SPLIT: u8 = 1 << 4;
 
+    /// Not pointer input: the node is an expandable outline row, whose disclosure
+    /// triangle and hit slot paint records after its subtree.
+    const OUTLINE: u8 = 1 << 5;
+
     /// Interests that take a hit region.
     const POINTER: u8 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
 
     /// Interests whose node paint records native content for.
-    const NATIVE: u8 = Self::SLIDER | Self::SPLIT;
+    const NATIVE: u8 = Self::SLIDER | Self::SPLIT | Self::OUTLINE;
 
     pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
         let flag = |set: bool, flag: u8| if set { flag } else { 0 };
@@ -116,7 +120,13 @@ impl Interest {
                         .is_some_and(|declaration| declaration.tooltip.is_some()),
                     Self::TOOLTIP,
                 )
-                | flag(props.split.is_some(), Self::SPLIT),
+                | flag(props.split.is_some(), Self::SPLIT)
+                | flag(
+                    props
+                        .outline_row
+                        .is_some_and(tansy_core::OutlineRow::expandable),
+                    Self::OUTLINE,
+                ),
         }
     }
 
@@ -146,13 +156,20 @@ impl Interest {
         self.flags & Self::SPLIT != 0
     }
 
+    /// Whether the node is an expandable outline row. Takes no hit region of its own.
+    #[inline]
+    pub(super) fn outline(self) -> bool {
+        self.flags & Self::OUTLINE != 0
+    }
+
     /// Tooltip and context-menu interest take hover without taking presses.
     #[inline]
     pub(super) fn any(self) -> bool {
         self.flags & Self::POINTER != 0
     }
 
-    /// Whether paint records native content for the node: a slider or a split.
+    /// Whether paint records native content for the node: a slider, a split or an
+    /// expandable outline row.
     #[inline]
     pub(super) fn native(self) -> bool {
         self.flags & Self::NATIVE != 0
@@ -474,6 +491,28 @@ mod tests {
         let plain = Interest::new(&tansy_core::Props::default(), false);
         assert_eq!(plain, Interest::default());
         assert!(!plain.native() && !plain.any());
+    }
+
+    #[test]
+    fn only_an_expandable_outline_row_is_native_paint_and_none_takes_a_hit_region()
+    -> Result<(), tansy_core::ValueError> {
+        let row = |expandable: bool| -> Result<Interest, tansy_core::ValueError> {
+            let props = tansy_core::Props {
+                view: tansy_core::ViewDeclarations {
+                    outline_row: Some(tansy_core::OutlineRow::new(3, expandable, false)?),
+                    ..tansy_core::ViewDeclarations::default()
+                }
+                .into(),
+                ..tansy_core::Props::default()
+            };
+            Ok(Interest::new(&props, false))
+        };
+        let branch = row(true)?;
+        assert!(branch.outline() && branch.native());
+        assert!(!branch.any() && !branch.split() && !branch.slider());
+        let leaf = row(false)?;
+        assert_eq!(leaf, Interest::default());
+        Ok(())
     }
 }
 
