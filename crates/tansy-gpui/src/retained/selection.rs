@@ -284,7 +284,8 @@ impl Renderer {
         }
         // Hover already resolves the topmost region, including modal occlusion.
         // Only Text spans can lead back to a paragraph; an overlapping View cannot.
-        let mut candidate = self.hits.hover_target(position).and_then(|id| tree.get(id));
+        let hit = self.hits.hover_target(position);
+        let mut candidate = hit.and_then(|id| tree.get(id));
         let mut owner = None;
         while let Some(node) = candidate {
             if !matches!(node.kind(), NodeKind::Element(Kind::Text(_))) {
@@ -313,6 +314,10 @@ impl Renderer {
         let Some(boundaries) = geometry.hit.pointer_boundaries(geometry.bounds, position) else {
             return;
         };
+        // A valid Text gesture takes the responder only when no hit ancestor accepts it.
+        if self.pointer_focus_target(tree, hit).is_none() {
+            self.change_focus(tree, None, false);
+        }
         if shift
             && let Some(selection) = &mut self.text_selection
             && selection.owner == owner

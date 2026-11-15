@@ -338,7 +338,7 @@ fn twenty_thousand_siblings_use_linear_visits() -> TestResult {
 }
 
 #[test]
-fn key_payload_preserves_modifiers_and_repeat_and_empty_pointer_blurs() -> TestResult {
+fn key_payload_preserves_modifiers_and_repeat_and_empty_pointer_keeps_focus() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut native = mounted(
         events.clone(),
@@ -379,10 +379,13 @@ fn key_payload_preserves_modifiers_and_repeat_and_empty_pointer_blurs() -> TestR
         })
     );
     assert!(events.borrow().iter().any(|event| matches!(&event.kind, EventKind::KeyDown { modifiers, repeat: true, .. } if *modifiers == expected)));
+    let before = events.borrow().len();
     native.press_down((500.0, 400.0));
+    assert_eq!(events.borrow().len(), before);
+    key(&mut native, "a", false);
     assert_eq!(
-        events.borrow().last().map(|event| &event.kind),
-        Some(&EventKind::Blur)
+        events.borrow().last().map(|event| event.node),
+        Some(id(65536))
     );
     Ok(())
 }
@@ -890,5 +893,60 @@ fn image_lays_out_and_paints_its_styled_box() -> TestResult {
     assert!((bounds.width - 180.0).abs() < f32::EPSILON);
     assert!((bounds.height - 32.0).abs() < f32::EPSILON);
     assert_eq!(native.painted_background(id(65536)), Some(background));
+    Ok(())
+}
+
+#[test]
+fn no_destination_press_preserves_keyboard_ring_but_eligible_ancestor_wins() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let ring = Color::from([255, 0, 0, 255]);
+    let mut focused = focusable();
+    focused.focus_style = Overlay::new(Style {
+        background: Some(ring),
+        ..Style::default()
+    });
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, focused),
+            append(0, 65536),
+            view(
+                65537,
+                Props {
+                    hover_style: Overlay::new(Style {
+                        background: Some(ring),
+                        ..Style::default()
+                    }),
+                    ..styled(sized(100.0, 40.0))
+                },
+            ),
+            append(0, 65537),
+            view(65538, focusable()),
+            append(0, 65538),
+            view(65539, pressable(sized(100.0, 40.0))),
+            append(65538, 65539),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    for position in [(500.0, 400.0), (10.0, 50.0)] {
+        events.borrow_mut().clear();
+        native.press_down(position);
+        native.release(position);
+        assert!(events.borrow().is_empty());
+        assert_eq!(native.painted_background(id(65536)), Some(ring));
+    }
+    native.press_down((10.0, 90.0));
+    native.release((10.0, 90.0));
+    let recorded = events.borrow();
+    assert!(
+        recorded
+            .iter()
+            .any(|event| event.node == id(65538) && event.kind == EventKind::Focus)
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|event| event.node == id(65539) && event.kind == EventKind::Press)
+    );
     Ok(())
 }

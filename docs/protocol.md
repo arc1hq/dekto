@@ -935,8 +935,12 @@ Native focus and keyboard behavior follows these rules.
 - **Focus target:** at most one focused node per window: a live, attached,
   non-hidden View or non-inline Text with `focusable`.
 - **Pointer:** primary press-down without Control focuses the innermost focusable node containing
-  the hit target, including its nearest focusable ancestor. Press-down on nothing
-  focusable clears focus.
+  the hit target, including its nearest focusable ancestor. With no eligible destination,
+  it preserves the current focus and focus-visible state, without Blur/Focus events.
+  A valid selectable-Text gesture with no eligible hit ancestor explicitly clears focus
+  to take the responder. A selectable-list row or background resolved only by geometry
+  focuses its eligible list when no hit ancestor accepts focus; an ineligible list keeps
+  the prior focus. Presses still cancel pending Tab traversal and focus reveal.
 - **Tab order:** Tab and Shift+Tab traverse tree pre-order across the window's
   roots, skip hidden subtrees and wrap. There is no tab-index prop. Traversal
   scrolls the target into view in every scroll ancestor using the minimal offset

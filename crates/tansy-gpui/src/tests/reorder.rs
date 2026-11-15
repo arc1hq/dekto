@@ -1993,18 +1993,88 @@ mod pointer_selection {
             ));
         }
         window.commit(ops)?;
-        let outside = window.list(-50.0)?;
+        let mut input = tansy_core::TextInputProps::default();
+        *input.props.style = sized(100.0, 20.0);
+        window.commit(vec![
+            Op::Create {
+                id: id(INPUT),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(0, INPUT),
+        ])?;
+        let outside = painted(&mut window.cx, &window.view, id(INPUT))
+            .ok_or("input not painted")?
+            .center();
+        window.press(outside);
+        window.release(outside);
+        assert_eq!(
+            window.read(|surface| surface.renderer.focus_target()),
+            Some(id(INPUT))
+        );
+        window.take();
+        click(&mut window, 1, Modifiers::default())?;
+        let events = window.take();
+        let focus_events: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::Blur | EventKind::Focus))
+            .cloned()
+            .collect();
+        assert_eq!(
+            focus_events,
+            vec![
+                Event {
+                    node: id(INPUT),
+                    kind: EventKind::Blur
+                },
+                Event {
+                    node: id(LIST),
+                    kind: EventKind::Focus
+                }
+            ]
+        );
+        let focused = events
+            .iter()
+            .position(|event| event.kind == EventKind::Focus)
+            .ok_or("no list focus")?;
+        let selection_event = events
+            .iter()
+            .position(|event| matches!(event.kind, EventKind::SelectionChange(_)))
+            .ok_or("no selection snapshot")?;
+        assert!(focused < selection_event);
+        assert_eq!(endpoints(&mut window), (Some(1), Some(1)));
+        window.key("down", true);
+        window.key("down", false);
+        assert_eq!(endpoints(&mut window), (Some(2), Some(2)));
+        let blank = window.list(95.0)?;
+        window.press(blank);
+        window.release(blank);
+        assert!(selected(&mut window).is_empty());
+        assert_eq!(
+            window.read(|surface| surface.renderer.focus_target()),
+            Some(id(LIST))
+        );
+        window.commit(vec![patch(
+            LIST,
+            PropsPatch {
+                focusable: Patch::Set(false),
+                ..PropsPatch::default()
+            },
+        )])?;
         window.press(outside);
         window.release(outside);
         window.take();
         click(&mut window, 1, Modifiers::default())?;
+        assert_eq!(
+            window.read(|surface| surface.renderer.focus_target()),
+            Some(id(INPUT))
+        );
         assert!(
-            window
+            !window
                 .take()
                 .iter()
-                .any(|event| event.node == id(LIST) && matches!(event.kind, EventKind::Focus))
+                .any(|event| matches!(event.kind, EventKind::Blur | EventKind::Focus))
         );
-        assert_eq!(endpoints(&mut window), (Some(1), Some(1)));
+
         Ok(())
     }
     #[test]

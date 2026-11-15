@@ -197,12 +197,13 @@ fn placeholder_is_muted_text_is_live_and_caret_shows_only_while_focused() -> Tes
     assert!(quads.iter().any(|quad| quad.bounds == caret.scale(scale)
         && quad.content_mask.bounds == focused.clip.scale(scale)));
 
-    // Focus moves to the other input; then an empty area blurs both.
+    // Focus moves to the other input; an empty area preserves its caret.
     click(cx, px(50.0), px(45.0), false);
     assert_eq!(painted_input(cx, &entity, INPUT)?.caret, None);
     assert!(painted_input(cx, &entity, OTHER)?.caret.is_some());
+    let caret = painted_input(cx, &entity, OTHER)?.caret;
     click(cx, px(400.0), px(400.0), false);
-    assert_eq!(painted_input(cx, &entity, OTHER)?.caret, None);
+    assert_eq!(painted_input(cx, &entity, OTHER)?.caret, caret);
     Ok(())
 }
 

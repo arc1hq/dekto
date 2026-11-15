@@ -633,16 +633,21 @@ impl Renderer {
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
         self.focus.traversal = None;
         self.focus.cancel_reveal();
+        if let Some(target) = self.pointer_focus_target(tree, hit) {
+            self.change_focus(tree, Some(target), false);
+        }
+    }
+
+    /// Resolves the innermost eligible hit ancestor without changing focus or pending work.
+    pub(super) fn pointer_focus_target(&self, tree: &Tree, hit: Option<NodeId>) -> Option<NodeId> {
         let mut cursor = hit.and_then(|id| tree.get(id));
-        let mut target = None;
         while let Some(node) = cursor {
             if self.eligible(tree, node.id()) {
-                target = Some(node.id());
-                break;
+                return Some(node.id());
             }
             cursor = node.parent();
         }
-        self.change_focus(tree, target, false);
+        None
     }
 
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {

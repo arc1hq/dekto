@@ -401,7 +401,8 @@ impl Renderer {
         let Some(policy) = config(tree, list).and_then(|config| config.selection) else {
             return;
         };
-        if self.focus.target.is_none() && self.in_focus_scope(tree, list) {
+        let hit = self.hits.hover_target(position);
+        if self.pointer_focus_target(tree, hit).is_none() && self.eligible(tree, list) {
             self.pointer_focus(tree, Some(list));
         }
         let Some(row) = row else {

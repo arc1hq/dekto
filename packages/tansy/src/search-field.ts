@@ -29,8 +29,8 @@ export interface SearchFieldProps
 
 /**
  * Controlled with value or uncontrolled with defaultValue (mode fixed at mount).
- * Escape clears non-empty text. The cancel button is outside Tab order. Pressing it currently
- * moves focus out of the field; a native focus-policy fix is required to retain it. Placeholder defaults to Search; apps own any debouncing.
+ * Escape clears non-empty text. The cancel button is outside Tab order and preserves
+ * the field's focus when pressed. Placeholder defaults to Search; apps own any debouncing.
  * Like TextInput, this component exposes no imperative focus/blur ref API.
  */
 export function SearchField(props: SearchFieldProps): ReactNode {

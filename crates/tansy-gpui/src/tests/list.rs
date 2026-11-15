@@ -4102,11 +4102,11 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
                 Some(TARGET)
             }
             "press" => {
-                // The placeholder takes no press; pressing nothing focusable clears focus.
+                // The placeholder takes no press; focus stays while its pending reveal cancels.
                 assert!(!press_hits(cx, &entity, 99.0));
                 cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
                 cx.run_until_parked();
-                None
+                Some(TARGET)
             }
             "scroll into view" => {
                 assert!(cx.update(|_, cx| {
@@ -4155,7 +4155,7 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
                     painted(cx, &entity, id(TARGET)).is_some(),
                     "now measured in place"
                 );
-                assert!(!ring_painted(cx));
+                assert!(ring_painted(cx));
             }
             "scroll into view" => {
                 assert!(painted(cx, &entity, id(TARGET)).is_none());
@@ -4893,14 +4893,14 @@ fn navigation_between_two_frames_resolves_in_arrival_order() -> TestResult {
                 assert!(anchored_offset(cx, &entity) < 200.0);
             }
             [ScrollIntoView, Press] => {
-                assert_eq!(focus_state(cx, &entity), (None, false));
+                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
                 assert!(
                     painted(cx, &entity, id(FIRST + 10)).is_none(),
                     "the later press wins"
                 );
             }
             _ => {
-                assert_eq!(focus_state(cx, &entity), (None, false));
+                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
                 assert_eq!(
                     top(cx, &entity, FIRST + 10),
                     Some(0.0),

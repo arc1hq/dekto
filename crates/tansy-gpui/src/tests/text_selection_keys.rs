@@ -465,3 +465,107 @@ fn a_press_in_a_popover_box_clears_the_drawn_selection_in_the_next_frame() -> Te
     assert_eq!(drawn(&mut harness), 0);
     Ok(())
 }
+
+#[test]
+fn valid_text_gesture_takes_responder_from_input_for_keys_and_edit_copy() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = Harness::new(&mut app)?;
+    harness.key("tab")?;
+    harness.key("tab")?;
+    assert_eq!(harness.focused_input(), Some(id(INPUT)));
+    harness.key("cmd-a")?;
+    harness.events.borrow_mut().clear();
+    let range = harness.select_partial()?;
+    assert_eq!(harness.focused_input(), None);
+    assert_eq!(
+        harness
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.kind == EventKind::Blur)
+            .map(|event| event.node)
+            .collect::<Vec<_>>(),
+        vec![id(INPUT)]
+    );
+    assert_eq!(harness.available(), COPY_AND_SELECT_ALL);
+    assert!(harness.key("cmd-c")?);
+    assert_eq!(harness.clipboard().as_deref(), Some(content(&range)?));
+    harness.set_clipboard(SENTINEL);
+    harness.choose(Copy);
+    assert_eq!(harness.clipboard().as_deref(), Some(content(&range)?));
+    Ok(())
+}
+
+#[test]
+fn nonselectable_text_gesture_does_not_take_responder_from_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = Harness::new(&mut app)?;
+    harness.key("tab")?;
+    harness.key("tab")?;
+    harness.commit(vec![Op::Patch {
+        id: id(OWNER),
+        props: tansy_core::PropsPatch {
+            selectable: tansy_core::Patch::Set(false),
+            ..Default::default()
+        },
+    }])?;
+    harness.events.borrow_mut().clear();
+    harness.click_owner()?;
+    assert_eq!(harness.focused_input(), Some(id(INPUT)));
+    assert!(
+        !harness
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.kind == EventKind::Blur)
+    );
+    Ok(())
+}
+
+#[test]
+fn selectable_text_keeps_its_eligible_ancestor_as_responder() -> TestResult {
+    const WRAPPER: u64 = 80_000;
+    let mut app = TestAppContext::single();
+    let mut harness = Harness::new(&mut app)?;
+    harness.commit(vec![
+        view(
+            WRAPPER,
+            Props {
+                focusable: true,
+                ..Props::default()
+            },
+        ),
+        append(0, WRAPPER),
+        Op::Remove {
+            parent: id(0),
+            child: id(OWNER),
+        },
+        append(WRAPPER, OWNER),
+    ])?;
+    harness.key("tab")?;
+    harness.key("tab")?;
+    assert_eq!(harness.focused_input(), Some(id(INPUT)));
+    harness.events.borrow_mut().clear();
+    harness.select_partial()?;
+    let changes: Vec<_> = harness
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
+        .cloned()
+        .collect();
+    assert_eq!(
+        changes,
+        vec![
+            Event {
+                node: id(INPUT),
+                kind: EventKind::Blur
+            },
+            Event {
+                node: id(WRAPPER),
+                kind: EventKind::Focus
+            }
+        ]
+    );
+    Ok(())
+}

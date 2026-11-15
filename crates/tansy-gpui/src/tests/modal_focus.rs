@@ -611,3 +611,46 @@ fn escape_modifier_and_focus_matrix() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn nonfocusable_press_inside_modal_keeps_focus_until_target_is_hidden() -> TestResult {
+    let mut native = page()?;
+    open(&mut native)?;
+    apply(
+        &mut native,
+        vec![
+            view(UPPER, pressable(sized(80.0, 30.0))),
+            append(MODAL, UPPER),
+        ],
+    )?;
+    native.take_events();
+    let bounds = native
+        .painted_bounds(id(UPPER))
+        .ok_or("modal press target not painted")?;
+    native.press_down(bounds.center());
+    native.release(bounds.center());
+    assert_eq!(
+        native.take_events(),
+        vec![Event {
+            node: id(UPPER),
+            kind: EventKind::Press
+        }]
+    );
+    apply(
+        &mut native,
+        vec![patch(
+            FIRST,
+            PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(FIRST) && event.kind == EventKind::Blur)
+    );
+    Ok(())
+}

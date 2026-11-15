@@ -235,6 +235,10 @@ fn windowed_focus_cancellation_does_not_resume_after_mount() -> TestResult {
             )?,
             _ => unreachable!("enumerated cases"),
         }
+        if cancellation == "pointer" {
+            assert_eq!(target(cx, &entity), Some(id(ROW)));
+            assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().1));
+        }
         if cancellation == "destroy" {
             assert_eq!(target(cx, &entity), None);
             continue;
@@ -244,7 +248,7 @@ fn windowed_focus_cancellation_does_not_resume_after_mount() -> TestResult {
             target(cx, &entity),
             if cancellation == "focus" {
                 Some(id(AFTER))
-            } else if cancellation == "same_pointer" {
+            } else if matches!(cancellation, "pointer" | "same_pointer") {
                 Some(id(ROW))
             } else {
                 None

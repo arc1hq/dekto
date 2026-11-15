@@ -3761,3 +3761,24 @@ the divider under the pointer once. The paint loop's speed depends on how the
 compiler lays it out, not only on the work it does. A separate per-node split test,
 or a call that takes the loop's per-node record by reference, cost every node 5–25%
 in release builds, even in windows with no split.
+
+## Primary presses without a focus destination
+
+An ordinary primary press preserves both the current focus target and focus-visible
+state when no eligible hit ancestor accepts focus. Empty background, hover-only Views
+and nonfocusable press targets therefore emit no Blur/Focus and do not restyle the
+retained focus. The last input modality still becomes Pointer, and pending Tab traversal
+and focus reveal are cancelled. An eligible ancestor still accepts focus normally.
+
+Two native selection gestures explicitly take the responder: a valid selectable-Text
+start without an eligible hit ancestor clears retained focus, allowing Text Copy,
+Select All and active emphasis; a selectable-list row or background found only by
+geometry focuses its eligible list. Eligible hit ancestors win, and an ineligible list
+preserves the prior focus. Invalid or occluded Text hits never take the responder.
+
+Modal restoration, explicit accessibility Blur, focus invalidation, context presses,
+popover dismissal, and divider drags retain their existing rules. Ordinary presses
+still settle composition before dispatch. SearchField cancel now keeps the field's
+focus and edit routing. Apps that used background-click Blur to commit edits must use
+an explicit commit action or a move to an eligible responder instead. This is a native
+policy change with no new wire prop, protocol version or JS focus round trip.

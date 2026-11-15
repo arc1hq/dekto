@@ -555,3 +555,20 @@ fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestRes
     assert_eq!(platform.reads.get(), base + 1);
     Ok(())
 }
+
+#[test]
+fn text_gesture_takes_active_emphasis_from_a_focused_input() -> TestResult {
+    let mut harness = Harness::new(1.0)?;
+    harness.focus(SINGLE, AccessibilityAction::Focus);
+    assert_eq!(
+        harness.fills()?,
+        [Some(INACTIVE), Some(ACTIVE), Some(INACTIVE)]
+    );
+    harness.select_text()?;
+    assert_eq!(harness.focused(), None);
+    assert_eq!(
+        harness.fills()?,
+        [Some(ACTIVE), Some(INACTIVE), Some(INACTIVE)]
+    );
+    Ok(())
+}

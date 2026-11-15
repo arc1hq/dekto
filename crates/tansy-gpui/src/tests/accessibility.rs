@@ -2143,7 +2143,7 @@ fn searchbox_publishes_search_input_with_normal_editing_semantics() -> TestResul
 }
 
 #[test]
-fn search_cancel_is_skipped_by_tab_but_currently_blurs_the_field_on_pointer_press() -> TestResult {
+fn search_cancel_is_skipped_by_tab_and_preserves_field_focus_on_pointer_press() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx, events) = mounted(
         &mut app,
@@ -2166,12 +2166,21 @@ fn search_cancel_is_skipped_by_tab_but_currently_blurs_the_field_on_pointer_pres
     taken(&events);
     // The root stacks its children: input is 30 points tall, then cancel.
     cx.simulate_click(point(px(10.0), px(40.0)), gpui::Modifiers::default());
-    // Known gap: nonfocusable press targets clear focus in pointer_focus today.
-    // A future native focus-policy fix must flip these assertions.
-    assert_eq!(focus_target(cx, &entity), None);
-    let recorded = taken(&events);
-    assert!(recorded.contains(&(id(73_001), EventKind::Press)));
-    assert!(recorded.contains(&(id(73_000), EventKind::Blur)));
+    assert_eq!(focus_target(cx, &entity), Some(id(73_000)));
+    assert_eq!(taken(&events), vec![(id(73_001), EventKind::Press)]);
+    assert_eq!(
+        consumer(cx, &entity)
+            .state()
+            .focus()
+            .map(|node| node.locate().0.0),
+        Some(73_000)
+    );
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().1));
+    cx.simulate_input("x");
+    assert_eq!(
+        ak(&consumer(cx, &entity), 73_000).value().as_deref(),
+        Some("x")
+    );
     key(cx, "tab");
     assert_eq!(focus_target(cx, &entity), Some(id(73_000)));
     Ok(())
