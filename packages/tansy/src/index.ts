@@ -74,6 +74,7 @@ export {
   useWindowTitle,
 } from "./menu-bar.js";
 export { Modal, type ModalProps } from "./modal.js";
+export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";
 export * from "./protocol.js";
@@ -102,6 +103,7 @@ export {
   TextInput,
   View,
 } from "./renderer.js";
+export { SearchField, type SearchFieldProps } from "./search-field.js";
 export {
   type ItemSeparatorProps,
   type Section,
@@ -117,16 +119,14 @@ export {
   type SegmentedControlProps,
   type SegmentedControlSegment,
 } from "./segmented-control.js";
+export { Sheet, type SheetProps } from "./sheet.js";
 export {
+  type SplitPaneState,
   SplitView,
   type SplitViewHandle,
   type SplitViewPaneProps,
   type SplitViewProps,
-  type SplitPaneState,
 } from "./split-view.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";
-
-export { SearchField, type SearchFieldProps } from "./search-field.js";
-export { OutlineList, type OutlineListProps } from "./outline-list.js";

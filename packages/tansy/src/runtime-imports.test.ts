@@ -116,3 +116,9 @@ test("OutlineList reaches only React at runtime", () => {
     runtimeDependencies(new URL("./outline-list.ts", import.meta.url)),
   ).toEqual(new Set(["react"]));
 });
+
+test("Sheet reaches only React at runtime", () => {
+  expect(runtimeDependencies(new URL("./sheet.ts", import.meta.url))).toEqual(
+    new Set(["react"]),
+  );
+});

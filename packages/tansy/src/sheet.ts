@@ -1,0 +1,65 @@
+import { createElement, type ReactNode, useContext, useRef } from "react";
+import { useColorScheme } from "./appearance.js";
+import { type ModalProps, RootPortalContext, useLayerStatus } from "./modal.js";
+import type { HostProps } from "./shadow-tree.js";
+import type { StyleInput, ViewStyle } from "./style.js";
+
+/** A content-sized dialog panel whose placement and motion belong to native. */
+export interface SheetProps
+  extends Omit<ModalProps, "transparent" | "animationType"> {
+  /** Panel style, merged over the appearance-aware defaults. */
+  style?: StyleInput<ViewStyle>;
+  /** Called when the user requests closing with Escape or Command-period. */
+  onRequestClose?: () => void;
+}
+
+/** Opens a root-portalled panel; closing retains it until native reports dismissal. */
+export function Sheet(props: SheetProps): ReactNode {
+  const portal = useContext(RootPortalContext);
+  if (!portal)
+    throw new Error("Sheet must be rendered inside a Tansy createRoot tree");
+  const scheme = useColorScheme();
+  const visible = props.visible ?? true;
+  const status = useLayerStatus(visible, props.onDismiss);
+  const warned = useRef(false);
+  if (process.env.NODE_ENV !== "production" && !warned.current) {
+    const ignored = (style: StyleInput<ViewStyle>): boolean => {
+      if (!style) return false;
+      if (Array.isArray(style)) return style.some(ignored);
+      return Object.keys(style).some((key) =>
+        // Flex-item fields only: the panel's own container fields lay out its children.
+        /^(position|inset|top|left|right|bottom|flex|flexGrow|flexShrink|flexBasis)$|^margin/.test(
+          key,
+        ),
+      );
+    };
+    if (ignored(props.style)) {
+      warned.current = true;
+      console.warn(
+        "Sheet: native ignores position, inset, margin and flex-item style fields",
+      );
+    }
+  }
+  if (!status.mounted) return null;
+  const host: HostProps = {
+    layer: { sheet: { open: visible } },
+    accessibilityRole: props.accessibilityRole ?? "dialog",
+    style: [
+      {
+        backgroundColor: scheme === "dark" ? "#2b2b2b" : "#ffffff",
+        borderRadius: 26,
+        padding: 20,
+        flexDirection: "column",
+      },
+      props.style,
+    ],
+    onDismiss: status.onDismiss,
+  };
+  if (props.accessibilityLabel !== undefined)
+    host.accessibilityLabel = props.accessibilityLabel;
+  if (props["aria-label"] !== undefined)
+    host["aria-label"] = props["aria-label"];
+  if (props.onRequestClose) host.onRequestClose = props.onRequestClose;
+  if (props.onShow) host.onShow = props.onShow;
+  return portal(createElement("Layer", host, props.children));
+}

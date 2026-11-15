@@ -66,6 +66,26 @@ const layerStyles = StyleSheet.create({
  */
 type Status = "mounted" | "dismissed" | "unmounted";
 
+/** Shares the close-then-remove lifecycle of root dialog layers. @internal */
+export function useLayerStatus(visible: boolean, onDismiss?: () => void) {
+  const [status, setStatus] = useState<Status>(
+    visible ? "mounted" : "unmounted",
+  );
+  // Render-phase adjustment (React's "state from props" pattern): opening needs no
+  // extra commit, and a visible modal never lets a `dismiss` remove its layer.
+  if (visible && status !== "mounted") setStatus("mounted");
+  useLayoutEffect(() => {
+    if (status !== "dismissed") return;
+    // The removal batch was sent in this commit before layout effects run.
+    setStatus("unmounted");
+    onDismiss?.();
+  }, [status, onDismiss]);
+  return {
+    mounted: status === "mounted" || visible,
+    onDismiss: () => setStatus("dismissed"),
+  };
+}
+
 /**
  * React Native's `Modal`: its children are drawn over the whole window, above every
  * ordinary view and above modals opened earlier, in a native layer attached to the
@@ -77,20 +97,8 @@ export function Modal(props: ModalProps): ReactNode {
   if (!portal)
     throw new Error("Modal must be rendered inside a Tansy createRoot tree");
   const visible = props.visible ?? true;
-  const [status, setStatus] = useState<Status>(
-    visible ? "mounted" : "unmounted",
-  );
-  // Render-phase adjustment (React's "state from props" pattern): opening needs no
-  // extra commit, and a visible modal never lets a `dismiss` remove its layer.
-  if (visible && status !== "mounted") setStatus("mounted");
-  const { onDismiss } = props;
-  useLayoutEffect(() => {
-    if (status !== "dismissed") return;
-    // The removal batch was sent in this commit before layout effects run.
-    setStatus("unmounted");
-    onDismiss?.();
-  }, [status, onDismiss]);
-  if (status !== "mounted" && !visible) return null;
+  const status = useLayerStatus(visible, props.onDismiss);
+  if (!status.mounted) return null;
   const host: HostProps = {
     layer: {
       modal: { animation: props.animationType ?? "none", open: visible },
@@ -106,6 +114,6 @@ export function Modal(props: ModalProps): ReactNode {
   if (props.onShow) host.onShow = props.onShow;
   // A `dismiss` that raced a reopen (or reaches an open layer) is undone by the
   // render-phase adjustment above before anything commits: no op, no onDismiss.
-  host.onDismiss = () => setStatus("dismissed");
+  host.onDismiss = status.onDismiss;
   return portal(createElement("Layer", host, props.children));
 }
