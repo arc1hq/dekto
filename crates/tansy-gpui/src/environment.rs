@@ -9,7 +9,11 @@ use tansy_core::{ColorScheme, EnvironmentError, EnvironmentSnapshot, NodeId, Win
 
 const INTERVAL: Duration = Duration::from_millis(100);
 
-pub(crate) fn capture(root: NodeId, window: &Window) -> EnvironmentSnapshot {
+pub(crate) fn capture(
+    root: NodeId,
+    window: &Window,
+    titlebar: crate::Titlebar,
+) -> EnvironmentSnapshot {
     let viewport = window.viewport_size();
     EnvironmentSnapshot {
         root,
@@ -18,7 +22,15 @@ pub(crate) fn capture(root: NodeId, window: &Window) -> EnvironmentSnapshot {
             WindowAppearance::Light | WindowAppearance::VibrantLight => ColorScheme::Light,
             WindowAppearance::Dark | WindowAppearance::VibrantDark => ColorScheme::Dark,
         }),
-        titlebar: tansy_core::Titlebar::default(),
+        titlebar: titlebar_metrics(
+            titlebar,
+            window.is_fullscreen(),
+            if matches!(titlebar, crate::Titlebar::Transparent { .. }) && !window.is_fullscreen() {
+                native_button_frames(window)
+            } else {
+                None
+            },
+        ),
         window: WindowDimensions {
             width: f64::from(f32::from(viewport.width)),
             height: f64::from(f32::from(viewport.height)),
@@ -90,6 +102,7 @@ impl State {
 
 pub(crate) struct Controller {
     pub(crate) state: State,
+    titlebar: crate::Titlebar,
     callback: Rc<dyn Fn(EnvironmentSnapshot)>,
     diagnostic: Rc<dyn Fn(EnvironmentError)>,
     timer: Option<gpui::Task<()>>,
@@ -104,8 +117,9 @@ impl Surface {
         cx: &mut Context<Self>,
         callback: Rc<dyn Fn(EnvironmentSnapshot)>,
         diagnostic: Rc<dyn Fn(EnvironmentError)>,
+        titlebar: crate::Titlebar,
     ) -> Result<EnvironmentSnapshot, EnvironmentError> {
-        let initial = capture(self.root, window);
+        let initial = capture(self.root, window, titlebar);
         let state = State::new(initial.clone(), cx.background_executor().now())?;
         let bounds = cx.observe_window_bounds(window, |surface, window, cx| {
             surface.sample_environment(window, cx);
@@ -123,6 +137,7 @@ impl Surface {
         });
         self.environment = Some(Controller {
             state,
+            titlebar,
             callback,
             diagnostic,
             timer: None,
@@ -134,7 +149,11 @@ impl Surface {
 
     fn sample_environment(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(controller) = &mut self.environment {
-            if let Some(error) = controller.state.sample(capture(self.root, window)) {
+            if let Some(error) =
+                controller
+                    .state
+                    .sample(capture(self.root, window, controller.titlebar))
+            {
                 (controller.diagnostic)(error);
             }
             self.flush_environment(cx);
@@ -178,6 +197,7 @@ impl Surface {
 pub(crate) fn install(
     window: gpui::WindowHandle<Surface>,
     cx: &mut gpui::App,
+    titlebar: crate::Titlebar,
     callback: Option<Box<dyn Fn(EnvironmentSnapshot)>>,
     diagnostic: Option<Box<dyn Fn(EnvironmentError)>>,
 ) -> Result<EnvironmentSnapshot, crate::RunError> {
@@ -188,8 +208,65 @@ pub(crate) fn install(
                 cx,
                 Rc::from(callback.unwrap_or_else(|| Box::new(|_| {}))),
                 Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
+                titlebar,
             )
         })
         .map_err(|error| crate::RunError::Window(error.into()))?
         .map_err(crate::RunError::Environment)
+}
+
+/// Window-relative horizontal button geometry, copied from live `NSView` frames.
+#[derive(Clone, Copy)]
+pub(crate) struct ButtonFrame {
+    pub(crate) x: f64,
+    pub(crate) width: f64,
+}
+
+/// Computes native leading space; missing controls and full screen reserve nothing.
+pub(crate) fn titlebar_metrics(
+    titlebar: crate::Titlebar,
+    fullscreen: bool,
+    frames: Option<[ButtonFrame; 3]>,
+) -> tansy_core::Titlebar {
+    match titlebar {
+        crate::Titlebar::Standard => tansy_core::Titlebar::default(),
+        crate::Titlebar::Transparent { height } => tansy_core::Titlebar {
+            style: tansy_core::TitlebarStyle::Transparent,
+            height: f64::from(height),
+            leading: if fullscreen {
+                0.0
+            } else {
+                frames.map_or(0.0, |frames| {
+                    if frames.iter().any(|frame| {
+                        !frame.x.is_finite()
+                            || frame.x < 0.0
+                            || !frame.width.is_finite()
+                            || frame.width <= 0.0
+                    }) {
+                        return f64::NAN;
+                    }
+                    let [_, _, zoom] = frames;
+                    // TL-0 measured the unified item gap as 8.5pt, independent of window width.
+                    (zoom.x + zoom.width + 8.5).ceil()
+                })
+            },
+        },
+    }
+}
+
+/// Centres the `NSView` button frame, rather than its larger accessibility bounds.
+pub(crate) fn traffic_light_y(height: f32, button_height: f32) -> f32 {
+    (height - button_height) / 2.0
+}
+
+fn native_button_frames(window: &Window) -> Option<[ButtonFrame; 3]> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::appkit::traffic_light_frames(window)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
 }

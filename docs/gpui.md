@@ -4689,3 +4689,23 @@ does one comparison per split per frame and paints as before; surfaces without s
 do nothing new. JS Table's header declares `drag: "last"` and `divider_inset: 6`
 through the package-internal `RuledSplitView`; `SplitView` has no public prop for
 either.
+
+## Native titlebar launch option
+
+The runner accepts `--titlebar standard` (the default), `--titlebar transparent`
+(a 52 point bar), or `--titlebar transparent:<points>` with a finite height in
+28..=96. Repeated flags and invalid values are usage errors. Native embedders select
+`tansy_gpui::Options::titlebar` using `Titlebar::Standard` or
+`Titlebar::Transparent { height }`; invalid heights return `RunError::Titlebar`.
+
+Transparent mode extends content beneath the native controls and gives the app
+ownership of titlebar dragging. It centres the controls before the first frame,
+using the live close button NSView height and a 19 point left inset. The window
+still retains its native title for accessibility, Mission Control and menus.
+`useTitlebar()` receives the launch height and live zoom-button right edge plus
+8.5 points, rounded up. Full screen and missing controls publish zero leading
+space; the reserved height remains. Bounds and appearance observations use the
+existing coalesced environment revisions and invalid-sample diagnostics.
+
+Visual positioning and first-frame/full-screen transitions require the separate
+on-screen acceptance pass; headless tests cover options, geometry and publication.

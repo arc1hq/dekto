@@ -1700,30 +1700,21 @@ pub fn run_with_environment(
         let linking = crate::linking::Admission::shared(root, options.host_api_policy.clone());
         let limiter = crate::linking::Admission::shared_limiter(&linking);
         let launch_title = options.title.clone();
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(options.title.into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| {
-                    let mut surface =
-                        Surface::new(tree, root, options.background, event, window, cx);
-                    surface.clipboard.policy = options.host_api_policy;
-                    surface.clipboard.limiter = limiter;
-                    surface.launch_title = launch_title;
-                    surface.follow_motion(crate::motion::Preference::platform(), cx);
-                    surface.retired = callbacks.retired;
-                    surface.diagnostic = Rc::from(callbacks.diagnostic);
-                    surface.image_roots = options.image_roots;
-                    surface
-                })
-            },
-        );
+        let window = cx.open_window(window_options(&options, bounds), |window, cx| {
+            correct_traffic_lights(window, options.titlebar);
+            window.set_window_title(&options.title);
+            cx.new(|cx| {
+                let mut surface = Surface::new(tree, root, options.background, event, window, cx);
+                surface.clipboard.policy = options.host_api_policy;
+                surface.clipboard.limiter = limiter;
+                surface.launch_title = launch_title;
+                surface.follow_motion(crate::motion::Preference::platform(), cx);
+                surface.retired = callbacks.retired;
+                surface.diagnostic = Rc::from(callbacks.diagnostic);
+                surface.image_roots = options.image_roots;
+                surface
+            })
+        });
         let window = match window {
             Ok(window) => window,
             Err(error) => {
@@ -1732,15 +1723,20 @@ pub fn run_with_environment(
                 return;
             }
         };
-        let initial =
-            match environment::install(window, cx, hooks.environment, hooks.environment_error) {
-                Ok(initial) => initial,
-                Err(error) => {
-                    *result.borrow_mut() = Err(error);
-                    exit.quit(cx);
-                    return;
-                }
-            };
+        let initial = match environment::install(
+            window,
+            cx,
+            options.titlebar,
+            hooks.environment,
+            hooks.environment_error,
+        ) {
+            Ok(initial) => initial,
+            Err(error) => {
+                *result.borrow_mut() = Err(error);
+                exit.quit(cx);
+                return;
+            }
+        };
         *result.borrow_mut() = Ok(());
         close_on_window_exit(cx, receiver.clone(), exit.clone());
         let alerts = crate::prompt::Controller::install(
@@ -1933,4 +1929,57 @@ pub(crate) fn install_shutdown(
         async {}
     })
     .detach();
+}
+
+/// Leading inset of the close button in a transparent titlebar, in points (TL-0,
+/// macOS 26 unified toolbar).
+const TRAFFIC_LIGHT_X: f32 = 19.0;
+
+/// Height of a traffic-light button's painted `NSView` frame, in points (TL-0); the
+/// live frame corrects it before the first paint.
+const TRAFFIC_LIGHT_HEIGHT: f32 = 14.0;
+
+/// Builds launch geometry without opening a platform window.
+pub(crate) fn window_options(options: &Options, bounds: Bounds<Pixels>) -> WindowOptions {
+    let transparent = matches!(options.titlebar, crate::Titlebar::Transparent { .. });
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(options.title.clone().into()),
+            appears_transparent: transparent,
+            traffic_light_position: match options.titlebar {
+                crate::Titlebar::Standard => None,
+                crate::Titlebar::Transparent { height } => Some(gpui::point(
+                    px(TRAFFIC_LIGHT_X),
+                    px(environment::traffic_light_y(height, TRAFFIC_LIGHT_HEIGHT)),
+                )),
+            },
+        }),
+        app_owns_titlebar_drag: transparent,
+        ..Default::default()
+    }
+}
+
+fn correct_traffic_lights(window: &Window, titlebar: crate::Titlebar) {
+    #[cfg(target_os = "macos")]
+    if let crate::Titlebar::Transparent { height } = titlebar {
+        // Bootstrap from TL-0's painted NSView frame, before querying live geometry.
+        window.set_traffic_light_position(gpui::point(
+            px(TRAFFIC_LIGHT_X),
+            px(environment::traffic_light_y(height, TRAFFIC_LIGHT_HEIGHT)),
+        ));
+        if let Some(button_height) = crate::appkit::close_button_height(window)
+            && button_height.is_finite()
+            && button_height > 0.0
+            && button_height <= height
+        {
+            // The open_window callback runs before the run loop can paint a frame.
+            window.set_traffic_light_position(gpui::point(
+                px(TRAFFIC_LIGHT_X),
+                px(environment::traffic_light_y(height, button_height)),
+            ));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, titlebar);
 }

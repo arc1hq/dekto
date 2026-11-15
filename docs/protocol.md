@@ -2903,6 +2903,7 @@ Every environment snapshot now requires the exact map-only `titlebar` object wit
 all three fields: `style` is `"standard"` or `"transparent"`; `height` and `leading`
 are finite logical points in `0..=16777216`. Missing fields, null, unknown keys and
 invalid metrics fail validation. The existing independent environment revision and
-publication rules apply. Native currently always publishes standard style and zero
-metrics. `useTitlebar()` returns referentially stable metrics and subscribes only to
+publication rules apply. Native publishes standard style and zero metrics by default; transparent launch
+mode publishes its reserved height and live control leading space (zero in full
+screen or with missing buttons), keeping the last valid sample on invalid metrics. `useTitlebar()` returns referentially stable metrics and subscribes only to
 that slice; titlebar-only changes do not notify dimensions or appearance subscribers.

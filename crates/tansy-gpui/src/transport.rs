@@ -4,6 +4,34 @@ use tansy_core::{
     AlertRequest, AlertRequestId, AlertResult, AlertServiceError, ApplyError, Batch, Event,
 };
 
+/// Native titlebar configuration, fixed before the first window frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Titlebar {
+    /// System titlebar outside the content viewport.
+    #[default]
+    Standard,
+    /// Content beneath native controls, centred in a finite 28..=96 point bar.
+    Transparent {
+        /// Reserved logical-point height, retained in full screen.
+        height: f32,
+    },
+}
+
+impl Titlebar {
+    /// Validates the native launch height without platform work.
+    ///
+    /// # Errors
+    /// Returns [`RunError::Titlebar`] for non-finite or out-of-range heights.
+    pub fn validate(self) -> Result<(), RunError> {
+        if let Self::Transparent { height } = self
+            && (!height.is_finite() || !(28.0..=96.0).contains(&height))
+        {
+            return Err(RunError::Titlebar);
+        }
+        Ok(())
+    }
+}
+
 /// Initial logical-point window geometry and title.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -13,6 +41,8 @@ pub struct Options {
     pub image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     /// Native title bar text.
     pub title: String,
+    /// Native titlebar style and reserved height; defaults to the system titlebar.
+    pub titlebar: Titlebar,
     /// The app's name in the default menu bar's "Hide <name>" and "Quit <name>" items.
     pub app_name: String,
     /// Initial logical-point width; must be finite and positive.
@@ -32,7 +62,7 @@ impl Options {
         {
             return Err(RunError::Size);
         }
-        Ok(())
+        self.titlebar.validate()
     }
 }
 
@@ -42,6 +72,7 @@ impl Default for Options {
             host_api_policy: tansy_core::HostApiPolicy::default(),
             image_roots: None,
             title: "Tansy".into(),
+            titlebar: Titlebar::default(),
             app_name: "Tansy".into(),
             width: 640.0,
             height: 480.0,
@@ -157,6 +188,9 @@ pub enum RunError {
     /// Window geometry must be finite and positive.
     #[error("invalid initial window size")]
     Size,
+    /// Transparent titlebar height must be finite and in 28..=96 points.
+    #[error("transparent titlebar height must be finite points in 28..=96")]
+    Titlebar,
     /// Native window creation failed.
     #[error("native window creation failed: {0}")]
     Window(Box<dyn std::error::Error + Send + Sync>),

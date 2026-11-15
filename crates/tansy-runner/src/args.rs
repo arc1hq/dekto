@@ -18,12 +18,17 @@ pub struct Arguments {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--timings] [--development]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
     #[error("{0} must be finite positive points")]
     Dimension(Dimension),
+    /// Invalid native titlebar style or height.
+    #[error(
+        "titlebar must be standard, transparent, or transparent:<points> (28..=96; default 52)"
+    )]
+    Titlebar,
     /// Explicit help request; the binary prints usage and succeeds.
     #[error("help requested")]
     Help,
@@ -76,6 +81,11 @@ impl Arguments {
                         .and_then(|value| value.into_string().ok())
                         .ok_or(UsageError::Syntax)?;
                 }
+                "--titlebar" => {
+                    let value = arguments.next().ok_or(UsageError::Titlebar)?;
+                    result.window.titlebar =
+                        parse_titlebar(value.to_str().ok_or(UsageError::Titlebar)?)?;
+                }
                 "--width" | "--height" => {
                     let value = arguments
                         .next()
@@ -117,5 +127,93 @@ impl std::fmt::Display for Dimension {
             Self::Width => "width",
             Self::Height => "height",
         })
+    }
+}
+
+fn parse_titlebar(value: &str) -> Result<tansy_gpui::Titlebar, UsageError> {
+    let titlebar = match value {
+        "standard" => tansy_gpui::Titlebar::Standard,
+        "transparent" => tansy_gpui::Titlebar::Transparent { height: 52.0 },
+        _ => tansy_gpui::Titlebar::Transparent {
+            height: value
+                .strip_prefix("transparent:")
+                .and_then(|height| height.parse().ok())
+                .ok_or(UsageError::Titlebar)?,
+        },
+    };
+    titlebar.validate().map_err(|_| UsageError::Titlebar)?;
+    Ok(titlebar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titlebar_accepted_forms_and_default() -> Result<(), UsageError> {
+        use tansy_gpui::Titlebar;
+        assert_eq!(
+            Arguments::parse(["bundle"].map(Into::into))?
+                .window
+                .titlebar,
+            Titlebar::Standard
+        );
+        for (value, expected) in [
+            ("standard", Titlebar::Standard),
+            ("transparent", Titlebar::Transparent { height: 52.0 }),
+            ("transparent:28", Titlebar::Transparent { height: 28.0 }),
+            ("transparent:96", Titlebar::Transparent { height: 96.0 }),
+            ("transparent:40.5", Titlebar::Transparent { height: 40.5 }),
+        ] {
+            assert_eq!(
+                Arguments::parse(["bundle", "--titlebar", value].map(Into::into))?
+                    .window
+                    .titlebar,
+                expected
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn titlebar_bad_values_and_repeated_flag() {
+        for value in [
+            "",
+            "other",
+            "standard:52",
+            "transparent:",
+            "transparent:52pt",
+            "transparent:NaN",
+            "transparent:inf",
+            "transparent:-inf",
+            "transparent:27.99",
+            "transparent:96.01",
+            "transparent:0",
+            "transparent:52:52",
+        ] {
+            assert_eq!(
+                Arguments::parse(["bundle", "--titlebar", value].map(Into::into)).err(),
+                Some(UsageError::Titlebar)
+            );
+        }
+        assert_eq!(
+            Arguments::parse(["bundle", "--titlebar"].map(Into::into)).err(),
+            Some(UsageError::Titlebar)
+        );
+        assert_eq!(
+            Arguments::parse(
+                [
+                    "bundle",
+                    "--titlebar",
+                    "standard",
+                    "--titlebar",
+                    "transparent"
+                ]
+                .map(Into::into)
+            )
+            .err(),
+            Some(UsageError::Syntax)
+        );
+        assert!(UsageError::Syntax.to_string().contains("--titlebar"));
     }
 }

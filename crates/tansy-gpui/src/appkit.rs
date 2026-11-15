@@ -56,3 +56,35 @@ pub(crate) fn close_button_enabled(window: &Window, enabled: bool) {
         button.setEnabled(enabled);
     }
 }
+
+/// Reads the painted close-button height on the main thread, before first paint.
+pub(crate) fn close_button_height(window: &Window) -> Option<f32> {
+    let native = native_window(window)?;
+    let button = native
+        .window
+        .standardWindowButton(objc2_app_kit::NSWindowButton::CloseButton)?;
+    Some(f32::from(gpui::Pixels::from(button.frame().size.height)))
+}
+
+/// Copies live control frames into owned window-relative logical-point metrics.
+pub(crate) fn traffic_light_frames(
+    window: &Window,
+) -> Option<[crate::application::environment::ButtonFrame; 3]> {
+    use crate::application::environment::ButtonFrame;
+    use objc2_app_kit::NSWindowButton;
+    let native = native_window(window)?;
+    let frame = |kind| {
+        let button = native.window.standardWindowButton(kind)?;
+        // Conversion includes titlebar-container offsets; absolute screen frames are irrelevant.
+        let rect = button.convertRect_toView(button.bounds(), None);
+        Some(ButtonFrame {
+            x: rect.origin.x,
+            width: rect.size.width,
+        })
+    };
+    Some([
+        frame(NSWindowButton::CloseButton)?,
+        frame(NSWindowButton::MiniaturizeButton)?,
+        frame(NSWindowButton::ZoomButton)?,
+    ])
+}
