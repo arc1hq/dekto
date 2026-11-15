@@ -79,6 +79,8 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
             })),
         );
     });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    let frames = visual.update(|_, cx| view.read(cx).renderer.frames());
     let worker = std::thread::spawn(move || {
         let batches = [
             batch(vec![Op::Create {
@@ -112,6 +114,7 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     });
     assert_eq!(failures.borrow().len(), 1);
     assert_eq!(*revisions.borrow(), [2, 3, 4]);
+    assert!(visual.update(|_, cx| view.read(cx).renderer.frames()) > frames);
 }
 
 #[::core::prelude::v1::test]

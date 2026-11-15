@@ -447,7 +447,7 @@ fn only_install_appearance_and_activation_read_the_platform() -> TestResult {
 }
 
 #[test]
-fn an_appearance_change_notifies_only_when_the_palette_changed() -> TestResult {
+fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -> TestResult {
     let mut harness = Harness::new(1.0)?;
     let shapes = harness
         .cx
@@ -457,11 +457,20 @@ fn an_appearance_change_notifies_only_when_the_palette_changed() -> TestResult {
         harness.single()?.selection,
         harness.multi()?.selection,
     );
+    let frames = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.frames());
     let before = harness.notifies.get();
     let reads = harness.reads();
     harness.appearance_changed();
     assert_eq!(harness.reads(), reads + 1);
     assert_eq!(harness.notifies.get(), before);
+    assert_eq!(
+        harness
+            .cx
+            .update(|_, cx| harness.entity.read(cx).renderer.frames()),
+        frames
+    );
 
     let swapped = SelectionColors {
         active: INACTIVE,
@@ -470,6 +479,12 @@ fn an_appearance_change_notifies_only_when_the_palette_changed() -> TestResult {
     harness.platform.palette.set(swapped);
     harness.appearance_changed();
     assert_eq!(harness.notifies.get(), before + 1);
+    assert_eq!(
+        harness
+            .cx
+            .update(|_, cx| harness.entity.read(cx).renderer.frames()),
+        frames + 1
+    );
     assert_eq!(
         harness.fills()?,
         [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
@@ -569,6 +584,33 @@ fn text_gesture_takes_active_emphasis_from_a_focused_input() -> TestResult {
     assert_eq!(
         harness.fills()?,
         [Some(ACTIVE), Some(INACTIVE), Some(INACTIVE)]
+    );
+    Ok(())
+}
+
+#[test]
+fn redraw_activation_refreshes_changed_palette_without_input() -> TestResult {
+    let mut harness = Harness::new(1.0)?;
+    harness.cx.deactivate_window();
+    harness.cx.run_until_parked();
+    harness.platform.palette.set(SelectionColors {
+        active: INACTIVE,
+        inactive: ACTIVE,
+    });
+    let before = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.frames());
+    harness.cx.update(|window, _| window.activate_window());
+    harness.cx.run_until_parked();
+    assert!(
+        harness
+            .cx
+            .update(|_, cx| harness.entity.read(cx).renderer.frames())
+            > before
+    );
+    assert_eq!(
+        harness.fills()?,
+        [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
     );
     Ok(())
 }

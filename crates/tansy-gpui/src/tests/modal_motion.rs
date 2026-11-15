@@ -501,3 +501,23 @@ fn slide_accessibility_uses_unanimated_bounds_and_leaves_at_close_apply() -> Tes
     );
     Ok(())
 }
+
+#[test]
+fn redraw_modal_deadline_draws_without_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &view,
+        vec![view_op(modal(LayerAnimation::Fade)), append(0, 65536)],
+    )?;
+    advance(cx, 200);
+    frame(cx);
+    commit(cx, &view, vec![toggle(65536, LayerAnimation::Fade, false)])?;
+    let before = cx.update(|_, cx| view.read(cx).renderer.frames());
+    advance(cx, 200);
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| view.read(cx).renderer.frames()) > before);
+    assert_eq!(alpha(cx).to_bits(), 0.0_f32.to_bits());
+    Ok(())
+}

@@ -499,3 +499,30 @@ fn a_value_change_refreshes_the_cached_snapshot_in_place() -> TestResult {
     assert_eq!(cached(&mut window.cx), Some(210.0));
     Ok(())
 }
+
+#[test]
+fn redraw_divider_ax_actions_draw_without_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, three(Direction::Row))?;
+    for (action, width) in [
+        (AccessibilityAction::Increment, 210.0),
+        (AccessibilityAction::Decrement, 200.0),
+    ] {
+        let before = window
+            .cx
+            .update(|_, cx| window.entity.read(cx).renderer.frames());
+        window.act(0, action);
+        window.cx.update(|_, cx| {
+            let surface = window.entity.read(cx);
+            assert_eq!(surface.renderer.frames(), before + 1);
+            assert_eq!(
+                surface
+                    .renderer
+                    .painted_bounds(id(FIRST))
+                    .map(|bounds| f32::from(bounds.size.width)),
+                Some(width)
+            );
+        });
+    }
+    Ok(())
+}

@@ -455,8 +455,13 @@ fn completion_runs_outside_surface_leases_while_frames_continue(cx: &mut TestApp
     // The pending alert never holds back the frame that draws the commit.
     assert!(painted(&mut visual, &view, id(65536)).is_some());
     assert!(completions.borrow().is_empty());
+    let frames = visual.update(|_, cx| view.read(cx).renderer.frames());
     assert!(answer(&answers, 0, 0));
     visual.run_until_parked();
+    assert_eq!(
+        visual.update(|_, cx| view.read(cx).renderer.frames()),
+        frames + 1
+    );
     assert_eq!(
         *completions.borrow(),
         [(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 0 }))]

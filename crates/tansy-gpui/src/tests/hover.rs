@@ -757,6 +757,13 @@ fn paint_only_overlays_touch_no_layout_and_unchanged_moves_draw_nothing() -> Tes
         Some(hsla(shapes::PRESSED_BACKGROUND))
     );
     assert_eq!((work.styled, work.layout_writes, work.measures), (0, 0, 0));
+    let before_release = frames(cx, &entity);
+    up(cx, second.center());
+    assert_eq!(frames(cx, &entity), before_release + 1);
+    assert_eq!(
+        fill(cx, &entity, row(&list, 5)?),
+        Some(hsla(shapes::HOVER_BACKGROUND))
+    );
     Ok(())
 }
 

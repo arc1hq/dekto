@@ -653,3 +653,24 @@ fn a_shaping_failure_draws_nothing_and_is_not_retried_per_frame() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn redraw_tooltip_deadline_draws_without_input() -> TestResult {
+    let (mut cx, view) = window();
+    commit(
+        &mut cx,
+        &view,
+        vec![view_op("Delayed", 100.0, 40.0)?, append(0, OWNER)],
+    )?;
+    move_to(&mut cx, 10.0, 10.0);
+    let before = cx.update(|_, cx| view.read(cx).renderer.frames());
+    advance(&mut cx, 499);
+    assert_eq!(cx.update(|_, cx| view.read(cx).renderer.frames()), before);
+    advance(&mut cx, 1);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).renderer.frames()),
+        before + 1
+    );
+    assert!(tooltip_quad(&mut cx).is_some());
+    Ok(())
+}

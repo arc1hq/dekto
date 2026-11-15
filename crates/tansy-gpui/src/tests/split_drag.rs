@@ -1013,3 +1013,29 @@ fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
     assert!(window.snapshots().is_empty());
     Ok(())
 }
+
+#[test]
+fn redraw_divider_release_draws_without_another_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, three())?;
+    window.press(200.0, 50.0);
+    window.drag(170.0, 50.0);
+    window.snapshots();
+    let before = window
+        .cx
+        .update(|_, cx| window.entity.read(cx).renderer.frames());
+    window.release(170.0, 50.0);
+    let after = window
+        .cx
+        .update(|_, cx| window.entity.read(cx).renderer.frames());
+    assert_eq!(after, before + 1);
+    assert_eq!(window.dragged(), None);
+    assert_eq!(
+        window.snapshots(),
+        [shown(
+            &[(FIRST, 170.0), (SECOND, 180.0), (THIRD, 249.0)],
+            false
+        )]
+    );
+    Ok(())
+}

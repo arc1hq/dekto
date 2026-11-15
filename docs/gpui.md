@@ -3933,3 +3933,17 @@ AT-SPI and UIA consumers read the same schema. The consumer's
 (`accesskit_consumer-0.38.0/src/node.rs:644`); that is the consumer's policy, and the
 actions above refuse a leaf. VoiceOver, Accessibility Inspector and AT-SPI/UIA were
 not exercised. Only consumer-side tree assertions were run.
+
+## Redraw requests at native state changes
+
+Every native state change that affects pixels requests a frame from the main thread
+at the point of change. Notify the Surface entity (or refresh its window) outside
+render, layout and paint; never wait for JS or for another input event.
+
+The redraw audit at `61076ae` found existing requests for accepted JS batches,
+accessibility actions and focus, pointer/drag release, animation frames, modal and
+tooltip deadlines, selection colour/appearance updates, activation and alert completion.
+Deterministic tests observe the resulting frames without follow-up input. GPUI's
+pinned macOS frame source wakes on invalidation and draws/presents dirty windows.
+Headless draws do not establish compositor presentation or screenshot freshness;
+the gallery's reported stale captures still require an on-screen re-check.

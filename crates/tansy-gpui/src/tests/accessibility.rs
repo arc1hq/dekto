@@ -2190,3 +2190,24 @@ fn search_cancel_is_skipped_by_tab_and_preserves_field_focus_on_pointer_press() 
     assert_eq!(focus_target(cx, &entity), Some(id(73_000)));
     Ok(())
 }
+
+#[test]
+fn redraw_ax_focus_and_blur_draw_without_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx, _) = mounted(
+        &mut app,
+        vec![
+            fixtures::view(65536, focusable_pressable()),
+            fixtures::append(0, 65536),
+        ],
+    )?;
+    for action in [AccessibilityAction::Focus, AccessibilityAction::Blur] {
+        let before = cx.update(|_, cx| entity.read(cx).renderer.frames());
+        act(cx, &entity, 65536, action);
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.frames()),
+            before + 1
+        );
+    }
+    Ok(())
+}
