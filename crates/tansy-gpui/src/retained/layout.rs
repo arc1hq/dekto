@@ -681,7 +681,7 @@ fn natural_within(natural: Intrinsic, horizontal: Limits, vertical: Limits) -> t
 }
 
 // GPUI `util::round_half_toward_zero`, which is crate-private there.
-fn round_half_toward_zero(value: f32) -> f32 {
+pub(super) fn round_half_toward_zero(value: f32) -> f32 {
     (value.abs() - 0.5).ceil().copysign(value)
 }
 
@@ -1074,6 +1074,31 @@ pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split
             height: gap,
         }
     };
+}
+
+/// An active table cell's native geometry: an absolutely placed box `width` device
+/// pixels wide, `left` device pixels from its row's padding-box start, filling the
+/// row's padding box vertically. Owns position, inset, width and its limits, height,
+/// margins and flex sizing; padding, border, alignment, overflow and paint stay the
+/// app's.
+pub(super) fn table_cell_style(style: &mut taffy::Style, left: f32, width: f32) {
+    style.position = taffy::Position::Absolute;
+    style.inset = taffy::Rect {
+        left: LengthPercentageAuto::length(left),
+        right: LengthPercentageAuto::auto(),
+        top: LengthPercentageAuto::length(0.0),
+        bottom: LengthPercentageAuto::length(0.0),
+    };
+    style.size = taffy::Size {
+        width: Dimension::length(width),
+        height: Dimension::auto(),
+    };
+    style.min_size.width = LengthPercentageAuto::length(width);
+    style.max_size.width = LengthPercentageAuto::length(width);
+    style.margin = taffy::Rect::zero();
+    style.flex_basis = Dimension::auto();
+    style.flex_grow = 0.0;
+    style.flex_shrink = 0.0;
 }
 
 /// Replaces only pane main-axis sizing; cross-axis declarations remain effective.

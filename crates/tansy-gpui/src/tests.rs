@@ -165,6 +165,8 @@ mod stepper_paint;
 
 mod split_drag;
 
+mod table_layout;
+
 mod windowed_hostile;
 
 mod windowed_accessibility;

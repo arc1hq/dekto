@@ -900,7 +900,8 @@ impl Renderer {
     }
 }
 
-fn absolute(renderer: &Renderer, node: NodeRef<'_>) -> bool {
+/// Whether `node` is absolutely positioned, which takes it out of its split's panes.
+pub(super) fn absolute(renderer: &Renderer, node: NodeRef<'_>) -> bool {
     props(node).is_some_and(|props| {
         super::overlay::effective(props, renderer.activity(node.id(), props)).position
             == Some(Position::Absolute)

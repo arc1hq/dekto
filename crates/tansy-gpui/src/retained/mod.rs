@@ -50,6 +50,7 @@ mod sheet;
 mod slider;
 mod split;
 pub(crate) mod stepper;
+mod table;
 mod text;
 mod tooltip;
 
@@ -73,6 +74,8 @@ use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
 pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+pub(crate) use table::TableCounters;
 use tansy_core::{
     ChangeSet, Kind, NodeId, NodeKind, NodeMap, NodeRef, NodeSet, Overflow, Props, Scroll, Style,
     Tree,
@@ -394,6 +397,8 @@ pub(crate) struct Renderer {
     split_pins: HashSet<NodeId>,
     split_viewport: Option<split::Viewport>,
     split_passes: usize,
+    /// Registered tables and their active cells; empty without tables.
+    tables: table::Tables,
     /// Every live node whose props declare `list`, realized or not. Empty means no list
     /// work at all, which keeps list checks off the ordinary paths.
     lists: HashSet<NodeId>,
@@ -500,6 +505,7 @@ impl Renderer {
             split_pins: HashSet::new(),
             split_viewport: None,
             split_passes: 0,
+            tables: table::Tables::default(),
             lists: HashSet::new(),
             windowed_lists: NodeMap::default(),
             windowed_configs: HashSet::new(),
@@ -825,21 +831,7 @@ impl Renderer {
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
         self.derive(&live_changes, &mut pending);
-        let fresh = std::mem::take(&mut pending.fresh);
-        for &slot in &fresh {
-            let node = live(tree, self.nodes.get(slot).id);
-            self.refresh_props(slot, node, true, &mut pending);
-            self.queue_growth(slot, &mut pending);
-            match self.nodes.get(slot).content {
-                Content::Paragraph(_) => self.queue_paragraph(slot, &mut pending),
-                Content::Root | Content::View | Content::Image(_) => {
-                    self.queue_resync(slot, &mut pending);
-                }
-                // A leaf: its look was read by `refresh_props` and it has no children.
-                Content::Input(_) => {}
-            }
-        }
-        pending.fresh = fresh;
+        self.refresh_fresh(tree, &mut pending);
         for &(change, node) in &live_changes {
             // Fresh paragraphs read the final core subtree in `finish`; existing
             // parents' child changes cover newly created inline content too.
@@ -916,10 +908,33 @@ impl Renderer {
         if !self.splits.is_empty() || !self.split_layouts.is_empty() {
             self.commit_splits(tree, changes, &mut pending);
         }
+        if !self.tables.is_empty() {
+            self.commit_tables(tree, changes);
+        }
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.settle_modal_focus(tree);
         self.validate_focus(tree, changes);
+    }
+
+    /// Reads the props of every node this commit gave derived state and queues its
+    /// growth and its paragraph or child list.
+    fn refresh_fresh(&mut self, tree: &Tree, pending: &mut Pending) {
+        let fresh = std::mem::take(&mut pending.fresh);
+        for &slot in &fresh {
+            let node = live(tree, self.nodes.get(slot).id);
+            self.refresh_props(slot, node, true, pending);
+            self.queue_growth(slot, pending);
+            match self.nodes.get(slot).content {
+                Content::Paragraph(_) => self.queue_paragraph(slot, pending),
+                Content::Root | Content::View | Content::Image(_) => {
+                    self.queue_resync(slot, pending);
+                }
+                // A leaf: its look was read by `refresh_props` and it has no children.
+                Content::Input(_) => {}
+            }
+        }
+        pending.fresh = fresh;
     }
 
     /// Creates and retires derived state for this commit's live nodes, after sizing
@@ -1096,6 +1111,11 @@ impl Renderer {
             self.splits.insert(slot);
         } else if !self.splits.is_empty() {
             self.splits.remove(&slot);
+        }
+        if props.table.is_some() {
+            self.register_table(slot);
+        } else if !self.tables.is_empty() {
+            self.unregister_table(slot);
         }
         self.refresh_style(slot, node);
         let preserved_scroll = self.dormant_scroll.remove(&node.id());
@@ -1405,6 +1425,9 @@ impl Renderer {
             self.splits.remove(&slot);
             self.split_layouts.remove(&slot);
         }
+        if !self.tables.is_empty() {
+            self.retire_table_state(slot);
+        }
         self.scrollers.remove(&slot);
         let state = self.nodes.remove(slot);
         if let Content::Paragraph(paragraph) = &state.content {
@@ -1541,9 +1564,17 @@ impl Renderer {
             self.compute_base_layout(tree, bounds, scale, window);
         } else {
             self.layout_splits(tree, bounds, scale, window);
+            // A table's header is a split: body cells take its resolved columns
+            // before list layout places their rows.
+            if !self.tables.is_empty() {
+                self.mirror_tables(tree);
+            }
         }
         self.invalidate_resized_images(tree);
         self.layout_lists(tree, scale, window);
+        if !self.tables.is_empty() && self.tables.take_unresolved() {
+            window.request_animation_frame();
+        }
         self.clamp_scrollers(scale, window.text_system());
         // Focus overlays can resize the target; reveal its newly laid-out border box.
         if let Some(target) = self.focus.reveal {
@@ -1737,6 +1768,10 @@ impl Renderer {
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));
             if !self.splits.is_empty() {
                 split::override_style(node, &self.nodes, &self.split_layouts, scale, &mut style);
+                // Every table's header is a split, so cells ride the split branch.
+                if !self.tables.is_empty() {
+                    self.override_table_cell(node, slot, &mut style);
+                }
             }
             self.counters.styled += 1;
             let node = layout_node;

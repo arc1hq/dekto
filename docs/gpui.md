@@ -4462,3 +4462,56 @@ Stepper's repeat tick over 5,000 siblings. A first debug smoke run drew the Step
 about 13 times slower than the plain grid (9.9 versus 0.76 ms median); release numbers
 are not established here. Leaves that shrink until they overlap make GPUI's scene bounds
 tree far slower still, so the shape keeps every leaf at its full frame.
+
+## Table column mirror (TB-2)
+
+A table (protocol v39) is a View declaring `table` whose only split child is its row
+header and whose only list child is its vertical, fixed-extent body. Column widths are
+the header's pane sizes, so drags, clamping, holding priorities, `split_change` and
+`set_split_pane` are SplitView's. `retained/table.rs` makes the body follow the header
+natively, in the same frame, with no JS involvement.
+
+**Active cells.** A `table_cell` View is active when its parent is a row (a direct
+core child) of a list whose parent is a registered table: three parent steps, and the
+shape rule makes that list the body. Every other cell is inert and keeps the app's
+style: under a plain View, in a row of a list that is not a body, nested below a cell,
+inside a header pane, or detached. Activity is re-evaluated at every style conversion
+of a cell, so registration never decides geometry.
+
+**Registry.** A table is registered while its derived state declares `table`, in
+`refresh_props` next to splits, and forgotten when the declaration goes or its state
+retires; its registered cells are then restyled without the override. A cell is
+registered under its table and column while it has derived state and its last
+conversion found it active, and forgotten when it retires. Storage is O(realized
+cells), never O(mounted or logical rows). A commit (only while a table is registered)
+marks a table dirty when its children, or a child's `split` or `list`, changed, and
+restyles the cells whose activity it may have changed: a moved cell, the cells of a
+moved non-list node, and every cell of a table whose body changed.
+
+**Frame.** After `layout_splits` and before `layout_lists`, `mirror_tables` reads each
+shown header's in-flow panes in child order (not hidden, not absolute; a collapsed pane
+counts as a zero-width column at the content end) relative to the header's content-box
+start, with both edges rounded to device pixels as paint snaps them. A column whose box
+changed restyles exactly its registered cells; unchanged columns restyle nothing. A
+cell's override (`layout::table_cell_style`) makes it an absolutely placed box
+`left = x`, `width = w` from its row's padding-box start, filling the row vertically;
+native owns position, inset, width and its limits, height, margins and flex sizing,
+and padding, border, alignment, overflow and paint stay the app's, including across
+the app's own style patches. Out-of-range columns are zero wide at the content end; a
+missing cell leaves a gap; child order does not matter. List layout then converts the
+restyled cells, and only rows whose cell boxes changed recompute their island. Rows
+realized later (scrolling) convert with the current columns on their first frame.
+
+**Costs.** Per drag tick: one O(header panes) read and exactly two restyles per
+realized row (the two columns beside the divider). A window resize restyles one cell per
+realized row under the `lastColumn` priorities (249 against 250) and all of them under
+uniform priorities. A surface without tables pays one `is_empty` test per commit, per
+retired node and per frame that has splits, and one per converted node only on
+surfaces with splits; `TableCounters` stay zero. Contract for an aligned body: the
+header and the list share the same horizontal inset and rows have no horizontal padding
+or margin; a bundle that breaks it gets misaligned pixels, never a panic.
+
+**Limits.** A table inside a list row is realized during list layout, after the mirror,
+so its cells take their columns one frame later (a frame is requested), and a header laid
+out in a row island is read as of the previous frame. Paint (stripes, TB-4) and
+accessibility (TB-5) do not read this state yet.
