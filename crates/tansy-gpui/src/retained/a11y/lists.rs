@@ -661,6 +661,8 @@ impl Snapshot {
             scale,
         );
         let mut node = unrealized(tree, renderer, core, role, declared);
+        self.table_names
+            .publish(tree, renderer, core, true, &mut node);
         node.set_bounds(bounds);
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
@@ -762,8 +764,13 @@ fn unrealized(
         return described;
     }
     let labelled = declared.is_some_and(|declaration| declaration.label.is_some());
-    let summary = derived_name(tree, renderer, node, role, declared)
-        .or_else(|| (!labelled).then(|| summary(tree, node, Scope::Subtree)));
+    let summary = if !renderer.tables.is_empty() && renderer.accessibility_row_table(node).is_some()
+    {
+        None
+    } else {
+        derived_name(tree, renderer, node, role, declared)
+            .or_else(|| (!labelled).then(|| summary(tree, node, Scope::Subtree)))
+    };
     describe(
         role,
         summary.as_deref().map(NodeText::Content),
@@ -855,12 +862,11 @@ fn walk_summary<'tree>(
 ) {
     pending.clear();
     pending.push((root, false));
-    let mut visits = 0;
     while let Some((node, inline)) = pending.pop() {
-        visits += 1;
-        if visits > MAX_SUMMARY_NODES || text.full() {
+        if text.visits >= MAX_SUMMARY_NODES || text.full() {
             break;
         }
+        text.visits += 1;
         let properties = props(node);
         if properties.is_some_and(|props| props.hidden) {
             continue;
@@ -911,7 +917,7 @@ fn walk_summary<'tree>(
         let start = pending.len();
         pending.extend(
             node.children()
-                .take(MAX_SUMMARY_NODES - visits)
+                .take(MAX_SUMMARY_NODES - text.visits)
                 .map(|child| (child, inline || paragraph)),
         );
         // `start` was the length before extending, so it remains a valid boundary.
@@ -964,6 +970,7 @@ fn is_control(node: NodeRef<'_>) -> bool {
 struct Summary<Emit> {
     emit: Emit,
     bytes: usize,
+    visits: usize,
     stopped: bool,
     /// A separator is owed before the next non-empty piece.
     separate: bool,
@@ -976,6 +983,7 @@ impl<Emit: FnMut(&str) -> bool> Summary<Emit> {
         Self {
             emit,
             bytes: 0,
+            visits: 0,
             stopped: false,
             separate: false,
             cut: false,
@@ -1217,4 +1225,136 @@ mod tests {
         let words = (MAX_SUMMARY_NODES - 1) / 2;
         assert_eq!(summarized(&tree(ops)), vec!["x"; words].join(" "));
     }
+}
+
+/// Header names live only for one snapshot, including rows without derived state.
+/// Lazy indirection keeps the fresh snapshot small and plain surfaces allocation-free.
+#[derive(Clone, Default)]
+pub(super) struct TableNames {
+    cache: Option<Box<TableTitleCache>>,
+}
+
+#[derive(Clone, Default)]
+struct TableTitleCache {
+    by_table: std::collections::HashMap<NodeId, Vec<String>>,
+}
+
+impl TableNames {
+    fn titles(&mut self, tree: &Tree, renderer: &Renderer, table: NodeId) -> &[String] {
+        self.cache
+            .get_or_insert_with(Default::default)
+            .by_table
+            .entry(table)
+            .or_insert_with(|| {
+                renderer.accessibility_table_titles(tree, table, |pane| {
+                    declaration(pane)
+                        .and_then(|declared| declared.label.as_ref())
+                        .map_or_else(
+                            || summary(tree, pane, Scope::Subtree),
+                            |label| label.as_str().to_owned(),
+                        )
+                })
+            })
+    }
+
+    /// Adds table names without changing roles, children, state or actions.
+    pub(super) fn publish(
+        &mut self,
+        tree: &Tree,
+        renderer: &Renderer,
+        core: NodeRef<'_>,
+        row: bool,
+        node: &mut gpui::accesskit::Node,
+    ) {
+        if renderer.tables.is_empty()
+            || declaration(core).is_some_and(|declared| declared.label.is_some())
+        {
+            return;
+        }
+        if row {
+            if let Some(table) = renderer.accessibility_row_table(core) {
+                let label =
+                    table_row_semantics(tree, renderer, core, self.titles(tree, renderer, table));
+                renderer.count_table_row_name();
+                if label.is_empty() {
+                    node.clear_label();
+                } else {
+                    node.set_label(label);
+                }
+            }
+        } else if let Some((table, column)) = renderer.accessibility_cell_column(core)
+            && let Some(title) = self
+                .titles(tree, renderer, table)
+                .get(usize::from(column))
+                .filter(|title| !title.is_empty())
+        {
+            node.set_label(title.clone());
+        }
+    }
+}
+
+/// Keeps the v1 `ListItem` shape while joining cell content in column order.
+fn table_row_semantics(
+    tree: &Tree,
+    renderer: &Renderer,
+    row: NodeRef<'_>,
+    titles: &[String],
+) -> String {
+    let mut cells: Vec<_> = row
+        .children()
+        .filter_map(|cell| {
+            renderer
+                .accessibility_cell_column(cell)
+                .map(|(_, column)| (column, cell))
+        })
+        .collect();
+    cells.sort_by_key(|(column, _)| *column);
+    let mut result = String::new();
+    let mut visits = 0;
+    let mut pending = Vec::new();
+    for (column, cell) in cells {
+        if visits >= MAX_SUMMARY_NODES || result.len() >= MAX_ACCESSIBILITY_TEXT_BYTES {
+            break;
+        }
+        let mut content = String::new();
+        let mut text = Summary::new(|piece: &str| {
+            content.push_str(piece);
+            true
+        });
+        text.visits = visits;
+        if let Some(label) = declaration(cell).and_then(|declared| declared.label.as_ref()) {
+            text.visits += 1;
+            if !props(cell).is_some_and(|props| props.hidden)
+                && !declaration(cell).is_some_and(|declared| declared.hidden)
+            {
+                text.push(label.as_str());
+            }
+        } else {
+            walk_summary(tree, cell, Scope::Subtree, &mut text, &mut pending);
+        }
+        visits = text.visits;
+        if content.is_empty() {
+            continue;
+        }
+        let title = titles.get(usize::from(column)).map_or("", String::as_str);
+        let separator = if result.is_empty() { "" } else { ", " };
+        for piece in [
+            separator,
+            title,
+            if title.is_empty() { "" } else { ": " },
+            &content,
+        ] {
+            let room = MAX_ACCESSIBILITY_TEXT_BYTES - result.len();
+            let end = piece.floor_char_boundary(room.min(piece.len()));
+            result.push_str(
+                piece
+                    .get(..end)
+                    .unwrap_or_else(|| unreachable!("bounded character boundary")),
+            );
+            if end < piece.len() {
+                return result;
+            }
+        }
+    }
+    result
 }

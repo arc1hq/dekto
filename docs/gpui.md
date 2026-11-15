@@ -4541,3 +4541,19 @@ or margin; a bundle that breaks it gets misaligned pixels, never a panic.
 so its cells take their columns one frame later (a frame is requested), and a header laid
 out in a row island is read as of the previous frame. Paint (stripes, TB-4) and
 accessibility (TB-5) do not read this state yet.
+
+## Table accessibility (TB-5)
+
+Table bodies retain List/ListBox and ListItem semantics, selection, Click and the
+host's active descendant. An unlabeled body row joins its active cells in column
+order as `Name: report.pdf, Size: 3 KB`. Each title is the in-flow header pane's
+declared label or bounded subtree summary; hints stay on header buttons. Empty
+cells contribute nothing, and an empty title contributes only the cell text. A
+row's declared label wins. One row shares the 512-node summary budget and the
+4,096-byte output budget, including titles and punctuation, cut at a UTF-8 character
+boundary. Header titles are cached once per table per snapshot, independently of
+how many rows publish; a title edit rebuilds one snapshot and names only its
+published rows, including neighbours without layout. Cell groups keep their text
+children and use their column title unless they declare a label, giving column
+context when inspecting inside a row. Placeholders remain unnamed and busy, and
+header Splitters are unchanged. Surfaces without tables do no table naming work.

@@ -218,3 +218,5 @@ mod reorder_autoscroll;
 mod selection_emphasis;
 
 mod stepper_a11y;
+
+mod table_a11y;

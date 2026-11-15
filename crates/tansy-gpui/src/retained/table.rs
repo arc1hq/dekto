@@ -99,6 +99,8 @@ pub(super) struct Tables {
     /// A cell was styled after this frame's mirror for a table not yet mirrored.
     unresolved: bool,
     counters: TableCounters,
+    a11y_titles: std::cell::Cell<u64>,
+    a11y_rows: std::cell::Cell<u64>,
 }
 
 impl Tables {
@@ -444,5 +446,72 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn table_registry(&self) -> (usize, usize) {
         (self.tables.registered.len(), self.tables.cells.len())
+    }
+}
+
+// Accessibility reads core children, never the realized-cell registry.
+impl Renderer {
+    /// The table of a body row, including an unrealized published neighbour.
+    pub(super) fn accessibility_row_table(&self, row: NodeRef<'_>) -> Option<NodeId> {
+        let body = row.parent()?;
+        props(body)?.list.as_ref()?;
+        let table = body.parent()?;
+        let slot = self.nodes.slot(table.id())?;
+        self.tables
+            .registered
+            .contains_key(&slot)
+            .then_some(table.id())
+    }
+
+    /// Active cell binding independent of whether the cell has layout.
+    pub(super) fn accessibility_cell_column(&self, cell: NodeRef<'_>) -> Option<(NodeId, u8)> {
+        let binding = self.cell_binding(cell)?;
+        Some((self.nodes.get(binding.table).id, binding.column))
+    }
+
+    /// Computes each in-flow column title once for one snapshot's table cache.
+    pub(super) fn accessibility_table_titles(
+        &self,
+        tree: &Tree,
+        table: NodeId,
+        mut title: impl FnMut(NodeRef<'_>) -> String,
+    ) -> Vec<String> {
+        self.tables
+            .a11y_titles
+            .set(self.tables.a11y_titles.get() + 1);
+        let slot = self
+            .nodes
+            .slot(table)
+            .unwrap_or_else(|| unreachable!("registered table"));
+        let layout = self
+            .tables
+            .registered
+            .get(&slot)
+            .unwrap_or_else(|| unreachable!("registered table"));
+        let Some(header) = layout.header.and_then(|header| tree.get(header)) else {
+            return Vec::new();
+        };
+        header
+            .children()
+            .filter(|pane| {
+                props(*pane).is_some_and(|props| {
+                    !props.hidden
+                        && !super::layer_closed(props)
+                        && !super::split::absolute(self, *pane)
+                })
+            })
+            .map(&mut title)
+            .collect()
+    }
+
+    /// Counts joined labels separately from native mirror work.
+    pub(super) fn count_table_row_name(&self) {
+        self.tables.a11y_rows.set(self.tables.a11y_rows.get() + 1);
+    }
+
+    /// Table title passes and joined row labels, for deterministic snapshot tests.
+    #[cfg(test)]
+    pub(crate) fn table_accessibility_counts(&self) -> (u64, u64) {
+        (self.tables.a11y_titles.get(), self.tables.a11y_rows.get())
     }
 }

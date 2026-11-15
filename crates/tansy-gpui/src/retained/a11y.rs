@@ -357,6 +357,7 @@ impl Entry {
 /// be expressed. Indices never escape the private builder.
 #[derive(Clone, Default)]
 struct Snapshot {
+    table_names: lists::TableNames,
     entries: Vec<Entry>,
     roots: Vec<Index>,
     focus: Option<Index>,
@@ -566,6 +567,8 @@ impl Snapshot {
             }) {
                 node.set_modal();
             }
+            self.table_names
+                .publish(tree, renderer, core, row.is_some(), &mut node);
             input_semantics(&mut node, core);
             node.set_bounds(presented_bounds(tree, renderer, core, bounds, work, scale));
             if clips {
