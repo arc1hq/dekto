@@ -2,10 +2,11 @@
 use super::{Renderer, focus::LastInput};
 use crate::selection_colors::StepperColors;
 use gpui::{
-    BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Path, Pixels, Point, point, px, quad,
-    size,
+    BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Path, PathVertex, Pixels,
+    Point, point, px, quad, size,
 };
 use std::f32::consts::FRAC_1_SQRT_2;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tansy_core::{
     Batch, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch, StepperAdjustError,
@@ -567,14 +568,14 @@ fn chevron_paths(
     up_ink: Hsla,
     down_ink: Hsla,
 ) -> (Inked, Option<Inked>) {
-    let mut upper = Path::new(chevron_tip(up, -1.0));
-    chevron(&mut upper, up, -1.0);
-    if up_ink == down_ink {
-        chevron(&mut upper, down, 1.0);
+    let [upper_template, lower_template] = &*CHEVRONS;
+    let shared = up_ink == down_ink;
+    let mut upper = upper_template.path(up, if shared { 2 } else { 1 });
+    if shared {
+        lower_template.append(&mut upper, down);
         return ((upper, up_ink), None);
     }
-    let mut lower = Path::new(chevron_tip(down, 1.0));
-    chevron(&mut lower, down, 1.0);
+    let lower = lower_template.path(down, 1);
     ((upper, up_ink), Some((lower, down_ink)))
 }
 
@@ -642,45 +643,186 @@ fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQ
     )
 }
 
-/// The outer point of a chevron's mitre: where both arms' outer edges meet on the centre
-/// line. `pointing` is -1 for an Up chevron and 1 for a Down one.
-fn chevron_tip(centre: Point<Pixels>, pointing: f32) -> Point<Pixels> {
-    let mitre = CHEVRON_RADIUS * CHEVRON_REACH.hypot(CHEVRON_DROP) / CHEVRON_REACH;
-    point(centre.x, centre.y + px(pointing * (CHEVRON_APEX + mitre)))
+/// Immutable offsets in the original triangle order. Snapping happens to the centres
+/// before this point, so the same templates serve every device scale.
+static CHEVRONS: LazyLock<[ChevronTemplate; 2]> =
+    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::new));
+
+struct ChevronTemplate {
+    vertices: Vec<Point<Pixels>>,
+    minimum: Point<Pixels>,
+    maximum: Point<Pixels>,
 }
 
-/// Appends one chevron centred on `centre` that points up (`pointing` -1) or down (1):
-/// two arms of constant width that meet in a mitre on the centre line, each ending in a
-/// round cap. Twelve triangles that never overlap, so a translucent ink stays even.
-fn chevron(path: &mut Path<Pixels>, centre: Point<Pixels>, pointing: f32) {
-    let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
-    let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
-    let at = |x: f32, y: f32| point(centre.x + px(x), centre.y + px(y));
-    let apex = pointing * CHEVRON_APEX;
-    let outer_tip = chevron_tip(centre, pointing);
-    let inner_tip = at(0.0, apex - pointing * mitre);
-    let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
-    for side in [-1.0, 1.0] {
-        let end = (side * CHEVRON_REACH, apex - pointing * CHEVRON_DROP);
-        // Unit direction from the apex to the end, and the normal on the pointing side.
-        let along = (end.0 / length, -pointing * CHEVRON_DROP / length);
-        let normal = (
-            side * CHEVRON_DROP / length,
-            pointing * CHEVRON_REACH / length,
-        );
-        let offset = |(normal_weight, along_weight): (f32, f32)| {
-            at(
-                end.0 + CHEVRON_RADIUS * (normal_weight * normal.0 + along_weight * along.0),
-                end.1 + CHEVRON_RADIUS * (normal_weight * normal.1 + along_weight * along.1),
-            )
-        };
-        let end_outer = offset((1.0, 0.0));
-        let end_inner = offset((-1.0, 0.0));
-        path.push_triangle((outer_tip, end_outer, end_inner), solid);
-        path.push_triangle((outer_tip, end_inner, inner_tip), solid);
-        let centre_of_cap = at(end.0, end.1);
-        for (from, to) in CAP.iter().zip(CAP.iter().skip(1)) {
-            path.push_triangle((centre_of_cap, offset(*from), offset(*to)), solid);
+impl ChevronTemplate {
+    fn new(pointing: f32) -> Self {
+        let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
+        let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
+        let apex = pointing * CHEVRON_APEX;
+        let outer_tip = point(px(0.0), px(pointing * (CHEVRON_APEX + mitre)));
+        let inner_tip = point(px(0.0), px(apex - pointing * mitre));
+        let mut vertices = Vec::with_capacity(36);
+        for side in [-1.0, 1.0] {
+            let end = (side * CHEVRON_REACH, apex - pointing * CHEVRON_DROP);
+            let along = (end.0 / length, -pointing * CHEVRON_DROP / length);
+            let normal = (
+                side * CHEVRON_DROP / length,
+                pointing * CHEVRON_REACH / length,
+            );
+            let offset = |(normal_weight, along_weight): (f32, f32)| {
+                point(
+                    px(end.0
+                        + CHEVRON_RADIUS * (normal_weight * normal.0 + along_weight * along.0)),
+                    px(end.1
+                        + CHEVRON_RADIUS * (normal_weight * normal.1 + along_weight * along.1)),
+                )
+            };
+            let end_outer = offset((1.0, 0.0));
+            let end_inner = offset((-1.0, 0.0));
+            vertices.extend([
+                outer_tip, end_outer, end_inner, outer_tip, end_inner, inner_tip,
+            ]);
+            let centre_of_cap = point(px(end.0), px(end.1));
+            for (from, to) in CAP.iter().zip(CAP.iter().skip(1)) {
+                vertices.extend([centre_of_cap, offset(*from), offset(*to)]);
+            }
+        }
+        let mut minimum = outer_tip;
+        let mut maximum = outer_tip;
+        for vertex in &vertices {
+            minimum.x = minimum.x.min(vertex.x);
+            minimum.y = minimum.y.min(vertex.y);
+            maximum.x = maximum.x.max(vertex.x);
+            maximum.y = maximum.y.max(vertex.y);
+        }
+        Self {
+            vertices,
+            minimum,
+            maximum,
+        }
+    }
+
+    fn path(&self, centre: Point<Pixels>, count: usize) -> Path<Pixels> {
+        let mut path = Path::new(centre);
+        path.vertices = Vec::with_capacity(self.vertices.len() * count);
+        path.bounds = self.bounds(centre);
+        self.append_vertices(&mut path, centre);
+        path
+    }
+
+    fn bounds(&self, centre: Point<Pixels>) -> Bounds<Pixels> {
+        let minimum = centre + self.minimum;
+        let maximum = centre + self.maximum;
+        Bounds::new(minimum, size(maximum.x - minimum.x, maximum.y - minimum.y))
+    }
+
+    fn append(&self, path: &mut Path<Pixels>, centre: Point<Pixels>) {
+        path.bounds = path.bounds.union(&self.bounds(centre));
+        self.append_vertices(path, centre);
+    }
+
+    fn append_vertices(&self, path: &mut Path<Pixels>, centre: Point<Pixels>) {
+        path.vertices
+            .extend(self.vertices.iter().map(|offset| PathVertex {
+                xy_position: centre + *offset,
+                st_position: point(0.0, 1.0),
+                content_mask: ContentMask::default(),
+            }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_chevrons_preserve_vertices_and_scaled_coverage() {
+        let ink = gpui::black();
+        let dim = ink.opacity(0.4);
+        for scale in [1.0, 2.0] {
+            for (up, down) in [
+                (point(px(13.0), px(19.0)), point(px(13.0), px(32.0))),
+                (point(px(-7.5), px(3.5)), point(px(-7.5), px(16.5))),
+                (point(px(1001.0), px(999.5)), point(px(1001.0), px(1012.5))),
+            ] {
+                for down_ink in [ink, dim] {
+                    let (actual, actual_down) = chevron_paths(up, down, ink, down_ink);
+                    let mut expected = Path::new(chevron_tip(up, -1.0));
+                    chevron(&mut expected, up, -1.0);
+                    if ink == down_ink {
+                        chevron(&mut expected, down, 1.0);
+                        assert!(actual_down.is_none());
+                    } else {
+                        let mut expected_down = Path::new(chevron_tip(down, 1.0));
+                        chevron(&mut expected_down, down, 1.0);
+                        let Some((actual_down, color)) = actual_down else {
+                            unreachable!("different inks split the paths");
+                        };
+                        assert_eq!(color, down_ink);
+                        assert_path(&actual_down, &expected_down, scale);
+                    }
+                    assert_eq!(actual.1, ink);
+                    assert_path(&actual.0, &expected, scale);
+                }
+            }
+        }
+    }
+
+    fn assert_path(actual: &Path<Pixels>, expected: &Path<Pixels>, scale: f32) {
+        assert_eq!(actual.bounds, expected.bounds);
+        assert_eq!(actual.vertices.len(), expected.vertices.len());
+        assert_eq!(actual.vertices.capacity(), actual.vertices.len());
+        for (actual, expected) in actual
+            .scale(scale)
+            .vertices
+            .iter()
+            .zip(expected.scale(scale).vertices.iter())
+        {
+            assert_eq!(actual.xy_position, expected.xy_position);
+            assert_eq!(actual.st_position, expected.st_position);
+            assert_eq!(actual.content_mask, expected.content_mask);
+        }
+    }
+    /// The outer point of a chevron's mitre: where both arms' outer edges meet on the centre
+    /// line. `pointing` is -1 for an Up chevron and 1 for a Down one.
+    fn chevron_tip(centre: Point<Pixels>, pointing: f32) -> Point<Pixels> {
+        let mitre = CHEVRON_RADIUS * CHEVRON_REACH.hypot(CHEVRON_DROP) / CHEVRON_REACH;
+        point(centre.x, centre.y + px(pointing * (CHEVRON_APEX + mitre)))
+    }
+
+    /// Appends one chevron centred on `centre` that points up (`pointing` -1) or down (1):
+    /// two arms of constant width that meet in a mitre on the centre line, each ending in a
+    /// round cap. Twelve triangles that never overlap, so a translucent ink stays even.
+    fn chevron(path: &mut Path<Pixels>, centre: Point<Pixels>, pointing: f32) {
+        let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
+        let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
+        let at = |x: f32, y: f32| point(centre.x + px(x), centre.y + px(y));
+        let apex = pointing * CHEVRON_APEX;
+        let outer_tip = chevron_tip(centre, pointing);
+        let inner_tip = at(0.0, apex - pointing * mitre);
+        let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
+        for side in [-1.0, 1.0] {
+            let end = (side * CHEVRON_REACH, apex - pointing * CHEVRON_DROP);
+            // Unit direction from the apex to the end, and the normal on the pointing side.
+            let along = (end.0 / length, -pointing * CHEVRON_DROP / length);
+            let normal = (
+                side * CHEVRON_DROP / length,
+                pointing * CHEVRON_REACH / length,
+            );
+            let offset = |(normal_weight, along_weight): (f32, f32)| {
+                at(
+                    end.0 + CHEVRON_RADIUS * (normal_weight * normal.0 + along_weight * along.0),
+                    end.1 + CHEVRON_RADIUS * (normal_weight * normal.1 + along_weight * along.1),
+                )
+            };
+            let end_outer = offset((1.0, 0.0));
+            let end_inner = offset((-1.0, 0.0));
+            path.push_triangle((outer_tip, end_outer, end_inner), solid);
+            path.push_triangle((outer_tip, end_inner, inner_tip), solid);
+            let centre_of_cap = at(end.0, end.1);
+            for (from, to) in CAP.iter().zip(CAP.iter().skip(1)) {
+                path.push_triangle((centre_of_cap, offset(*from), offset(*to)), solid);
+            }
         }
     }
 }
