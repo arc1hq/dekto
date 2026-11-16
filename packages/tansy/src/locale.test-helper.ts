@@ -1,0 +1,48 @@
+import type { Locale } from "./protocol.js";
+
+/** The en-US locale native publishes on non-macOS hosts; for test environments. */
+export const enUSLocale: Locale = Object.freeze({
+  tag: "en-US",
+  date_pattern: "M/d/y",
+  long_date_pattern: "EEEE, MMMM d, y",
+  first_weekday: 1,
+  digits: Object.freeze(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]),
+  months: Object.freeze([
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ]),
+  months_standalone: Object.freeze([
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ]),
+  weekdays: Object.freeze([
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ]),
+  weekdays_very_short: Object.freeze(["S", "M", "T", "W", "T", "F", "S"]),
+});

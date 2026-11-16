@@ -3,16 +3,22 @@ use crate::application::Surface;
 use gpui::{Context, Window, WindowAppearance};
 use std::{
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tansy_core::{ColorScheme, EnvironmentError, EnvironmentSnapshot, NodeId, WindowDimensions};
+use tansy_core::{
+    ColorScheme, EnvironmentError, EnvironmentSnapshot, Locale, NodeId, WindowDimensions,
+};
 
 const INTERVAL: Duration = Duration::from_millis(100);
 
+/// Samples the window. The locale is the one last captured, shared rather than read
+/// again: bounds and appearance samples never touch Foundation.
 pub(crate) fn capture(
     root: NodeId,
     window: &Window,
     titlebar: crate::Titlebar,
+    locale: &Arc<Locale>,
 ) -> EnvironmentSnapshot {
     let viewport = window.viewport_size();
     EnvironmentSnapshot {
@@ -37,6 +43,7 @@ pub(crate) fn capture(
             scale: f64::from(window.scale_factor()),
             font_scale: 1.0,
         },
+        locale: locale.clone(),
     }
 }
 
@@ -98,6 +105,62 @@ impl State {
         self.last_publish = now;
         Ok(Some(self.published.clone()))
     }
+
+    /// The locale later samples carry.
+    pub(crate) fn locale(&self) -> &Arc<Locale> {
+        &self.latest.locale
+    }
+
+    /// Adopts a fresh locale capture and makes the next [`State::publish`] at or after
+    /// `now` publish at once, outside the bounds interval, even when no value changed:
+    /// a time-zone change republishes so JS recomputes "today". Returns a diagnostic,
+    /// and keeps the previous locale, if the result would not validate.
+    pub(crate) fn replace_locale(
+        &mut self,
+        locale: Arc<Locale>,
+        now: Instant,
+    ) -> Option<EnvironmentError> {
+        let mut candidate = self.latest.clone();
+        candidate.locale = locale;
+        if let Err(error) = candidate.validate(&[self.published.root]) {
+            return Some(error);
+        }
+        self.latest = candidate;
+        if !self.exhausted {
+            self.deadline = Some(now);
+        }
+        None
+    }
+}
+
+/// Where the locale comes from: its first capture, the system time zone it was read
+/// under, and whether window activation reads both again.
+pub(crate) struct NativeLocale {
+    pub(crate) current: crate::locale::Captured,
+    pub(crate) time_zone: String,
+    pub(crate) live: bool,
+}
+
+impl NativeLocale {
+    /// A fixed capture that never changes by itself; tests drive
+    /// [`Surface::locale_sample`] and [`Surface::locale_changed`] directly.
+    #[cfg(test)]
+    pub(crate) fn fixed(current: crate::locale::Captured) -> Self {
+        Self {
+            current,
+            time_zone: String::new(),
+            live: false,
+        }
+    }
+
+    /// The current user locale and system time zone, re-read on each activation.
+    fn live() -> Self {
+        Self {
+            current: crate::locale::current(),
+            time_zone: crate::locale::system_time_zone(),
+            live: true,
+        }
+    }
 }
 
 pub(crate) struct Controller {
@@ -107,7 +170,25 @@ pub(crate) struct Controller {
     diagnostic: Rc<dyn Fn(EnvironmentError)>,
     timer: Option<gpui::Task<()>>,
     armed: Option<Instant>,
+    /// The fallback last reported, so an unchanged one is reported once.
+    reported: Option<crate::locale::Fallback>,
+    /// The system time zone the published locale was read under.
+    time_zone: String,
+    /// Re-reads the locale and time zone when the window becomes active.
+    _locale_watch: Option<gpui::Subscription>,
     _subscriptions: [gpui::Subscription; 3],
+}
+
+impl Controller {
+    fn report(&mut self, fallback: Option<crate::locale::Fallback>) {
+        if fallback == self.reported {
+            return;
+        }
+        for error in fallback.iter().flat_map(|fallback| &fallback.errors) {
+            (self.diagnostic)(EnvironmentError::Locale(*error));
+        }
+        self.reported = fallback;
+    }
 }
 
 impl Surface {
@@ -118,8 +199,9 @@ impl Surface {
         callback: Rc<dyn Fn(EnvironmentSnapshot)>,
         diagnostic: Rc<dyn Fn(EnvironmentError)>,
         titlebar: crate::Titlebar,
+        locale: NativeLocale,
     ) -> Result<EnvironmentSnapshot, EnvironmentError> {
-        let initial = capture(self.root, window, titlebar);
+        let initial = capture(self.root, window, titlebar, &locale.current.locale);
         let state = State::new(initial.clone(), cx.background_executor().now())?;
         let bounds = cx.observe_window_bounds(window, |surface, window, cx| {
             surface.sample_environment(window, cx);
@@ -135,25 +217,87 @@ impl Surface {
                 let _ = surface.update(cx, |surface, _| surface.environment = None);
             }
         });
-        self.environment = Some(Controller {
+        let mut controller = Controller {
             state,
             titlebar,
             callback,
             diagnostic,
             timer: None,
             armed: None,
+            reported: None,
+            time_zone: locale.time_zone,
+            _locale_watch: locale.live.then(|| {
+                // System Settings changes reach an app that is not frontmost, so the
+                // next activation sees them. Observing Foundation's change
+                // notifications directly needs `unsafe`, which this crate may not use.
+                cx.observe_window_activation(window, |surface, window, cx| {
+                    if window.is_window_active() {
+                        surface.locale_sample(
+                            crate::locale::current(),
+                            crate::locale::system_time_zone(),
+                            cx,
+                        );
+                    }
+                })
+            }),
             _subscriptions: [bounds, appearance, closed],
-        });
+        };
+        controller.report(locale.current.fallback);
+        self.environment = Some(controller);
         Ok(initial)
+    }
+
+    /// Compares a fresh platform reading with the published one and, when the locale
+    /// or the system time zone differs, publishes through [`Surface::locale_changed`].
+    /// An unchanged reading publishes nothing.
+    pub(crate) fn locale_sample(
+        &mut self,
+        captured: crate::locale::Captured,
+        time_zone: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(controller) = &mut self.environment else {
+            // The window closed before the activation callback ran.
+            return;
+        };
+        if *captured.locale == **controller.state.locale() && time_zone == controller.time_zone {
+            controller.report(captured.fallback);
+            return;
+        }
+        controller.time_zone = time_zone;
+        self.locale_changed(captured, cx);
+    }
+
+    /// Adopts a new locale capture and publishes a new environment revision at once,
+    /// whether or not any value changed: [`Surface::locale_sample`] calls it for a
+    /// time-zone change with an equal locale, so JS recomputes "today". Nothing here
+    /// waits on JS.
+    pub(crate) fn locale_changed(
+        &mut self,
+        captured: crate::locale::Captured,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(controller) = &mut self.environment else {
+            // The window closed before this reading arrived.
+            return;
+        };
+        controller.report(captured.fallback);
+        let now = cx.background_executor().now();
+        if let Some(error) = controller.state.replace_locale(captured.locale, now) {
+            (controller.diagnostic)(error);
+        }
+        self.flush_environment(cx);
     }
 
     fn sample_environment(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(controller) = &mut self.environment {
-            if let Some(error) =
-                controller
-                    .state
-                    .sample(capture(self.root, window, controller.titlebar))
-            {
+            let sample = capture(
+                self.root,
+                window,
+                controller.titlebar,
+                controller.state.locale(),
+            );
+            if let Some(error) = controller.state.sample(sample) {
                 (controller.diagnostic)(error);
             }
             self.flush_environment(cx);
@@ -203,12 +347,14 @@ pub(crate) fn install(
 ) -> Result<EnvironmentSnapshot, crate::RunError> {
     window
         .update(cx, |surface, window, cx| {
+            let locale = NativeLocale::live();
             surface.install_environment(
                 window,
                 cx,
                 Rc::from(callback.unwrap_or_else(|| Box::new(|_| {}))),
                 Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
                 titlebar,
+                locale,
             )
         })
         .map_err(|error| crate::RunError::Window(error.into()))?

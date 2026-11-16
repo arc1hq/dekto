@@ -5,6 +5,7 @@ import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
 import { type Batch, type Event, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 // Exercise the public component through the real reconciler and schema-checked batches.
 const source = `import React from 'react';
@@ -49,6 +50,7 @@ function realm(colorScheme: "light" | "dark" | null = null) {
         revision: 0,
         color_scheme: colorScheme,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

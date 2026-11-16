@@ -17,6 +17,7 @@ import {
   OutlineSource,
 } from "./outline-source.js";
 import { type Batch, MAX_LIST_SPLICES, PROTOCOL_VERSION } from "./protocol.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 type Item = OutlineItem<number>;
 const item = (key: string, children?: readonly Item[]): Item => ({
@@ -407,6 +408,7 @@ async function realm(windowed: boolean) {
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

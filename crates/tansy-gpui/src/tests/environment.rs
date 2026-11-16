@@ -2,7 +2,8 @@
 // Test assertions unwrap only values whose presence is the behavior under test.
 
 use super::*;
-use crate::application::environment::{State, capture};
+use crate::application::environment::{NativeLocale, State, capture};
+use crate::locale::Captured;
 use std::time::{Duration, Instant};
 use tansy_core::{ColorScheme, EnvironmentError, EnvironmentSnapshot, WindowDimensions};
 
@@ -11,12 +12,17 @@ fn assert_number(actual: f64, expected: f64) {
     assert_eq!(actual.to_bits(), expected.to_bits());
 }
 
+fn en_us() -> std::sync::Arc<tansy_core::Locale> {
+    std::sync::Arc::new(tansy_core::Locale::en_us())
+}
+
 fn sample(width: f64) -> EnvironmentSnapshot {
     EnvironmentSnapshot {
         root: id(0),
         revision: 0,
         color_scheme: Some(ColorScheme::Dark),
         titlebar: tansy_core::Titlebar::default(),
+        locale: std::sync::Arc::new(tansy_core::Locale::en_us()),
         window: WindowDimensions {
             width,
             height: 480.0,
@@ -161,7 +167,7 @@ fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
     let counted = updates.clone();
     let initial = cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
-            let expected = capture(id(0), window, crate::Titlebar::Standard);
+            let expected = capture(id(0), window, crate::Titlebar::Standard, &en_us());
             let initial = surface.install_environment(
                 window,
                 cx,
@@ -171,6 +177,7 @@ fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
                 }),
                 Rc::new(|_| unreachable!("valid native sample")),
                 crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
             )?;
             assert_eq!(initial, expected);
             assert_eq!(initial.revision, 0);
@@ -260,7 +267,8 @@ fn invalid_native_initial_fails_and_fatal_apply_revokes_pending_work() -> TestRe
                     cx,
                     Rc::new(|_| {}),
                     Rc::new(|_| {}),
-                    crate::Titlebar::Standard
+                    crate::Titlebar::Standard,
+                    NativeLocale::fixed(Captured::en_us()),
                 ),
                 Err(EnvironmentError::Window)
             );
@@ -272,6 +280,7 @@ fn invalid_native_initial_fails_and_fatal_apply_revokes_pending_work() -> TestRe
                 Rc::new(|_| unreachable!("pending publication must be canceled")),
                 Rc::new(|_| unreachable!("valid native sample")),
                 crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
             )
         })
     })?;
@@ -299,6 +308,7 @@ fn another_windows_close_keeps_delivery_and_its_own_close_ends_it() -> TestResul
                 Rc::new(move |snapshot| retained.borrow_mut().push(snapshot)),
                 Rc::new(|_| unreachable!("valid native sample")),
                 crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
             )
         })
     })?;
@@ -476,13 +486,14 @@ fn transparent_capture_and_bounds_observer_keep_launch_height() -> TestResult {
     cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
             let mode = crate::Titlebar::Transparent { height: 40.0 };
-            let expected = capture(id(0), window, mode);
+            let expected = capture(id(0), window, mode, &en_us());
             let initial = surface.install_environment(
                 window,
                 cx,
                 Rc::new(move |snapshot| retained.borrow_mut().push(snapshot)),
                 Rc::new(|_| unreachable!("valid native sample")),
                 mode,
+                NativeLocale::fixed(Captured::en_us()),
             )?;
             assert_eq!(initial, expected);
             assert_eq!(
@@ -537,4 +548,438 @@ fn malformed_live_button_frames_are_invalid_samples() {
             );
         }
     }
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+/// Foundation's `en_US` output, as strings.
+fn raw_en_us() -> crate::locale::Raw {
+    let locale = tansy_core::Locale::en_us();
+    let owned = |values: &[Box<str>]| values.iter().map(ToString::to_string).collect();
+    crate::locale::Raw {
+        identifier: "en_US@rg=bdzzzz".into(),
+        date_pattern: "M/d/y".into(),
+        long_date_pattern: "EEEE, MMMM d, y".into(),
+        first_weekday: 1,
+        digits: owned(&locale.digits),
+        months: owned(&locale.months),
+        months_standalone: owned(&locale.months_standalone),
+        weekdays: owned(&locale.weekdays),
+        weekdays_very_short: owned(&locale.weekdays_very_short),
+    }
+}
+
+#[test]
+fn admitted_capture_keeps_valid_platform_strings() {
+    use crate::locale::admit;
+    let captured = admit(raw_en_us());
+    assert_eq!(captured.fallback, None);
+    assert_eq!(*captured.locale, tansy_core::Locale::en_us());
+    // ar_EG: right-to-left marks in the pattern, Arabic-Indic digits, Saturday first.
+    let mut arabic = raw_en_us();
+    arabic.identifier = "ar_EG".into();
+    arabic.date_pattern = "d\u{200f}/M\u{200f}/y".into();
+    arabic.first_weekday = 7;
+    arabic.digits = strings(&["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]);
+    arabic.weekdays_very_short = strings(&["ح", "ن", "ث", "ر", "خ", "ج", "س"]);
+    let captured = admit(arabic);
+    assert_eq!(captured.fallback, None);
+    assert_eq!(&*captured.locale.tag, "ar-EG");
+    assert_eq!(&*captured.locale.date_pattern, "d\u{200f}/M\u{200f}/y");
+    assert_eq!(captured.locale.first_weekday, 7);
+    assert_eq!(&*captured.locale.digits[9], "٩");
+    // fa_IR: Extended Arabic-Indic digits.
+    let mut persian = raw_en_us();
+    persian.identifier = "fa_IR@calendar=persian".into();
+    persian.date_pattern = "y/M/d".into();
+    persian.digits = strings(&["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"]);
+    let captured = admit(persian);
+    assert_eq!(captured.fallback, None);
+    assert_eq!(&*captured.locale.tag, "fa-IR");
+    assert_eq!(&*captured.locale.digits[0], "۰");
+}
+
+#[test]
+fn admitted_capture_falls_back_per_field_and_names_every_field() {
+    use crate::locale::{FALLBACK_DATE_PATTERN, FALLBACK_LONG_DATE_PATTERN, Fallback, admit};
+    use tansy_core::{LocaleError, NameList, PatternError, PatternKind};
+    let mut raw = raw_en_us();
+    // An era field, as a non-Gregorian calendar's pattern can carry.
+    raw.date_pattern = "G y-MM-dd".into();
+    raw.long_date_pattern = "EEEE, d MMMM y G".into();
+    *raw.months.get_mut(3).unwrap() = "a".repeat(129);
+    raw.weekdays.pop();
+    raw.first_weekday = 0;
+    raw.identifier = "@".into();
+    let captured = admit(raw);
+    let locale = &captured.locale;
+    assert_eq!(locale.validate(), Ok(()));
+    assert_eq!(&*locale.tag, "en-US");
+    assert_eq!(&*locale.date_pattern, FALLBACK_DATE_PATTERN);
+    assert_eq!(&*locale.long_date_pattern, FALLBACK_LONG_DATE_PATTERN);
+    assert_eq!(locale.first_weekday, 1);
+    assert_eq!(locale.months, tansy_core::Locale::en_us().months);
+    assert_eq!(locale.weekdays, tansy_core::Locale::en_us().weekdays);
+    assert_eq!(
+        captured.fallback,
+        Some(Fallback {
+            errors: vec![
+                LocaleError::Tag,
+                LocaleError::Pattern {
+                    kind: PatternKind::Date,
+                    error: PatternError::UnknownField,
+                },
+                LocaleError::Pattern {
+                    kind: PatternKind::LongDate,
+                    error: PatternError::UnknownField,
+                },
+                LocaleError::FirstWeekday,
+                LocaleError::Names(NameList::Months),
+                LocaleError::Names(NameList::Weekdays),
+            ],
+        })
+    );
+    // Each list that would break the 8 KiB limit falls back; earlier ones stay.
+    let mut raw = raw_en_us();
+    let quotes = "\"".repeat(128);
+    for names in [
+        &mut raw.months,
+        &mut raw.months_standalone,
+        &mut raw.weekdays,
+        &mut raw.weekdays_very_short,
+    ] {
+        names.fill(quotes.clone());
+    }
+    let captured = admit(raw);
+    assert_eq!(
+        captured.fallback.map(|fallback| fallback.errors),
+        Some(vec![LocaleError::Size, LocaleError::Size])
+    );
+    assert_eq!(&*captured.locale.months[0], quotes.as_str());
+    assert_eq!(&*captured.locale.months_standalone[11], quotes.as_str());
+    assert_eq!(
+        captured.locale.weekdays,
+        tansy_core::Locale::en_us().weekdays
+    );
+    assert_eq!(
+        captured.locale.weekdays_very_short,
+        tansy_core::Locale::en_us().weekdays_very_short
+    );
+    // A count mismatch and a digit outside its bound.
+    let mut raw = raw_en_us();
+    raw.digits.push("10".into());
+    raw.months_standalone.truncate(11);
+    let errors = admit(raw).fallback.map(|fallback| fallback.errors);
+    assert_eq!(
+        errors,
+        Some(vec![
+            LocaleError::Digits,
+            LocaleError::Names(NameList::MonthsStandalone)
+        ])
+    );
+    let mut raw = raw_en_us();
+    *raw.digits.get_mut(4).unwrap() = "123456789".into();
+    raw.first_weekday = 300;
+    let errors = admit(raw).fallback.map(|fallback| fallback.errors);
+    assert_eq!(
+        errors,
+        Some(vec![LocaleError::FirstWeekday, LocaleError::Digits])
+    );
+}
+
+#[test]
+fn identifiers_map_to_bcp47_and_gain_a_gregorian_calendar() {
+    use crate::locale::{bcp47, gregorian};
+    for (identifier, tag) in [
+        ("en_US", "en-US"),
+        ("en_US@rg=bdzzzz", "en-US"),
+        ("zh_Hans_CN", "zh-Hans-CN"),
+        ("th_TH@calendar=buddhist;numbers=thai", "th-TH"),
+    ] {
+        assert_eq!(bcp47(identifier), tag);
+    }
+    for (identifier, expected) in [
+        ("en_US", "en_US@calendar=gregorian"),
+        ("en_US@rg=bdzzzz", "en_US@rg=bdzzzz;calendar=gregorian"),
+        (
+            "th_TH@calendar=buddhist;numbers=thai",
+            "th_TH@numbers=thai;calendar=gregorian",
+        ),
+        ("fa_IR@Calendar=persian", "fa_IR@calendar=gregorian"),
+    ] {
+        assert_eq!(gregorian(identifier), expected);
+    }
+}
+
+#[test]
+fn locale_change_publishes_at_once_and_time_zone_republishes_unchanged() -> TestResult {
+    let now = Instant::now();
+    let mut state = State::new(sample(640.0), now)?;
+    let mut german = tansy_core::Locale::en_us();
+    german.tag = "de-DE".into();
+    german.first_weekday = 2;
+    let german = std::sync::Arc::new(german);
+    assert_eq!(state.replace_locale(german.clone(), now), None);
+    // No 100 ms interval: the change publishes at the same instant.
+    let published = state.publish(now)?.unwrap();
+    assert_eq!(published.revision, 1);
+    assert_eq!(published.locale, german);
+    // A later bounds sample carries the new locale and is throttled as before.
+    let mut wider = sample(700.0);
+    wider.locale = state.locale().clone();
+    state.sample(wider);
+    assert_eq!(state.publish(now + Duration::from_millis(99))?, None);
+    // A time-zone change recaptures an equal locale and still republishes,
+    // carrying the pending bounds sample with it.
+    assert_eq!(
+        state.replace_locale(
+            std::sync::Arc::new((*german).clone()),
+            now + Duration::from_millis(50)
+        ),
+        None
+    );
+    let republished = state.publish(now + Duration::from_millis(50))?.unwrap();
+    assert_eq!(republished.revision, 2);
+    assert_number(republished.window.width, 700.0);
+    assert_eq!(republished.locale, german);
+    assert_eq!(state.deadline, None);
+    // An invalid locale keeps the last good one.
+    let invalid = std::sync::Arc::new(tansy_core::Locale {
+        first_weekday: 0,
+        ..tansy_core::Locale::en_us()
+    });
+    assert_eq!(
+        state.replace_locale(invalid, now),
+        Some(EnvironmentError::Locale(
+            tansy_core::LocaleError::FirstWeekday
+        ))
+    );
+    assert_eq!(state.locale(), &german);
+    // Exhaustion is reported once; later forced publications are dropped.
+    let mut last = sample(640.0);
+    last.revision = tansy_core::MAX_ID;
+    let mut state = State::new(last.clone(), now)?;
+    assert_eq!(state.replace_locale(german.clone(), now), None);
+    assert_eq!(state.publish(now), Err(EnvironmentError::Revision));
+    assert_eq!(state.replace_locale(german, now), None);
+    assert_eq!(state.deadline, None);
+    assert_eq!(state.publish(now)?, None);
+    assert_eq!(state.published, last);
+    Ok(())
+}
+
+#[test]
+fn locale_change_handler_publishes_new_revision_and_reports_fallback_once() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let retained = delivered.clone();
+    let reported = diagnostics.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.install_environment(
+                window,
+                cx,
+                Rc::new(move |snapshot| retained.borrow_mut().push(snapshot)),
+                Rc::new(move |error| reported.borrow_mut().push(error)),
+                crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
+            )
+        })
+    })?;
+    let mut raw = raw_en_us();
+    raw.identifier = "de_DE".into();
+    raw.date_pattern = "d.M.y".into();
+    raw.first_weekday = 2;
+    raw.long_date_pattern = "EEEE, d. MMMM y G".into();
+    let german = crate::locale::admit(raw);
+    // The handler runs on the main thread; no clock advance is needed.
+    cx.update(|_, cx| view.update(cx, |surface, cx| surface.locale_changed(german.clone(), cx)));
+    {
+        let delivered = delivered.borrow();
+        assert_eq!(delivered.len(), 1);
+        let snapshot = delivered.first().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(&*snapshot.locale.tag, "de-DE");
+        assert_eq!(&*snapshot.locale.date_pattern, "d.M.y");
+        assert_eq!(
+            &*snapshot.locale.long_date_pattern,
+            crate::locale::FALLBACK_LONG_DATE_PATTERN
+        );
+    }
+    assert_eq!(
+        *diagnostics.borrow(),
+        [EnvironmentError::Locale(tansy_core::LocaleError::Pattern {
+            kind: tansy_core::PatternKind::LongDate,
+            error: tansy_core::PatternError::UnknownField,
+        })]
+    );
+    // A time-zone change recaptures the same data: a new revision, no repeat
+    // of the unchanged fallback.
+    cx.update(|_, cx| view.update(cx, |surface, cx| surface.locale_changed(german, cx)));
+    assert_eq!(delivered.borrow().len(), 2);
+    assert_eq!(delivered.borrow().last().unwrap().revision, 2);
+    assert_eq!(diagnostics.borrow().len(), 1);
+    // Bounds samples after the change carry the new locale.
+    cx.simulate_resize(size(px(800.0), px(600.0)));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    let delivered = delivered.borrow();
+    let resized = delivered.last().unwrap();
+    assert_eq!(resized.revision, 3);
+    assert_eq!(&*resized.locale.tag, "de-DE");
+    Ok(())
+}
+
+#[test]
+fn initial_capture_fallback_is_reported_through_the_environment_diagnostic() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let reported = diagnostics.clone();
+    let mut raw = raw_en_us();
+    *raw.weekdays_very_short.get_mut(2).unwrap() = "T\u{1}".into();
+    let initial = cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.install_environment(
+                window,
+                cx,
+                Rc::new(|_| {}),
+                Rc::new(move |error| reported.borrow_mut().push(error)),
+                crate::Titlebar::Standard,
+                NativeLocale::fixed(crate::locale::admit(raw)),
+            )
+        })
+    })?;
+    assert_eq!(
+        initial.locale.weekdays_very_short,
+        tansy_core::Locale::en_us().weekdays_very_short
+    );
+    assert_eq!(
+        *diagnostics.borrow(),
+        [EnvironmentError::Locale(tansy_core::LocaleError::Names(
+            tansy_core::NameList::WeekdaysVeryShort
+        ))]
+    );
+    Ok(())
+}
+
+/// Reads fixed locales (never the user's) through the real Foundation layer.
+#[test]
+#[cfg(target_os = "macos")]
+fn fixed_locales_capture_through_foundation() {
+    use objc2_foundation::{NSLocale, NSString};
+    let capture = |identifier: &str| {
+        let raw = crate::locale::read(&NSLocale::localeWithLocaleIdentifier(&NSString::from_str(
+            identifier,
+        )));
+        let captured = crate::locale::admit(raw.clone());
+        assert_eq!(captured.fallback, None, "{identifier}: {raw:?}");
+        captured.locale
+    };
+    let english = capture("en_US");
+    assert_eq!(&*english.tag, "en-US");
+    assert_eq!(&*english.date_pattern, "M/d/y");
+    assert_eq!(&*english.long_date_pattern, "EEEE, MMMM d, y");
+    assert_eq!(english.first_weekday, 1);
+    assert_eq!(*english, tansy_core::Locale::en_us());
+    let german = capture("de_DE");
+    assert_eq!(&*german.tag, "de-DE");
+    assert_eq!(&*german.date_pattern, "d.M.y");
+    assert_eq!(german.first_weekday, 2);
+    assert_eq!(&*german.months[2], "März");
+    assert_eq!(&*german.digits.join(""), "0123456789");
+    let arabic = capture("ar_EG");
+    assert_eq!(&*arabic.tag, "ar-EG");
+    assert_eq!(&*arabic.date_pattern, "d\u{200f}/M\u{200f}/y");
+    assert_eq!(arabic.first_weekday, 7);
+    assert_eq!(&*arabic.digits.join(""), "٠١٢٣٤٥٦٧٨٩");
+    // Calendars other than Gregorian still capture Gregorian patterns and names.
+    for identifier in [
+        "fa_IR",
+        "th_TH",
+        "ja_JP@calendar=japanese",
+        "zh_CN",
+        "ko_KR",
+        "fi_FI",
+    ] {
+        let locale = capture(identifier);
+        println!(
+            "{identifier}: {} | {} | {} | {}",
+            locale.date_pattern,
+            locale.long_date_pattern,
+            locale.digits.join(""),
+            locale.months[0]
+        );
+    }
+    assert_eq!(&*capture("fa_IR").digits.join(""), "۰۱۲۳۴۵۶۷۸۹");
+}
+
+#[test]
+fn activation_reading_publishes_only_when_locale_or_time_zone_changed() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let retained = delivered.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.install_environment(
+                window,
+                cx,
+                Rc::new(move |snapshot| retained.borrow_mut().push(snapshot)),
+                Rc::new(|_| unreachable!("valid native sample")),
+                crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
+            )
+        })
+    })?;
+    let sample = |captured: Captured, zone: &str, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            view.update(cx, |surface, cx| {
+                surface.locale_sample(captured, zone.to_owned(), cx);
+            });
+        });
+    };
+    // An equal reading, as every activation without a settings change gives.
+    sample(Captured::en_us(), "", cx);
+    assert!(delivered.borrow().is_empty());
+    sample(Captured::en_us(), "Asia/Dhaka", cx);
+    assert_eq!(delivered.borrow().len(), 1);
+    assert_eq!(
+        *delivered.borrow().last().unwrap().locale,
+        tansy_core::Locale::en_us()
+    );
+    sample(Captured::en_us(), "Asia/Dhaka", cx);
+    assert_eq!(delivered.borrow().len(), 1);
+    let mut raw = raw_en_us();
+    raw.identifier = "de_DE".into();
+    sample(crate::locale::admit(raw), "Asia/Dhaka", cx);
+    assert_eq!(delivered.borrow().len(), 2);
+    assert_eq!(delivered.borrow().last().unwrap().revision, 2);
+    assert_eq!(&*delivered.borrow().last().unwrap().locale.tag, "de-DE");
+    Ok(())
+}
+
+/// The shipped path, with the user's own locale: whatever it is, the reading validates
+/// and the system zone has a name.
+#[test]
+#[cfg(target_os = "macos")]
+fn current_user_locale_and_time_zone_read_through_foundation() {
+    let start = Instant::now();
+    let captured = crate::locale::current();
+    let zone = crate::locale::system_time_zone();
+    let cold = start.elapsed();
+    let start = Instant::now();
+    let again = crate::locale::current();
+    println!(
+        "current(): cold {cold:?}, warm {:?}, zone {zone}",
+        start.elapsed()
+    );
+    assert_eq!(again, captured);
+    assert_eq!(captured.locale.validate(), Ok(()));
+    assert!(!zone.is_empty());
 }

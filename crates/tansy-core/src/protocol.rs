@@ -3977,7 +3977,7 @@ mod map_only_tests {
         }
 
         let window = json!({"width": 1000, "height": 700, "scale": 2, "font_scale": 1});
-        let environment = json!({"root": 0, "revision": 0, "color_scheme": "dark", "titlebar": {"style":"standard","height":0,"leading":0}, "window": window});
+        let environment = json!({"root": 0, "revision": 0, "color_scheme": "dark", "titlebar": {"style":"standard","height":0,"leading":0}, "locale": crate::Locale::en_us(), "window": window});
         let startup =
             json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": environment});
         serde_json::from_value::<super::Startup>(startup.clone())?;

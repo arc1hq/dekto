@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 const compiled = await build({
   stdin: {
@@ -161,6 +162,7 @@ function runtime(initial: Sample = {}) {
         height: 0,
         leading: 0,
       },
+      locale: enUSLocale,
       window: Object.freeze({
         width: sample.width ?? 800,
         height: sample.height ?? 600,
@@ -572,7 +574,7 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
               return {
                 contents: source.replace(
                   strip
-                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|split-view|search-field|sheet|table|toolbar)\.js";\n/g
+                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|locale|split-view|search-field|sheet|table|toolbar)\.js";\n/g
                     : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table|toolbar)\.js";\n/g,
                   "",
                 ),

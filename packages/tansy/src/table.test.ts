@@ -13,6 +13,7 @@ import {
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import { nextSortDescriptors, type SortDescriptor } from "./table.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter in a bare realm: these are the batches native
 // receives. Specs are plain data; the realm adds `renderCell`, which renders
@@ -126,6 +127,7 @@ function realm(
     revision: 0,
     color_scheme: scheme,
     titlebar: { style: "standard" as const, height: 0, leading: 0 },
+    locale: enUSLocale,
     window: { width: 800, height: 600, scale: 1, font_scale: 1 },
   };
   let environmentListener: ((snapshot: typeof environment) => void) | undefined;

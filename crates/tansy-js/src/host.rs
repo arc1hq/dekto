@@ -279,7 +279,40 @@ pub(super) fn environment<'js>(
     define_own(&titlebar, "height", snapshot.titlebar.height)?;
     define_own(&titlebar, "leading", snapshot.titlebar.leading)?;
     define_own(&object, "titlebar", titlebar)?;
+    define_own(&object, "locale", locale(ctx, &snapshot.locale)?)?;
     Ok(object.into_value())
+}
+
+/// The v45 `locale` object, in wire key order; `host.js` freezes it and its arrays.
+fn locale<'js>(ctx: &Ctx<'js>, locale: &tansy_core::Locale) -> rquickjs::Result<Object<'js>> {
+    fn strings<'js>(ctx: &Ctx<'js>, values: &[Box<str>]) -> rquickjs::Result<rquickjs::Array<'js>> {
+        let array = rquickjs::Array::new(ctx.clone())?;
+        // Name arrays hold at most 12 entries, so a u8 index is an integer atom that
+        // needs no string allocation.
+        for (index, value) in (0_u8..).zip(values) {
+            define_own(array.as_object(), index, &**value)?;
+        }
+        Ok(array)
+    }
+    let object = Object::new(ctx.clone())?;
+    define_own(&object, "tag", &*locale.tag)?;
+    define_own(&object, "date_pattern", &*locale.date_pattern)?;
+    define_own(&object, "long_date_pattern", &*locale.long_date_pattern)?;
+    define_own(&object, "first_weekday", locale.first_weekday)?;
+    define_own(&object, "digits", strings(ctx, &locale.digits)?)?;
+    define_own(&object, "months", strings(ctx, &locale.months)?)?;
+    define_own(
+        &object,
+        "months_standalone",
+        strings(ctx, &locale.months_standalone)?,
+    )?;
+    define_own(&object, "weekdays", strings(ctx, &locale.weekdays)?)?;
+    define_own(
+        &object,
+        "weekdays_very_short",
+        strings(ctx, &locale.weekdays_very_short)?,
+    )?;
+    Ok(object)
 }
 
 fn service_function<'js>(

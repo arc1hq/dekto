@@ -2924,3 +2924,97 @@ validation. IDs are range-checked only; empty, dangling and self links are legal
 The declaration is stored out of line and does not grow `Props`.
 Popover navigation adds `"none"`; `initial_focus` decodes and is stored without effect,
 as on `"tab"`. A passive popover never blocks or scopes focus, and Tab skips its subtree; presses inside preserve focus and focus-visible, while an outside button press (excluding the anchor subtree) dismisses it and posts one `request_close` without consuming the press. Window deactivation also dismisses it. Dismissal suppresses paint, hits and accessibility across commits until removal from the root; reopening requires a new node. Combobox native behavior arrives in later stages; there is no new op, event, error code, or host channel.
+
+## Version 45: environment locale
+
+Host interface remains 3. Version 44 bundles and hosts are incompatible with version 45.
+Every environment snapshot now requires the exact map-only `locale` object, Gregorian
+only:
+
+```json
+"locale": {
+  "tag": "en-US",
+  "date_pattern": "M/d/y",
+  "long_date_pattern": "EEEE, MMMM d, y",
+  "first_weekday": 1,
+  "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+  "months": ["January", "…", "December"],
+  "months_standalone": ["January", "…", "December"],
+  "weekdays": ["Sunday", "…", "Saturday"],
+  "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+}
+```
+
+All nine keys are required. Missing keys, null, unknown keys, arrays in place of the
+object and wrong types fail validation in both languages.
+
+| Field                 | Bound                                                                    |
+| --------------------- | ------------------------------------------------------------------------ |
+| `tag`                 | 1..=64 bytes of ASCII letters, digits and `-` (BCP 47 characters)        |
+| `date_pattern`        | 1..=64 UTF-8 bytes; the grammar below, with exactly one `y`, `M` and `d` |
+| `long_date_pattern`   | 1..=64 UTF-8 bytes; the grammar below, names allowed                     |
+| `first_weekday`       | integer in 1..=7; 1 is Sunday                                            |
+| `digits`              | exactly 10 strings (zero to nine) of 1..=8 UTF-8 bytes each              |
+| `months`              | exactly 12 names, January first                                          |
+| `months_standalone`   | exactly 12 names, January first                                          |
+| `weekdays`            | exactly 7 names, Sunday first (Foundation order)                         |
+| `weekdays_very_short` | exactly 7 names, Sunday first                                            |
+
+Each name is 1..=128 UTF-8 bytes. No string may contain a Unicode `Cc` character (C0
+U+0000..U+001F, DEL U+007F, C1 U+0080..U+009F) or a lone surrogate; bidi marks such as
+U+200F and other format characters are allowed. The whole object is at most 8192 bytes,
+measured as the UTF-8 length of its compact JSON encoding (`JSON.stringify` with no
+whitespace; `"` and `\` count two bytes). Key order does not change the length. Within
+the per-field bounds the limit is reachable only through escaped characters.
+
+**Pattern grammar.** Pattern letters are ASCII `A`-`Z` and `a`-`z` (Unicode TR35); any
+other character outside quotes is a literal, so `y年M月d日` and Thai text parse as
+literals. `'text'` is quoted literal text and `''` is one literal quote, inside or
+outside quotes; an unclosed quote is invalid.
+
+| Token        | Meaning                               | Allowed in               |
+| ------------ | ------------------------------------- | ------------------------ |
+| `y`, `yy`, … | full year, never two digits           | both                     |
+| `M`, `MM`    | month number, unpadded or zero-padded | both                     |
+| `d`, `dd`    | day number, unpadded or zero-padded   | both                     |
+| `MMMM`       | month name from `months`              | `long_date_pattern` only |
+| `E`, `EEEE`  | weekday name from `weekdays`          | `long_date_pattern` only |
+
+Any other letter (an era `G`, an hour `h`) or width (`MMM`, `ddd`, `EEE`) is invalid.
+`date_pattern` must contain exactly one each of `y`, `M` and `d`; `long_date_pattern`
+has no field-count rule. `tansy-core` parses patterns (`parse_pattern`) into typed
+tokens; a snapshot that validates always parses. JS checks the grammar only in tests;
+the package entry point never imports the checker.
+
+**Native capture (macOS).** At startup, `tansy-gpui` reads the user's
+`autoupdatingCurrentLocale` through a Gregorian `NSCalendar` and an `NSDateFormatter`
+whose locale has its `calendar` keyword replaced by `gregorian`:
+`dateFormatFromTemplate` of `yMd` and `yMMMMEEEEd`, `firstWeekday`, `monthSymbols`,
+`standaloneMonthSymbols`, `weekdaySymbols` and `veryShortWeekdaySymbols`. Digits are
+an `NSNumberFormatter` for the locale formatting 0 to 9, so the locale's numbering
+system (including `@numbers=` overrides) decides them. The tag is the identifier with
+`@` keywords dropped and `_` turned into `-`. A field outside its bound or the grammar
+is replaced, never truncated: patterns by `y-MM-dd` and `EEEE, d MMMM y`, every other
+field by its en-US value; a field that would break the 8 KiB limit falls back too.
+Native reports each replaced field once per capture through the existing non-fatal
+environment diagnostic (`EnvironmentError::Locale`), and repeats nothing while the
+same fallback recurs. Other platforms publish the en-US constants.
+
+**Publication.** Each time the window becomes active, native reads the locale and
+the system time-zone name again. When either differs from what was last published,
+it publishes a new environment revision at once, outside the 100 ms bounds interval,
+carrying any pending bounds sample. This is the one exception to "revisions advance
+only on changed values": a time-zone change republishes an unchanged locale so JS can
+recompute "today" from `new Date()`. Revision exhaustion still stops publication.
+Bounds and appearance samples reuse the last captured locale and never read
+Foundation. Activation is the trigger because Foundation's
+`NSCurrentLocaleDidChangeNotification` and `NSSystemTimeZoneDidChangeNotification`
+can only be observed through `unsafe` registration, which this workspace confines to
+the engine heap probe. A settings change reaches an inactive app; a time-zone change
+while the window stays active is seen at the next activation.
+
+**JS.** `getLocale()` and `useLocale()` (own module and store, like `useTitlebar`)
+return the host's frozen locale object, arrays included. The value keeps its identity
+while every field is equal, so a republish with an unchanged locale, and bounds,
+appearance or titlebar changes, rerender no `useLocale` caller. An app that imports
+neither bundles neither.

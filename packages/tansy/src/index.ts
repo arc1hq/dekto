@@ -43,6 +43,7 @@ export type {
   EnvironmentSubscription,
 } from "./environment.js";
 export { useTitlebar } from "./titlebar.js";
+export { getLocale, useLocale } from "./locale.js";
 export type {
   ContextMenuRequestEvent,
   DroppedFile,
@@ -80,7 +81,7 @@ export { Modal, type ModalProps } from "./modal.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";
-export type { Titlebar } from "./protocol.js";
+export type { Locale, Titlebar } from "./protocol.js";
 export * from "./protocol.js";
 export {
   RadioGroup,

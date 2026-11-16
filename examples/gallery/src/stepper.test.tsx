@@ -11,6 +11,7 @@ import {
   type StepperNodeProps,
 } from "../../../packages/tansy/src/protocol.js";
 import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
+import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
 
 const compiled = await build({
   entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
@@ -42,6 +43,7 @@ function realm() {
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard", height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

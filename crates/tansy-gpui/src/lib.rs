@@ -8,6 +8,7 @@ mod dropped_files;
 mod image_loading;
 mod input_method;
 mod linking;
+mod locale;
 mod motion;
 mod overlay;
 mod paragraph;

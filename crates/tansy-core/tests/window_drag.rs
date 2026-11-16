@@ -80,7 +80,8 @@ fn titlebar_numeric_bounds_reject_nonfinite_values() {
     let mut snapshot: EnvironmentSnapshot = serde_json::from_value(json!({
         "root":0,"revision":0,"color_scheme":null,
         "window":{"width":800,"height":600,"scale":1,"font_scale":1},
-        "titlebar":{"style":"standard","height":0,"leading":0}
+        "titlebar":{"style":"standard","height":0,"leading":0},
+        "locale": tansy_core::Locale::en_us()
     }))
     .unwrap();
     for invalid in [f64::NAN, f64::INFINITY, -1.0, MAX_MAGNITUDE + 1.0] {

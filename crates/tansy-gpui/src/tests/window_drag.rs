@@ -278,6 +278,9 @@ impl Harness {
                     Rc::new(|_| {}),
                     Rc::new(|_| {}),
                     crate::Titlebar::Standard,
+                    crate::application::environment::NativeLocale::fixed(
+                        crate::locale::Captured::en_us(),
+                    ),
                 )?;
                 // The test window has no AppKit traffic lights to measure, so the
                 // published titlebar is set directly instead of through the launch option.

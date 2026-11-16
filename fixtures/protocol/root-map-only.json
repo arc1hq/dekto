@@ -4,7 +4,7 @@
   "acknowledgement_cases": [
     {
       "value": {
-        "version": 44
+        "version": 45
       },
       "valid": true
     },
@@ -20,7 +20,7 @@
   "startup_cases": [
     {
       "value": {
-        "version": 44,
+        "version": 45,
         "roots": [0],
         "environment": {
           "root": 0,
@@ -30,6 +30,51 @@
             "style": "standard",
             "height": 0,
             "leading": 0
+          },
+          "locale": {
+            "tag": "en-US",
+            "date_pattern": "M/d/y",
+            "long_date_pattern": "EEEE, MMMM d, y",
+            "first_weekday": 1,
+            "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+            "months": [
+              "January",
+              "February",
+              "March",
+              "April",
+              "May",
+              "June",
+              "July",
+              "August",
+              "September",
+              "October",
+              "November",
+              "December"
+            ],
+            "months_standalone": [
+              "January",
+              "February",
+              "March",
+              "April",
+              "May",
+              "June",
+              "July",
+              "August",
+              "September",
+              "October",
+              "November",
+              "December"
+            ],
+            "weekdays": [
+              "Sunday",
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday",
+              "Saturday"
+            ],
+            "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
           },
           "window": {
             "width": 1000,
@@ -54,6 +99,51 @@
             "height": 0,
             "leading": 0
           },
+          "locale": {
+            "tag": "en-US",
+            "date_pattern": "M/d/y",
+            "long_date_pattern": "EEEE, MMMM d, y",
+            "first_weekday": 1,
+            "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+            "months": [
+              "January",
+              "February",
+              "March",
+              "April",
+              "May",
+              "June",
+              "July",
+              "August",
+              "September",
+              "October",
+              "November",
+              "December"
+            ],
+            "months_standalone": [
+              "January",
+              "February",
+              "March",
+              "April",
+              "May",
+              "June",
+              "July",
+              "August",
+              "September",
+              "October",
+              "November",
+              "December"
+            ],
+            "weekdays": [
+              "Sunday",
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday",
+              "Saturday"
+            ],
+            "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+          },
           "window": {
             "width": 1000,
             "height": 700,
@@ -66,7 +156,7 @@
     },
     {
       "value": {
-        "version": 44,
+        "version": 45,
         "roots": [0],
         "environment": [
           0,
@@ -93,6 +183,51 @@
           "style": "standard",
           "height": 0,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -131,6 +266,51 @@
           "height": 0,
           "leading": 0
         },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        },
         "window": [1000, 700, 2, 1]
       },
       "valid": false
@@ -150,6 +330,51 @@
           "style": "standard",
           "height": 0,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": true
@@ -164,6 +389,51 @@
           "height": 600,
           "scale": 1,
           "font_scale": 1
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -179,7 +449,52 @@
           "scale": 1,
           "font_scale": 1
         },
-        "titlebar": null
+        "titlebar": null,
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        }
       },
       "valid": false
     },
@@ -194,7 +509,52 @@
           "scale": 1,
           "font_scale": 1
         },
-        "titlebar": []
+        "titlebar": [],
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        }
       },
       "valid": false
     },
@@ -209,7 +569,52 @@
           "scale": 1,
           "font_scale": 1
         },
-        "titlebar": {}
+        "titlebar": {},
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        }
       },
       "valid": false
     },
@@ -227,6 +632,51 @@
         "titlebar": {
           "style": "standard",
           "height": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -246,6 +696,51 @@
           "style": "bad",
           "height": 0,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -266,6 +761,51 @@
           "height": 0,
           "leading": 0,
           "extra": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -285,6 +825,51 @@
           "style": "standard",
           "height": -1,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -304,6 +889,51 @@
           "style": "standard",
           "height": 16777217,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -323,6 +953,51 @@
           "style": "standard",
           "height": 0,
           "leading": -1
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -342,6 +1017,51 @@
           "style": "standard",
           "height": 0,
           "leading": 16777217
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         }
       },
       "valid": false
@@ -354,6 +1074,51 @@
         "titlebar": {
           "height": 0,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -372,6 +1137,51 @@
         "titlebar": {
           "style": "standard",
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -392,6 +1202,51 @@
           "height": 16777216,
           "leading": 16777216
         },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        },
         "window": {
           "width": 1000,
           "height": 700,
@@ -410,6 +1265,51 @@
           "style": "standard",
           "height": null,
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -430,6 +1330,51 @@
           "height": "0",
           "leading": 0
         },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        },
         "window": {
           "width": 1000,
           "height": 700,
@@ -448,6 +1393,51 @@
           "style": "standard",
           "height": {},
           "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -468,6 +1458,51 @@
           "height": 0,
           "leading": null
         },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        },
         "window": {
           "width": 1000,
           "height": 700,
@@ -486,6 +1521,51 @@
           "style": "standard",
           "height": 0,
           "leading": "0"
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
         },
         "window": {
           "width": 1000,
@@ -506,6 +1586,51 @@
           "height": 0,
           "leading": {}
         },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        },
         "window": {
           "width": 1000,
           "height": 700,
@@ -514,6 +1639,213 @@
         }
       },
       "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        },
+        "locale": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        },
+        "locale": []
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        },
+        "locale": {}
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        },
+        "locale": [
+          "en-US",
+          "M/d/y",
+          "EEEE, MMMM d, y",
+          1,
+          ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          ["S", "M", "T", "W", "T", "F", "S"]
+        ]
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 800,
+          "height": 600,
+          "scale": 1,
+          "font_scale": 1
+        },
+        "titlebar": {
+          "style": "standard",
+          "height": 0,
+          "leading": 0
+        },
+        "locale": {
+          "tag": "en-US",
+          "date_pattern": "M/d/y",
+          "long_date_pattern": "EEEE, MMMM d, y",
+          "first_weekday": 1,
+          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "months": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "months_standalone": [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December"
+          ],
+          "weekdays": [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+          ],
+          "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        }
+      },
+      "valid": true
     }
   ],
   "clipboard_cases": [

@@ -17,6 +17,14 @@
   const join = Function.prototype.call.bind(Array.prototype.join);
   const slice = Function.prototype.call.bind(Array.prototype.slice);
   const includes = Function.prototype.call.bind(Array.prototype.includes);
+  const freezeLocale = (locale) => {
+    freeze(locale.digits);
+    freeze(locale.months);
+    freeze(locale.months_standalone);
+    freeze(locale.weekdays);
+    freeze(locale.weekdays_very_short);
+    freeze(locale);
+  };
   let eventHandler, fatalHandler, environmentHandler;
   let environment = startup.environment;
   const inspect = (value, depth = 0, seen = []) => {
@@ -101,6 +109,7 @@
       configurable: true,
     });
   freeze(startup.environment.window);
+  freezeLocale(startup.environment.locale);
   freeze(startup.environment);
   freeze(startup.roots);
   freeze(startup);
@@ -135,6 +144,7 @@
       if (kind === "environment") {
         if (data.revision <= environment.revision) return;
         freeze(data.window);
+        freezeLocale(data.locale);
         environment = freeze(data);
         if (environmentHandler)
           apply(environmentHandler, undefined, [environment]);

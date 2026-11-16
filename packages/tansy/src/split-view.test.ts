@@ -14,6 +14,7 @@ import {
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import type { SplitViewHandle } from "./split-view.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 // Each pane holds one Text; `wrap` renders a pane through a user component, and the
 // split sits in a View that `hidden` hides and `absent` empties. A pane's `nested`
@@ -92,6 +93,7 @@ function realm(scheme: "light" | "dark" | null = null) {
         revision: 0,
         color_scheme: scheme,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

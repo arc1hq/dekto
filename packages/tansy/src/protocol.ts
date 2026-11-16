@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 44 as const;
+export const PROTOCOL_VERSION = 45 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -892,6 +892,7 @@ export interface EnvironmentSnapshot {
   readonly root: NodeId;
   readonly revision: number;
   readonly titlebar: Titlebar;
+  readonly locale: Locale;
   readonly color_scheme: "light" | "dark" | null;
   readonly window: Readonly<{
     width: number;
@@ -977,4 +978,30 @@ export interface Titlebar {
   readonly style: "standard" | "transparent";
   readonly height: number;
   readonly leading: number;
+}
+
+/**
+ * Gregorian locale data for date formatting (v45). The host delivers it frozen,
+ * arrays included. Patterns use the v45 grammar: `y`, `M`/`MM`, `d`/`dd`, quoted
+ * `'text'` and other literals; the long pattern may also use `MMMM`, `E`, `EEEE`.
+ */
+export interface Locale {
+  /** BCP 47 language tag, such as `"en-US"`. */
+  readonly tag: string;
+  /** Numeric field order and separators, such as `"M/d/y"`. */
+  readonly date_pattern: string;
+  /** Spoken date, such as `"EEEE, MMMM d, y"`. */
+  readonly long_date_pattern: string;
+  /** First day of the week: 1 is Sunday, 7 is Saturday. */
+  readonly first_weekday: number;
+  /** The locale's digits for zero to nine. */
+  readonly digits: readonly string[];
+  /** Format-context month names, January first. */
+  readonly months: readonly string[];
+  /** Standalone month names, as a calendar header shows them. */
+  readonly months_standalone: readonly string[];
+  /** Full weekday names, Sunday first. */
+  readonly weekdays: readonly string[];
+  /** Narrow weekday names, Sunday first, as a calendar's weekday row shows them. */
+  readonly weekdays_very_short: readonly string[];
 }

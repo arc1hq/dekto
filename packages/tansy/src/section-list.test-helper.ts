@@ -10,6 +10,7 @@ import {
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import type { Section } from "./section-list.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 const compiled = await build({
   stdin: {
@@ -88,6 +89,7 @@ export function runtime() {
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard", height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

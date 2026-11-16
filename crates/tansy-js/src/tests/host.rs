@@ -400,15 +400,22 @@ fn startup_environment_is_exact_and_deeply_frozen() -> TestResult {
       console.log(environment.root, environment.revision, environment.color_scheme);
       console.log(Object.isFrozen(environment), Object.isFrozen(environment.window));
       console.log(Object.keys(environment.window).sort().join(','));
+      const locale = environment.locale;
+      console.log(Object.keys(locale).join(','));
+      console.log(Object.isFrozen(locale), ['digits', 'months', 'months_standalone', 'weekdays', 'weekdays_very_short'].every((key) => Array.isArray(locale[key]) && Object.isFrozen(locale[key])));
+      console.log(locale.months.length, locale.months_standalone.length, locale.weekdays.length, locale.weekdays_very_short.length, locale.digits.join(''));
     ",
     )?;
     assert_eq!(
         console_text(&outputs),
         [
-            "color_scheme,revision,root,titlebar,window",
+            "color_scheme,locale,revision,root,titlebar,window",
             "0 0 null",
             "true true",
-            "font_scale,height,scale,width"
+            "font_scale,height,scale,width",
+            "tag,date_pattern,long_date_pattern,first_weekday,digits,months,months_standalone,weekdays,weekdays_very_short",
+            "true true",
+            "12 12 7 7 0123456789",
         ]
     );
     let mut config = options("");

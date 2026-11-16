@@ -1,6 +1,7 @@
 //! Owned environment data; independent of tree revisions and platform engines.
 
-use crate::{MAX_ID, MAX_MAGNITUDE, NodeId};
+use crate::{Locale, LocaleError, MAX_ID, MAX_MAGNITUDE, NodeId};
+use std::sync::Arc;
 
 /// Effective sole-window appearance; unknown is represented by `None` on snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub struct Titlebar {
 }
 
 /// Latest owned snapshot; null color is the only nullable environment field. Decodes
-/// from an object only, with object `window` and `titlebar` fields.
+/// from an object only, with object `window`, `titlebar` and `locale` fields.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -72,6 +73,10 @@ pub struct EnvironmentSnapshot {
     pub window: WindowDimensions,
     /// Native titlebar style and logical metrics.
     pub titlebar: Titlebar,
+    /// Locale data for date formatting. Shared, so cloning a snapshot never copies
+    /// the names, and comparing two clones of one capture is a pointer comparison.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_locale"))]
+    pub locale: Arc<Locale>,
 }
 
 #[cfg(feature = "serde")]
@@ -86,6 +91,8 @@ struct SnapshotWire {
     window: WindowDimensions,
     #[serde(deserialize_with = "crate::protocol::map_only")]
     titlebar: Titlebar,
+    #[serde(deserialize_with = "crate::protocol::map_only")]
+    locale: Locale,
 }
 
 #[cfg(feature = "serde")]
@@ -97,8 +104,18 @@ impl From<crate::protocol::MapOnly<SnapshotWire>> for EnvironmentSnapshot {
             color_scheme: wire.color_scheme,
             window: wire.window,
             titlebar: wire.titlebar,
+            locale: Arc::new(wire.locale),
         }
     }
+}
+
+// The workspace serde has no `rc` feature; the shared value encodes as itself.
+#[cfg(feature = "serde")]
+fn serialize_locale<S: serde::Serializer>(
+    locale: &Arc<Locale>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&**locale, serializer)
 }
 
 // A missing field differs from an explicit null service value.
@@ -124,6 +141,10 @@ pub enum EnvironmentError {
     /// Invalid logical titlebar metrics.
     #[error("invalid environment titlebar metrics")]
     Titlebar,
+    /// Locale data outside its v45 bounds or grammar. Native capture also reports a
+    /// field it replaced with a fallback this way, without failing the snapshot.
+    #[error("invalid environment locale: {0}")]
+    Locale(LocaleError),
 }
 
 impl EnvironmentSnapshot {
@@ -144,6 +165,7 @@ impl EnvironmentSnapshot {
         {
             return Err(EnvironmentError::Titlebar);
         }
+        self.locale.validate().map_err(EnvironmentError::Locale)?;
         let window = self.window;
         if !window.width.is_finite()
             || !(0.0..=MAX_MAGNITUDE).contains(&window.width)
@@ -183,6 +205,7 @@ mod tests {
             revision: 0,
             color_scheme: None,
             titlebar: Titlebar::default(),
+            locale: Arc::new(Locale::en_us()),
             window: WindowDimensions {
                 width: 0.0,
                 height: MAX_MAGNITUDE,
@@ -249,5 +272,14 @@ mod tests {
                 Err(EnvironmentError::Window)
             );
         }
+        snapshot = sample();
+        snapshot.locale = Arc::new(Locale {
+            first_weekday: 0,
+            ..Locale::en_us()
+        });
+        assert_eq!(
+            snapshot.validate(&[snapshot.root]),
+            Err(EnvironmentError::Locale(LocaleError::FirstWeekday))
+        );
     }
 }

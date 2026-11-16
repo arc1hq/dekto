@@ -1,0 +1,799 @@
+{
+  "roots": [],
+  "steps": [],
+  "locale": {
+    "tag": "en-US",
+    "date_pattern": "M/d/y",
+    "long_date_pattern": "EEEE, MMMM d, y",
+    "first_weekday": 1,
+    "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    "months": [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ],
+    "months_standalone": [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ],
+    "weekdays": [
+      "Sunday",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday"
+    ],
+    "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+  },
+  "field_cases": [
+    {
+      "field": "tag",
+      "value": "de-DE",
+      "valid": true
+    },
+    {
+      "field": "tag",
+      "value": "zh-Hans-CN",
+      "valid": true
+    },
+    {
+      "field": "tag",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "field": "tag",
+      "value": "",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": "en_US",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": "en-US@rg=bdzzzz",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": "de-é",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": "en US",
+      "valid": false,
+      "error": "tag"
+    },
+    {
+      "field": "tag",
+      "value": 42,
+      "valid": false
+    },
+    {
+      "field": "tag",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "tag",
+      "value": ["en-US"],
+      "valid": false
+    },
+    {
+      "field": "date_pattern",
+      "value": "d.M.y",
+      "valid": true
+    },
+    {
+      "field": "date_pattern",
+      "value": "y. MM. dd.",
+      "valid": true
+    },
+    {
+      "field": "date_pattern",
+      "value": "d‏/M‏/y",
+      "valid": true
+    },
+    {
+      "field": "date_pattern",
+      "value": "G y-MM-dd",
+      "valid": false,
+      "error": "pattern:date:unknown_field"
+    },
+    {
+      "field": "date_pattern",
+      "value": "",
+      "valid": false,
+      "error": "pattern:date:length"
+    },
+    {
+      "field": "date_pattern",
+      "value": "y-M-d                                                            ",
+      "valid": false,
+      "error": "pattern:date:length"
+    },
+    {
+      "field": "date_pattern",
+      "value": "y-M-d\t",
+      "valid": false,
+      "error": "pattern:date:control"
+    },
+    {
+      "field": "date_pattern",
+      "value": "d MMMM y",
+      "valid": false,
+      "error": "pattern:date:name_field"
+    },
+    {
+      "field": "date_pattern",
+      "value": 7,
+      "valid": false
+    },
+    {
+      "field": "date_pattern",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "EEEE d MMMM y",
+      "valid": true
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "y年M月d日EEEE",
+      "valid": true
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "EEEE, d 'de' MMMM 'de' y",
+      "valid": true
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "MMM d, y",
+      "valid": false,
+      "error": "pattern:long_date:width"
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "EEEE, d MMMM y G",
+      "valid": false,
+      "error": "pattern:long_date:unknown_field"
+    },
+    {
+      "field": "long_date_pattern",
+      "value": "d 'MMMM",
+      "valid": false,
+      "error": "pattern:long_date:unterminated_quote"
+    },
+    {
+      "field": "long_date_pattern",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "long_date_pattern",
+      "value": {},
+      "valid": false
+    },
+    {
+      "field": "first_weekday",
+      "value": 7,
+      "valid": true
+    },
+    {
+      "field": "first_weekday",
+      "value": 2,
+      "valid": true
+    },
+    {
+      "field": "first_weekday",
+      "value": 0,
+      "valid": false,
+      "error": "first_weekday"
+    },
+    {
+      "field": "first_weekday",
+      "value": 8,
+      "valid": false,
+      "error": "first_weekday"
+    },
+    {
+      "field": "first_weekday",
+      "value": -1,
+      "valid": false
+    },
+    {
+      "field": "first_weekday",
+      "value": 1.5,
+      "valid": false
+    },
+    {
+      "field": "first_weekday",
+      "value": 256,
+      "valid": false
+    },
+    {
+      "field": "first_weekday",
+      "value": "1",
+      "valid": false
+    },
+    {
+      "field": "first_weekday",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "digits",
+      "value": ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"],
+      "valid": true
+    },
+    {
+      "field": "digits",
+      "index": 0,
+      "value": "𝟎𝟎",
+      "valid": true
+    },
+    {
+      "field": "digits",
+      "value": ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨"],
+      "valid": false
+    },
+    {
+      "field": "digits",
+      "value": ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "٠"],
+      "valid": false
+    },
+    {
+      "field": "digits",
+      "index": 0,
+      "value": "",
+      "valid": false,
+      "error": "digits"
+    },
+    {
+      "field": "digits",
+      "index": 9,
+      "value": "123456789",
+      "valid": false,
+      "error": "digits"
+    },
+    {
+      "field": "digits",
+      "index": 1,
+      "value": "١",
+      "valid": false,
+      "error": "digits"
+    },
+    {
+      "field": "digits",
+      "index": 2,
+      "value": 1,
+      "valid": false
+    },
+    {
+      "field": "digits",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "months",
+      "index": 0,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "field": "months",
+      "index": 11,
+      "value": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "valid": true
+    },
+    {
+      "field": "months",
+      "index": 4,
+      "value": " May‏",
+      "valid": true
+    },
+    {
+      "field": "months",
+      "index": 0,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 11,
+      "value": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 3,
+      "value": "",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 4,
+      "value": "Ma\u001fy",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 4,
+      "value": "May",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 4,
+      "value": "May",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "index": 4,
+      "value": "May",
+      "valid": false,
+      "error": "names:months"
+    },
+    {
+      "field": "months",
+      "value": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November"
+      ],
+      "valid": false
+    },
+    {
+      "field": "months",
+      "value": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+        "Undecimber"
+      ],
+      "valid": false
+    },
+    {
+      "field": "months",
+      "index": 1,
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "months",
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "months_standalone",
+      "index": 0,
+      "value": "Janvier",
+      "valid": true
+    },
+    {
+      "field": "months_standalone",
+      "index": 0,
+      "value": "",
+      "valid": false,
+      "error": "names:months_standalone"
+    },
+    {
+      "field": "months_standalone",
+      "value": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November"
+      ],
+      "valid": false
+    },
+    {
+      "field": "weekdays",
+      "index": 0,
+      "value": "Sonntag",
+      "valid": true
+    },
+    {
+      "field": "weekdays",
+      "index": 6,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "error": "names:weekdays"
+    },
+    {
+      "field": "weekdays",
+      "value": [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday"
+      ],
+      "valid": false
+    },
+    {
+      "field": "weekdays",
+      "value": [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Extra"
+      ],
+      "valid": false
+    },
+    {
+      "field": "weekdays_very_short",
+      "index": 0,
+      "value": "Sz",
+      "valid": true
+    },
+    {
+      "field": "weekdays_very_short",
+      "index": 0,
+      "value": "",
+      "valid": false,
+      "error": "names:weekdays_very_short"
+    },
+    {
+      "field": "weekdays_very_short",
+      "value": ["S", "M", "T", "W", "T", "F", "S", "S"],
+      "valid": false
+    }
+  ],
+  "fill_cases": [
+    {
+      "fields": [
+        "months",
+        "months_standalone",
+        "weekdays",
+        "weekdays_very_short"
+      ],
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "fields": [
+        "months",
+        "months_standalone",
+        "weekdays",
+        "weekdays_very_short"
+      ],
+      "value": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+      "valid": false,
+      "error": "size"
+    },
+    {
+      "fields": [
+        "months",
+        "months_standalone",
+        "weekdays",
+        "weekdays_very_short"
+      ],
+      "value": "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",
+      "valid": false,
+      "error": "size"
+    },
+    {
+      "fields": ["months", "months_standalone"],
+      "value": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+      "valid": true
+    }
+  ],
+  "pattern_cases": [
+    {
+      "pattern": "M/d/y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "d.M.y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "y/M/d",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "y. M. d.",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "y. MM. dd.",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "y-MM-dd",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "dd/MM/y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "d-M-y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "d‏/M‏/y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "yyyy-MM-dd",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "y''M''d",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "d 'de' M 'de' y",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "'y'y-M-d",
+      "kind": "date",
+      "valid": true
+    },
+    {
+      "pattern": "EEEE, MMMM d, y",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "EEEE d MMMM y",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "EEEE, d 'de' MMMM 'de' y",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "y年M月d日EEEE",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "E d.M.y",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "d d",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "''",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "MMMM",
+      "kind": "long_date",
+      "valid": true
+    },
+    {
+      "pattern": "",
+      "kind": "date",
+      "valid": false,
+      "error": "length"
+    },
+    {
+      "pattern": "y-M-d                                                            ",
+      "kind": "date",
+      "valid": false,
+      "error": "length"
+    },
+    {
+      "pattern": "y-M-d\n",
+      "kind": "date",
+      "valid": false,
+      "error": "control"
+    },
+    {
+      "pattern": "y-M-d",
+      "kind": "long_date",
+      "valid": false,
+      "error": "control"
+    },
+    {
+      "pattern": "G y-M-d",
+      "kind": "date",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "pattern": "h:mm",
+      "kind": "long_date",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "pattern": "y-MMM-d",
+      "kind": "date",
+      "valid": false,
+      "error": "width"
+    },
+    {
+      "pattern": "y-MMM-d",
+      "kind": "long_date",
+      "valid": false,
+      "error": "width"
+    },
+    {
+      "pattern": "y-M-ddd",
+      "kind": "date",
+      "valid": false,
+      "error": "width"
+    },
+    {
+      "pattern": "EEE y",
+      "kind": "long_date",
+      "valid": false,
+      "error": "width"
+    },
+    {
+      "pattern": "EEEEE y",
+      "kind": "long_date",
+      "valid": false,
+      "error": "width"
+    },
+    {
+      "pattern": "d MMMM y",
+      "kind": "date",
+      "valid": false,
+      "error": "name_field"
+    },
+    {
+      "pattern": "E y-M-d",
+      "kind": "date",
+      "valid": false,
+      "error": "name_field"
+    },
+    {
+      "pattern": "y-M-d 'open",
+      "kind": "date",
+      "valid": false,
+      "error": "unterminated_quote"
+    },
+    {
+      "pattern": "y-M-d '",
+      "kind": "long_date",
+      "valid": false,
+      "error": "unterminated_quote"
+    },
+    {
+      "pattern": "y-M-d-y",
+      "kind": "date",
+      "valid": false,
+      "error": "duplicate:year"
+    },
+    {
+      "pattern": "y-M-M-d",
+      "kind": "date",
+      "valid": false,
+      "error": "duplicate:month"
+    },
+    {
+      "pattern": "d/MM/d/y",
+      "kind": "date",
+      "valid": false,
+      "error": "duplicate:day"
+    },
+    {
+      "pattern": "M/y",
+      "kind": "date",
+      "valid": false,
+      "error": "missing:day"
+    },
+    {
+      "pattern": "d.M",
+      "kind": "date",
+      "valid": false,
+      "error": "missing:year"
+    },
+    {
+      "pattern": "'y' M d",
+      "kind": "date",
+      "valid": false,
+      "error": "missing:year"
+    },
+    {
+      "pattern": "y d",
+      "kind": "date",
+      "valid": false,
+      "error": "missing:month"
+    },
+    {
+      "pattern": "yéMédé",
+      "kind": "date",
+      "valid": true
+    }
+  ]
+}

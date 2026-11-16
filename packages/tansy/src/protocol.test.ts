@@ -39,6 +39,12 @@ import {
   isClipboardRequest,
   isLinkRequest,
 } from "./validate.js";
+import { enUSLocale } from "./locale.test-helper.js";
+import {
+  type LocalePatternKind,
+  localePatternError,
+  localeWireBytes,
+} from "./validate-locale.js";
 
 const directory = new URL("../../../fixtures/protocol/", import.meta.url);
 const files = readdirSync(directory).filter((name) => name.endsWith(".json"));
@@ -946,6 +952,7 @@ describe("host interface 3", () => {
     revision: 0,
     color_scheme: null,
     titlebar: { style: "standard" as const, height: 0, leading: 0 },
+    locale: enUSLocale,
     window: { width: 0, height: 2 ** 24, scale: 16, font_scale: 1 },
   };
   for (const [name, validator] of [
@@ -1169,18 +1176,18 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v43 and v44 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(44);
+  test("v44 and v45 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(45);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 43 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 44 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
+    expect(isBatch({ version: 45, ops: [] })).toBe(true);
     expect(isBatch({ version: 44, ops: [] })).toBe(true);
-    expect(isBatch({ version: 43, ops: [] })).toBe(true);
   });
 });
 
@@ -1298,6 +1305,7 @@ function emitter() {
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,
@@ -1426,6 +1434,7 @@ test("titlebar metrics reject nonfinite logical points", () => {
     color_scheme: null,
     window: { width: 800, height: 600, scale: 1, font_scale: 1 },
     titlebar: { style: "standard", height: 0, leading: 0 },
+    locale: enUSLocale,
   };
   for (const value of [NaN, Infinity, -Infinity, -1, 2 ** 24 + 1]) {
     for (const field of ["height", "leading"]) {
@@ -1437,4 +1446,94 @@ test("titlebar metrics reject nonfinite logical points", () => {
       ).toBe(false);
     }
   }
+});
+
+describe("environment locale v45", () => {
+  interface FieldCase {
+    field: string;
+    index?: number;
+    value: unknown;
+    valid: boolean;
+  }
+  interface FillCase {
+    fields: string[];
+    value: string;
+    valid: boolean;
+  }
+  interface PatternCase {
+    pattern: string;
+    kind: LocalePatternKind;
+    valid: boolean;
+    error?: string;
+  }
+  const fixture = JSON.parse(
+    readFileSync(new URL("locale.json", directory), "utf8"),
+  ) as {
+    locale: Record<string, unknown>;
+    field_cases: FieldCase[];
+    fill_cases: FillCase[];
+    pattern_cases: PatternCase[];
+  };
+  const environment = (locale: unknown) => ({
+    root: 0,
+    revision: 0,
+    color_scheme: null,
+    titlebar: { style: "standard", height: 0, leading: 0 },
+    locale,
+    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  });
+  const copy = (): Record<string, unknown> => structuredClone(fixture.locale);
+  test("the shared base and the test helper are the same valid en-US locale", () => {
+    expect(fixture.locale).toEqual(enUSLocale);
+    expect(isEnvironmentSnapshot(environment(enUSLocale), 0)).toBe(true);
+  });
+  test("per-field accept and reject cases match Rust", () => {
+    expect(fixture.field_cases.length).toBe(72);
+    for (const entry of fixture.field_cases) {
+      const locale = copy();
+      if (entry.index === undefined) locale[entry.field] = entry.value;
+      else {
+        const list = locale[entry.field];
+        if (!Array.isArray(list))
+          throw new Error(`${entry.field} is not a list`);
+        list[entry.index] = entry.value;
+      }
+      expect(
+        isEnvironmentSnapshot(environment(locale), 0),
+        JSON.stringify(entry),
+      ).toBe(entry.valid);
+    }
+  });
+  test("the 8 KiB rule counts compact JSON bytes", () => {
+    for (const entry of fixture.fill_cases) {
+      const locale = copy();
+      for (const field of entry.fields)
+        locale[field] = (locale[field] as unknown[]).map(() => entry.value);
+      expect(
+        isEnvironmentSnapshot(environment(locale), 0),
+        `${entry.fields.join()} ${entry.value.length}`,
+      ).toBe(entry.valid);
+    }
+    expect(localeWireBytes(enUSLocale)).toBe(
+      new TextEncoder().encode(JSON.stringify(fixture.locale)).length,
+    );
+  });
+  test("pattern grammar cases match Rust's codes", () => {
+    for (const entry of fixture.pattern_cases)
+      expect(
+        localePatternError(entry.pattern, entry.kind),
+        JSON.stringify(entry),
+      ).toBe(entry.error);
+  });
+  test("lone surrogates and missing, null, unknown or array locales fail", () => {
+    const locale = copy();
+    (locale.months as unknown[])[0] = "\ud800";
+    expect(isEnvironmentSnapshot(environment(locale), 0)).toBe(false);
+    const { tag: _tag, ...missing } = copy();
+    for (const value of [missing, null, [], { ...copy(), extra: 1 }, "en-US"])
+      expect(isEnvironmentSnapshot(environment(value), 0)).toBe(false);
+    const withoutLocale: Record<string, unknown> = environment(enUSLocale);
+    delete withoutLocale.locale;
+    expect(isEnvironmentSnapshot(withoutLocale, 0)).toBe(false);
+  });
 });

@@ -40,7 +40,9 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "58e29b63
 # already locked through gpui_macos; raw-window-handle reaches GPUI's AppKit view.
 objc2 = "=0.6.5"
 # Safe exact-input URL parsing and component verification for native Linking.
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue"] }
+# DP-1 locale capture: NSLocale, NSCalendar, NSDateFormatter (an NSFormatter), NSNumberFormatter
+# and NSArray symbol lists, plus the NSTimeZone system zone name.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone"] }
 # NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: tansy-gpui resolves
 # the system text selection colours under the window's effective appearance.
 # NSButton and NSControl: tansy-gpui greys the close button for in-window sheets.

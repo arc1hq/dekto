@@ -8,6 +8,7 @@ import type { Host } from "./host.js";
 import type { Batch } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
 import {createRoot, View, Text, ScrollView, Pressable, List, TextInput, Image} from './src/index.ts';
@@ -195,6 +196,7 @@ function realm(
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: options.version ?? PROTOCOL_VERSION,

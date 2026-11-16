@@ -11,6 +11,7 @@ import {
   type Props,
 } from "../../../packages/tansy/src/protocol.js";
 import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
+import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
 
 const compiled = await build({
   entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
@@ -46,6 +47,7 @@ function realm(titlebar: Titlebar) {
     revision: 0,
     color_scheme: null,
     titlebar,
+    locale: enUSLocale,
     window: { width: 800, height: 600, scale: 1, font_scale: 1 },
   };
   let listener: ((snapshot: EnvironmentSnapshot) => void) | undefined;

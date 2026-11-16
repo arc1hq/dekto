@@ -553,3 +553,74 @@ fn native_titlebar_encodes_standard_metrics_in_startup_and_cache() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn locale_encodes_in_wire_order_and_live_deliveries_arrive_frozen() -> TestResult {
+    use std::sync::Arc;
+    use tansy_core::{Locale, LocaleError};
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version}); console.log(JSON.stringify(__tansy.startup.environment.locale)); console.log(JSON.stringify(__tansy.getEnvironment().locale));",
+    )?;
+    let expected = serde_json::to_string(&Locale::en_us())?;
+    assert_eq!(
+        console_text(&outputs),
+        [expected.as_str(), expected.as_str()]
+    );
+
+    let inbox = transport::Inbox::new(1024);
+    inbox.environment.initialize(&sample_environment())?;
+    let mut invalid = snapshot(1);
+    invalid.locale = Arc::new(Locale {
+        first_weekday: 9,
+        ..Locale::en_us()
+    });
+    assert!(matches!(
+        inbox.environment.post(invalid),
+        Err(Error::Environment(EnvironmentError::Locale(
+            LocaleError::FirstWeekday
+        )))
+    ));
+
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(
+        options(
+            r"
+        __tansy.listenEnvironment(sample => {
+          const locale = sample.locale;
+          console.log(sample.revision, Object.isFrozen(locale), Object.isFrozen(locale.months), Object.isFrozen(locale.weekdays_very_short), locale.months[0], locale.first_weekday, locale.digits[9]);
+        });
+        console.log('ready');
+    ",
+        ),
+        move |output| {
+            let _ = sender.send(output);
+        },
+    )?;
+    let mut german = snapshot(1);
+    let mut months = Locale::en_us().months;
+    months[0] = "Januar".into();
+    german.locale = Arc::new(Locale {
+        tag: "de-DE".into(),
+        first_weekday: 2,
+        months,
+        digits: ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"].map(Box::from),
+        ..Locale::en_us()
+    });
+    handle.environment(german)?;
+    let mut outputs = Vec::new();
+    loop {
+        let output = receiver.recv()?;
+        let delivered = matches!(&output, Output::Console {text,..} if text.starts_with("1 "));
+        outputs.push(output);
+        if delivered {
+            break;
+        }
+    }
+    handle.shutdown();
+    handle.join()?;
+    assert_eq!(
+        console_text(&outputs).last().copied(),
+        Some("1 true true true Januar 2 ٩")
+    );
+    Ok(())
+}

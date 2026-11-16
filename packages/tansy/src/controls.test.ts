@@ -13,6 +13,7 @@ import {
 } from "./protocol.js";
 import { snapSlider } from "./shadow-tree.js";
 import { batchSchema } from "./protocol.schema.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive.
@@ -87,6 +88,7 @@ function realm(
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,
@@ -2391,6 +2393,7 @@ test("gallery Host APIs toolbar responds locally and unchanged samples send no b
     revision,
     color_scheme: null,
     titlebar: { style: "standard" as const, height: 0, leading: 0 },
+    locale: enUSLocale,
     window: { width, height: 600, scale: 1, font_scale: 1 },
   });
   runtime.environment(snapshot(1, 850));

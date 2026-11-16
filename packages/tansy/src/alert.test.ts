@@ -6,6 +6,7 @@ import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { AlertButton, AlertOptions } from "./alert.js";
 import type { AlertRequest, AlertResult, ServiceHost } from "./host.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 async function compile(contents: string) {
   return build({
@@ -74,6 +75,7 @@ function realm(code = compiled.outputFiles[0]?.text ?? "") {
         revision: 0,
         color_scheme: null,
         titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

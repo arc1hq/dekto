@@ -1,5 +1,10 @@
 import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
 import { z } from "zod";
+import {
+  isLocaleText,
+  localePatternError,
+  localeWireBytes,
+} from "./validate-locale.js";
 /** Every wire change requires a matching native version. */
 import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
@@ -1059,9 +1064,33 @@ function exactHostObject<Shape extends Record<string, z.ZodType>>(
   }, z.strictObject(shape));
 }
 
+const localeText = (maximum: number) =>
+  z.string().refine((text) => isLocaleText(text, maximum));
+const localeNames = (count: number) =>
+  z.array(localeText(128)).length(count).readonly();
+/** v45 locale: per-field bounds, the pattern grammar, then the 8 KiB rule. */
+export const localeSchema = exactHostObject({
+  tag: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+  date_pattern: z
+    .string()
+    .refine((pattern) => localePatternError(pattern, "date") === undefined),
+  long_date_pattern: z
+    .string()
+    .refine(
+      (pattern) => localePatternError(pattern, "long_date") === undefined,
+    ),
+  first_weekday: z.number().int().min(1).max(7),
+  digits: z.array(localeText(8)).length(10).readonly(),
+  months: localeNames(12),
+  months_standalone: localeNames(12),
+  weekdays: localeNames(7),
+  weekdays_very_short: localeNames(7),
+}).refine((locale) => localeWireBytes(locale) <= 8192);
+
 export const environmentSchema = exactHostObject({
   root: id.max(65535),
   revision: id,
+  locale: localeSchema,
   titlebar: exactHostObject({
     style: z.enum(["standard", "transparent"]),
     height: z

@@ -12,6 +12,7 @@ import {
   type Props,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { enUSLocale } from "./locale.test-helper.js";
 
 const source = `import React from 'react';
 import {createRoot, Toolbar, ToolbarItem, ToolbarSpacer, Text} from './src/index.ts';
@@ -95,6 +96,7 @@ function realm(
     root: 0,
     revision: 0,
     titlebar,
+    locale: enUSLocale,
     color_scheme: scheme,
     window: { width: 800, height: 600, scale: 1, font_scale: 1 },
   };

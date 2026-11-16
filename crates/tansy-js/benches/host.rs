@@ -21,6 +21,7 @@ fn options(source: String) -> Options {
                 revision: 0,
                 color_scheme: None,
                 titlebar: tansy_core::Titlebar::default(),
+                locale: std::sync::Arc::new(tansy_core::Locale::en_us()),
                 window: tansy_core::WindowDimensions {
                     width: 640.0,
                     height: 480.0,
