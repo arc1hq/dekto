@@ -80,6 +80,12 @@ export interface AnchorToken {
   target: ElementNode | null;
 }
 
+/** Combobox links as JS components write them: each a node ID or a token. */
+export interface HostCombobox {
+  list?: Combobox["list"] | AnchorToken;
+  button?: Combobox["button"] | AnchorToken;
+}
+
 /** A layer declaration as JS components write it: a popover may name its anchor by token. */
 export type HostLayer =
   | Exclude<Layer, { popover: PopoverLayer }>
@@ -212,8 +218,18 @@ export interface HostProps
    * single-line one. Presence is fixed for the node's lifetime.
    */
   multiline?: Multiline;
-  /** Literal native links; token resolution belongs to the composed ComboBox. */
-  combobox?: Combobox;
+  /**
+   * Native links of a single-line combobox input. ComboBox names its list and button
+   * by token; the emitter resolves tokens to the elements' IDs at flush, omitting a
+   * token that names no created element, and patches when a resolved ID changes.
+   */
+  combobox?: HostCombobox;
+  /**
+   * Set by ComboBox on a controlled input: the selection its owed request carries in
+   * place of the mapped caret. A differing native selection also owes a request, so
+   * the owner drops it at the next user edit, or it would undo caret moves.
+   */
+  inputSelection?: TextSelection;
   editable?: boolean;
   maxLength?: number;
   onChangeText?: (

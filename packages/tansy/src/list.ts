@@ -41,6 +41,7 @@ import type {
 } from "./protocol.js";
 import { MAX_LIST_COUNT, MAX_SELECTION_RANGES } from "./protocol.js";
 import type {
+  AnchorToken,
   HostProps,
   ListRangeRequest,
   ListRows,
@@ -162,7 +163,20 @@ type IndexedListProps<T> = Omit<
     onDisclosure?: (event: Disclosure) => void;
     /** A selection one native intent asks for; requested in the commit that carries it. */
     selectionIntent?: SelectionIntent | undefined;
+    /** Internal: ComboBox's popup list. See `PopupList`. */
+    popup?: PopupList | undefined;
   };
+
+/**
+ * A selectable list that an input's keys drive while focus stays in the input: the
+ * list is no Tab stop, `token` names its View for the input's `combobox.list` link,
+ * and `reveal` scrolls an item to the top in the first commit that carries this
+ * object; a new object reveals again.
+ */
+export interface PopupList {
+  token: AnchorToken;
+  reveal: number | undefined;
+}
 
 /**
  * A row that one native disclosure intent selects, anchors and focuses. Without
@@ -488,7 +502,9 @@ function renderList<T>(
       ...(onListDisclosure ? { onListDisclosure } : {}),
       ...(selection
         ? {
-            focusable: true,
+            ...(props.popup
+              ? { anchor: props.popup.token }
+              : { focusable: true }),
             onListSelectionChange: selection.receive,
             ...(selection.request
               ? { listSelectionRequest: selection.request }
@@ -1097,6 +1113,7 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
   });
   const plain = usePlainRowSpace(props);
   const initialConsumed = useRef(false);
+  const revealed = useRef<PopupList | undefined>(undefined);
   const location = useRef<ScrollLocation | null>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -1214,6 +1231,12 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
       mailbox,
       count: props.source.count,
       initial: () => {
+        const popup = props.popup;
+        // The list re-renders itself with the same declaration, which reveals once.
+        if (popup?.reveal !== undefined && revealed.current !== popup) {
+          revealed.current = popup;
+          return { index: popup.reveal, view_position: 0, view_offset: 0 };
+        }
         if (initialConsumed.current || props.source.count === 0) return null;
         initialConsumed.current = true;
         return initialIndex === undefined

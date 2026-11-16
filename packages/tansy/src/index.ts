@@ -15,6 +15,7 @@ export {
   useColorScheme,
 } from "./appearance.js";
 export { Clipboard } from "./clipboard.js";
+export { ComboBox, type ComboBoxProps } from "./combo-box.js";
 export {
   ActivityIndicator,
   type ActivityIndicatorProps,

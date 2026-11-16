@@ -4955,3 +4955,48 @@ the snapshot cache through `replace_selection`, reveal, restyle, `dismiss_passiv
 the edit revision and the commit path. CB-5 adds no marks. A snapshot without a
 shown popup pays one `Option` per published node, and a non-combobox input pays one
 more field check. VoiceOver speech is not verified.
+
+### ComboBox (JS)
+
+`ComboBox` (`packages/tansy/src/combo-box.ts`) composes a controlled single-line
+TextInput, an optional chevron Pressable and, while open, a passive popover
+(`navigation: "none"`) holding a selectable, non-focusable single-mode List. The
+input's `combobox.list` and `combobox.button` are anchor tokens that the emitter
+resolves at flush, so opening is one batch: the layer's creates, its root append,
+`list_rows` and the input's `combobox` patch naming the new list. A token with no
+element yet (the list while closed) is omitted from the link. Unused, the module
+contributes no byte to a bundle.
+
+JS opens the popup on plain Down (no modifier, not Up or Alt+Down), on a chevron
+press (a second press closes it), and on a text edit only with `openOnType`
+(default false). It shows only while the input has focus; a blur closes it. While
+it is shown, JS ignores key events, because native moves the highlight, commits and
+closes. It closes on `request_close`, on a commit, and when an uncontrolled popup's
+items become empty. Every close counts a serial that keys the layer, so a close and
+an open in one commit mount a new popover: native never shows a dismissed one again.
+
+A commit (native `row_action`, from Enter on the highlight or a click) calls
+`onSelect(item, index)`, sets an uncontrolled field to `itemText(item)` with all of
+it selected, and closes, in one batch: `set_input_state` with `selection` 0..length
+and the layer's removal. Enter with no highlight reaches `onSubmit(text)` after
+native's close. The field text never follows the highlight. `completes` (default
+false) completes typing at the end of the field to the first item whose `itemText`
+starts with it (case-sensitive), with the suffix selected; it never completes a
+deletion or marked text, and it reruns on the next native snapshot when a request
+was stale. While shown, the completed item is highlighted through the List's
+controlled selection, which outlives native's clear-on-type, and revealed with a
+`scroll_list` to the top in the same batch. The selection travels as the internal
+`inputSelection` host prop: a controlled input owes a request while native's
+selection differs from it, and ComboBox drops it at the next user edit.
+
+Geometry follows CB-0. The anchor is a wrapper View whose box is the popup frame:
+margin-left −10 with padding-left 10, margin-right 2 and margin-bottom 1, while the
+field overflows it by margin-right −2 and margin-bottom −1. With `side: bottom`,
+`align: start`, `offset: 0` and `match_width`, the popup sits at field x − 10, is
+field width + 8 wide and overlaps the field bottom by 1 pt; the existing flip
+places it above. Height is `min(item count, visibleItems (5)) × itemHeight (18) + 10`, with 5 pt
+padding, radius 13, fill RGB 230,231,230 (Light) or 85 (Dark), and text 34 or 230.
+The highlight is native list selection paint (system accent) with white
+`selectedStyle` text; its radius is the native 6, not CB-0's ≈ 9, and it spans the
+row inset by the popup's 5 pt padding. At 50 items or more the list is windowed.
+Visual parity is CB-7's on-screen check.

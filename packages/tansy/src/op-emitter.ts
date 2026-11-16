@@ -4,6 +4,7 @@ import {
 } from "./accessibility.js";
 import type { Host } from "./host.js";
 import {
+  type Combobox,
   type FocusGroup,
   type Kind,
   type Layer,
@@ -24,6 +25,7 @@ import {
 } from "./protocol.js";
 import type {
   AnchorToken,
+  HostCombobox,
   HostLayer,
   HostProps,
   ListRows,
@@ -119,10 +121,14 @@ export function owesInputRequest(
     );
   }
   const value = inputValue(instance);
+  const selection = instance.props.inputSelection;
   return (
     instance.controlled &&
     value !== undefined &&
-    value !== instance.native.text &&
+    (value !== instance.native.text ||
+      (selection !== undefined &&
+        (selection.anchor !== instance.native.selection.anchor ||
+          selection.head !== instance.native.selection.head))) &&
     !instance.native.composing &&
     instance.requested !== instance.native.revision
   );
@@ -194,11 +200,9 @@ function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
     id: nativeId(instance),
     expected_revision: instance.native.revision,
     text: value,
-    selection: mapSelection(
-      instance.native.selection,
-      instance.native.text,
-      value,
-    ),
+    selection:
+      instance.props.inputSelection ??
+      mapSelection(instance.native.selection, instance.native.text, value),
   };
 }
 /** A numeric control's declaration in `props`, by host type. */
@@ -410,6 +414,29 @@ function wireLayer(layer: HostLayer): Layer {
   return { popover: { ...layer.popover, anchor: { node: id } } };
 }
 
+// An untyped caller's null is no token: it reaches native, which rejects it.
+const isToken = (link: unknown): link is AnchorToken =>
+  typeof link === "object" && link !== null;
+
+/** Whether a combobox declaration is wire-ready: it names neither link by token. */
+function literalLinks(
+  links: HostCombobox | undefined,
+): links is Combobox | undefined {
+  return !(isToken(links?.list) || isToken(links?.button));
+}
+
+/** The wire links of `links`: a token becomes its element's ID, or is omitted without one. */
+function wireCombobox(links: HostCombobox): Combobox {
+  const wire: Combobox = {};
+  for (const name of ["list", "button"] as const) {
+    const link = links[name];
+    // A literal is sent as given, so native still rejects a malformed one.
+    const id = isToken(link) ? (link.target?.id ?? undefined) : link;
+    if (id !== undefined) wire[name] = id;
+  }
+  return wire;
+}
+
 /**
  * A live popover layer anchored by token: the anchor ID native holds (null when the
  * declaration must be sent again) and this batch's create or patch props of the layer,
@@ -507,6 +534,26 @@ export function createEmitter(
     { layer: ElementNode; order: number }
   >();
   let placedOrder = 0;
+  // Inputs whose combobox links name tokens: the links native holds, as a key.
+  const linked = new Map<
+    TextInputNode,
+    { sent: string | null; created: TextInputNodeProps | null }
+  >();
+  function resolveLinks(): void {
+    for (const [input, entry] of linked) {
+      const wire = wireCombobox(input.props.combobox ?? {});
+      const key = `${wire.list},${wire.button}`;
+      if (entry.created) entry.created.combobox = wire;
+      else if (entry.sent !== key)
+        ops.push({
+          op: "patch",
+          id: nativeId(input),
+          props: { combobox: { set: wire } },
+        });
+      entry.sent = key;
+      entry.created = null;
+    }
+  }
   function resolveAnchors(): void {
     for (const [instance, entry] of anchored) {
       const layer = instance.props.layer;
@@ -672,7 +719,10 @@ export function createEmitter(
             );
           if (current.props.placeholder !== undefined)
             props.placeholder = inputText(current, current.props.placeholder);
-          if (current.props.combobox) props.combobox = current.props.combobox;
+          const links = current.props.combobox;
+          if (!literalLinks(links))
+            linked.set(current, { sent: null, created: props });
+          else if (links) props.combobox = links;
           if (current.props.multiline)
             props.multiline = current.props.multiline;
           if (current.props.editable !== undefined)
@@ -722,7 +772,9 @@ export function createEmitter(
           else props.layer = wireLayer(layer);
           if (
             process.env.NODE_ENV !== "production" &&
-            !current.accessibility?.label
+            !current.accessibility?.label &&
+            // A passive popup (ComboBox's list) is no dialog or menu to name.
+            !("popover" in layer && layer.popover.navigation === "none")
           )
             console.warn(
               "sheet" in layer
@@ -902,6 +954,7 @@ export function createEmitter(
           current.props.scrollMailbox.binding = null;
         pendingScrolls.delete(current);
         anchored.delete(current);
+        if (current.type === "TextInput") linked.delete(current);
         const token = anchorToken(current.props.layer);
         if (token && placedLayers.get(token)?.layer === current)
           placedLayers.delete(token);
@@ -1143,7 +1196,13 @@ export function createEmitter(
         !multilineEqual(props.multiline, instance.props.multiline)
       )
         inputPatch.multiline = { set: props.multiline };
-      if (
+      // Token links are compared and sent at flush, once their elements have IDs.
+      if (!literalLinks(props.combobox)) {
+        // An input not yet created registers at create, with its create props.
+        if (instance.id !== null && !linked.has(instance))
+          linked.set(instance, { sent: null, created: null });
+      } else if (
+        linked.delete(instance) ||
         (props.combobox === undefined) !==
           (instance.props.combobox === undefined) ||
         props.combobox?.list !== instance.props.combobox?.list ||
@@ -1373,6 +1432,7 @@ export function createEmitter(
     placedOrder = 0;
     emitDeclarations(ops);
     resolveAnchors();
+    resolveLinks();
     emitRows();
     emitSelections();
     emitSplitPanes();

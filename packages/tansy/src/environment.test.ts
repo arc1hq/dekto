@@ -562,7 +562,7 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
       platform: "neutral",
       minify: true,
       define: { "process.env.NODE_ENV": '"production"' },
-      // Sheet, SplitView, SearchField and Table read the colour scheme; omit them on each side
+      // Sheet, SplitView, SearchField, Table and ComboBox read the colour scheme; omit them on each side
       // so `added` measures the facades alone.
       plugins: [
         {
@@ -574,8 +574,8 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
               return {
                 contents: source.replace(
                   strip
-                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|locale|split-view|search-field|sheet|table|toolbar)\.js";\n/g
-                    : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table|toolbar)\.js";\n/g,
+                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|locale|split-view|search-field|sheet|table|toolbar|combo-box)\.js";\n/g
+                    : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table|toolbar|combo-box)\.js";\n/g,
                   "",
                 ),
                 loader: "ts",

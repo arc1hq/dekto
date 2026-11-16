@@ -1,0 +1,743 @@
+{
+  "scenario": "combobox-open-commit",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 46,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "padding": [0, 0, 0, 10],
+                "margin": [0, 2, 1, -10]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "height": {
+                  "points": 22
+                },
+                "border_radius": 6,
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "background": [255, 255, 255, 255],
+                "padding": [0, 0, 0, 6],
+                "margin": [0, -2, -1, 0]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text_input": {
+              "style": {
+                "min_width": {
+                  "points": 0
+                },
+                "height": {
+                  "points": 20
+                },
+                "border_width": 0,
+                "background": [0, 0, 0, 0],
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "grow": 1,
+                "shrink": 1,
+                "basis": {
+                  "points": 0
+                }
+              },
+              "focusable": true,
+              "accessibility": {
+                "label": "Fruit"
+              },
+              "value": "",
+              "placeholder": "Fruit",
+              "change_text": true,
+              "submit": true,
+              "combobox": {
+                "button": 65539
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 18
+                },
+                "height": {
+                  "points": 20
+                },
+                "align": "center",
+                "justify": "center"
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Show suggestions"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "raw": "⌄"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 46,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "view": {
+              "style": {
+                "border_radius": 13,
+                "background": [230, 231, 230, 255],
+                "height": {
+                  "points": 100
+                },
+                "padding": [5, 5, 5, 5]
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65536
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": true,
+                  "navigation": "none"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "style": {
+                "height": {
+                  "points": 90
+                }
+              },
+              "list": {
+                "axis": "vertical",
+                "item_extent": 18,
+                "selection": {
+                  "mode": "single"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "raw": "Apple"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65545,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "raw": "Apricot"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65547
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "raw": "Banana"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65551,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65551
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65550
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "raw": "Cherry"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65554,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 65553,
+          "child": 65554
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65553
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "raw": "apple pie"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "append",
+          "parent": 65556,
+          "child": 65557
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65556
+        },
+        {
+          "op": "create",
+          "id": 65559,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65560,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65561,
+          "kind": {
+            "raw": "Date"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65560,
+          "child": 65561
+        },
+        {
+          "op": "append",
+          "parent": 65559,
+          "child": 65560
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65559
+        },
+        {
+          "op": "create",
+          "id": 65562,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65563,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65564,
+          "kind": {
+            "raw": "Elderberry"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65563,
+          "child": 65564
+        },
+        {
+          "op": "append",
+          "parent": 65562,
+          "child": 65563
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65562
+        },
+        {
+          "op": "create",
+          "id": 65565,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65566,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65567,
+          "kind": {
+            "raw": "Fig"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65566,
+          "child": 65567
+        },
+        {
+          "op": "append",
+          "parent": 65565,
+          "child": 65566
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65565
+        },
+        {
+          "op": "create",
+          "id": 65568,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65569,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65570,
+          "kind": {
+            "raw": "Grape"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65569,
+          "child": 65570
+        },
+        {
+          "op": "append",
+          "parent": 65568,
+          "child": 65569
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65568
+        },
+        {
+          "op": "create",
+          "id": 65571,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65572,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255],
+                "font_size": 13,
+                "line_height": 18,
+                "padding": [0, 5, 0, 5]
+              },
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65573,
+          "kind": {
+            "raw": "Kiwi"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65572,
+          "child": 65573
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65572
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65571
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65542
+        },
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "combobox": {
+              "set": {
+                "list": 65543,
+                "button": 65539
+              }
+            }
+          }
+        },
+        {
+          "op": "list_rows",
+          "id": 65543,
+          "revision": 1,
+          "count": 10,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 10
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 10
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 46,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65542
+        },
+        {
+          "op": "destroy",
+          "id": 65542
+        },
+        {
+          "op": "set_input_state",
+          "id": 65538,
+          "expected_revision": 0,
+          "text": "Banana",
+          "selection": {
+            "anchor": 0,
+            "head": 6
+          }
+        }
+      ]
+    }
+  ]
+}
