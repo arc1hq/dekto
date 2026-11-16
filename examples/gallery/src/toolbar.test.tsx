@@ -264,7 +264,8 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
     {
       role: "button",
       label: "Count a toolbar press",
-      state: { checked: false },
+      // A plain item is a button, not a checkbox: no checked state.
+      state: undefined,
       press: true,
       focusable: true,
     },
@@ -278,7 +279,7 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
     {
       role: "button",
       label: "Share gallery",
-      state: { checked: false, disabled: true },
+      state: { disabled: true },
       press: false,
       focusable: false,
     },

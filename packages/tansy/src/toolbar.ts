@@ -103,7 +103,12 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
     {
       accessibilityRole: "button",
       accessibilityLabel: props.accessibilityLabel ?? props.label,
-      accessibilityState: { checked: props.selected === true, disabled },
+      // Only a toggle item (one that passes `selected`) is checkable; a checked
+      // state on a plain item would publish it as a checkbox.
+      accessibilityState:
+        props.selected === undefined
+          ? { disabled }
+          : { checked: props.selected, disabled },
       focusable: !disabled,
       ...(!disabled && props.onPress ? { onPress: props.onPress } : {}),
       hoverStyle: disabled ? undefined : { backgroundColor: background },

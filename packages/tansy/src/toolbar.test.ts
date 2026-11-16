@@ -527,7 +527,20 @@ test("height changes update item sizing without rerendering app siblings", () =>
   );
 });
 
-test("disabled mount exposes checked/disabled semantics with no native interaction", () => {
+test("only a toggle item (selected given) declares a checked state", () => {
+  const plain = realm();
+  plain.page({}, { label: "Count" });
+  expect(
+    withRole(plain.batches, "button")[0]?.props.accessibility?.state,
+  ).toBeUndefined();
+  const toggle = realm();
+  toggle.page({}, { label: "Pin", selected: false });
+  expect(
+    withRole(toggle.batches, "button")[0]?.props.accessibility?.state,
+  ).toEqual({ checked: false });
+});
+
+test("disabled mount exposes disabled semantics with no native interaction", () => {
   const runtime = realm();
   let calls = 0;
   runtime.page(
@@ -535,10 +548,7 @@ test("disabled mount exposes checked/disabled semantics with no native interacti
     { label: "Bold", disabled: true, onPress: () => calls++ },
   );
   const item = withRole(runtime.batches, "button")[0];
-  expect(item?.props.accessibility?.state).toEqual({
-    checked: false,
-    disabled: true,
-  });
+  expect(item?.props.accessibility?.state).toEqual({ disabled: true });
   expect(item?.props.press).toBeUndefined();
   expect(item?.props.focusable).toBeUndefined();
   expect(item?.props.hover_style).toBeUndefined();

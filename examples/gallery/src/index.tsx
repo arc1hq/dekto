@@ -3907,9 +3907,10 @@ function GalleryToolbar(): ReactNode {
         accessibilityLabel="Gallery toolbar"
         style={{ backgroundColor: dark ? "#2b2a27" : "#ebe6da" }}
       >
+        {/* 15 pt bold: the window title size of a native unified toolbar (TL-0). */}
         <Text
           style={{
-            fontSize: 13,
+            fontSize: 15,
             fontWeight: "bold",
             color: dark ? "#f5f5f7" : "#1d1b16",
           }}
