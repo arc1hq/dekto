@@ -248,7 +248,8 @@ may parent it.
   ordered queue; no action waits on JS. ShowContextMenu is not advertised on a node in
   a List row outside the realized window, which has no painted box to post at.
 - Popover layers (native only, no wire change): a `navigation: "menu"` popover has the
-  implicit role Menu and a `"tab"` popover Dialog, neither with the modal flag; declared
+  implicit role Menu and a `"tab"` popover Dialog, neither with the modal flag (a passive
+  `"none"` popover has no implicit role and publishes as an ordinary View); declared
   roles win and the declared label is the name. Its bounds, and every descendant's, are
   the placed box paint draws (flip, snap and device-pixel translation; see Layers). A
   popover paint does not draw (invalid anchor, or a node anchor that has never

@@ -265,7 +265,8 @@ fn open_menu_publishes_only_itself_with_item_roles_and_checked_then_closing_rest
 fn declared_role_wins_and_a_tab_popover_is_a_non_modal_dialog() -> TestResult {
     for (navigation, declared, expected) in [
         (PopoverNavigation::Tab, None, Role::Dialog),
-        (PopoverNavigation::None, None, Role::Dialog),
+        // A passive popover is an ordinary View: labelled, it is a Group (CB-5).
+        (PopoverNavigation::None, None, Role::Group),
         (
             PopoverNavigation::Menu,
             Some(AccessibilityRole::List),
@@ -910,7 +911,8 @@ fn passive_content_and_padding_commit_composition_without_taking_focus() -> Test
                     .is_some_and(|state| state.marked_range().is_none())
             );
         });
-        assert!(published(&consumer(cx, &entity), MENU).is_some());
+        // The unlabelled passive layer is transparent (CB-5); its content stays published.
+        assert!(published(&consumer(cx, &entity), ITEM).is_some());
     }
     Ok(())
 }

@@ -90,6 +90,7 @@ impl Cache {
 
 /// Changed frames own their nodes so publication can move them into GPUI. Only
 /// quiet frames share the renderer's reusable snapshot.
+#[allow(clippy::large_enum_variant)] // One per surface; boxing would allocate per rebuilt frame.
 enum FrameSnapshot {
     Fresh(Snapshot),
     Cached(Rc<Snapshot>),
@@ -371,6 +372,8 @@ struct Snapshot {
     viewport: Bounds<Pixels>,
     /// The popover layers this walk placed, moved into the cache after the build.
     popovers: Vec<popovers::PlacedPopover>,
+    /// The shown combobox popup, `None` without one; see [`ComboboxLink`].
+    combobox: Option<ComboboxLink>,
     // Debug-only: backs the uniqueness assertion without a per-node insert in release.
     #[cfg(debug_assertions)]
     identities: HashSet<actions::ActionTarget>,
@@ -390,6 +393,9 @@ impl Snapshot {
             debug_assert!(fresh, "retained traversal visits each identity once");
         }
         let index = Index(self.entries.len());
+        if let Some(link) = &mut self.combobox {
+            link.record(id, index);
+        }
         self.entries.push(Entry {
             id,
             target: actions::ActionTarget::Node(id),
@@ -453,6 +459,12 @@ impl Snapshot {
     fn build(tree: &Tree, renderer: &Renderer, bounds: Bounds<Pixels>, scale: f32) -> Self {
         let mut snapshot = Self {
             viewport: bounds,
+            combobox: renderer.combobox_shown().map(|popup| ComboboxLink {
+                input: popup.input,
+                list: popup.list,
+                input_entry: None,
+                list_entry: None,
+            }),
             ..Self::default()
         };
         let origin = Origin {
@@ -569,7 +581,7 @@ impl Snapshot {
             }
             self.table_names
                 .publish(tree, renderer, core, row.is_some(), &mut node);
-            input_semantics(&mut node, core);
+            input_semantics(&mut node, core, renderer);
             node.set_bounds(presented_bounds(tree, renderer, core, bounds, work, scale));
             if clips {
                 node.set_clips_children();
@@ -629,7 +641,7 @@ impl Snapshot {
     fn publication(
         &self,
         mut map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId,
-    ) -> (Publication, Vec<accesskit::NodeId>) {
+    ) -> (Publication, Vec<accesskit::NodeId>, Option<Controls>) {
         debug_assert_eq!(
             self.roots.len()
                 + self
@@ -650,6 +662,12 @@ impl Snapshot {
         let resolve = |index: Index| ids[index.0];
         let roots = self.roots.iter().copied().map(resolve).collect();
         let focus = self.focus.map(resolve);
+        let controls = self.combobox.and_then(|link| {
+            Some(Controls {
+                input: link.input_entry?,
+                list: resolve(link.list_entry?),
+            })
+        });
         let targets = self
             .entries
             .iter()
@@ -670,11 +688,12 @@ impl Snapshot {
                 node_clones: 0,
             },
             ids,
+            controls,
         )
     }
 
     fn publish(self, map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId) -> Publication {
-        let (mut publication, ids) = self.publication(map);
+        let (mut publication, ids, controls) = self.publication(map);
         // append creates both index spaces in lockstep; no external indices enter.
         #[allow(clippy::indexing_slicing)]
         let resolve = |index: Index| ids[index.0];
@@ -682,10 +701,12 @@ impl Snapshot {
             .entries
             .into_iter()
             .zip(&ids)
-            .map(|(mut entry, &id)| {
+            .enumerate()
+            .map(|(position, (mut entry, &id))| {
                 entry
                     .node
                     .set_children(entry.children.into_iter().map(resolve).collect::<Vec<_>>());
+                Controls::apply(controls, Index(position), &mut entry.node);
                 (id, entry.node)
             })
             .collect();
@@ -696,7 +717,7 @@ impl Snapshot {
         &self,
         map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId,
     ) -> Publication {
-        let (mut publication, ids) = self.publication(map);
+        let (mut publication, ids, controls) = self.publication(map);
         // append creates both index spaces in lockstep; no external indices enter.
         #[allow(clippy::indexing_slicing)]
         let resolve = |index: Index| ids[index.0];
@@ -704,7 +725,8 @@ impl Snapshot {
             .entries
             .iter()
             .zip(&ids)
-            .map(|(entry, &id)| {
+            .enumerate()
+            .map(|(position, (entry, &id))| {
                 #[cfg(any(test, feature = "test-support"))]
                 {
                     publication.node_clones += 1;
@@ -718,6 +740,7 @@ impl Snapshot {
                         .map(resolve)
                         .collect::<Vec<_>>(),
                 );
+                Controls::apply(controls, Index(position), &mut node);
                 (id, node)
             })
             .collect();
@@ -725,14 +748,57 @@ impl Snapshot {
     }
 }
 
-/// Input editability and placeholder are independent of its live value and name.
-fn input_semantics(node: &mut Node, core: tansy_core::NodeRef<'_>) {
+/// Input editability and placeholder are independent of its live value and name. A
+/// `combobox` input also publishes its popup: `has_popup` is a list box, and
+/// `expanded` is whether its popup is shown, which is only ever the focused input's
+/// (`Renderer::combobox_shown`). Both are native and override a declared `expanded`;
+/// they follow the link, not the published role, so a declared role keeps them.
+/// Inputs without the link pay one `Option` check.
+fn input_semantics(node: &mut Node, core: tansy_core::NodeRef<'_>, renderer: &Renderer) {
     if let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = core.kind() {
         if !input.editable {
             node.set_read_only();
         }
         if !input.placeholder.is_empty() {
             node.set_placeholder(input.placeholder.clone());
+        }
+        if input.combobox.is_some() {
+            #[cfg(test)]
+            COMBOBOX_INPUTS.with(|count| count.set(count.get() + 1));
+            node.set_has_popup(accesskit::HasPopup::Listbox);
+            node.set_expanded(
+                renderer
+                    .combobox_shown()
+                    .is_some_and(|popup| popup.input == core.id()),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Combobox inputs whose semantics a snapshot built, for the no-combobox cost test.
+    static COMBOBOX_INPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The focused combobox input's shown popup, and the entries a walk published for its
+/// input and list, recorded by `append`, which every core node identity passes through
+/// once. `controls` names the list only when both are published, so it never
+/// names a node the tree does not hold (the consumer unwraps every `controls` id).
+#[derive(Clone, Copy)]
+struct ComboboxLink {
+    input: NodeId,
+    list: NodeId,
+    input_entry: Option<Index>,
+    list_entry: Option<Index>,
+}
+
+impl ComboboxLink {
+    fn record(&mut self, id: NodeId, index: Index) {
+        if id == self.input {
+            self.input_entry = Some(index);
+        } else if id == self.list {
+            self.list_entry = Some(index);
         }
     }
 }
@@ -1014,11 +1080,13 @@ fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
 /// The role a realized node publishes, before a declared `none` drops it: a declared
 /// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
 /// modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover a
-/// `Dialog` (published without the modal flag), an outline list a `Tree` (macOS
+/// `Dialog` (published without the modal flag), a passive (`"none"`) popover the
+/// role of the View it is, an outline list a `Tree` (macOS
 /// `AXOutline`), any other list that declares `selection` a `ListBox` (macOS
 /// `AXList`, whose rows and selected rows the adapter answers) and any other list a
 /// `List`, a list row a `ListItem` (an outline row's semantics make it a `TreeItem`),
-/// a multiline input its own role,
+/// a multiline input its own role, a single-line input with a `combobox` link an
+/// `EditableComboBox` (macOS `AXComboBox`, still a text input),
 /// and anything else takes its implicit role.
 fn semantic_role(
     core: tansy_core::NodeRef<'_>,
@@ -1030,14 +1098,15 @@ fn semantic_role(
     let declaration = properties.and_then(|props| props.accessibility.as_deref());
     let layer = properties
         .and_then(|props| props.layer.as_deref())
-        .map(|layer| match layer {
-            tansy_core::Layer::Modal(_) | tansy_core::Layer::Sheet(_) => Role::Dialog,
+        .and_then(|layer| match layer {
             tansy_core::Layer::Popover(popover) => match popover.navigation {
-                tansy_core::PopoverNavigation::Menu => Role::Menu,
-                tansy_core::PopoverNavigation::Tab | tansy_core::PopoverNavigation::None => {
-                    Role::Dialog
-                }
+                tansy_core::PopoverNavigation::Menu => Some(Role::Menu),
+                tansy_core::PopoverNavigation::Tab => Some(Role::Dialog),
+                // A passive popup leaves the page in charge, as AppKit's combobox list
+                // is no dialog; it is an ordinary View.
+                tansy_core::PopoverNavigation::None => None,
             },
+            tansy_core::Layer::Modal(_) | tansy_core::Layer::Sheet(_) => Some(Role::Dialog),
         });
     match declaration.and_then(|declaration| declaration.role) {
         Some(AccessibilityRole::TextBox) if is_multiline_input(core) => {
@@ -1048,12 +1117,17 @@ fn semantic_role(
         None if list => Some(lists::list_role(properties)),
         None if row => Some(Role::ListItem),
         None if is_multiline_input(core) => Some(Role::MultilineTextInput),
+        None if is_combobox_input(core) => Some(Role::EditableComboBox),
         None => implicit_role(Shape::of_node(core), properties, declaration, clips),
     }
 }
 
 fn is_multiline_input(node: tansy_core::NodeRef<'_>) -> bool {
     matches!(node.kind(), tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) if input.multiline.is_some())
+}
+
+fn is_combobox_input(node: tansy_core::NodeRef<'_>) -> bool {
+    matches!(node.kind(), tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) if input.combobox.is_some())
 }
 
 /// The published role of a declared role; `None` (the `none` role) is transparent.
@@ -1361,6 +1435,25 @@ fn physical_bounds(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
     }
 }
 
+/// A shown combobox popup's relation, resolved at publish time because only the host's
+/// map knows the list's platform id: the input entry and the list's mapped id.
+#[derive(Clone, Copy)]
+struct Controls {
+    input: Index,
+    list: accesskit::NodeId,
+}
+
+impl Controls {
+    /// Sets `controls` on the entry at `position` when it is the shown popup's input.
+    fn apply(controls: Option<Self>, position: Index, node: &mut Node) {
+        if let Some(controls) = controls
+            && controls.input.0 == position.0
+        {
+            node.set_controls(vec![controls.list]);
+        }
+    }
+}
+
 struct Publication {
     #[cfg(any(test, feature = "test-support"))]
     node_clones: usize,
@@ -1392,6 +1485,10 @@ mod sticky_a11y;
 #[cfg(test)]
 #[path = "../tests/list_selection_a11y.rs"]
 mod list_selection_a11y;
+
+#[cfg(test)]
+#[path = "../tests/combobox_a11y.rs"]
+mod combobox_a11y;
 
 #[cfg(test)]
 #[path = "../tests/split_a11y.rs"]

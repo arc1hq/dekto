@@ -1871,7 +1871,8 @@ AccessKit directly.
 ## Popover accessibility (MENU-S7)
 
 A popover layer publishes implicit `Menu` for `navigation: "menu"` and `Dialog` for
-`"tab"` (`semantic_role` in `retained/a11y.rs`). Neither carries the modal flag, which
+`"tab"` (`semantic_role` in `retained/a11y.rs`); a passive `"none"` popover has no role
+of its own and publishes as the ordinary View it is (CB-5). Neither carries the modal flag, which
 stays modal-only: a menu is not a dialog, and a `"tab"` popover does not make the
 window modal. A declared role wins and the declared label is the name, as on every node.
 
@@ -4927,3 +4928,30 @@ focus-visible; the button still receives its normal press. A reverse registry is
 maintained only at commit for declared buttons. Without buttons, press lookup
 returns after one empty-map check; without a resolved popup, real moves return
 after one cached option check. No JS response or per-frame selection work is used.
+
+### Combobox accessibility
+
+A single-line TextInput with a `combobox` link publishes `EditableComboBox` (macOS
+AXComboBox, still a text input) unless it declares a role. It keeps a plain input's
+value, placeholder, read-only state and actions. Tansy publishes no text runs for any
+input, so neither kind serves AccessKit text ranges. The link, not the role, adds
+`has_popup = Listbox` and a native `expanded`, which overrides a declared one.
+`expanded` is true exactly while `combobox_shown()` names the input. That is only
+ever the focused input, so an unfocused input reads collapsed even when JS has its
+popup mounted. While the popup is shown, `controls = [list]` (macOS
+AXLinkedUIElements). The relation is resolved through the host's id map at publish
+time on fresh and cached frames, and only when the walk published the list:
+`accesskit_consumer` unwraps every `controls` id, so a hidden or unplaced list
+publishes none.
+
+As in AppKit's NSComboBox, the AX focus stays on the input while Up/Down move the
+popup cursor. There is no active-descendant redirect. The list publishes `ListBox`
+and its rows publish `selected` (LS-6). A passive popover has no layer role: it is
+an ordinary View, so it is transparent, or a Group when labelled. Nothing blocks,
+so the page stays published, and the chevron button publishes as an ordinary button
+beside the input. A dismissed popup publishes nothing. Native cursor moves,
+clear-on-type, Escape, outside presses, deactivation and removal already invalidate
+the snapshot cache through `replace_selection`, reveal, restyle, `dismiss_passive`,
+the edit revision and the commit path. CB-5 adds no marks. A snapshot without a
+shown popup pays one `Option` per published node, and a non-combobox input pays one
+more field check. VoiceOver speech is not verified.
