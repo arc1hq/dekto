@@ -435,7 +435,7 @@ test("toolbar reconciler golden", () => {
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
 
-test("toolbar forced bundle adds at most 600 B gzip, is eliminated when unused, and imports no new runtime dependency", async () => {
+test("toolbar forced bundle adds at most 600 B gzip, leaves 0 B when unused, and imports no new runtime dependency", async () => {
   const { gzipSync } = await import("node:zlib");
   async function bundle(contents: string, strip: boolean) {
     const result = await build({
@@ -494,6 +494,9 @@ test("toolbar forced bundle adds at most 600 B gzip, is eliminated when unused, 
     `Toolbar unused: raw delta=${unusedFull.length - unusedBaseline.length}, gzip delta=${gzipSync(unusedFull, { level: 9 }).length - gzipSync(unusedBaseline, { level: 9 }).length}`,
   );
   expect(unusedFull).not.toContain("ToolbarSpacer");
+  // The package is side-effect free, so unused toolbar and titlebar modules
+  // leave nothing behind, not even their React import wrappers.
+  expect(unusedFull).toBe(unusedBaseline);
 });
 
 test("height changes update item sizing without rerendering app siblings", () => {

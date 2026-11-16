@@ -1276,7 +1276,7 @@ test("golden: table-mount and table-sort-resize", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-test("Table adds at most 2,100 B gzip and is eliminated when unused", async () => {
+test("Table adds at most 2,100 B gzip and leaves 0 B when unused", async () => {
   const { gzipSync } = await import("node:zlib");
   async function bundle(contents: string, strip: boolean) {
     const result = await build({
@@ -1323,11 +1323,11 @@ test("Table adds at most 2,100 B gzip and is eliminated when unused", async () =
   expect(added).toBeLessThanOrEqual(2100);
   expect(full.code).toContain("columnResizing must be");
   expect(baseline.code).not.toContain("columnResizing must be");
-  const unused = await bundle(
-    "export { View, render } from './index.ts'",
-    false,
-  );
+  const unusedEntry = "export { View, render } from './index.ts'";
+  const unused = await bundle(unusedEntry, false);
   expect(unused.code).not.toContain("columnResizing must be");
+  // Side-effect free package: not even a React import wrapper remains.
+  expect(unused.code).toBe((await bundle(unusedEntry, true)).code);
   // Table's own runtime graph is React plus package files.
   const own = await bundle(
     "export { Table, TableText } from './table.ts'",

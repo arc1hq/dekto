@@ -507,7 +507,7 @@ test("golden sheet-open-close", () => {
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
 
-test("public package gzip delta and unused Sheet elimination", async () => {
+test("public package gzip delta and unused Sheet leaves 0 B", async () => {
   const { gzipSync } = await import("node:zlib");
   async function bundle(contents: string, strip: boolean) {
     const result = await build({
@@ -553,11 +553,11 @@ test("public package gzip delta and unused Sheet elimination", async () => {
   );
   expect(full).toContain("Sheet must be rendered");
   expect(baseline).not.toContain("Sheet must be rendered");
-  const unused = await bundle(
-    "export { View, render } from './index.ts'",
-    false,
-  );
+  const unusedEntry = "export { View, render } from './index.ts'";
+  const unused = await bundle(unusedEntry, false);
   expect(unused).not.toContain("Sheet must be rendered");
+  // Side-effect free package: not even a React import wrapper remains.
+  expect(unused).toBe(await bundle(unusedEntry, true));
 });
 
 test("appearance changes patch the panel background without reopening it", () => {

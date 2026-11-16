@@ -326,7 +326,7 @@ test("changing controlled mode reports an error", () => {
   ).toBe(false);
 });
 
-test("public package gzip delta and unused SearchField elimination", async () => {
+test("public package gzip delta and unused SearchField leaves 0 B", async () => {
   const { gzipSync } = await import("node:zlib");
   async function bundle(contents: string, strip: boolean) {
     const result = await build({
@@ -369,11 +369,11 @@ test("public package gzip delta and unused SearchField elimination", async () =>
   );
   expect(full).toContain("Clear search");
   expect(baseline).not.toContain("Clear search");
-  const unused = await bundle(
-    "export { View, render } from './index.ts'",
-    false,
-  );
+  const unusedEntry = "export { View, render } from './index.ts'";
+  const unused = await bundle(unusedEntry, false);
   expect(unused).not.toContain("Clear search");
+  // Side-effect free package: not even a React import wrapper remains.
+  expect(unused).toBe(await bundle(unusedEntry, true));
 });
 
 test("light and dark appearances declare matching text and field colours", () => {
