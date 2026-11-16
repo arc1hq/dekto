@@ -4792,3 +4792,15 @@ The strip height is the environment's published `titlebar`, which the launch opt
 sets; with the standard titlebar there is no strip, so only `window_drag` Views
 claim. `render_timing -- --window-drag-only` times press and release at depth 64 with
 a region and without one.
+
+### Passive popovers
+
+A popover with `navigation: "none"` leaves the page or earlier blocking layer in
+charge of focus, Escape and accessibility scope. Its content receives pointer hits
+without a full-window occluder or wheel floor. Primary presses inside preserve
+focus and focus-visible and still commit composition. Tab and focus-group entry
+skip the subtree; menu navigation never enters it. Any button press outside the
+placed box and anchor subtree requests close once and continues to the target
+below. Window deactivation also dismisses it. Native dismissal suppresses paint,
+hits and accessibility until the layer leaves the root, even across commits. JS
+owns removal; reopen by mounting a new node.

@@ -298,7 +298,10 @@ fn declared_role_wins_and_a_tab_popover_is_a_non_modal_dialog() -> TestResult {
         assert_eq!(layer.role(), expected);
         assert!(!layer.data().is_modal());
         assert_eq!(layer.label().as_deref(), Some("Options"));
-        assert!(published(&tree, TRIGGER).is_none());
+        assert_eq!(
+            published(&tree, TRIGGER).is_some(),
+            navigation == PopoverNavigation::None
+        );
     }
     Ok(())
 }
@@ -731,5 +734,183 @@ fn a_menu_on_a_sliding_dialog_publishes_the_settled_box_after_the_slide() -> Tes
         0,
         "converged: nothing moves and nothing asks"
     );
+    Ok(())
+}
+
+#[test]
+fn passive_dismissal_omits_paint_hits_and_accessibility_across_commits() -> TestResult {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let posted = events.clone();
+    let (entity, cx) = app.add_window_view(|window, cx| {
+        surface(
+            Rc::new(move |event| posted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(TRIGGER, control([0.0; 4])?),
+            append(0, TRIGGER),
+            view(
+                MENU,
+                popover(PopoverNavigation::None, TRIGGER, Some(labelled("Passive")?)),
+            ),
+            append(0, MENU),
+            view(
+                ITEM,
+                item(
+                    AccessibilityRole::Button,
+                    "Choice",
+                    AccessibilityState::default(),
+                )?,
+            ),
+            append(MENU, ITEM),
+        ],
+    )?;
+    let snapshot = consumer(cx, &entity);
+    assert!(
+        published(&snapshot, TRIGGER).is_some(),
+        "the page remains published"
+    );
+    assert!(published(&snapshot, ITEM).is_some());
+    let inside = painted(cx, &entity, id(ITEM))
+        .ok_or("item painted")?
+        .center();
+    events.borrow_mut().clear();
+    // The same early layer hook handles every mouse button. It never consumes a passive dismiss.
+    cx.simulate_mouse_down(
+        point(px(400.0), px(350.0)),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        point(px(400.0), px(350.0)),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|event| event.kind == EventKind::RequestClose)
+            .count(),
+        1
+    );
+    assert!(painted(cx, &entity, id(MENU)).is_none());
+    assert!(painted(cx, &entity, id(ITEM)).is_none());
+    let snapshot = consumer(cx, &entity);
+    assert!(published(&snapshot, MENU).is_none());
+    assert!(published(&snapshot, ITEM).is_none());
+    assert!(published(&snapshot, TRIGGER).is_some());
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(MENU),
+            props: tansy_core::PropsPatch {
+                view: tansy_core::Patch::Set(Layer::Popover(declaration(
+                    PopoverNavigation::None,
+                    id(TRIGGER),
+                )))
+                .into(),
+                ..tansy_core::PropsPatch::default()
+            },
+        }],
+    )?;
+    assert!(published(&consumer(cx, &entity), MENU).is_none());
+    events.borrow_mut().clear();
+    cx.simulate_mouse_down(inside, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(inside, MouseButton::Left, Modifiers::default());
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| event.node == id(ITEM) || event.kind == EventKind::RequestClose)
+    );
+    Ok(())
+}
+
+#[test]
+fn passive_content_and_padding_commit_composition_without_taking_focus() -> TestResult {
+    use gpui::EntityInputHandler;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut input = tansy_core::TextInputProps::default();
+    *input.props.style = sized(100.0, 30.0);
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Create {
+                id: id(TRIGGER),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(0, TRIGGER),
+            view(MENU, popover(PopoverNavigation::None, TRIGGER, None)),
+            append(0, MENU),
+            view(
+                ITEM,
+                item(
+                    AccessibilityRole::Button,
+                    "Choice",
+                    AccessibilityState::default(),
+                )?,
+            ),
+            append(MENU, ITEM),
+            text(
+                CHECKBOX,
+                Props {
+                    selectable: true,
+                    style: sized(100.0, 20.0).into(),
+                    ..Props::default()
+                },
+            ),
+            append(MENU, CHECKBOX),
+            raw(RADIO, "selectable"),
+            append(CHECKBOX, RADIO),
+        ],
+    )?;
+    cx.simulate_keystrokes("tab");
+    let bounds = painted(cx, &entity, id(MENU)).ok_or("popup")?;
+    let positions = [
+        painted(cx, &entity, id(CHECKBOX))
+            .ok_or("selectable text")?
+            .center(),
+        painted(cx, &entity, id(ITEM)).ok_or("item")?.center(),
+        point(bounds.left() + px(5.0), bounds.bottom() - px(5.0)),
+    ];
+    for position in positions {
+        cx.update(|window, cx| {
+            entity.update(cx, |surface, cx| {
+                surface.replace_and_mark_text_in_range(None, "marked", None, window, cx);
+                assert!(
+                    surface
+                        .tree
+                        .edit_state(id(TRIGGER))
+                        .is_some_and(|state| state.marked_range().is_some())
+                );
+            });
+        });
+        cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        cx.update(|_, cx| {
+            let surface = entity.read(cx);
+            assert_eq!(
+                surface.renderer.focused_input(&surface.tree),
+                Some(id(TRIGGER))
+            );
+            assert!(
+                surface
+                    .tree
+                    .edit_state(id(TRIGGER))
+                    .is_some_and(|state| state.marked_range().is_none())
+            );
+        });
+        assert!(published(&consumer(cx, &entity), MENU).is_some());
+    }
     Ok(())
 }

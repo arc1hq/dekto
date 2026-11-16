@@ -5,7 +5,7 @@ use crate::overlay::State;
 use std::collections::HashMap;
 use tansy_core::{
     Event, EventKind, FocusGroup, FocusGroupActivation, FocusGroupOrientation, Key, Modifiers,
-    NodeId, NodeRef, Tree,
+    NodeId, NodeRef, Props, Tree,
 };
 
 /// Separates the JS key name from the text used only by native type-ahead.
@@ -180,6 +180,7 @@ impl Renderer {
         }
         self.focus.inactive = !active;
         if !active {
+            self.dismiss_drawn_passives();
             self.stop_stepper(tree);
             // The release may go to another window; the drag ends with no event.
             self.cancel_reorder();
@@ -656,6 +657,14 @@ impl Renderer {
 
     /// Resolves the innermost eligible hit ancestor without changing focus or pending work.
     pub(super) fn pointer_focus_target(&self, tree: &Tree, hit: Option<NodeId>) -> Option<NodeId> {
+        if hit.is_some_and(|id| self.passive_ancestor(id))
+            || self
+                .interaction
+                .pointer
+                .is_some_and(|position| self.passive_at(tree, position))
+        {
+            return None;
+        }
         let mut cursor = hit.and_then(|id| tree.get(id));
         while let Some(node) = cursor {
             if self.eligible(tree, node.id()) {
@@ -667,6 +676,21 @@ impl Renderer {
     }
 
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
+        // Selectable text and split dividers can explicitly clear focus after the
+        // ordinary pointer resolver. A passive press must preserve that responder too.
+        if !self.passive_popovers.is_empty()
+            && target.is_none()
+            && self.pointer_button_held()
+            && !visible
+            && self.focus.last_input == LastInput::Pointer
+            && self.focus.target.is_some_and(|id| self.eligible(tree, id))
+            && self
+                .interaction
+                .pointer
+                .is_some_and(|position| self.passive_at(tree, position))
+        {
+            return;
+        }
         let previous = self.focus.target;
         let was_visible = self.focus.visible;
         if previous != target {
@@ -1377,14 +1401,15 @@ fn is_group(node: NodeRef<'_>) -> bool {
         props.focus_group.is_some()
             && !props.hidden
             && !super::layer_closed(props)
+            && !passive(props)
             && !node.pane_concealed()
     })
 }
 
 fn descends(node: NodeRef<'_>, root: NodeRef<'_>, walk: Walk) -> bool {
-    !props(node)
-        .is_some_and(|props| props.hidden || super::layer_closed(props) || node.pane_concealed())
-        && (walk == Walk::Nodes || node.id() == root.id() || !is_group(node))
+    !props(node).is_some_and(|props| {
+        props.hidden || super::layer_closed(props) || passive(props) || node.pane_concealed()
+    }) && (walk == Walk::Nodes || node.id() == root.id() || !is_group(node))
 }
 
 fn declares_selection(node: NodeRef<'_>) -> bool {
@@ -1438,6 +1463,7 @@ pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
             props.focusable
                 && !props.hidden
                 && !super::layer_closed(props)
+                && !passive(props)
                 && !node.pane_concealed()
         })
 }
@@ -1488,4 +1514,10 @@ fn layer_cancel(name: &str, modifiers: Modifiers) -> bool {
         && !modifiers.alt
         && !modifiers.function
         && ((name == "escape" && !modifiers.platform) || (name == "." && modifiers.platform))
+}
+
+/// Passive root layers have no keyboard entry, including a focusable layer itself.
+fn passive(props: &Props) -> bool {
+    matches!(props.layer.as_deref(), Some(tansy_core::Layer::Popover(layer))
+        if layer.navigation == tansy_core::PopoverNavigation::None)
 }

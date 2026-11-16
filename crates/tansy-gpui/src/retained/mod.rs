@@ -390,6 +390,8 @@ pub(crate) struct Renderer {
     /// frame without layers tests only that.
     root_layers: Vec<paint::RootLayer>,
     popovers: HashMap<NodeId, popover::State>,
+    /// Root order, rebuilt on commits; empty windows add no press ancestry work.
+    passive_popovers: Vec<NodeId>,
     /// Rooted sheet layers and the window size their caps were converted for.
     sheets: sheet::Sheets,
     /// Openings awaiting their first drawn frame, in commit/root order.
@@ -504,6 +506,7 @@ impl Renderer {
             layer_order: HashMap::new(),
             root_layers: Vec::new(),
             popovers: HashMap::new(),
+            passive_popovers: Vec::new(),
             sheets: sheet::Sheets::default(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
@@ -616,6 +619,7 @@ impl Renderer {
         let previous_popovers = std::mem::take(&mut self.popovers);
         self.topmost_blocking = None;
         self.layer_order.clear();
+        self.passive_popovers.clear();
         self.sheets.clear();
         for (order, child) in live(tree, self.nodes.get(self.root).id)
             .children()
@@ -642,19 +646,21 @@ impl Renderer {
                 if !valid
                     && previous_popovers
                         .get(&child.id())
-                        .is_none_or(|state| state.valid)
+                        .is_none_or(|state| state.valid && !state.dismissed)
                 {
                     self.focus.post(tansy_core::Event {
                         node: child.id(),
                         kind: tansy_core::EventKind::RequestClose,
                     });
                 }
-                self.popovers.insert(
-                    child.id(),
-                    popover::State::new(*declaration, valid, previous_popovers.get(&child.id())),
-                );
+                let state =
+                    popover::State::new(*declaration, valid, previous_popovers.get(&child.id()));
+                let drawn = valid && !props.hidden && !state.dismissed;
+                self.popovers.insert(child.id(), state);
                 self.layers.insert(child.id(), true);
-                if valid && !props.hidden {
+                if declaration.navigation == tansy_core::PopoverNavigation::None {
+                    self.passive_popovers.push(child.id());
+                } else if drawn {
                     self.topmost_blocking = Some(child.id());
                 }
                 continue;
@@ -714,7 +720,24 @@ impl Renderer {
 
     /// Rejects release activation outside the currently committed blocking layer.
     pub(crate) fn in_pointer_scope(&self, tree: &Tree, id: NodeId) -> bool {
-        self.in_focus_scope(tree, id)
+        if self.in_focus_scope(tree, id) {
+            return true;
+        }
+        let Some(node) = tree.get(id).filter(|_| self.passive_ancestor(id)) else {
+            return false;
+        };
+        // A later passive layer is pointer-accessible above a blocking scope. A
+        // newly opened scope above it must still reject a stale release below.
+        live(tree, self.nodes.get(self.root).id)
+            .children()
+            .rev()
+            .take_while(|child| Some(child.id()) != self.topmost_blocking)
+            .any(|child| {
+                self.popovers
+                    .get(&child.id())
+                    .is_some_and(|state| state.passive() && state.valid && !state.dismissed)
+                    && focus::descendant_of(node, child.id())
+            })
     }
 
     /// Consumes unpainted blocking scopes and popover padding/outside presses before focus.
@@ -729,6 +752,7 @@ impl Renderer {
         &mut self,
         position: gpui::Point<gpui::Pixels>,
     ) -> Option<LayerPress> {
+        self.passive_outside_press(position);
         if self.topmost_blocking.is_some() && self.topmost_blocking != self.painted_blocking {
             self.pointer_consumed = true;
             return Some(LayerPress::Absorbed);

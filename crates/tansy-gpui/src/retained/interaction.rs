@@ -242,6 +242,11 @@ impl Renderer {
         effect.repaint || shown || disclosure || stepper
     }
 
+    /// Whether a press is held, so pointer-only responder rules do not affect other actions.
+    pub(super) fn pointer_button_held(&self) -> bool {
+        self.interaction.button_held
+    }
+
     /// Primary-button press-down at `position` in window coordinates: marks the press
     /// regions under it and presses the node a release there would deliver to. Returns
     /// whether a frame must be drawn.

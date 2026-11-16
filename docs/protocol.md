@@ -2923,6 +2923,4 @@ declaration described above, with keep/reset/set patches and single-line `input_
 validation. IDs are range-checked only; empty, dangling and self links are legal.
 The declaration is stored out of line and does not grow `Props`.
 Popover navigation adds `"none"`; `initial_focus` decodes and is stored without effect,
-as on `"tab"`. This stage retains tab-like renderer behavior, including the implicit
-Dialog accessibility role. Passive popovers and combobox native behavior arrive in
-later stages; there is no new op, event, error code, or host channel.
+as on `"tab"`. A passive popover never blocks or scopes focus, and Tab skips its subtree; presses inside preserve focus and focus-visible, while an outside button press (excluding the anchor subtree) dismisses it and posts one `request_close` without consuming the press. Window deactivation also dismisses it. Dismissal suppresses paint, hits and accessibility across commits until removal from the root; reopening requires a new node. Combobox native behavior arrives in later stages; there is no new op, event, error code, or host channel.

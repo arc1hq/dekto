@@ -7,18 +7,25 @@ use tansy_core::{NodeId, PopoverAnchor, PopoverLayer, PopoverSide, Tree};
 pub(super) struct State {
     pub(super) declaration: PopoverLayer,
     pub(super) valid: bool,
+    /// Native close is sticky until the rooted popover identity is retired.
+    pub(super) dismissed: bool,
     pub(super) width: f32,
     pub(super) window: Size<f32>,
     pub(super) type_ahead: TypeAhead,
 }
 
 impl State {
+    pub(super) fn passive(&self) -> bool {
+        self.declaration.navigation == tansy_core::PopoverNavigation::None
+    }
+
     /// Preserves layout inputs while refreshing the committed declaration and validity.
     pub(super) fn new(declaration: PopoverLayer, valid: bool, previous: Option<&Self>) -> Self {
         Self {
             type_ahead: previous.map_or_else(TypeAhead::default, |state| state.type_ahead.clone()),
             declaration,
             valid,
+            dismissed: previous.is_some_and(|state| state.dismissed),
             width: previous.map_or(0.0, |state| state.width),
             window: previous.map_or(Size::default(), |state| state.window),
         }
@@ -97,7 +104,7 @@ impl Renderer {
             let valid = valid_anchor(tree, root, id, state.declaration.anchor, |layer| {
                 self.anchor_layer_valid(id, layer)
             });
-            if state.valid && !valid {
+            if state.valid && !state.dismissed && !valid {
                 self.focus.post(tansy_core::Event {
                     node: id,
                     kind: tansy_core::EventKind::RequestClose,
@@ -115,10 +122,11 @@ impl Renderer {
                     !props.hidden
                         && match props.layer.as_deref() {
                             Some(tansy_core::Layer::Modal(modal)) => modal.open,
-                            Some(tansy_core::Layer::Popover(_)) => self
-                                .popovers
-                                .get(&child.id())
-                                .is_some_and(|state| state.valid),
+                            Some(tansy_core::Layer::Popover(_)) => {
+                                self.popovers.get(&child.id()).is_some_and(|state| {
+                                    state.valid && !state.dismissed && !state.passive()
+                                })
+                            }
                             Some(tansy_core::Layer::Sheet(sheet)) => sheet.open,
                             None => false,
                         }
@@ -165,9 +173,10 @@ pub(super) struct Placed {
 }
 
 /// Whether paint draws popover layer `node`, whose popover state is `popover`: a
-/// valid anchor and not hidden. Paint and accessibility both decide through it.
+/// valid anchor, not hidden and not natively dismissed. Paint and accessibility
+/// both decide through it.
 pub(super) fn drawn(popover: &State, node: &super::nodes::NodeState) -> bool {
-    popover.valid && !node.hidden
+    popover.valid && !popover.dismissed && !node.hidden
 }
 
 /// The one placement (§5.2) paint draws and accessibility publishes for popover layer
@@ -388,6 +397,149 @@ impl TypeAhead {
             } else if !self.overflow {
                 self.prefix.push(lower);
             }
+        }
+    }
+}
+
+impl Renderer {
+    /// Only passive windows walk ancestors on a press; paint adds no per-node work.
+    pub(super) fn passive_ancestor(&self, id: NodeId) -> bool {
+        if self.passive_popovers.is_empty() {
+            return false;
+        }
+        let mut cursor = self.nodes.slot(id);
+        while let Some(slot) = cursor {
+            let node = self.nodes.get(slot);
+            if self.popovers.get(&node.id).is_some_and(State::passive) {
+                return true;
+            }
+            cursor = node.parent;
+        }
+        false
+    }
+
+    pub(super) fn passive_at(&self, tree: &Tree, position: gpui::Point<Pixels>) -> bool {
+        if self.passive_popovers.is_empty() {
+            return false;
+        }
+        // Geometry alone cannot distinguish a passive box covered by a newer modal.
+        // Find the blocking order once, rather than scanning siblings per popover.
+        let blocking_order = self.topmost_blocking.map(|blocking| {
+            super::live(tree, self.nodes.get(self.root).id)
+                .children()
+                .position(|child| child.id() == blocking)
+                .unwrap_or_else(|| unreachable!("blocking layers are rooted children"))
+        });
+        self.passive_popovers.iter().any(|id| {
+            let order = self
+                .layer_order
+                .get(id)
+                .unwrap_or_else(|| unreachable!("rooted popovers have a registered layer order"));
+            if blocking_order.is_some_and(|blocking| *order < blocking) {
+                return false;
+            }
+            let state = self.popovers.get(id).unwrap_or_else(|| {
+                unreachable!("passive IDs are rebuilt together with the popover map")
+            });
+            let slot = self
+                .nodes
+                .slot(*id)
+                .unwrap_or_else(|| unreachable!("rooted popovers have retained nodes"));
+            drawn(state, self.nodes.get(slot))
+                && self
+                    .nodes
+                    .get(slot)
+                    .painted
+                    .is_some_and(|painted| painted.bounds.contains(&position))
+        })
+    }
+
+    /// Requests native close once while JS retains ownership of removal.
+    pub(super) fn dismiss_passive(&mut self, id: NodeId) {
+        let state = self.popovers.get_mut(&id).unwrap_or_else(|| {
+            unreachable!("passive IDs are rebuilt together with the popover map")
+        });
+        if !state.dismissed {
+            state.dismissed = true;
+            self.a11y_dirty = true;
+            self.focus.post(tansy_core::Event {
+                node: id,
+                kind: tansy_core::EventKind::RequestClose,
+            });
+        }
+    }
+
+    /// Window deactivation closes shown passive popovers, as it closes the drawn
+    /// topmost one; a hidden or invalid layer is not shown and gets no request.
+    pub(super) fn dismiss_drawn_passives(&mut self) {
+        let passive = std::mem::take(&mut self.passive_popovers);
+        for &id in &passive {
+            let state = self.popovers.get(&id).unwrap_or_else(|| {
+                unreachable!("passive IDs are rebuilt together with the popover map")
+            });
+            let slot = self
+                .nodes
+                .slot(id)
+                .unwrap_or_else(|| unreachable!("rooted popovers have retained nodes"));
+            if drawn(state, self.nodes.get(slot)) {
+                self.dismiss_passive(id);
+            }
+        }
+        self.passive_popovers = passive;
+    }
+
+    pub(super) fn passive_outside_press(&mut self, position: gpui::Point<Pixels>) {
+        for index in 0..self.passive_popovers.len() {
+            let id = *self.passive_popovers.get(index).unwrap_or_else(|| {
+                unreachable!("index is bounded by the passive ID vector length")
+            });
+            let state = self.popovers.get(&id).unwrap_or_else(|| {
+                unreachable!("passive IDs are rebuilt together with the popover map")
+            });
+            let slot = self
+                .nodes
+                .slot(id)
+                .unwrap_or_else(|| unreachable!("rooted popovers have retained nodes"));
+            if !drawn(state, self.nodes.get(slot)) {
+                continue;
+            }
+            if self
+                .nodes
+                .get(slot)
+                .painted
+                .is_some_and(|painted| painted.bounds.contains(&position))
+            {
+                continue;
+            }
+            if let PopoverAnchor::Node(anchor) = state.declaration.anchor {
+                // Geometry includes padding and non-interactive descendants, which need
+                // not record any hit region of their own.
+                if self
+                    .nodes
+                    .slot(anchor)
+                    .and_then(|slot| self.nodes.get(slot).painted)
+                    .is_some_and(|painted| painted.bounds.contains(&position))
+                {
+                    continue;
+                }
+                let mut cursor = self
+                    .hits
+                    .hover_target(position)
+                    .and_then(|hit| self.nodes.slot(hit));
+                let mut inside = false;
+                while let Some(slot) = cursor {
+                    let node = self.nodes.get(slot);
+                    if node.id == anchor {
+                        inside = true;
+                        break;
+                    }
+                    cursor = node.parent;
+                }
+                if inside {
+                    continue;
+                }
+            }
+            self.dismiss_passive(id);
         }
     }
 }
