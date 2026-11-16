@@ -4834,3 +4834,75 @@ validation after hiding or removal. Tab traversal itself is unchanged. This
 Tab dismissal is a **DEVIATION** from AppKit, which leaves its popup open. The
 linked list uses active selection emphasis while its input owns focus; inactive
 windows and dismissed popups do not receive that emphasis.
+
+### Toolbar in the gallery
+
+The gallery's window toolbar is the first child of the root column, above a 1 pt
+hairline (borders cover every side, so the bar's bottom edge is its own View) and the
+card scroller:
+
+```
+ ● ● ●  Gallery  Toolbar presses: 0  ·········flexible·········  [Count] [Pin] [Share]
+```
+
+`Gallery` and the counter are plain Text (no press, focus or selection), and the
+flexible `ToolbarSpacer` keeps the items at the trailing edge, so a counter that grows
+moves no item. Pressing anywhere on them drags the window through the bar's
+`window_drag`. `Count` increments the counter in one text op. `Pin` toggles its
+checked state and selected background. `Share` is disabled and dimmed. Each item has
+its own accessibility label, and the bar is labelled "Gallery toolbar". With
+`--titlebar transparent` the bar fills the 52 pt strip and starts after the traffic
+lights (`useTitlebar().leading`); with the standard titlebar it is a 40 pt bar under
+the system title. The bar's background and title colour follow the colour scheme,
+like `ToolbarItem`'s own palette. `examples/gallery/src/toolbar.test.tsx` covers the
+declarations, the presses, the disabled item, both titlebar environments and the
+full-screen inset, each in at most one batch.
+
+The gallery shows a second toolbar-role node: card 28's "Zoom" focus group. It has no
+`window_drag`, so it never moves the window.
+
+Launch. Build the bundle with `pnpm build` (writes `examples/gallery/dist/gallery.js`)
+and package the runner as an app bundle as earlier on-screen checks did (the executable
+renamed to `TansyGallery`, the bundle in `Contents/Resources`, ad-hoc signed). Then
+start the executable with the bundle and, for the transparent titlebar, the launch
+option, and run `open` on the app so it becomes the active application:
+
+```sh
+APP=/tmp/tansy-tl7/apps/TansyGallery.app
+"$APP/Contents/MacOS/TansyGallery" "$APP/Contents/Resources/gallery.js" \
+  --title "Tansy gallery" --width 1280 --height 860 --titlebar transparent &
+open "$APP"
+```
+
+For the standard titlebar, pass `--titlebar standard` in place of `--titlebar
+transparent` (omitting the option means the same). `transparent:<points>` (28..=96)
+sets another strip height. Parsing is covered by `titlebar_accepted_forms_and_default`
+and `titlebar_bad_values_and_repeated_flag` in `crates/tansy-runner/src/args.rs`. Every
+argument is parsed before the bundle is read, so a bad value exits 2 without opening a
+window.
+
+What the on-screen check (TL-7) checks against the TL-0 reference:
+
+- Positions within 1 pt: strip height, the traffic lights and the gap to the title,
+  item height and spacing, in both titlebar modes.
+- Dragging from `Gallery`, from the counter text and from the flexible space moves the
+  window; pressing `Count` or `Pin` does not, and the counter shows that the press
+  landed. Compare the disabled `Share` with a disabled NSToolbarItem: it takes no
+  press, so a press on it drags the window.
+- The card page still scrolls to its last card below the bar and hairline.
+- A double-click on the bar applies the current system titlebar setting and records
+  which one was set.
+- Full screen: the bar keeps its 52 pt height and its leading inset falls to 8 pt;
+  dragging is off.
+- With the Sheet card's sheet up, the strip still moves the window, and the items are
+  occluded.
+- With JS blocked (the gallery's "Stall JS 3 s" button, or `examples/stall`), the
+  window still drags from the bar, and the counter updates only after the stall.
+- The inactive window look, recorded only: see the first gap below.
+
+Known gaps. Inactive-window dimming (`inactive_style`, TL-5) is deferred, so the items
+and title do not dim in an inactive window; only the traffic lights grey. There is no
+overflow menu: items shrink with flex, and an app hides items by width itself.
+VoiceOver output was not heard; the published tree is checked headlessly (the toolbar
+role, its items in order, labels, the disabled item and the horizontal focus group on
+the wire, with native role and orientation mapping covered by the a11y unit tests).
