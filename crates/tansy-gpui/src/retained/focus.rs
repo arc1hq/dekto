@@ -720,7 +720,10 @@ impl Renderer {
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
         self.focus.traversal = None;
         self.focus.cancel_reveal();
-        if let Some(target) = self.pointer_focus_target(tree, hit) {
+        if let Some(target) = self
+            .combobox_button_input(tree, hit)
+            .or_else(|| self.pointer_focus_target(tree, hit))
+        {
             self.change_focus(tree, Some(target), false);
         }
     }

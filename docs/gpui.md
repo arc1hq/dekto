@@ -4906,3 +4906,24 @@ overflow menu: items shrink with flex, and an app hides items by width itself.
 VoiceOver output was not heard; the published tree is checked headlessly (the toolbar
 role, its items in order, labels, the disabled item and the horizontal focus group on
 the wire, with native role and orientation mapping covered by the a11y unit tests).
+
+### Combobox pointer
+
+While a focused input's resolved popup is shown, primary press-down on a mounted
+item selects it with cursor and anchor, preserving input focus. Release on the
+same item posts `row_action`, dismisses natively, then posts `request_close`.
+Release elsewhere and unmounted placeholders never commit. A double-click needs
+no separate action: its first release already commits. Unlinked passive lists
+retain ordinary LS-3 selection and double-click activation.
+
+Only real pointer moves track the mounted item under the pointer, without reveal.
+Layout re-hover after scrolling or commits leaves the highlight alone; leaving
+also preserves it. This is the design default because synthetic NSComboBox pointer
+input could not be measured on the reference machine. Outside presses retain
+passive-popover pass-through dismissal.
+
+A primary press in a declared `combobox.button` subtree focuses its input without
+focus-visible; the button still receives its normal press. A reverse registry is
+maintained only at commit for declared buttons. Without buttons, press lookup
+returns after one empty-map check; without a resolved popup, real moves return
+after one cached option check. No JS response or per-frame selection work is used.

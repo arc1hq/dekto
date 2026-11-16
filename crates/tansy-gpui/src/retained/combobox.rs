@@ -12,9 +12,48 @@ pub(super) struct Resolved {
     pub(super) popover: NodeId,
 }
 
+#[derive(Default)]
+/// Only declared buttons occupy this registry; duplicate links resolve by input ID.
+pub(super) struct Buttons {
+    inputs: std::collections::HashMap<NodeId, NodeId>,
+    owners: std::collections::HashMap<NodeId, std::collections::BTreeSet<NodeId>>,
+}
+
+impl Buttons {
+    fn remove(&mut self, input: NodeId) {
+        if let Some(button) = self.inputs.remove(&input) {
+            let owners = self.owners.get_mut(&button).unwrap_or_else(|| {
+                unreachable!("each registered input has a reverse button entry")
+            });
+            owners.remove(&input);
+            if owners.is_empty() {
+                self.owners.remove(&button);
+            }
+        }
+    }
+}
+
 impl Renderer {
     /// Negative resolutions must also be retried when a dangling link is mounted.
     pub(super) fn refresh_combobox(&mut self, tree: &Tree, changes: &ChangeSet) {
+        // Creations registered in `create`; only declaration patches and destructions
+        // remain, so a tree without combobox buttons does no per-node work here.
+        if !self.combobox_buttons.inputs.is_empty() {
+            for input in &changes.destroyed {
+                // An ID destroyed and created again in one commit was registered anew.
+                if tree.get(*input).is_none() {
+                    self.combobox_buttons.remove(*input);
+                }
+            }
+        }
+        for change in &changes.live {
+            if change.input
+                && !change.created
+                && let Some(node) = tree.get(change.id)
+            {
+                self.sync_combobox_button(node);
+            }
+        }
         let focused_combobox = self
             .focus
             .target
@@ -117,6 +156,46 @@ impl Renderer {
                 });
             }
             node = parent;
+        }
+        None
+    }
+
+    /// Registers `node`'s declared `combobox.button`, replacing any earlier one. Called
+    /// for each created `TextInput` and each input declaration patch.
+    pub(super) fn sync_combobox_button(&mut self, node: tansy_core::NodeRef<'_>) {
+        let NodeKind::Element(Kind::TextInput(input)) = node.kind() else {
+            return;
+        };
+        let id = node.id();
+        if !self.combobox_buttons.inputs.is_empty() {
+            self.combobox_buttons.remove(id);
+        }
+        if let Some(button) = input.combobox.as_ref().and_then(|link| link.button) {
+            self.combobox_buttons.inputs.insert(id, button);
+            self.combobox_buttons
+                .owners
+                .entry(button)
+                .or_default()
+                .insert(id);
+        }
+    }
+
+    /// Looks only along the hit ancestry, and does no tree work without buttons.
+    pub(super) fn combobox_button_input(&self, tree: &Tree, hit: Option<NodeId>) -> Option<NodeId> {
+        if self.combobox_buttons.owners.is_empty() {
+            return None;
+        }
+        let mut cursor = hit.and_then(|id| tree.get(id));
+        while let Some(node) = cursor {
+            if let Some(owners) = self.combobox_buttons.owners.get(&node.id())
+                && let Some(input) = owners
+                    .iter()
+                    .copied()
+                    .find(|input| self.eligible(tree, *input))
+            {
+                return Some(input);
+            }
+            cursor = node.parent();
         }
         None
     }
@@ -239,3 +318,7 @@ thread_local! {
     pub(super) static NATIVE_CLEARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "../tests/combobox_pointer.rs"]
+mod pointer_tests;

@@ -250,7 +250,9 @@ impl Element for SurfaceElement {
                     }
                     let Surface { tree, renderer, .. } = surface;
                     let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
-                    let mut repaint = renderer.pointer_moved(tree, event.position) || hidden;
+                    let selection_changed = renderer.combobox_pointer_moved(tree, event.position);
+                    let mut repaint =
+                        renderer.pointer_moved(tree, event.position) || hidden || selection_changed;
                     repaint |= renderer.drag_split(
                         tree,
                         event.position,

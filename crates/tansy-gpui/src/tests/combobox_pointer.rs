@@ -1,0 +1,440 @@
+//! Native combobox policy without a JS responder.
+use super::super::Renderer;
+use tansy_core::*;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn id(value: u64) -> NodeId {
+    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+}
+
+fn append(parent: u64, child: u64) -> Op {
+    Op::Append {
+        parent: id(parent),
+        child: id(child),
+    }
+}
+
+fn view(value: u64, props: Props) -> Op {
+    Op::Create {
+        id: id(value),
+        kind: Kind::View(props),
+    }
+}
+
+fn batch(ops: Vec<Op>) -> Batch {
+    Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    }
+}
+
+fn config(windowed: bool) -> ListConfig {
+    ListConfig {
+        axis: ListAxis::Vertical,
+        extent: ListExtent::Fixed(
+            ItemExtent::new(20.0).unwrap_or_else(|error| unreachable!("extent: {error}")),
+        ),
+        windowed,
+        outline: false,
+        reorder: false,
+        overscan: None,
+        row_metadata: ListMetadata::default(),
+        selection: Some(SelectionConfig {
+            mode: SelectionMode::Single,
+            allow_empty: true,
+            highlight: SelectionHighlight::Native,
+        }),
+    }
+}
+
+fn ops(windowed: bool) -> Vec<Op> {
+    let mut ops = vec![
+        Op::Create {
+            id: id(65536),
+            kind: Kind::TextInput(Box::new(TextInputProps {
+                combobox: Some(Box::new(Combobox {
+                    list: Some(id(65539)),
+                    button: Some(id(65537)),
+                })),
+                submit: true,
+                value: Some(String::new()),
+                ..TextInputProps::default()
+            })),
+        },
+        append(0, 65536),
+        view(
+            65537,
+            Props {
+                focusable: true,
+                press: true,
+                ..Props::default()
+            },
+        ),
+        append(0, 65537),
+        view(
+            65538,
+            Props {
+                view: Layer::Popover(PopoverLayer {
+                    anchor: PopoverAnchor::Node(id(65536)),
+                    navigation: PopoverNavigation::None,
+                    side: PopoverSide::Bottom,
+                    align: PopoverAlign::Start,
+                    offset: NonNegative::ZERO,
+                    match_width: false,
+                    initial_focus: PopoverInitialFocus::First,
+                })
+                .into(),
+                ..Props::default()
+            },
+        ),
+        append(0, 65538),
+        view(
+            65539,
+            Props {
+                list: Some(Box::new(config(windowed))),
+                ..Props::default()
+            },
+        ),
+        append(65538, 65539),
+    ];
+    if windowed {
+        ops.push(Op::ListRows(Box::new(
+            ListRowsRequest::new(
+                id(65539),
+                1,
+                100_000,
+                Box::new([]),
+                vec![ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 100_000,
+                }]
+                .into(),
+            )
+            .unwrap_or_else(|error| unreachable!("rows: {error}")),
+        )));
+    } else {
+        for row in 65540..65543 {
+            ops.extend([view(row, Props::default()), append(65539, row)]);
+        }
+        ops.push(Op::ListRows(Box::new(
+            ListRowsRequest::new(
+                id(65539),
+                1,
+                3,
+                vec![ListRun { start: 0, count: 3 }].into(),
+                vec![ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 3,
+                }]
+                .into(),
+            )
+            .unwrap_or_else(|error| unreachable!("rows: {error}")),
+        )));
+    }
+    ops
+}
+
+fn native(windowed: bool) -> Result<crate::headless::Headless, Box<dyn std::error::Error>> {
+    let mut native = crate::headless::Headless::new()?;
+    let mut operations = ops(windowed);
+    for operation in &mut operations {
+        if let Op::Create { id: node, kind, .. } = operation {
+            let properties = match kind {
+                Kind::View(properties) => properties,
+                Kind::TextInput(input) => &mut input.props,
+                _ => continue,
+            };
+            let height = if *node == id(65536) || *node == id(65537) {
+                24.0
+            } else {
+                40.0
+            };
+            properties.style.width = Some(Length::Points(NonNegative::new(200.0)?));
+            properties.style.height = Some(Length::Points(NonNegative::new(height)?));
+            if *node == id(65537) {
+                properties.style.position = Some(Position::Absolute);
+                properties.style.inset = Some(Edges {
+                    top: SignedLength::Points(Finite::new(0.0)?),
+                    left: SignedLength::Points(Finite::new(220.0)?),
+                    right: SignedLength::Auto,
+                    bottom: SignedLength::Auto,
+                });
+            }
+        }
+    }
+    native.handle().submit(batch(operations))?;
+    native.apply_next()?;
+    native.key("tab", Modifiers::default(), true, false);
+    native.take_events();
+    Ok(native)
+}
+
+fn row(
+    native: &mut crate::headless::Headless,
+    index: u16,
+) -> Result<(f32, f32), Box<dyn std::error::Error>> {
+    let bounds = native.painted_bounds(id(65539)).ok_or("list bounds")?;
+    Ok((bounds.x + 10.0, bounds.y + f32::from(index) * 20.0 + 10.0))
+}
+
+#[test]
+fn press_selects_release_commits_once_in_order_without_moving_focus() -> TestResult {
+    let mut native = native(false)?;
+    let position = row(&mut native, 1)?;
+    native.press_down_with(position, 2, false);
+    let events = native.take_events();
+    assert!(
+        matches!(events.as_slice(), [Event { kind: EventKind::SelectionChange(selection), .. }] if selection.cursor == Some(1) && selection.anchor == Some(1))
+    );
+    assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    native.release(position);
+    let events = native.take_events();
+    assert_eq!(
+        events,
+        vec![
+            Event {
+                node: id(65539),
+                kind: EventKind::RowAction(RowAction {
+                    row: id(65541),
+                    index: 1
+                })
+            },
+            Event {
+                node: id(65538),
+                kind: EventKind::RequestClose
+            },
+        ]
+    );
+    assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    assert!(native.painted_bounds(id(65538)).is_none());
+    native.release(position);
+    assert!(native.take_events().is_empty());
+    Ok(())
+}
+
+#[test]
+fn releasing_on_another_row_or_outside_does_not_commit() -> TestResult {
+    for outside in [false, true] {
+        let mut native = native(false)?;
+        let pressed = row(&mut native, 0)?;
+        let released = if outside {
+            (600.0, 400.0)
+        } else {
+            row(&mut native, 1)?
+        };
+        native.press_down(pressed);
+        native.take_events();
+        native.release(released);
+        assert!(native.take_events().is_empty());
+        assert!(native.painted_bounds(id(65538)).is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn placeholder_press_and_release_never_commit() -> TestResult {
+    let mut native = native(true)?;
+    let position = row(&mut native, 1)?;
+    native.press_down(position);
+    native.take_events();
+    native.release(position);
+    assert!(native.take_events().is_empty());
+    assert!(native.painted_bounds(id(65538)).is_some());
+    Ok(())
+}
+
+#[test]
+fn real_moves_track_but_commit_rehover_and_leaving_preserve_highlight() -> TestResult {
+    let mut native = native(false)?;
+    let first = row(&mut native, 0)?;
+    native.move_pointer(first);
+    assert!(native.take_events().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(selection) if selection.cursor == Some(0))));
+    native.key("down", Modifiers::default(), true, false);
+    native.take_events();
+    native.handle().submit(batch(Vec::new()))?;
+    native.apply_next()?;
+    native.next_frame();
+    assert!(native.take_events().is_empty());
+    // An unchanged coordinate is not a new pointer move.
+    native.move_pointer(first);
+    assert!(native.take_events().is_empty());
+    native.move_pointer((first.0 + 1.0, first.1));
+    assert!(native.take_events().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(selection) if selection.cursor == Some(0))));
+    native.exit_pointer();
+    assert!(native.take_events().is_empty());
+    assert_eq!(
+        native.scroll_offset(id(65539)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    Ok(())
+}
+
+#[test]
+fn button_focuses_input_and_still_delivers_press() -> TestResult {
+    let mut native = native(false)?;
+    native.key("tab", Modifiers::default(), true, false);
+    assert_eq!(native.blocking_test_focus(), Some(id(65537)));
+    let position = native.painted_bounds(id(65537)).ok_or("button")?.center();
+    native.take_events();
+    native.press_down(position);
+    assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    native.take_events();
+    native.release(position);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(65537) && event.kind == EventKind::Press)
+    );
+    Ok(())
+}
+
+#[test]
+fn button_subtree_focus_has_no_focus_visible_and_map_tracks_patches() -> TestResult {
+    let mut tree = Tree::default();
+    tree.add_root(id(0))?;
+    let mut renderer = Renderer::new(&tree, id(0));
+    let mut operations = ops(false);
+    operations.extend([view(65550, Props::default()), append(65537, 65550)]);
+    let changes = tree.apply(batch(operations))?;
+    renderer.apply(&tree, &changes);
+    renderer.change_focus(&tree, Some(id(65537)), true);
+    renderer.pointer_focus(&tree, Some(id(65550)));
+    assert_eq!(renderer.focus.target, Some(id(65536)));
+    assert!(!renderer.focus.visible);
+    let changes = tree.apply(batch(vec![Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                combobox: Patch::Reset,
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    renderer.apply(&tree, &changes);
+    assert!(renderer.combobox_buttons.owners.is_empty());
+    renderer.pointer_focus(&tree, Some(id(65550)));
+    assert_eq!(renderer.focus.target, Some(id(65537)));
+    Ok(())
+}
+
+#[test]
+fn unlinked_passive_list_keeps_double_click_activation() -> TestResult {
+    let mut native = native(false)?;
+    native.handle().submit(batch(vec![Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                combobox: Patch::Reset,
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    native.apply_next()?;
+    native.take_events();
+    let position = row(&mut native, 1)?;
+    native.press_down(position);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::SelectionChange(_)))
+    );
+    native.release(position);
+    assert!(native.take_events().is_empty());
+    native.press_down_with(position, 2, false);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::RowAction(_)))
+    );
+    native.release(position);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .all(|event| event.kind != EventKind::RequestClose)
+    );
+    assert!(native.painted_bounds(id(65538)).is_some());
+    Ok(())
+}
+
+#[test]
+fn button_registry_remaps_and_removes_destroyed_inputs() -> TestResult {
+    let mut tree = Tree::default();
+    tree.add_root(id(0))?;
+    let mut renderer = Renderer::new(&tree, id(0));
+    assert!(renderer.combobox_buttons.owners.is_empty());
+    let changes = tree.apply(batch(ops(false)))?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(
+        renderer.combobox_button_input(&tree, Some(id(65537))),
+        Some(id(65536))
+    );
+    let changes = tree.apply(batch(vec![Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                combobox: Patch::Set(Box::new(Combobox {
+                    list: None,
+                    button: Some(id(65540)),
+                })),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(renderer.combobox_button_input(&tree, Some(id(65537))), None);
+    assert_eq!(
+        renderer.combobox_button_input(&tree, Some(id(65540))),
+        Some(id(65536))
+    );
+    let changes = tree.apply(batch(vec![
+        Op::Remove {
+            parent: id(0),
+            child: id(65536),
+        },
+        Op::Destroy { id: id(65536) },
+    ]))?;
+    renderer.apply(&tree, &changes);
+    assert!(renderer.combobox_buttons.owners.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scroll_rehover_does_not_track_until_a_real_move_and_hover_never_reveals() -> TestResult {
+    let mut native = native(false)?;
+    let position = row(&mut native, 0)?;
+    native.move_pointer(position);
+    native.take_events();
+    native.scroll_at(position, 0.0, -20.0);
+    native.next_frame();
+    assert!(native.take_events().is_empty());
+    assert_eq!(
+        native.scroll_offset(id(65539)).map(|offset| offset.y),
+        Some(20.0)
+    );
+    native.move_pointer((position.0 + 1.0, position.1));
+    assert!(native.take_events().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(selection) if selection.cursor == Some(1))));
+    assert_eq!(
+        native.scroll_offset(id(65539)).map(|offset| offset.y),
+        Some(20.0)
+    );
+    native.scroll_at(position, 0.0, 10.0);
+    native.take_events();
+    native.move_pointer((position.0 + 2.0, position.1 - 5.0));
+    assert!(native.take_events().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(selection) if selection.cursor == Some(0))));
+    assert_eq!(
+        native.scroll_offset(id(65539)).map(|offset| offset.y),
+        Some(10.0)
+    );
+    Ok(())
+}

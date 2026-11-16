@@ -15,6 +15,7 @@ pub(super) struct PointerSelection {
     lists: BTreeSet<NodeId>,
     items: BTreeMap<NodeId, LogicalRows>,
     deferred: Option<Deferred>,
+    combobox_press: Option<RowPress>,
     extension: Option<Extension>,
 }
 
@@ -397,6 +398,7 @@ impl Renderer {
     pub(super) fn cancel_selection_press(&mut self) {
         if let Some(state) = self.pointer_selection.as_mut() {
             state.deferred = None;
+            state.combobox_press = None;
         }
     }
 
@@ -448,6 +450,31 @@ impl Renderer {
         let Some(index) = self.selection_item(tree, list, row) else {
             return;
         };
+        if self
+            .combobox_shown()
+            .is_some_and(|popup| popup.list == list)
+        {
+            self.replace_selection(
+                tree,
+                list,
+                vec![SelectionRange {
+                    start: index,
+                    count: 1,
+                }],
+                Some(index),
+                Some(index),
+            );
+            let state = self.pointer_selection.as_mut().unwrap_or_else(|| {
+                unreachable!("a selectable row press belongs to the registered selection state")
+            });
+            state.combobox_press = Some(RowPress {
+                list,
+                row,
+                index,
+                policy,
+            });
+            return;
+        }
         self.select_item(
             tree,
             RowPress {
@@ -459,6 +486,32 @@ impl Renderer {
             modifiers,
             clicks,
         );
+    }
+
+    /// Real moves track mounted item rows without requesting scroll reveal.
+    pub(super) fn hover_combobox_row(&mut self, tree: &mut Tree, position: Point<Pixels>) -> bool {
+        let Some(popup) = self.combobox_shown().filter(|_| !self.focus.inactive) else {
+            return false;
+        };
+        let Some((list, Some(row))) = self.list_press_target(tree, position, true) else {
+            return false;
+        };
+        if list != popup.list {
+            return false;
+        }
+        let Some(index) = self.selection_item(tree, list, row) else {
+            return false;
+        };
+        self.replace_selection(
+            tree,
+            list,
+            vec![SelectionRange {
+                start: index,
+                count: 1,
+            }],
+            Some(index),
+            Some(index),
+        )
     }
 
     fn select_item(
@@ -650,6 +703,32 @@ impl Renderer {
         position: Point<Pixels>,
         primary: bool,
     ) {
+        let pressed = self
+            .pointer_selection
+            .as_mut()
+            .and_then(|state| state.combobox_press.take());
+        if let Some(pressed) = pressed {
+            if primary
+                && !self.focus.inactive
+                && let Some(popup) = self
+                    .combobox_shown()
+                    .filter(|popup| popup.list == pressed.list)
+                && self.list_press_target(tree, position, true)
+                    == Some((pressed.list, Some(pressed.row)))
+                && self.selection_item(tree, pressed.list, pressed.row) == Some(pressed.index)
+            {
+                self.focus.post(Event {
+                    node: pressed.list,
+                    kind: EventKind::RowAction(RowAction {
+                        row: pressed.row,
+                        index: pressed.index,
+                    }),
+                });
+                self.dismiss_passive(popup.popover);
+                self.combobox = None;
+            }
+            return;
+        }
         let Some(deferred) = self
             .pointer_selection
             .as_mut()

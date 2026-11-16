@@ -398,6 +398,7 @@ pub(crate) struct Renderer {
     /// Root order, rebuilt on commits; empty windows add no press ancestry work.
     passive_popovers: Vec<NodeId>,
     combobox: Option<combobox::Resolved>,
+    combobox_buttons: combobox::Buttons,
     /// Ordered ancestor paths of the focused combobox input, list and popover anchor.
     combobox_path: Vec<NodeId>,
     /// The same IDs as `combobox_path`, for per-change membership tests.
@@ -518,6 +519,7 @@ impl Renderer {
             popovers: HashMap::new(),
             passive_popovers: Vec::new(),
             combobox: None,
+            combobox_buttons: combobox::Buttons::default(),
             combobox_path: Vec::new(),
             combobox_members: HashSet::new(),
             sheets: sheet::Sheets::default(),
@@ -1120,6 +1122,7 @@ impl Renderer {
                 slot
             }
             Role::Input => {
+                self.sync_combobox_button(node);
                 let input = Content::Input(Box::new(input::InputState::new()));
                 let slot = self
                     .nodes

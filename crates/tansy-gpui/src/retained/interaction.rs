@@ -229,6 +229,18 @@ impl Renderer {
         hover || focus_changed || tooltip_changed || divider_changed || disclosure_changed
     }
 
+    /// Runs only for real `MouseMove` dispatch, before the ordinary hover position updates.
+    pub(super) fn combobox_pointer_moved(
+        &mut self,
+        tree: &mut Tree,
+        position: Point<Pixels>,
+    ) -> bool {
+        if self.combobox.is_none() || self.interaction.pointer == Some(position) {
+            return false;
+        }
+        self.hover_combobox_row(tree, position)
+    }
+
     /// The pointer left the window: nothing is hovered. Returns whether a frame must be
     /// drawn.
     pub(crate) fn pointer_left(&mut self, tree: &Tree) -> bool {
@@ -301,6 +313,7 @@ impl Renderer {
     /// drawn; with nothing held it changes nothing and returns false.
     pub(crate) fn cancel_press(&mut self, tree: &Tree) -> bool {
         self.hits.cancel_presses();
+        self.cancel_selection_press();
         self.interaction.button_held = false;
         // The consumed press's release will not arrive, so it must not swallow the next.
         self.pointer_consumed = false;
