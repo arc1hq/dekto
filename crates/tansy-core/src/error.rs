@@ -131,7 +131,7 @@ pub enum Reason {
         /// Rejected pane.
         id: NodeId,
     },
-    /// Controlled stepper mode cannot change.
+    /// Controlled/uncontrolled and numeric/date stepper modes cannot change.
     #[error("invalid stepper mode at {id:?}")]
     StepperMode {
         /// Rejected stepper.

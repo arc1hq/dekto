@@ -3019,3 +3019,61 @@ return the host's frozen locale object, arrays included. The value keeps its ide
 while every field is equal, so a republish with an unchanged locale, and bounds,
 appearance or titlebar changes, rerender no `useLocale` caller. An app that imports
 neither bundles neither.
+
+## Version 46: Stepper date mode
+
+Host interface remains 3. Version 45 bundles and hosts are incompatible with version 46.
+
+```json
+{
+  "stepper": {
+    "min": -719162,
+    "max": 2932896,
+    "value": 20772,
+    "date": { "arrows": true },
+    "value_change": true
+  }
+}
+```
+
+- `date` is an optional exact object. Its one optional field is `arrows` (boolean, default
+  true). `{}` is valid. Null, unknown keys and wrong types fail decode in both languages.
+- **Presence fixes the mode at creation**, as TextInput `multiline` does
+  (`protocol@HEAD:1713`). On a date Stepper, `{"set": DATE}` replaces the config. `reset`,
+  or any non-keep `date` patch on a numeric Stepper, fails with `stepper_mode`. The key
+  exists only inside the Stepper declaration, so other kinds cannot send it.
+- **Numbers.** In date mode, min, max, value, default_value and every requested value must
+  be integers in **[-719162, 2932896]** (0001-01-01..9999-12-31). Anything else fails apply
+  with `stepper_range`. Defaults in date mode: min -719162 and max 2932896. Absent value and
+  default_value start at clamp(**0**) = 1970-01-01. JS always sends one, so this only fixes
+  the wire. `step`, `wraps` and `autorepeat` are stored. Date mode never reads `step` or
+  `wraps`; `autorepeat` still governs held arrows.
+- **Requests** use `set_stepper_value` unchanged, with the same check order and replies, and
+  clamp to [min, max]. **Events** use `value_change` unchanged: the value is the epoch day and
+  `sync` keeps its meaning.
+- **Check order.** It is Stepper's (`protocol@HEAD:1926-1927`) with one step added after the
+  numeric bounds: date mode's integrality and date range (`stepper_range`).
+- **Storage.** `date` is one `Option<Box<DateMode>>` in `StepperProps`, so a numeric Stepper
+  pays one pointer. The renderer-local segment cursor and digit buffer live on the focused
+  Stepper's state in the renderer (§3), not in core.
+- **Shared fixture.** `fixtures/protocol/stepper-date.json` holds the civil-date arithmetic
+  (§3.2): days↔civil conversion at the range ends, leap years, carry and clamp. Rust and TS
+  (the JS ISO helpers) both run it.
+
+The existing `stepper_mode` error also covers creation-fixed date mode. Date
+mode integrality/range validation follows numeric bounds and precedes conflicting
+create values. Patches check fixed date mode beside the fixed value mode checks;
+date defaults for a reset of min/max are -719162/2932896. Ignored default values
+are still validated. Requests preserve the existing order: stale requests resync
+before date validation; current requests validate date range/integrality before
+clamping. Step and wraps remain validated and stored for wire compatibility but
+date segment arithmetic never reads them (R2).
+
+Typed input validates each append against the current other segments (A3). A
+rejected append leaves the previous buffer and asks the renderer to commit it.
+Leading zero prefixes are allowed; committing an all-zero prefix leaves the
+stored value unchanged (month/day zero is never stored). An empty buffer also
+leaves the stored value unchanged (A5). Commit sets a literal year (99 means
+0099), truncates the day after a year/month change, then clamps min/max (A4).
+Backspace removes a digit, including to an empty buffer. Timers and separators
+are renderer concerns (DP-4); core contains neither.

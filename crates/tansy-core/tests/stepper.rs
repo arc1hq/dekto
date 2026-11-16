@@ -815,3 +815,159 @@ fn a_stepper_changed_twice_in_one_batch_posts_its_final_snapshot_once() {
         [value_change(STEPPER, 30.0, 2, false)]
     );
 }
+
+#[test]
+fn date_mode_defaults_replacement_fixed_mode_and_rollback() {
+    let mut tree = stepper(&json!({"date":{}}));
+    assert_eq!(state(&tree, STEPPER), (0.0, 0));
+    assert_eq!(declaration(&tree, STEPPER).min, -719_162.0);
+    assert_eq!(declaration(&tree, STEPPER).max, 2_932_896.0);
+    tree.apply(batch(vec![patch(
+        STEPPER,
+        &json!({"date":{"set":{"arrows":false}}}),
+    )]))
+    .unwrap();
+    assert!(!declaration(&tree, STEPPER).date.as_ref().unwrap().arrows);
+    assert_eq!(
+        op_error(
+            &mut tree,
+            vec![
+                patch(STEPPER, &json!({"date":{"set":{"arrows":true}}})),
+                patch(STEPPER, &json!({"date":"reset"})),
+            ]
+        ),
+        (1, Reason::StepperMode { id: id(STEPPER) })
+    );
+    let mut numeric = stepper(&json!({}));
+    for date in [json!("reset"), json!({"set":{}})] {
+        assert_eq!(
+            op_error(&mut numeric, vec![patch(STEPPER, &json!({"date":date}))]).1,
+            Reason::StepperMode { id: id(STEPPER) }
+        );
+    }
+    for field in ["min", "max", "default_value"] {
+        for value in [0.5, -719_163.0, 2_932_897.0] {
+            assert_eq!(
+                op_error(
+                    &mut tree,
+                    vec![patch(STEPPER, &json!({field:{"set":value}}))]
+                )
+                .1,
+                Reason::StepperRange { id: id(STEPPER) }
+            );
+        }
+    }
+    tree.apply(batch(vec![patch(
+        STEPPER,
+        &json!({"min":{"set":10},"max":{"set":20}}),
+    )]))
+    .unwrap();
+    assert_eq!(state(&tree, STEPPER), (10.0, 1));
+    tree.apply(batch(vec![patch(
+        STEPPER,
+        &json!({"min":"reset","max":"reset"}),
+    )]))
+    .unwrap();
+    assert_eq!(declaration(&tree, STEPPER).min, -719_162.0);
+    assert_eq!(declaration(&tree, STEPPER).max, 2_932_896.0);
+}
+
+#[test]
+fn date_requests_validate_clamp_and_preserve_check_order() {
+    let mut tree = stepper(&json!({"date":{}, "min":10,"max":20,"value":15}));
+    for value in [0.5, -719_163.0, 2_932_897.0] {
+        assert_eq!(
+            op_error(&mut tree, vec![request(STEPPER, 0, value)]).1,
+            Reason::StepperRange { id: id(STEPPER) }
+        );
+    }
+    tree.apply(batch(vec![request(STEPPER, 0, 25.0)])).unwrap();
+    assert_eq!(state(&tree, STEPPER), (20.0, 1));
+    // Stale requests resync before date validation, matching the existing order.
+    tree.apply(batch(vec![request(STEPPER, 0, 0.5)])).unwrap();
+    assert_eq!(state(&tree, STEPPER), (20.0, 1));
+    assert_eq!(
+        op_error(&mut tree, vec![request(STEPPER, 2, 0.5)]).1,
+        Reason::StepperRevision { id: id(STEPPER) }
+    );
+    assert_eq!(
+        op_error(
+            &mut tree,
+            vec![request(STEPPER, 1, 10.0), request(STEPPER, 2, 0.5)]
+        )
+        .1,
+        Reason::StepperRevision { id: id(STEPPER) }
+    );
+    assert_eq!(std::mem::size_of::<StepperProps>(), 152);
+}
+
+#[test]
+fn date_generic_adjustment_ignores_numeric_step_and_wraps() {
+    let mut tree =
+        stepper(&json!({"date":{},"min":0,"max":2,"default_value":1,"step":0.25,"wraps":true}));
+    tree.adjust_stepper(id(STEPPER), StepperDirection::Increment)
+        .unwrap();
+    assert_eq!(state(&tree, STEPPER), (2.0, 1));
+    assert!(
+        !tree
+            .adjust_stepper(id(STEPPER), StepperDirection::Increment)
+            .unwrap()
+            .changed()
+    );
+    assert_eq!(state(&tree, STEPPER), (2.0, 1));
+}
+
+#[test]
+fn date_create_and_patch_error_priority_and_keep() {
+    let mut tree = Tree::new();
+    assert_eq!(
+        op_error(
+            &mut tree,
+            vec![create(
+                STEPPER,
+                &json!({"date":{},"value":0.5,"default_value":0})
+            )]
+        )
+        .1,
+        Reason::StepperRange { id: id(STEPPER) }
+    );
+    assert_eq!(
+        op_error(
+            &mut tree,
+            vec![create(
+                STEPPER,
+                &json!({"date":{},"value":0,"default_value":0})
+            )]
+        )
+        .1,
+        Reason::StepperMode { id: id(STEPPER) }
+    );
+    let mut numeric = stepper(&json!({}));
+    numeric
+        .apply(batch(vec![patch(STEPPER, &json!({"date":"keep"}))]))
+        .unwrap();
+    assert_eq!(
+        op_error(
+            &mut numeric,
+            vec![patch(STEPPER, &json!({"date":{"set":{}},"step":{"set":0}}))]
+        )
+        .1,
+        Reason::StepperMode { id: id(STEPPER) }
+    );
+    let mut date = stepper(&json!({"date":{},"min":10}));
+    assert_eq!(state(&date, STEPPER), (10.0, 0));
+    assert_eq!(
+        op_error(
+            &mut date,
+            vec![patch(STEPPER, &json!({"value":{"set":0.5},"date":"reset"}))]
+        )
+        .1,
+        Reason::StepperMode { id: id(STEPPER) }
+    );
+    let before = declaration(&date, STEPPER).clone();
+    let changes = date
+        .apply(batch(vec![patch(STEPPER, &json!({"date":{"set":{}}}))]))
+        .unwrap();
+    assert_eq!(*declaration(&date, STEPPER), before);
+    assert!(changes.live.iter().all(|change| !change.slider));
+}

@@ -1176,17 +1176,17 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v44 and v45 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(45);
+  test("v45 and v46 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(46);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 44 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 45 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 45, ops: [] })).toBe(true);
+    expect(isBatch({ version: 46, ops: [] })).toBe(true);
     expect(isBatch({ version: 44, ops: [] })).toBe(true);
   });
 });
@@ -1536,4 +1536,21 @@ describe("environment locale v45", () => {
     delete withoutLocale.locale;
     expect(isEnvironmentSnapshot(withoutLocale, 0)).toBe(false);
   });
+});
+
+test("date mode rejects explicit undefined in config and patches", () => {
+  for (const date of [undefined, { arrows: undefined }]) {
+    expect(
+      isBatch({
+        version: PROTOCOL_VERSION,
+        ops: [{ op: "create", id: 65536, kind: { stepper: { date } } }],
+      }),
+    ).toBe(false);
+    expect(
+      isBatch({
+        version: PROTOCOL_VERSION,
+        ops: [{ op: "patch", id: 65536, props: { date: { set: date } } }],
+      }),
+    ).toBe(false);
+  }
 });

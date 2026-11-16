@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -20,7 +20,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -37,7 +37,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -52,7 +52,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -67,7 +67,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -84,7 +84,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -101,7 +101,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -116,7 +116,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -131,7 +131,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -148,7 +148,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -165,7 +165,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -180,7 +180,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -202,7 +202,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -225,7 +225,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -248,7 +248,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -263,7 +263,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -278,7 +278,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -295,7 +295,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -312,7 +312,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -331,7 +331,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -350,7 +350,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -367,7 +367,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -389,7 +389,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -410,7 +410,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -431,7 +431,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "create",
@@ -452,7 +452,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -473,7 +473,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -486,7 +486,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -499,7 +499,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -516,7 +516,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -533,7 +533,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -550,7 +550,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "patch",
@@ -572,7 +572,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "list_rows",
@@ -594,7 +594,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "list_rows",
@@ -616,7 +616,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "list_rows",
@@ -637,7 +637,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "list_rows",
@@ -658,7 +658,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "menu_bar",
@@ -671,7 +671,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "menu_bar",
@@ -700,7 +700,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "menu_bar",
@@ -726,7 +726,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           {
             "op": "menu_bar",
@@ -752,14 +752,14 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["destroy", 65536]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           [
             "create",
@@ -774,70 +774,70 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["patch", 65536, {}]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["text", 65536, "x"]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["append", 0, 65536]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["insert", 0, 65536, 65537]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["remove", 0, 65536]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["window", 0, "t", false]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["menu_bar", 0, null]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["set_input_state", 65536, 0, "x"]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [["set_slider_value", 65536, 0, 0.5]]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [
           [
             "list_rows",
@@ -864,7 +864,7 @@
     },
     {
       "batch": {
-        "version": 45,
+        "version": 46,
         "ops": [[]]
       },
       "decode_error": true

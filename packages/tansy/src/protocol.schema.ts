@@ -549,6 +549,11 @@ export const sliderProps = leafProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+const dateMode = z
+  .strictObject({ arrows: z.boolean().optional() })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const stepperProps = leafProps
   .omit({ press: true })
   .safeExtend({
@@ -557,6 +562,7 @@ export const stepperProps = leafProps
     step: sliderNumber.positive().optional(),
     value: sliderNumber.optional(),
     default_value: sliderNumber.optional(),
+    date: dateMode.optional(),
     wraps: z.boolean().optional(),
     autorepeat: z.boolean().optional(),
     disabled: z.boolean().optional(),
@@ -567,6 +573,7 @@ export const stepperProps = leafProps
   );
 export const propsPatch = z
   .strictObject({
+    date: patch(dateMode),
     wraps: patch(z.boolean()),
     autorepeat: patch(z.boolean()),
     min: patch(sliderNumber),

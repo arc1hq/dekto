@@ -1989,7 +1989,18 @@ impl Tree {
         if update.value != Patch::Keep {
             return Err(Reason::StepperMode { id });
         }
-        let defaults = crate::StepperProps::default();
+        if let Some(flags) = update.stepper.as_deref() {
+            match &flags.date {
+                Patch::Keep => {}
+                Patch::Set(_) if current.date.is_some() => {}
+                Patch::Reset | Patch::Set(_) => return Err(Reason::StepperMode { id }),
+            }
+        }
+        let mut defaults = crate::StepperProps::default();
+        if current.date.is_some() {
+            defaults.min = -719_162.0;
+            defaults.max = 2_932_896.0;
+        }
         let mut next = current.clone();
         patch_or(&mut next.min, &update.min, defaults.min);
         patch_or(&mut next.max, &update.max, defaults.max);
@@ -2001,13 +2012,17 @@ impl Tree {
             defaults.value_change,
         );
         if let Some(flags) = update.stepper.as_deref() {
+            if let Patch::Set(date) = &flags.date {
+                next.date = Some(date.clone());
+            }
             patch_or(&mut next.wraps, &flags.wraps, defaults.wraps);
             patch_or(&mut next.autorepeat, &flags.autorepeat, defaults.autorepeat);
         }
+        next.validate(id)?;
         if let Patch::Set(value) = update.default_value {
             crate::slider::validate_number(value).map_err(|_| Reason::StepperRange { id })?;
+            next.validate_date_value(id, value)?;
         }
-        next.validate(id)?;
         if update.min != Patch::Keep || update.max != Patch::Keep {
             let clamped = next.clamp(next.state.value());
             next.state.set(clamped)?;
@@ -3133,6 +3148,7 @@ impl Tree {
             });
             return Ok(());
         }
+        current.validate_date_value(id, request.value)?;
         let mut next = current.clone();
         let clamped = next.clamp(request.value);
         if !next

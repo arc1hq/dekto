@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 45 as const;
+export const PROTOCOL_VERSION = 46 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -291,6 +291,7 @@ export interface TextInputNodeProps extends LeafNodeProps {
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
   wraps?: Patch<boolean>;
+  date?: Patch<DateMode>;
   autorepeat?: Patch<boolean>;
   min?: Patch<number>;
   max?: Patch<number>;
@@ -401,8 +402,13 @@ export interface SliderNodeProps extends LeafNodeProps {
   fill_color?: Color;
   thumb_color?: Color;
 }
-/** Arrows-only leaf; positive step, focusable true, wraps/autorepeat true. */
+/** Creation-fixed Gregorian date field configuration; arrows default true. */
+export interface DateMode {
+  arrows?: boolean;
+}
+/** Numeric arrows or an epoch-day date field; focusable defaults true. */
 export interface StepperNodeProps extends Omit<LeafNodeProps, "press"> {
+  date?: DateMode;
   min?: number;
   max?: number;
   step?: number;

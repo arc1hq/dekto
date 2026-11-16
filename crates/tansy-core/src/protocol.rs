@@ -2858,6 +2858,8 @@ mod props_patch {
         #[serde(default)]
         min: Patch<crate::slider::SliderNumber>,
         #[serde(default)]
+        date: Patch<Box<crate::DateMode>>,
+        #[serde(default)]
         wraps: Patch<bool>,
         #[serde(default)]
         autorepeat: Patch<bool>,
@@ -2971,6 +2973,7 @@ mod props_patch {
                 error: wire.error,
             };
             let stepper = crate::StepperPatch {
+                date: wire.date,
                 wraps: wire.wraps,
                 autorepeat: wire.autorepeat,
             };
@@ -3071,6 +3074,7 @@ mod props_patch {
             let image = patch.image.map(|image| *image).unwrap_or_default();
             let input = patch.input.map(|input| *input).unwrap_or_default();
             Self {
+                date: stepper.date,
                 wraps: stepper.wraps,
                 autorepeat: stepper.autorepeat,
                 min: slider.min.into_number(),

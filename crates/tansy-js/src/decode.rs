@@ -158,6 +158,8 @@ pub(crate) struct Keys {
     stepper: Persistent<Atom<'static>>,
     set_stepper_value: Persistent<Atom<'static>>,
     wraps: Persistent<Atom<'static>>,
+    date: Persistent<Atom<'static>>,
+    arrows: Persistent<Atom<'static>>,
     autorepeat: Persistent<Atom<'static>>,
     slider: Persistent<Atom<'static>>,
     now: Persistent<Atom<'static>>,
@@ -387,6 +389,8 @@ impl Keys {
             stepper: key("stepper")?,
             set_stepper_value: key("set_stepper_value")?,
             wraps: key("wraps")?,
+            date: key("date")?,
+            arrows: key("arrows")?,
             autorepeat: key("autorepeat")?,
             slider: key("slider")?,
             now: key("now")?,
@@ -2276,6 +2280,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.wraps,
                 &self.keys.autorepeat,
                 &self.keys.value,
+                &self.keys.date,
             ],
         )?;
         if present & (1 << 3) != 0 {
@@ -2285,6 +2290,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             props: self.common_props(&object, present, Scrollable::No, true)?,
             ..Default::default()
         };
+        if present & (1 << 17) != 0 {
+            result.date = Some(
+                self.date_mode(self.get(&object, &self.keys.date)?)
+                    .field("date")?,
+            );
+            result.min = -719_162.0;
+            result.max = 2_932_896.0;
+        }
         if present & (1 << 16) != 0 {
             result.value =
                 Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
@@ -2323,6 +2336,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 boolean(self.get(&object, &self.keys.autorepeat)?).field("autorepeat")?;
         }
         Ok(result)
+    }
+
+    fn date_mode(&mut self, value: Value<'_>) -> Result<Box<tansy_core::DateMode>, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.arrows])?;
+        Ok(Box::new(tansy_core::DateMode {
+            arrows: if present & 1 != 0 {
+                boolean(self.get(&object, &self.keys.arrows)?).field("arrows")?
+            } else {
+                true
+            },
+        }))
     }
 
     fn indicator(
@@ -2888,6 +2912,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.ellipsize_mode,
                 &self.keys.window_drag,
                 &self.keys.combobox,
+                &self.keys.date,
             ],
         )
     }
@@ -2903,6 +2928,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("window_drag")?;
         }
         let stepper = tansy_core::StepperPatch {
+            date: if present & (1 << 51) != 0 {
+                self.patch(self.get(&object, &self.keys.date)?, Decoder::date_mode)
+                    .field("date")?
+            } else {
+                Patch::Keep
+            },
             wraps: if present & (1 << 43) != 0 {
                 self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
                     boolean(value)

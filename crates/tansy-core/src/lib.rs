@@ -36,6 +36,8 @@ mod style;
 /// Native slider declarations and live state.
 pub mod slider;
 
+pub mod civil;
+
 /// Arrows-only numeric leaf declarations.
 pub mod stepper;
 
@@ -75,9 +77,12 @@ pub use protocol::*;
 
 pub use style::*;
 
+pub use civil::*;
+
 pub use slider::{SliderPatch, SliderProps, SliderState, ValueChange};
 pub use stepper::{
-    StepperAdjust, StepperAdjustError, StepperDirection, StepperPatch, StepperProps, StepperState,
+    DateMode, StepperAdjust, StepperAdjustError, StepperDirection, StepperPatch, StepperProps,
+    StepperState,
 };
 
 pub use tree::*;
@@ -85,7 +90,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 45;
+pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

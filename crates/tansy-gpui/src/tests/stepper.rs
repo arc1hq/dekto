@@ -198,6 +198,7 @@ fn nonrepeat_and_endpoint_keep_pressed_feedback_without_timer() -> TestResult {
         slider: Some(Box::new(SliderPatch {
             max: Patch::Set(2.0),
             stepper: Some(Box::new(StepperPatch {
+                date: Patch::Keep,
                 autorepeat: Patch::Set(true),
                 wraps: Patch::Set(false),
             })),

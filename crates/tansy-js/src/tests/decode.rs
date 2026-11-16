@@ -2351,3 +2351,28 @@ fn font_weights_decode_and_serialize_without_loss() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn date_mode_rejects_explicit_undefined_and_non_map_configs() -> TestResult {
+    for date in ["undefined", "{arrows:undefined}", "[]"] {
+        for operation in [
+            format!("{{op:'create',id:65536,kind:{{stepper:{{date:{date}}}}}}}"),
+            format!("{{op:'patch',id:65536,props:{{date:{{set:{date}}}}}}}"),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{ __tansy.commit({{version:__tansy.startup.version,ops:[{operation}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+            ))?;
+            assert!(
+                outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Console {text, ..} if text == "true"))
+            );
+            assert!(
+                !outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Batch(_)))
+            );
+        }
+    }
+    Ok(())
+}

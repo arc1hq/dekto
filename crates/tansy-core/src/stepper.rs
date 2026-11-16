@@ -92,7 +92,12 @@ impl StepperState {
     fn initial(props: &StepperProps) -> Self {
         Self {
             value: positive_zero(
-                props.clamp(props.value.or(props.default_value).unwrap_or(props.min)),
+                props.clamp(
+                    props
+                        .value
+                        .or(props.default_value)
+                        .unwrap_or(if props.date.is_some() { 0.0 } else { props.min }),
+                ),
             ),
             revision: 0,
         }
@@ -121,6 +126,43 @@ fn positive_zero(value: f64) -> f64 {
     value + 0.0
 }
 
+/// Creation-fixed date presentation; numeric stepping flags remain stored but unused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct DateMode {
+    /// Whether the field includes arrow buttons; defaults true.
+    #[cfg_attr(feature = "serde", serde(default = "date_arrows_default"))]
+    pub arrows: bool,
+}
+
+#[cfg(feature = "serde")]
+fn date_arrows_default() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for DateMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default = "date_arrows_default")]
+            arrows: bool,
+        }
+        let crate::protocol::MapOnly(wire) = serde::Deserialize::deserialize(deserializer)?;
+        let wire: Wire = wire;
+        Ok(Self {
+            arrows: wire.arrows,
+        })
+    }
+}
+
+impl Default for DateMode {
+    fn default() -> Self {
+        Self { arrows: true }
+    }
+}
+
 /// Native leaf declaration with fixed controlled/uncontrolled mode; live state is excluded from the wire.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -131,6 +173,8 @@ fn positive_zero(value: f64) -> f64 {
 // Subscription and native interaction flags are independent.
 #[allow(clippy::struct_excessive_bools)]
 pub struct StepperProps {
+    /// Presence fixes civil-date mode at creation, costing numeric leaves one pointer.
+    pub date: Option<Box<DateMode>>,
     /// Historical controlled declaration; presence fixes controlled mode.
     pub value: Option<f64>,
     /// Common props; scroll and list are forbidden, focusable defaults true.
@@ -162,6 +206,7 @@ impl Default for StepperProps {
                 focusable: true,
                 ..Props::default()
             },
+            date: None,
             min: 0.0,
             max: 59.0,
             step: 1.0,
@@ -192,6 +237,15 @@ impl StepperProps {
     /// Bounded operands keep every intermediate sum finite.
     #[must_use]
     pub(crate) fn adjusted(&self, value: f64, direction: StepperDirection) -> f64 {
+        // Segment-aware input uses civil::date_step; the generic native path
+        // advances a day and must never read numeric step/wraps in date mode.
+        if self.date.is_some() {
+            let offset = match direction {
+                StepperDirection::Increment => 1.0,
+                StepperDirection::Decrement => -1.0,
+            };
+            return self.clamp(value + offset);
+        }
         if self.min >= self.max {
             return self.min;
         }
@@ -246,6 +300,15 @@ impl StepperProps {
         })
     }
 
+    pub(crate) fn validate_date_value(&self, id: NodeId, value: f64) -> Result<(), Reason> {
+        if self.date.is_some()
+            && (value.fract() != 0.0 || !(-719_162.0..=2_932_896.0).contains(&value))
+        {
+            return Err(Reason::StepperRange { id });
+        }
+        Ok(())
+    }
+
     pub(crate) fn initialize(&mut self, id: NodeId) -> Result<(), Reason> {
         self.validate(id)?;
         self.state = StepperState::initial(self);
@@ -267,6 +330,15 @@ impl StepperProps {
         {
             return Err(Reason::StepperRange { id });
         }
+        if self.date.is_some() {
+            for value in [self.min, self.max]
+                .into_iter()
+                .chain(self.value)
+                .chain(self.default_value)
+            {
+                self.validate_date_value(id, value)?;
+            }
+        }
         if self.value.is_some() && self.default_value.is_some() {
             return Err(Reason::StepperMode { id });
         }
@@ -282,6 +354,8 @@ impl StepperProps {
 /// `PropsPatch::slider`; the target kind validates its own step rule at apply.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StepperPatch {
+    /// Date config can only be replaced on an existing date leaf.
+    pub date: Patch<Box<DateMode>>,
     /// Keep, reset to true or replace endpoint wrapping.
     pub wraps: Patch<bool>,
     /// Keep, reset to true or replace pointer repetition.
@@ -306,6 +380,12 @@ mod wire {
     // Common and stepper flags can vary independently.
     #[allow(clippy::struct_excessive_bools)]
     pub(super) struct Wire {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_date"
+        )]
+        date: Option<Box<super::DateMode>>,
         #[serde(default)]
         style: crate::StyleStorage,
         #[serde(default)]
@@ -324,10 +404,10 @@ mod wire {
             deserialize_with = "crate::accessibility::decode_declaration"
         )]
         accessibility: Option<Box<crate::Accessibility>>,
-        #[serde(default, deserialize_with = "decode_number")]
-        min: f64,
-        #[serde(default = "max_default", deserialize_with = "decode_number")]
-        max: f64,
+        #[serde(default, deserialize_with = "decode_optional_number")]
+        min: Option<f64>,
+        #[serde(default, deserialize_with = "decode_optional_number")]
+        max: Option<f64>,
         #[serde(default = "step_default", deserialize_with = "decode_step")]
         step: f64,
         #[serde(
@@ -356,8 +436,11 @@ mod wire {
         true
     }
 
-    fn max_default() -> f64 {
-        59.0
+    fn decode_date<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Box<super::DateMode>>, D::Error> {
+        <crate::protocol::MapOnly<super::DateMode> as serde::Deserialize>::deserialize(deserializer)
+            .map(|value| Some(Box::new(value.0)))
     }
 
     fn step_default() -> f64 {
@@ -398,8 +481,15 @@ mod wire {
                     accessibility: wire.accessibility,
                     ..Props::default()
                 },
-                min: wire.min,
-                max: wire.max,
+                min: wire
+                    .min
+                    .unwrap_or(if wire.date.is_some() { -719_162.0 } else { 0.0 }),
+                max: wire.max.unwrap_or(if wire.date.is_some() {
+                    2_932_896.0
+                } else {
+                    59.0
+                }),
+                date: wire.date,
                 step: wire.step,
                 default_value: wire.default_value,
                 value: wire.value,
@@ -422,8 +512,9 @@ mod wire {
                 focusable: stepper.props.focusable,
                 hidden: stepper.props.hidden,
                 accessibility: stepper.props.accessibility,
-                min: stepper.min,
-                max: stepper.max,
+                min: Some(stepper.min),
+                max: Some(stepper.max),
+                date: stepper.date,
                 step: stepper.step,
                 default_value: stepper.default_value,
                 value: stepper.value,
@@ -501,3 +592,5 @@ mod tests {
         Ok(())
     }
 }
+
+const _: () = assert!(size_of::<StepperProps>() <= 152);
