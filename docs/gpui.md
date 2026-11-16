@@ -4804,3 +4804,33 @@ placed box and anchor subtree requests close once and continues to the target
 below. Window deactivation also dismisses it. Native dismissal suppresses paint,
 hits and accessibility until the layer leaves the root, even across commits. JS
 owns removal; reopen by mounting a new node.
+
+### Combobox keys
+
+A focused single-line input resolves its `combobox.list` to a shown single-selection
+List inside a valid, non-dismissed passive popover in the same window. Resolution
+is cached across keys and frames and refreshed on focus changes and relevant
+commits; invalid, dangling, hidden and multiple-selection links behave as no popup.
+No popup key waits for JS or moves focus from the input.
+
+In an active window without marked text, unmodified Up/Down (Shift ignored,
+repeats accepted) move the native selection without wrapping; an empty cursor
+enters at the last/first item respectively. Native reveal includes unmounted
+placeholder rows. PageUp/PageDown, Home/End and ordinary editing retain their input
+meaning. Native highlight never writes the field text. Native text changes clear
+the popup selection through core; caret-only edits and accepted `set_input_state`
+requests preserve it.
+
+Non-repeated Enter on a mounted cursor item posts `row_action`, dismisses natively
+and posts `request_close`, consuming Enter without submit. With no cursor it
+requests close before falling through to normal input submission. Enter on an
+unmounted cursor row is consumed and keeps the popup open without events other
+than the key event, because `row_action` requires a real mounted wrapper identity;
+the user presses Enter again once the row mounts. Escape dismisses only the linked
+popup, even inside a modal. Key events precede selection/action events and close.
+
+Focus leaving the input dismisses after blur, including Tab and native focus
+validation after hiding or removal. Tab traversal itself is unchanged. This
+Tab dismissal is a **DEVIATION** from AppKit, which leaves its popup open. The
+linked list uses active selection emphasis while its input owns focus; inactive
+windows and dismissed popups do not receive that emphasis.

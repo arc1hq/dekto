@@ -1145,7 +1145,10 @@ impl Renderer {
     /// native change of its text, selection or mark; the event joins the same queue as
     /// focus and key events, so post order is preserved. A multiline input also asks
     /// the next layout to reveal its caret row in its scroll ancestors.
-    pub(crate) fn post_text_change(&mut self, tree: &Tree, id: NodeId) {
+    pub(crate) fn post_text_change(&mut self, tree: &mut Tree, id: NodeId, text_changed: bool) {
+        if text_changed {
+            self.clear_combobox_on_type(tree, id);
+        }
         if self.multiline_inputs.contains(&id) {
             // The next layout shows the moved caret in the input's scroll ancestors.
             self.focus.caret = Some(id);
@@ -1379,7 +1382,7 @@ impl Renderer {
         let changed = select(tree, id, anchor, ByteOffset(offset));
         self.finish_pointer(tree, id, row_end);
         if changed {
-            self.post_text_change(tree, id);
+            self.post_text_change(tree, id, false);
         }
         changed
     }
@@ -1408,7 +1411,7 @@ impl Renderer {
         let changed = select(tree, id, current.anchor, ByteOffset(offset));
         self.finish_pointer(tree, id, row_end);
         if changed {
-            self.post_text_change(tree, id);
+            self.post_text_change(tree, id, false);
         }
         changed
     }

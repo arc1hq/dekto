@@ -1,0 +1,241 @@
+//! Focus-owned popup resolution and native keys; no JS responder is involved.
+use super::{Renderer, props};
+use tansy_core::{
+    ChangeSet, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, RowAction, SelectionMode, Tree,
+};
+
+#[derive(Clone, Copy)]
+/// The focused input's validated link, refreshed only by focus and commits.
+pub(super) struct Resolved {
+    pub(super) input: NodeId,
+    pub(super) list: NodeId,
+    pub(super) popover: NodeId,
+}
+
+impl Renderer {
+    /// Negative resolutions must also be retried when a dangling link is mounted.
+    pub(super) fn refresh_combobox(&mut self, tree: &Tree, changes: &ChangeSet) {
+        let focused_combobox = self
+            .focus
+            .target
+            .and_then(|id| tree.get(id))
+            .is_some_and(|node| {
+                matches!(
+                    node.kind(),
+                    NodeKind::Element(Kind::TextInput(input)) if input.combobox.is_some()
+                )
+            });
+        if self.combobox_path.is_empty() && !focused_combobox {
+            return;
+        }
+        // Membership is a set lookup: a commit can create tens of thousands of rows.
+        if changes
+            .destroyed
+            .iter()
+            .any(|id| self.combobox_members.contains(id))
+            || changes.live.iter().any(|change| {
+                change.layer()
+                    || ((change.created
+                        || change.parent
+                        || change.hidden
+                        || change.list
+                        || change.input)
+                        && self.combobox_members.contains(&change.id))
+            })
+        {
+            self.resolve_combobox(tree);
+        }
+    }
+
+    /// Walks at most the protocol's depth bound; unrelated nodes carry no state.
+    pub(super) fn resolve_combobox(&mut self, tree: &Tree) {
+        self.combobox_path.clear();
+        if let Some(input) = self.focus.target.and_then(|id| tree.get(id))
+            && let NodeKind::Element(Kind::TextInput(declaration)) = input.kind()
+            && let Some(link) = &declaration.combobox
+        {
+            for start in [Some(input.id()), link.list].into_iter().flatten() {
+                self.combobox_path.push(start);
+                let mut cursor = tree.get(start).and_then(tansy_core::NodeRef::parent);
+                for _ in 0..256 {
+                    let Some(node) = cursor else {
+                        break;
+                    };
+                    self.combobox_path.push(node.id());
+                    cursor = node.parent();
+                }
+            }
+        }
+        let anchor = self.combobox_path.iter().find_map(|id| {
+            self.popovers
+                .get(id)
+                .filter(|state| state.passive())
+                .and_then(|state| match state.declaration.anchor {
+                    tansy_core::PopoverAnchor::Node(anchor) => Some(anchor),
+                    tansy_core::PopoverAnchor::Point(_) => None,
+                })
+        });
+        if let Some(anchor) = anchor {
+            self.combobox_path.push(anchor);
+            let mut cursor = tree.get(anchor).and_then(tansy_core::NodeRef::parent);
+            for _ in 0..256 {
+                let Some(node) = cursor else {
+                    break;
+                };
+                self.combobox_path.push(node.id());
+                cursor = node.parent();
+            }
+        }
+        self.combobox_members.clear();
+        self.combobox_members
+            .extend(self.combobox_path.iter().copied());
+        self.combobox = self.resolve_popup(tree);
+    }
+
+    fn resolve_popup(&self, tree: &Tree) -> Option<Resolved> {
+        let input = self.focus.target?;
+        let NodeKind::Element(Kind::TextInput(declaration)) = tree.get(input)?.kind() else {
+            return None;
+        };
+        let list = declaration.combobox.as_ref()?.list?;
+        #[cfg(test)]
+        RESOLUTIONS.with(|count| count.set(count.get() + 1));
+        let mut node = tree.get(list)?;
+        if props(node)?.list.as_ref()?.selection?.mode != SelectionMode::Single
+            || !self.shown(tree, list)
+        {
+            return None;
+        }
+        for _ in 0..256 {
+            let parent = node.parent()?;
+            if parent.id() == self.nodes.get(self.root).id {
+                let state = self.popovers.get(&node.id())?;
+                return (state.passive() && state.valid && !state.dismissed).then_some(Resolved {
+                    input,
+                    list,
+                    popover: node.id(),
+                });
+            }
+            node = parent;
+        }
+        None
+    }
+
+    /// A cached identity can outlive a native outside press or deactivation.
+    pub(super) fn combobox_shown(&self) -> Option<Resolved> {
+        self.combobox.filter(|popup| {
+            self.popovers
+                .get(&popup.popover)
+                .is_some_and(|state| state.valid && !state.dismissed)
+        })
+    }
+
+    /// Blur is queued first, including when the old input was hidden or destroyed.
+    pub(super) fn leave_combobox(&mut self, previous: Option<NodeId>) {
+        if let Some(popup) = self.combobox.take() {
+            debug_assert_eq!(
+                Some(popup.input),
+                previous,
+                "the popup belongs to the old focus target"
+            );
+            if self.popovers.contains_key(&popup.popover) {
+                self.dismiss_passive(popup.popover);
+            }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn combobox_key(
+        &mut self,
+        tree: &mut Tree,
+        name: &str,
+        modifiers: Modifiers,
+        repeat: bool,
+    ) -> bool {
+        let Some(popup) = self.combobox_shown() else {
+            return false;
+        };
+        if self.focus.inactive
+            || tree
+                .edit_state(popup.input)
+                .is_none_or(|edit| edit.marked_range().is_some())
+            || modifiers.alt
+            || modifiers.control
+            || modifiers.platform
+            || modifiers.function
+        {
+            return false;
+        }
+        match name {
+            "up" | "down" => {
+                self.move_selection_cursor(tree, popup.list, name == "down", false);
+                true
+            }
+            "escape" => {
+                self.dismiss_passive(popup.popover);
+                self.combobox = None;
+                true
+            }
+            "enter" if !repeat => {
+                let cursor = tree
+                    .list_selection(popup.list)
+                    .and_then(tansy_core::ListSelection::cursor)
+                    .filter(|index| self.selection_cursor_item(popup.list, *index));
+                if let Some(index) = cursor {
+                    let row = if self.windowed_lists.contains_key(&popup.list) {
+                        self.traversal_row(super::focus::PendingTraversal {
+                            list: popup.list,
+                            index: super::list_logical::LogicalRow(index),
+                            reverse: false,
+                        })
+                    } else {
+                        let rows = self.list_indices.get(&popup.list).unwrap_or_else(|| {
+                            unreachable!("resolved mounted lists retain their row index")
+                        });
+                        let row = rows
+                            .logical_node(super::list_logical::LogicalRow(index))
+                            .unwrap_or_else(|| {
+                                unreachable!(
+                                    "shown item cursors in a non-windowed list name mounted rows"
+                                )
+                            });
+                        Some(row)
+                    };
+                    // A placeholder has no wire row identity. Keep it open until JS mounts it.
+                    let Some(row) = row else {
+                        return true;
+                    };
+                    self.focus.post(Event {
+                        node: popup.list,
+                        kind: EventKind::RowAction(RowAction { row, index }),
+                    });
+                }
+                self.dismiss_passive(popup.popover);
+                self.combobox = None;
+                cursor.is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// Only native text edits call this; JS replies and caret-only edits preserve selection.
+    pub(super) fn clear_combobox_on_type(&mut self, tree: &mut Tree, input: NodeId) {
+        if let Some(popup) = self.combobox_shown().filter(|popup| popup.input == input)
+            && tree.list_selection(popup.list).is_some_and(|selection| {
+                selection.cursor().is_some()
+                    || selection.anchor().is_some()
+                    || !selection.ranges().is_empty()
+            })
+        {
+            #[cfg(test)]
+            NATIVE_CLEARS.with(|count| count.set(count.get() + 1));
+            self.replace_selection(tree, popup.list, Vec::new(), None, None);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static NATIVE_CLEARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

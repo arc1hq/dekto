@@ -152,6 +152,76 @@ fn activates(node: NodeRef<'_>) -> bool {
 }
 
 impl Focus {
+    /// Marks this commit's event suffix so combobox blur can order its own close.
+    pub(super) fn event_boundary(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Anchor validation can request close before focus validation discovers blur.
+    /// Consolidate that one popup's close after blur without disturbing earlier events.
+    pub(super) fn order_combobox_blur(
+        &mut self,
+        boundary: usize,
+        popup: super::combobox::Resolved,
+    ) {
+        if !self
+            .events
+            .iter()
+            .skip(boundary)
+            .any(|event| event.node == popup.input && event.kind == EventKind::Blur)
+        {
+            let mut position = 0;
+            let mut closed = false;
+            self.events.retain(|event| {
+                let own_close = position >= boundary
+                    && event.node == popup.popover
+                    && event.kind == EventKind::RequestClose;
+                position += 1;
+                if own_close {
+                    let keep = !closed;
+                    closed = true;
+                    keep
+                } else {
+                    true
+                }
+            });
+            return;
+        }
+        if !self
+            .events
+            .iter()
+            .skip(boundary)
+            .any(|event| event.node == popup.popover && event.kind == EventKind::RequestClose)
+        {
+            return;
+        }
+        let mut position = 0;
+        self.events.retain(|event| {
+            let keep = position < boundary
+                || event.node != popup.popover
+                || event.kind != EventKind::RequestClose;
+            position += 1;
+            keep
+        });
+        let blur = self
+            .events
+            .iter()
+            .enumerate()
+            .skip(boundary)
+            .find(|(_, event)| event.node == popup.input && event.kind == EventKind::Blur)
+            .map_or_else(
+                || unreachable!("removing popup close events preserves the input blur"),
+                |(position, _)| position,
+            );
+        self.events.insert(
+            blur + 1,
+            Event {
+                node: popup.popover,
+                kind: EventKind::RequestClose,
+            },
+        );
+    }
+
     /// Queues a native event behind every event queued before it.
     pub(super) fn post(&mut self, event: Event) {
         self.events.push(event);
@@ -712,6 +782,8 @@ impl Renderer {
                     kind: EventKind::Blur,
                 });
             }
+            self.leave_combobox(previous);
+            self.resolve_combobox(tree);
             if let Some(node) = target {
                 self.focus.events.push(Event {
                     node,
@@ -1134,6 +1206,9 @@ impl Renderer {
                         },
                     });
                 }
+            }
+            if self.combobox.is_some() && self.combobox_key(tree, name, modifiers, repeat) {
+                return true;
             }
             if layer_cancel(name, modifiers)
                 && !repeat

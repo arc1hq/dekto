@@ -21,6 +21,7 @@
 pub(crate) mod a11y;
 mod animation;
 mod autoscroll;
+mod combobox;
 mod context_menu;
 mod drag;
 mod element;
@@ -57,6 +58,10 @@ pub(crate) mod window_drag;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/combobox_keys.rs"]
+mod combobox_keys;
 
 #[cfg(test)]
 #[path = "../tests/split.rs"]
@@ -392,6 +397,11 @@ pub(crate) struct Renderer {
     popovers: HashMap<NodeId, popover::State>,
     /// Root order, rebuilt on commits; empty windows add no press ancestry work.
     passive_popovers: Vec<NodeId>,
+    combobox: Option<combobox::Resolved>,
+    /// Ordered ancestor paths of the focused combobox input, list and popover anchor.
+    combobox_path: Vec<NodeId>,
+    /// The same IDs as `combobox_path`, for per-change membership tests.
+    combobox_members: HashSet<NodeId>,
     /// Rooted sheet layers and the window size their caps were converted for.
     sheets: sheet::Sheets,
     /// Openings awaiting their first drawn frame, in commit/root order.
@@ -507,6 +517,9 @@ impl Renderer {
             root_layers: Vec::new(),
             popovers: HashMap::new(),
             passive_popovers: Vec::new(),
+            combobox: None,
+            combobox_path: Vec::new(),
+            combobox_members: HashSet::new(),
             sheets: sheet::Sheets::default(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
@@ -859,6 +872,8 @@ impl Renderer {
 
     /// Brings derived state in step with one successful commit of `tree`.
     pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
+        let previous_popup = self.combobox_shown();
+        let event_boundary = self.focus.event_boundary();
         self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
         let mut pending = Pending::default();
         // List discovery needs these core lookups; reuse them in both ordinary commit
@@ -962,6 +977,10 @@ impl Renderer {
         self.commit_interaction(tree, changes);
         self.settle_modal_focus(tree);
         self.validate_focus(tree, changes);
+        self.refresh_combobox(tree, changes);
+        if let Some(popup) = previous_popup {
+            self.focus.order_combobox_blur(event_boundary, popup);
+        }
     }
 
     /// Reads the props of every node this commit gave derived state and queues its

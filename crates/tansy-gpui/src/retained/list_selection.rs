@@ -279,6 +279,38 @@ impl Renderer {
             }
             _ => return false,
         };
+        self.move_selection_cursor(
+            tree,
+            list,
+            after,
+            modifiers.shift && policy.mode == SelectionMode::Multiple,
+        );
+        true
+    }
+
+    /// Whether a logical cursor names a shown item, including a native placeholder.
+    pub(super) fn selection_cursor_item(&self, list: NodeId, index: u32) -> bool {
+        let items = self
+            .pointer_selection
+            .as_ref()
+            .and_then(|state| state.items.get(&list))
+            .unwrap_or_else(|| unreachable!("resolved selectable lists retain their item index"));
+        items
+            .row_info(LogicalRow(index))
+            .unwrap_or_else(|_| {
+                unreachable!("core selection cursors are bounded by the logical row count")
+            })
+            .visible
+    }
+
+    /// Moves an explicit list with the same item index and reveal policy as focused lists.
+    pub(super) fn move_selection_cursor(
+        &mut self,
+        tree: &mut Tree,
+        list: NodeId,
+        after: bool,
+        extend: bool,
+    ) {
         let selection = tree
             .list_selection(list)
             .unwrap_or_else(|| unreachable!("selectable list"));
@@ -288,15 +320,14 @@ impl Renderer {
             .and_then(|state| state.items.get(&list))
             .unwrap_or_else(|| unreachable!("enabled lists retain their item index"));
         let Some(index) = cursor_neighbor(items, selection.cursor(), after) else {
-            return true;
+            return;
         };
         let anchor = selection.anchor().filter(|anchor| {
             items
                 .row_info(LogicalRow(*anchor))
                 .is_ok_and(|info| info.visible)
         });
-        let extending =
-            modifiers.shift && policy.mode == SelectionMode::Multiple && anchor.is_some();
+        let extending = extend && anchor.is_some();
         let rows_revision = tree
             .list_rows(list)
             .map_or(0, tansy_core::ListRowsState::revision);
@@ -332,7 +363,6 @@ impl Renderer {
         }
         self.focus.cancel_reveal();
         self.reveal_selection_cursor(tree, list, LogicalRow(index));
-        true
     }
 
     fn select_all_rows(&mut self, tree: &mut Tree, list: NodeId) {
@@ -1080,14 +1110,17 @@ impl Renderer {
     pub(super) fn list_emphasized(&self, tree: &Tree, list: NodeId) -> bool {
         !self.focus.inactive
             && self.selection_look.surface_focused
-            && self
-                .focus
-                .target
-                .and_then(|target| tree.get(target))
-                .is_some_and(|node| {
-                    std::iter::successors(Some(node), |node| node.parent())
-                        .any(|ancestor| ancestor.id() == list)
-                })
+            && (self
+                .combobox_shown()
+                .is_some_and(|popup| popup.list == list)
+                || self
+                    .focus
+                    .target
+                    .and_then(|target| tree.get(target))
+                    .is_some_and(|node| {
+                        std::iter::successors(Some(node), |node| node.parent())
+                            .any(|ancestor| ancestor.id() == list)
+                    }))
     }
 
     /// Rebuilds overlay ownership only for rows touched by a commit. Stored ancestor

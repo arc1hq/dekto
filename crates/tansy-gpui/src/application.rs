@@ -797,7 +797,11 @@ impl Surface {
                 .edit_state(id)
                 .is_some_and(|edit| edit.marked_range().is_some());
             self.session.track(id, marked);
-            self.renderer.post_text_change(&self.tree, id);
+            self.renderer.post_text_change(
+                &mut self.tree,
+                id,
+                matches!(effect, EditEffect::Changed { text: true, .. }),
+            );
             window.invalidate_character_coordinates();
             cx.notify();
         }
@@ -1033,7 +1037,7 @@ impl Surface {
             // the mark then stays in the model and the platform session still ends.
             if let Ok(EditEffect::Changed { .. }) = self.tree.edit_input(owner, EditCommand::Unmark)
             {
-                self.renderer.post_text_change(&self.tree, owner);
+                self.renderer.post_text_change(&mut self.tree, owner, false);
             }
             cx.notify();
         }
