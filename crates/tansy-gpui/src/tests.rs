@@ -167,6 +167,8 @@ mod date_field;
 
 mod date_keys;
 
+mod date_a11y;
+
 mod split_drag;
 
 mod table_layout;

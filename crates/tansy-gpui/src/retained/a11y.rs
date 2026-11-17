@@ -112,6 +112,8 @@ struct Key {
     scale: u32,
     focus: Option<NodeId>,
     edit: Option<u64>,
+    /// The date fields' locale revision: their published long dates speak it.
+    locale: u64,
 }
 
 impl SharedSnapshot {
@@ -131,6 +133,7 @@ impl SharedSnapshot {
                 tree.edit_state(id)
                     .map(tansy_core::editing::EditState::revision)
             }),
+            locale: renderer.date_fields.locale_revision(),
         };
         let stale_values = std::mem::take(&mut renderer.a11y_cache.stale_values);
         // A refresh rewrites cached numeric and divider entries in place, so it needs
@@ -184,7 +187,7 @@ impl SharedSnapshot {
                     // its share; if not, the snapshot is copied rather than changed
                     // under it.
                     let snapshot = Rc::make_mut(snapshot);
-                    snapshot.refresh_native_values(tree);
+                    snapshot.refresh_native_values(tree, &renderer.date_fields);
                     snapshot.refresh_divider_values(values);
                 }
                 Rc::clone(snapshot)
@@ -235,7 +238,8 @@ impl SharedSnapshot {
 
 impl Renderer {
     /// Records a native Slider, Stepper or split pane change for the accessibility snapshot.
-    /// Call it on every change the renderer makes through `Tree::set_slider_value`, `Tree::adjust_stepper` or
+    /// Call it on every change the renderer makes through `Tree::set_slider_value`, `Tree::adjust_stepper`,
+    /// a date edit (`Tree::step_stepper_date`, `Tree::set_stepper_date`) or
     /// `Tree::set_pane_state`: the next quiet frame refreshes published values in place.
     pub(super) fn a11y_values_changed(&mut self) {
         self.a11y_cache.stale_values = true;
@@ -307,6 +311,35 @@ impl Renderer {
 #[derive(Clone, Copy, Debug)]
 struct Index(usize);
 
+/// A published date Stepper and the epoch day its value was formatted from. The
+/// locale revision is in the cache key, so a locale change rebuilds instead.
+#[derive(Clone, Copy, Debug)]
+struct DateValue {
+    index: Index,
+    day: i32,
+}
+
+/// Date Stepper `id`'s live value as an epoch day; `None` for any other node. Core
+/// keeps a date value integral and in the civil range.
+fn date_day(tree: &Tree, id: NodeId) -> Option<i32> {
+    match tree.get(id)?.kind() {
+        tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper))
+            if stepper.date.is_some() =>
+        {
+            let value = stepper.state.value();
+            debug_assert!(
+                value.fract() == 0.0
+                    && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY))
+                        .contains(&value)
+            );
+            // Integral and within the civil range, so the cast is exact.
+            #[allow(clippy::cast_possible_truncation)]
+            Some(value as i32)
+        }
+        _ => None,
+    }
+}
+
 /// One step of the snapshot walk.
 enum Work {
     Realized(Realized),
@@ -362,9 +395,13 @@ struct Snapshot {
     entries: Vec<Entry>,
     roots: Vec<Index>,
     focus: Option<Index>,
-    /// Entries that publish a Slider or Stepper numeric value, refreshed in place after a
-    /// native value change.
+    /// Entries that publish a Slider or numeric Stepper value, refreshed in place after a
+    /// native value change. A walk also queues date Steppers here; `publish_dates`
+    /// moves them to `dates` when the walk ends.
     native_values: Vec<Index>,
+    /// Date Stepper entries and the epoch day each one's long date speaks, refreshed
+    /// in place the same way, and only when the day moved.
+    dates: Vec<DateValue>,
     /// Split divider entries, whose values are refreshed in place the same way.
     dividers: Vec<Index>,
     /// The surface bounds, in logical points, that popover layers are placed in, as
@@ -420,24 +457,67 @@ impl Snapshot {
         &mut self.entries[index.0]
     }
 
-    /// Whether every published numeric control is still a live numeric control in `tree`, so
-    /// `refresh_native_values` can rewrite them in place.
+    /// Whether every published numeric control is still a live numeric control in `tree`,
+    /// and every published date field a live date field, so `refresh_native_values` can
+    /// rewrite them in place.
     fn native_values_live(&self, tree: &Tree) -> bool {
         self.native_values.iter().all(|index| {
             self.entries.get(index.0).is_some_and(|entry| {
-                tree.slider_state(entry.id).is_some() || tree.stepper_state(entry.id).is_some()
+                tree.slider_state(entry.id).is_some()
+                    || (tree.stepper_state(entry.id).is_some()
+                        && date_day(tree, entry.id).is_none())
             })
+        }) && self.dates.iter().all(|date| {
+            self.entries
+                .get(date.index.0)
+                .is_some_and(|entry| date_day(tree, entry.id).is_some())
         })
     }
 
-    /// Rewrites every published numeric control's numeric value from core. Callers first check
-    /// `native_values_live`; a snapshot that fails it is rebuilt instead.
-    fn refresh_native_values(&mut self, tree: &Tree) {
+    /// Ends a walk: moves the date Steppers it queued from `native_values` to `dates`
+    /// and gives each its long date. O(published Sliders and Steppers).
+    fn publish_dates(&mut self, tree: &Tree, fields: &super::date_field::DateFields) {
         let Self {
             entries,
             native_values,
+            dates,
             ..
         } = self;
+        native_values.retain(|index| {
+            let Some(entry) = entries.get_mut(index.0) else {
+                unreachable!("numeric indices are issued by append");
+            };
+            let Some(day) = date_day(tree, entry.id) else {
+                return true;
+            };
+            entry.node.set_value(fields.spoken(entry.id, day));
+            dates.push(DateValue { index: *index, day });
+            false
+        });
+    }
+
+    /// Rewrites every published numeric control's numeric value, and every date
+    /// field's long date whose day moved, from core. Callers first check
+    /// `native_values_live`; a snapshot that fails it is rebuilt instead.
+    fn refresh_native_values(&mut self, tree: &Tree, fields: &super::date_field::DateFields) {
+        let Self {
+            entries,
+            native_values,
+            dates,
+            ..
+        } = self;
+        for date in dates.iter_mut() {
+            let Some(entry) = entries.get_mut(date.index.0) else {
+                unreachable!("date indices are issued by append");
+            };
+            let Some(day) = date_day(tree, entry.id) else {
+                unreachable!("checked by native_values_live before every refresh");
+            };
+            if day != date.day {
+                entry.node.set_value(fields.spoken(entry.id, day));
+                date.day = day;
+            }
+        }
         for index in native_values.iter() {
             let Some(entry) = entries.get_mut(index.0) else {
                 unreachable!("numeric indices are issued by append");
@@ -496,6 +576,7 @@ impl Snapshot {
             }
         }
         snapshot.preserve_scroll_focus(tree);
+        snapshot.publish_dates(tree, &renderer.date_fields);
         snapshot
     }
 
@@ -953,9 +1034,11 @@ fn presented_bounds(
     work: Realized,
     scale: f32,
 ) -> accesskit::Rect {
+    // A numeric Stepper is all arrows and publishes their clipped box; a date field's
+    // `stepper_geometry` is only its arrow face, so it publishes its whole box.
     let bounds = if matches!(
         core.kind(),
-        tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(_))
+        tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper)) if stepper.date.is_none()
     ) {
         let current = bounds.intersect(&work.native_clip);
         if !renderer.a11y_dirty && renderer.painted_bounds(core.id()) == Some(bounds) {
@@ -994,7 +1077,8 @@ fn realized_actions(
 }
 
 /// Shares focus-group orientation, numeric semantics and action policy between realized
-/// and estimated nodes.
+/// and estimated nodes. Returns whether `core` owns a native value: a Slider's, a numeric
+/// Stepper's or a date Stepper's.
 fn shared_semantics(
     node: &mut Node,
     core: tansy_core::NodeRef<'_>,
@@ -1021,10 +1105,15 @@ fn shared_semantics(
         {
             node.set_label(label.as_str());
         }
-        node.set_numeric_value(stepper.state.value());
-        node.set_min_numeric_value(stepper.min);
-        node.set_max_numeric_value(stepper.max);
-        node.set_numeric_value_step(stepper.step);
+        // A date field's epoch days mean nothing to a listener: its value is the long
+        // date `Snapshot::publish_dates` writes once the walk ends, as an estimated row
+        // reaches this function without the renderer's locale.
+        if stepper.date.is_none() {
+            node.set_numeric_value(stepper.state.value());
+            node.set_min_numeric_value(stepper.min);
+            node.set_max_numeric_value(stepper.max);
+            node.set_numeric_value_step(stepper.step);
+        }
         if stepper.disabled {
             node.set_disabled();
         }
@@ -1172,8 +1261,13 @@ enum Shape {
     Input,
     Image,
     Slider,
-    Stepper,
-    Indicator { animating: bool },
+    /// A Stepper; `date` for a date field, fixed at creation.
+    Stepper {
+        date: bool,
+    },
+    Indicator {
+        animating: bool,
+    },
 }
 
 impl Shape {
@@ -1182,7 +1276,9 @@ impl Shape {
         match node.kind() {
             tansy_core::NodeKind::Root => Self::Root,
             tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
-            tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(_)) => Self::Stepper,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper)) => Self::Stepper {
+                date: stepper.date.is_some(),
+            },
             tansy_core::NodeKind::Element(tansy_core::Kind::Slider(_)) => Self::Slider,
             tansy_core::NodeKind::Element(tansy_core::Kind::ActivityIndicator(indicator)) => {
                 Self::Indicator {
@@ -1219,7 +1315,9 @@ fn implicit_role(
         Shape::Paragraph => Some(Role::Label),
         Shape::Input => Some(Role::TextInput),
         Shape::Slider => Some(Role::Slider),
-        Shape::Stepper => Some(Role::SpinButton),
+        Shape::Stepper { date: false } => Some(Role::SpinButton),
+        // macOS AXDateField. Without TextRun children it publishes a plain string value.
+        Shape::Stepper { date: true } => Some(Role::DateInput),
         Shape::View | Shape::Image if press => Some(Role::Button),
         // A labelled picture is content even when nothing interacts with it, and so is
         // one with a tooltip, which names it as a `title` names an HTML image.
@@ -1370,7 +1468,7 @@ fn describe(
     };
     // Native controls own live values even when their declared role changes.
     if role != Role::Label
-        && !matches!(shape, Shape::Input | Shape::Slider | Shape::Stepper)
+        && !matches!(shape, Shape::Input | Shape::Slider | Shape::Stepper { .. })
         && let Some(value) = &declaration.value
     {
         if let (Some(now), Some(min), Some(max)) = (value.now(), value.min(), value.max()) {

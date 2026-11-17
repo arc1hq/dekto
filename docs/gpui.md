@@ -5309,3 +5309,58 @@ and on window deactivation (as ComboBox does). Escape inside a modal also reache
 modal's `request_close`, because no native link ties the field to its overlay.
 Layout props in the picker's `style` apply to the field inside the anchor View.
 Visual parity with NSDatePicker's calendar is DP-9's on-screen check.
+
+### Date field accessibility
+
+DP-5. A date Stepper publishes one AccessKit `DateInput` (macOS `AXDateField`) where a
+numeric Stepper publishes `SpinButton`. A12 holds: it has no per-segment children.
+
+**Value.** The value is the long date in the current environment locale. It is
+formatted natively from `long_date_pattern`, `months`, `weekdays` and `digits`, for
+example "Sunday, November 15, 2026" for en-US. `Format` parses the long pattern once
+per adopted locale, next to the numeric one. Both `E` and `EEEE` give the full name,
+because the snapshot carries no short names. The weekday is `(day + 4) mod 7` on the
+epoch day (1970-01-01 was a Thursday), so no `Date` is involved. A date field publishes
+no numeric value, min, max or step: epoch days mean nothing to a listener. Without
+TextRun children, AccessKit publishes the string as a plain value. A declared
+`accessibilityValue` is ignored, as on every native control. The label comes from
+`accessibilityLabel`, and `disabled` maps as it does on a numeric Stepper.
+
+**Cache.** `DateFields::spoken` keeps one formatted string per leaf, keyed by
+(value, locale revision). A rebuild with an unchanged value therefore formats nothing.
+A quiet frame reuses the cached snapshot and does no work at all. A leaf the renderer
+has not yet styled (a focused field in a list row outside the realized window) is
+formatted without the cache. `shared_semantics` is shared with that estimated path and
+has no renderer, so it only queues the date entry with the numeric controls.
+`Snapshot::publish_dates`, at the end of each walk, writes the string and moves the
+entry to `dates` with its epoch day. Its cost is O(published Sliders and Steppers).
+
+**Refresh.** Every native date edit already calls `stepper_value_changed`, and with it
+`a11y_values_changed`: keys, a digit commit, the timer commit, the arrows and AT
+actions. The next quiet frame calls `refresh_native_values`, which rewrites a date
+entry's value only when its day moved, and with no rebuild. This works while JS is
+blocked. A locale change rebuilds the snapshot rather than refreshing values in place.
+It restyles every realized date leaf (DP-3), so `a11y_dirty` is already set, and the
+field's width can change with the locale: a refresh that rewrote only values would
+publish stale bounds. The snapshot key also includes the date fields' locale
+revision, so a focused field in an unrealized list row, which has no leaf to restyle,
+follows the change too. A JS value request rebuilds the snapshot as every committed
+batch does.
+
+**Actions.** The field advertises Increment and Decrement (unless it is disabled) and
+Focus, as a Stepper does. It advertises neither SetValue nor Click. Both actions take
+the existing `accessibility_adjust` → `adjust_stepper` path, the same one Up and Down
+take. That path commits pending digits, steps the selected segment (DP-4's cursor, or
+the pattern's first segment when the field has no cursor) with `Tree::step_stepper_date`,
+and posts one `value_change` with `sync: false`. It never moves focus. A step that
+leaves the value unchanged (at a bound) posts nothing. No new entry point was needed.
+
+**Bounds.** The published box is the whole field. A numeric Stepper still publishes its
+clipped arrow box. Before DP-5, a rebuild on a settled frame took the date field's
+`stepper_geometry`, which is only its arrow face.
+
+**What VoiceOver says (inferred).** On focus: "<label>, Sunday, November 15, 2026, date
+field". VO-Up and VO-Down step the selected segment, and VoiceOver reads the new long
+date. It does not name the selected segment (R10, A12): the tree publishes the same
+value whether or not the field is focused and whichever segment is selected. DP-9
+probes the AX tree on screen. Nothing here has been heard through VoiceOver.

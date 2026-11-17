@@ -16,7 +16,7 @@ use gpui::{
     Bounds, DecorationRun, Font, FontWeight, Hsla, LineLayout, Pixels, Point, SharedString,
     TextAlign, TextRun, WindowTextSystem, point, px, size,
 };
-use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 use tansy_core::{
     CivilDate, DateSegment, Kind, Locale, Modifiers, NodeId, NodeKind, PatternKind, PatternToken,
     PendingDigits, PushOutcome, StepperDirection, StepperProps, Tree,
@@ -72,6 +72,26 @@ enum Part {
     Literal(Box<str>),
 }
 
+/// One element of the long (spoken) date pattern, owned so a snapshot never re-parses
+/// it. Unlike the numeric pattern it may hold names, and any field any number of
+/// times, or none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LongPart {
+    Year,
+    Month {
+        padded: bool,
+    },
+    /// A format-context name from `months`.
+    MonthName,
+    Day {
+        padded: bool,
+    },
+    /// A full name from `weekdays`: the snapshot carries no abbreviated names, so `E`
+    /// formats as `EEEE` does (`PatternToken::Weekday`).
+    Weekday,
+    Literal(Box<str>),
+}
+
 /// One value per segment, addressed by segment rather than by a panicking index.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct PerSegment<T> {
@@ -110,6 +130,8 @@ struct Format {
     /// The pattern literals' characters a typed separator may be: neither
     /// whitespace nor a bidi or other format mark.
     separators: Box<[char]>,
+    /// `long_date_pattern`, which the accessibility value speaks.
+    long: Box<[LongPart]>,
 }
 
 impl Format {
@@ -155,13 +177,58 @@ impl Format {
             .collect();
         separators.sort_unstable();
         separators.dedup();
+        let long = tansy_core::parse_pattern(&locale.long_date_pattern, PatternKind::LongDate)
+            .unwrap_or_else(|_| unreachable!("a validated locale's long pattern parses"))
+            .into_iter()
+            .map(|token| match token {
+                PatternToken::Year => LongPart::Year,
+                PatternToken::Month { padded } => LongPart::Month { padded },
+                PatternToken::MonthName => LongPart::MonthName,
+                PatternToken::Day { padded } => LongPart::Day { padded },
+                PatternToken::Weekday { .. } => LongPart::Weekday,
+                PatternToken::Literal(text) => LongPart::Literal(text.into()),
+            })
+            .collect();
         Self {
             locale,
             revision,
             parts: parts.into_boxed_slice(),
             order,
             separators: separators.into_boxed_slice(),
+            long,
         }
+    }
+
+    /// Epoch day `value` (which core keeps in the civil range) in the locale's long
+    /// pattern, names and digits: "Sunday, November 15, 2026" for en-US. The weekday
+    /// comes from the day count itself; the one allocation is the returned string.
+    fn spoken(&self, value: i32) -> String {
+        let date = tansy_core::civil_from_days(value)
+            .unwrap_or_else(|_| unreachable!("core keeps a date Stepper's value in range"));
+        // Day 0, 1970-01-01, was a Thursday: index 4 of the Sunday-first names.
+        let weekday = usize::try_from((i64::from(value) + 4).rem_euclid(7))
+            .unwrap_or_else(|_| unreachable!("a Euclidean remainder by 7 is in 0..7"));
+        let month = usize::try_from(date.month - 1)
+            .unwrap_or_else(|_| unreachable!("a civil month is 1..=12"));
+        let mut text = String::with_capacity(self.locale.long_date_pattern.len() + 32);
+        let mut buffer = [0; 4];
+        for part in &self.long {
+            match part {
+                LongPart::Year => self.push_digits(decimal(date.year, 1, &mut buffer), &mut text),
+                LongPart::Month { padded } => self.push_digits(
+                    decimal(date.month, if *padded { 2 } else { 1 }, &mut buffer),
+                    &mut text,
+                ),
+                LongPart::Day { padded } => self.push_digits(
+                    decimal(date.day, if *padded { 2 } else { 1 }, &mut buffer),
+                    &mut text,
+                ),
+                LongPart::MonthName => text.push_str(name(&self.locale.months, month)),
+                LongPart::Weekday => text.push_str(name(&self.locale.weekdays, weekday)),
+                LongPart::Literal(literal) => text.push_str(literal),
+            }
+        }
+        text
     }
 
     /// The decimal value of a typed `text`: an ASCII digit or one of the locale's ten
@@ -280,6 +347,13 @@ impl Format {
         }
         text
     }
+}
+
+/// Entry `index` of a locale name list; callers index by a civil month or weekday.
+fn name(names: &[Box<str>], index: usize) -> &str {
+    names
+        .get(index)
+        .unwrap_or_else(|| unreachable!("a civil month or weekday indexes its names"))
 }
 
 /// Bidi controls and other invisible marks a pattern may carry around its literals;
@@ -406,6 +480,16 @@ struct Leaf {
     shaped: Option<Shaped>,
     /// Segment rectangles from the latest recording, in window points.
     segments: Option<PerSegment<Bounds<Pixels>>>,
+    /// The accessibility value for one (value, locale revision). Interior, because
+    /// snapshot builds read the renderer; taken and put back, never borrowed across.
+    spoken: Cell<Option<Spoken>>,
+}
+
+/// One date leaf's formatted long date and what it was formatted from.
+struct Spoken {
+    value: i32,
+    revision: u64,
+    text: String,
 }
 
 /// Date-field state of one renderer: the locale's parsed pattern, the widest-text
@@ -429,6 +513,9 @@ pub(super) struct DateFields {
     entry_reverse: bool,
     #[cfg(test)]
     records: usize,
+    /// Long-date formats since this renderer began; interior, as `spoken` is.
+    #[cfg(test)]
+    spoken_formats: Cell<usize>,
 }
 
 impl Default for DateFields {
@@ -443,6 +530,8 @@ impl Default for DateFields {
             entry_reverse: false,
             #[cfg(test)]
             records: 0,
+            #[cfg(test)]
+            spoken_formats: Cell::new(0),
         }
     }
 }
@@ -600,6 +689,39 @@ impl DateFields {
         if self.focused == Some(id) {
             self.focused = None;
         }
+    }
+
+    /// Distinct locales this renderer adopted: the long date's locale input.
+    pub(super) fn locale_revision(&self) -> u64 {
+        self.format.revision
+    }
+
+    /// Date leaf `id`'s accessibility value: epoch day `value` as the current locale's
+    /// long date. Formatted once per (value, locale revision) per leaf; a leaf with no
+    /// renderer state yet (an unrealized list row) is formatted without caching.
+    pub(super) fn spoken(&self, id: NodeId, value: i32) -> Box<str> {
+        let revision = self.format.revision;
+        let format = || {
+            #[cfg(test)]
+            self.spoken_formats.set(self.spoken_formats.get() + 1);
+            self.format.spoken(value)
+        };
+        let Some(leaf) = self.leaves.get(&id) else {
+            return format().into_boxed_str();
+        };
+        let spoken = leaf
+            .spoken
+            .take()
+            .filter(|spoken| spoken.value == value && spoken.revision == revision)
+            .unwrap_or_else(|| Spoken {
+                value,
+                revision,
+                text: format(),
+            });
+        // The published node owns its value, so each publication takes one copy.
+        let text = Box::from(spoken.text.as_str());
+        leaf.spoken.set(Some(spoken));
+        text
     }
 
     /// Whether `id` is a date leaf: one hash lookup.
@@ -1023,6 +1145,12 @@ impl Renderer {
     pub(crate) fn date_locale_revision(&self) -> u64 {
         self.date_fields.format.revision
     }
+
+    /// Long-date accessibility values formatted since this renderer began.
+    #[cfg(test)]
+    pub(crate) fn date_spoken_formats(&self) -> usize {
+        self.date_fields.spoken_formats.get()
+    }
 }
 
 /// A date leaf's declaration, `None` for any other node.
@@ -1407,6 +1535,37 @@ mod tests {
         assert_eq!(text, "\u{200f}٠٧.١.٩٩");
         assert_eq!(&text[ranges.month.clone()], "١");
         assert_eq!(format.widest(4), "\u{200f}٤٤.٤٤.٤٤٤٤");
+        Ok(())
+    }
+
+    #[test]
+    fn spoken_dates_follow_the_long_pattern_names_digits_and_weekday()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let day = |year, month, day| tansy_core::days_from_civil(CivilDate { year, month, day });
+        let en_us = Format::new(Arc::new(Locale::en_us()), 0);
+        assert_eq!(
+            en_us.spoken(day(2026, 11, 15)?),
+            "Sunday, November 15, 2026"
+        );
+        assert_eq!(en_us.spoken(0), "Thursday, January 1, 1970");
+        // Negative days: the weekday is a Euclidean remainder.
+        assert_eq!(en_us.spoken(-1), "Wednesday, December 31, 1969");
+        assert_eq!(en_us.spoken(tansy_core::MIN_DAY), "Monday, January 1, 1");
+        assert_eq!(
+            en_us.spoken(tansy_core::MAX_DAY),
+            "Friday, December 31, 9999"
+        );
+        // Numeric and padded fields, an abbreviated weekday (full names only), a
+        // repeated field and the locale's digits.
+        let mut locale = Locale::en_us();
+        locale.long_date_pattern = "y年MM月d日E (dd)".into();
+        locale.digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"].map(Box::from);
+        locale.validate()?;
+        let format = Format::new(Arc::new(locale), 1);
+        assert_eq!(
+            format.spoken(day(2026, 3, 7)?),
+            "٢٠٢٦年٠٣月٧日Saturday (٠٧)"
+        );
         Ok(())
     }
 
