@@ -771,12 +771,13 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 
 #[test]
 fn production_gallery_retained_heap_stays_below_24_mib() -> TestResult {
-    // The peak is 19,375,432 allocator bytes with cards 24-28, the 250-choice country
-    // Picker open; 24 MiB leaves 5,790,392 bytes (23%) of headroom, enough for a few
-    // more small cards while catching multi-megabyte regressions early. History:
-    // 25,962,520 (SEC-14a) grew to 32,850,200 with cards 18-23 under a 32 MiB gate;
-    // GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000 eager rows with shared styles,
-    // one shared 100,000-row source, hoisted static rows); the bound then tightened.
+    // The peak sample is 22,453,224 allocator bytes (PL-1: card 42's inline calendar
+    // now mounted; 22,191,016 without it); 24 MiB leaves 2,712,600 bytes (11%) of
+    // headroom, enough for a few more small cards while catching multi-megabyte
+    // regressions early. History: 25,962,520 (SEC-14a) grew to 32,850,200 with cards
+    // 18-23 under a 32 MiB gate; GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000
+    // eager rows with shared styles, one shared 100,000-row source, hoisted static
+    // rows); the bound then tightened; it was 19,375,432 with cards 24-28.
     gallery_presses("gallery.js", Limits::default(), Some(24 * 1024 * 1024))
 }
 
@@ -790,12 +791,57 @@ fn gallery_next_batch(receiver: &Receiver<Output>) -> Result<Batch, Box<dyn StdE
     }
 }
 
+/// Pins the realm's wall clock to 2026-11-17 09:30 local, the instant the gallery's
+/// vitest realm uses. The engine reads `Date` from the host's wall clock and time zone
+/// (no engine hook exists), while timers run on the runtime's monotonic clock. Unpinned,
+/// card 42's calendar arms its midnight timer anywhere from hours to a second away:
+/// near midnight it would hold back a heap answer and, once it fired, commit a stray
+/// new-day batch into the presses. Pinned, every `new Date()` reads 09:30, so the
+/// timer is armed at least 13 hours off (14.5, or one hour less or more across a
+/// daylight-saving change) whatever the time of day: far beyond the heap request's
+/// horizon and the test's length. `Date.now` and `Date()` are pinned too; arguments,
+/// `Date.UTC`, `Date.parse` and the prototype are the engine's. The leading directive
+/// keeps the bundle strict, as its own `"use strict"` stops being the first statement.
+const PINNED_DATE: &str = r#""use strict";{
+  const EngineDate = Date;
+  const pinned = new EngineDate(2026, 10, 17, 9, 30).getTime();
+  function PinnedDate(...parts) {
+    if (new.target === undefined) return new EngineDate(pinned).toString();
+    return Reflect.construct(EngineDate, parts.length > 0 ? parts : [pinned], new.target);
+  }
+  PinnedDate.prototype = EngineDate.prototype;
+  PinnedDate.now = () => pinned;
+  PinnedDate.UTC = EngineDate.UTC;
+  PinnedDate.parse = EngineDate.parse;
+  globalThis.Date = PinnedDate;
+}
+"#;
+
+#[test]
+fn the_pinned_date_arms_the_midnight_timer_hours_off_at_any_time_of_day() -> TestResult {
+    // The calendar's own expression for the delay to the next local midnight.
+    let outputs = evaluate(&format!(
+        "{PINNED_DATE}const now = new Date();
+        const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        const hours = (midnight.getTime() - now.getTime()) / 3600000;
+        console.log([Date.now() === now.getTime(), typeof Date(), now instanceof Date,
+          now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(),
+          now.getMinutes(), hours >= 13.5 && hours <= 15.5].join(' '));"
+    ))?;
+    assert_eq!(
+        console_text(&outputs),
+        ["true string true 2026 10 17 9 30 true"],
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
 fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> TestResult {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/gallery/dist")
         .join(bundle);
     let source = std::fs::read_to_string(path)?;
-    let mut config = options(&source);
+    let mut config = options(&format!("{PINNED_DATE}{source}"));
     config.limits = limits;
     config.startup.roots = vec![NodeId::new(0)?];
     let (sender, receiver) = mpsc::channel();
@@ -804,6 +850,18 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
     })?;
     let result = (|| -> TestResult {
         let first = gallery_next_batch(&receiver)?;
+        // Card 42's inline calendar is mounted from the start, with its midnight timer.
+        let calendar = gallery_label(&first, "Day")?;
+        assert!(
+            first.ops.iter().any(|op| matches!(
+                op,
+                Op::Create { id, kind: Kind::View(props) }
+                    if *id == calendar
+                        && props.accessibility.as_ref().and_then(|value| value.role)
+                            == Some(tansy_core::AccessibilityRole::Grid)
+            )),
+            "card 42's Day calendar is not a mounted grid"
+        );
         let check_heap = || -> TestResult {
             let usage = handle.collected_heap()?.recv_timeout(DEADLINE)?;
             eprintln!("{bundle} retained allocator bytes: {}", usage.malloc_size);

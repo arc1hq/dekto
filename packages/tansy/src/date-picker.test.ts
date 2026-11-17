@@ -477,6 +477,34 @@ test("invalid dates, ranges, modes, displays and flags throw TypeError before an
   expect(runtime.errors).toEqual([]);
 });
 
+test("development warnings name DatePicker, not its Stepper host", () => {
+  const unlabelled = realm();
+  unlabelled.render("picker", { defaultValue: TODAY });
+  unlabelled.render("picker", { defaultValue: TODAY, disabled: true });
+  expect(unlabelled.warnings).toEqual([
+    ["DatePicker: set accessibilityLabel so assistive technology can name it"],
+  ]);
+
+  // DatePicker sends only `value` when both are given, so the conflict warning is
+  // reachable only through a raw host Stepper (stepper.test.ts covers it).
+  const both = realm();
+  both.render("picker", { ...LABEL, value: TODAY, defaultValue: "2026-01-01" });
+  expect(both.warnings).toEqual([]);
+
+  for (const controlled of [false, true]) {
+    const runtime = realm();
+    const first = controlled ? { value: TODAY } : { defaultValue: TODAY };
+    const second = controlled ? { defaultValue: TODAY } : { value: TODAY };
+    runtime.render("picker", { ...LABEL, ...first });
+    runtime.render("picker", { ...LABEL, ...second });
+    expect(runtime.warnings).toEqual([
+      [
+        "DatePicker: switching between value and defaultValue needs a remount (change its key)",
+      ],
+    ]);
+  }
+});
+
 test("golden date-picker", () => {
   const runtime = realm();
   const props = {

@@ -479,6 +479,46 @@ fn the_collected_heap_waits_for_scheduled_work() -> TestResult {
     Ok(())
 }
 
+/// The heap answered for a script whose only work is a timer, `delay` from start,
+/// that allocates [`OBJECTS`]. The scripted clock jumps straight to each timer, so the
+/// answer depends on the rule alone, never on how long anything took.
+fn collected_with_timer(delay: Duration) -> Result<usize, Box<dyn StdError>> {
+    let (reply, answer) = mpsc::sync_channel(1);
+    let source = format!(
+        "setTimeout(() => {{ globalThis.kept = {OBJECTS}; }}, {});",
+        delay.as_millis()
+    );
+    // Queued before the run: the request is waiting when JS first parks.
+    manual(&source, vec![Step::Heap(reply)])?;
+    live_bytes(&answer.try_recv()?)
+}
+
+#[test]
+fn a_timer_at_the_horizon_does_not_hold_back_the_collected_heap() -> TestResult {
+    let empty = live_bytes(&collected_after("")?)?;
+    // DateCalendar's midnight timer is this kind: hours off, and no work until then.
+    let far = collected_with_timer(crate::runtime::HEAP_REQUEST_HORIZON)?;
+    assert!(
+        far < empty + 256 * 1024,
+        "the answer waited for a far-off timer: {far} vs {empty}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_timer_just_inside_the_horizon_still_holds_back_the_collected_heap() -> TestResult {
+    let empty = live_bytes(&collected_after("")?)?;
+    let inside = crate::runtime::HEAP_REQUEST_HORIZON
+        .checked_sub(Duration::from_millis(1))
+        .ok_or("the horizon is shorter than a millisecond")?;
+    let near = collected_with_timer(inside)?;
+    assert!(
+        near >= empty + 4 * 1024 * 1024,
+        "measured before a near timer ran: {near} vs {empty}"
+    );
+    Ok(())
+}
+
 /// The section prefix/metadata allowance is separate from the bounded reservoir.
 const SECTION_TARGET_BYTES: usize = 4 * 1024 * 1024;
 

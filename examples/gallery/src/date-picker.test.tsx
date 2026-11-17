@@ -245,24 +245,10 @@ function labelled(runtime: Runtime, label: string): number {
   return op.id;
 }
 
-/** Presses card 42's "Show calendar" button, which mounts the inline calendar. */
-function showCalendar(runtime: Runtime) {
-  const appends = runtime.batches.flatMap((batch) =>
-    batch.ops.filter((op) => op.op === "append"),
-  );
-  const parent = (child: number) =>
-    appends.find((op) => op.child === child)?.parent ?? 0;
-  // The raw label sits in a Text inside the pressable View.
-  const button = parent(parent(raw(runtime, "Show calendar")));
-  runtime.event({ node: button, kind: "press", priority: "discrete" });
-}
-
-test("card 42 adds an overlay field and, on demand, an inline calendar with a role grid", () => {
+test("card 42 mounts an overlay field and an inline calendar with a role grid", () => {
   const runtime = realm();
-  expect(
-    creates(runtime).some((op) => op.kind.view?.accessibility?.role === "grid"),
-  ).toBe(false);
-  showCalendar(runtime);
+  // Both arrive in the first commit: nothing is mounted on demand.
+  expect(runtime.batches).toHaveLength(1);
   expect(field(runtime, "Meeting").props).toMatchObject({
     value: days("2026-11-20"),
     value_change: true,
@@ -329,7 +315,6 @@ test("Return opens the meeting calendar and a day click updates the field and cl
 
 test("an arrow in the inline calendar picks the day natively pressed", () => {
   const runtime = realm();
-  showCalendar(runtime);
   const before = runtime.batches.length;
   runtime.event({
     node: labelled(runtime, "Tuesday, November 24, 2026"),

@@ -218,10 +218,23 @@ pub(super) fn run(
     Ok(state.reason())
 }
 
+/// How far off the next timer must be for a heap request to treat JS as quiescent.
+///
+/// Every JS timer that does real work is far shorter: React's longest is its 300 ms
+/// Suspense fallback throttle, the scheduler's are zero-delay, and tooltips, the date
+/// field's 500 ms digit timer and animations are native timers that never reach the JS
+/// scheduler. A timer this far off is a wake-up for a later event, such as
+/// `DateCalendar`'s timer for the next local midnight, and holds no pending work.
+#[cfg(test)]
+pub(super) const HEAP_REQUEST_HORIZON: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Answers a pending heap request once JS is quiescent: the inbox is empty and parked,
-/// the microtask queue was drained, and no immediate or timer is scheduled at all
-/// (`timeout` is `None`), so React has no pending work and the next JS entry waits for
-/// a native message. Only then does the heap hold nothing but what the app retains.
+/// the microtask queue was drained, no immediate is scheduled, and either no timer is
+/// scheduled or the next one is due [`HEAP_REQUEST_HORIZON`] or more from now
+/// (`timeout` is `None` or at least the horizon; a timer due in less, including one
+/// already due, defers the answer until it has run). React then has no pending work
+/// and the next JS entry waits for a native message or that far-off timer. Only then
+/// does the heap hold nothing but what the app retains.
 ///
 /// It runs on the JS thread, between entries, where no `Ctx` exists, so the runtime
 /// lock that `run_gc` and `memory_usage` take is free. The collection runs no
@@ -234,7 +247,7 @@ fn answer_heap_request(
     request: &mut Option<std::sync::mpsc::SyncSender<rquickjs::qjs::JSMemoryUsage>>,
     timeout: Option<std::time::Duration>,
 ) {
-    if timeout.is_none()
+    if timeout.is_none_or(|delay| delay >= HEAP_REQUEST_HORIZON)
         && let Some(reply) = request.take()
     {
         runtime.run_gc();

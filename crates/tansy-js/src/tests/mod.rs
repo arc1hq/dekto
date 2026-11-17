@@ -47,6 +47,8 @@ enum Step {
     Post(Event),
     Apply(ApplyError),
     Wake,
+    /// Asks for the collected heap, as `Handle::collected_heap` does.
+    Heap(SyncSender<rquickjs::qjs::JSMemoryUsage>),
 }
 
 impl Step {
@@ -55,6 +57,7 @@ impl Step {
             Self::Post(event) => inbox.post(event, sender)?,
             Self::Apply(error) => sender.try_send(Message::Apply(error))?,
             Self::Wake => sender.try_send(Message::Wake)?,
+            Self::Heap(reply) => sender.try_send(Message::Heap(reply))?,
         }
         Ok(())
     }

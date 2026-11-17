@@ -3494,9 +3494,6 @@ function DatePickerSection(): ReactNode {
   const [trip, setTrip] = useState("2026-07-01");
   const [meeting, setMeeting] = useState("2026-11-20");
   const [day, setDay] = useState("2026-11-17");
-  // Mounted on demand: a calendar keeps a midnight timer, and the engine heap tests
-  // measure only a runtime with no timer pending.
-  const [calendar, setCalendar] = useState(false);
   return (
     <Card number={42} title="DatePicker" accent={accents.controls}>
       <Text style={styles.caption}>
@@ -3544,22 +3541,14 @@ function DatePickerSection(): ReactNode {
         Return or a click opens the calendar; a day, Escape or a click outside
         closes it.
       </Text>
-      <View style={styles.row}>
-        <Button
-          label={calendar ? "Hide calendar" : "Show calendar"}
-          onPress={() => setCalendar(!calendar)}
-        />
-        <Text style={styles.stepperReadout}>{`Day: ${day}`}</Text>
-      </View>
-      {calendar && (
-        <DateCalendar
-          value={day}
-          onChange={setDay}
-          minimumDate="2026-01-01"
-          maximumDate="2026-12-31"
-          accessibilityLabel="Day"
-        />
-      )}
+      <Text style={styles.stepperReadout}>{`Day: ${day}`}</Text>
+      <DateCalendar
+        value={day}
+        onChange={setDay}
+        minimumDate="2026-01-01"
+        maximumDate="2026-12-31"
+        accessibilityLabel="Day"
+      />
       <Text style={styles.caption}>
         Arrows move a day or a week; 2026 only.
       </Text>

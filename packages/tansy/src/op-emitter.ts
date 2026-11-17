@@ -233,6 +233,16 @@ function numericRequest(
   };
 }
 
+/**
+ * The component a development warning names: a date-mode Stepper is a DatePicker.
+ * Called only from development branches, so production bundles drop it.
+ */
+function warningName(type: "Slider" | "Stepper", props: HostProps): string {
+  return type === "Stepper" && props.stepper?.date !== undefined
+    ? "DatePicker"
+    : type;
+}
+
 /** Warn once without ever emitting a mounted value patch. */
 function warnNumeric(
   instance: SliderNode | StepperNode,
@@ -246,7 +256,7 @@ function warnNumeric(
   ) {
     instance.modeWarned = true;
     console.warn(
-      `${instance.type}: switching between value and defaultValue needs a remount (change its key)`,
+      `${warningName(instance.type, props)}: switching between value and defaultValue needs a remount (change its key)`,
     );
   }
   if (
@@ -255,7 +265,9 @@ function warnNumeric(
     declaration.default_value !== undefined
   ) {
     instance.conflictWarned = true;
-    console.warn(`${instance.type}: defaultValue is ignored when value is set`);
+    console.warn(
+      `${warningName(instance.type, props)}: defaultValue is ignored when value is set`,
+    );
   }
 }
 
@@ -834,7 +846,7 @@ export function createEmitter(
         !current.accessibility?.label
       )
         console.warn(
-          "Stepper: set accessibilityLabel so assistive technology can name it",
+          `${warningName(current.type, current.props)}: set accessibilityLabel so assistive technology can name it`,
         );
       const kind: Kind =
         current.type === "Slider"

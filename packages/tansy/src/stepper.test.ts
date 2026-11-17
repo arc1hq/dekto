@@ -546,6 +546,42 @@ test("development warns once each for a missing label, a conflict and a mode swi
   }
 });
 
+test("a date-mode host Stepper names DatePicker in each development warning", () => {
+  const date = { date: { arrows: true }, min: 0, max: 400 };
+  const unlabelled = realm();
+  unlabelled.render("host", { stepper: { ...date, default_value: 0 } });
+  expect(unlabelled.warnings).toEqual([
+    ["DatePicker: set accessibilityLabel so assistive technology can name it"],
+  ]);
+
+  // DatePicker never sends both; only a host element used directly conflicts.
+  const conflict = realm();
+  conflict.render("host", {
+    ...LABEL,
+    stepper: { ...date, value: 4, default_value: 0 },
+  });
+  expect(conflict.warnings).toEqual([
+    ["DatePicker: defaultValue is ignored when value is set"],
+  ]);
+
+  const switched = realm();
+  switched.render("host", { ...LABEL, stepper: { ...date, value: 2 } });
+  switched.render("host", { ...LABEL, stepper: { ...date, default_value: 3 } });
+  expect(switched.warnings).toEqual([
+    [
+      "DatePicker: switching between value and defaultValue needs a remount (change its key)",
+    ],
+  ]);
+
+  // The same host element without date mode still says Stepper.
+  const numeric = realm();
+  numeric.render("host", { stepper: { value: 4, default_value: 0 } });
+  expect(numeric.warnings).toEqual([
+    ["Stepper: defaultValue is ignored when value is set"],
+    ["Stepper: set accessibilityLabel so assistive technology can name it"],
+  ]);
+});
+
 test("production strips every Stepper warning", async () => {
   const production = await compile(true);
   for (const text of [
@@ -554,11 +590,19 @@ test("production strips every Stepper warning", async () => {
     "needs a remount",
   ])
     expect(production).not.toContain(text);
+  // The date-mode name exists only in the warnings, so it goes with them.
+  expect(production).not.toContain("DatePicker");
   const runtime = realm(production);
   runtime.render("stepper", { value: 1, defaultValue: 0 });
   runtime.render("stepper", { defaultValue: 0 });
   expect(runtime.warnings).toEqual([]);
   expect(runtime.batches).toHaveLength(1);
+  const date = realm(production);
+  const mode = { date: { arrows: true }, min: 0, max: 400 };
+  date.render("host", { stepper: { ...mode, value: 1, default_value: 0 } });
+  date.render("host", { stepper: { ...mode, default_value: 0 } });
+  expect(date.warnings).toEqual([]);
+  expect(date.batches).toHaveLength(1);
 });
 
 interface AdjustCase {

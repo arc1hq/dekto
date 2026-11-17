@@ -553,7 +553,7 @@ test("an unstable subscribing parent does rerender every List row", () => {
 });
 
 test("environment facades add at most 1 KiB gzip and are dropped when unused", async () => {
-  async function bundle(contents: string, strip: boolean) {
+  async function bundle(contents: string) {
     const result = await build({
       stdin: { resolveDir: new URL(".", import.meta.url).pathname, contents },
       bundle: true,
@@ -562,48 +562,60 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
       platform: "neutral",
       minify: true,
       define: { "process.env.NODE_ENV": '"production"' },
-      // Sheet, SplitView, SearchField, Table, ComboBox and DateCalendar read the colour scheme; omit them
-      // on each side so `added` measures the facades alone. The date modules read no environment but
-      // shift the barrel's gzip context by tens of bytes, so they are omitted on each side too.
-      plugins: [
-        {
-          name: "omit-environment",
-          setup(builder) {
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-              const { readFile } = await import("node:fs/promises");
-              const source = await readFile(args.path, "utf8");
-              return {
-                contents: source.replace(
-                  strip
-                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|locale|split-view|search-field|sheet|table|toolbar|combo-box|date-calendar|date-iso|date-picker)\.js";\n/g
-                    : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table|toolbar|combo-box|date-calendar|date-iso|date-picker)\.js";\n/g,
-                  "",
-                ),
-                loader: "ts",
-              };
-            });
-          },
-        },
-      ],
     });
     const output = result.outputFiles[0]?.text;
     if (!output) throw new Error("Missing production bundle");
     return output;
   }
-  const entry = "export * from './index.ts'";
-  const full = await bundle(entry, false);
-  const baseline = await bundle(entry, true);
+  // Every value the barrel re-exports from the facade modules, so a new facade is
+  // priced without editing this test.
+  const { readFile } = await import("node:fs/promises");
+  const barrel = await readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const facades = [
+    ...barrel.matchAll(
+      /export \{([^}]*)\} from "\.\/(environment|appearance|dimensions|titlebar|locale)\.js";/g,
+    ),
+  ].flatMap(([, list = "", module = ""]) => {
+    const names = list
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== "" && !name.startsWith("type "));
+    return names.length ? [{ module, names }] : [];
+  });
+  expect(facades.flatMap((facade) => facade.names)).toEqual(
+    expect.arrayContaining([
+      "Appearance",
+      "useColorScheme",
+      "Dimensions",
+      "useWindowDimensions",
+      "useTitlebar",
+      "getLocale",
+      "useLocale",
+    ]),
+  );
+  // Priced against a fixed small entry that imports the defining modules, not the
+  // barrel: no component module is reachable from either side, so adding one cannot
+  // move the number (through the barrel, module order alone shifts it a few bytes).
+  const fixed = "export { View, render } from './renderer.ts';";
+  const baseline = await bundle(fixed);
+  const full = await bundle(
+    [
+      fixed,
+      ...facades.map(
+        ({ module, names }) =>
+          `export { ${names.join(", ")} } from './${module}.ts';`,
+      ),
+    ].join("\n"),
+  );
   expect(full).toContain("listenEnvironment");
   expect(baseline).not.toContain("listenEnvironment");
   const added = gzipSync(full).length - gzipSync(baseline).length;
   console.log(
-    `Environment facades public entry gzip: full=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
+    `Environment facades over { View, render } gzip: with=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
   );
   expect(added).toBeLessThanOrEqual(1024);
-  const unused = await bundle(
-    "export { View, render } from './index.ts'",
-    false,
-  );
+  // The public barrel drops them when an app uses none.
+  const unused = await bundle("export { View, render } from './index.ts'");
   expect(unused).not.toContain("listenEnvironment");
   expect(unused).not.toContain("getEnvironment");
 });
