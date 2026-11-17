@@ -617,36 +617,47 @@ fn alt_and_cmd_arrows_step_the_selected_segment_like_plain_arrows() -> TestResul
     field.key_with("up", alt, false);
     assert_eq!(ymd(field.date()), (2026, 11, 3));
     assert_eq!(field.pending(), None);
-    assert_eq!(field.changes().len(), 6);
-    // Other chords keep no field meaning: Alt+Left, Control+Down, Alt+Cmd+Down and
-    // Shift+Alt+Down neither step nor move the segment.
+    // Alt and Cmd together step as either alone does (CUA-3 C3-4).
+    let alt_cmd = Modifiers {
+        alt: true,
+        platform: true,
+        ..Modifiers::default()
+    };
+    field.key_with("down", alt_cmd, false);
+    assert_eq!(ymd(field.date()), (2026, 11, 2));
+    field.key_with("up", alt_cmd, true);
+    assert_eq!(ymd(field.date()), (2026, 11, 3));
+    assert_eq!(field.changes().len(), 8);
+    // Other chords keep no field meaning: Alt+Left, Control+Down, Control+Cmd+Down,
+    // Shift+Alt+Down, Shift+Alt+Cmd+Down and Fn+Alt+Cmd+Down neither step nor move
+    // the segment.
     field.key_with("left", alt, false);
-    field.key_with(
-        "down",
+    for chord in [
         Modifiers {
             control: true,
             ..Modifiers::default()
         },
-        false,
-    );
-    field.key_with(
-        "down",
         Modifiers {
-            alt: true,
+            control: true,
             platform: true,
             ..Modifiers::default()
         },
-        false,
-    );
-    field.key_with(
-        "down",
         Modifiers {
             alt: true,
             shift: true,
             ..Modifiers::default()
         },
-        false,
-    );
+        Modifiers {
+            shift: true,
+            ..alt_cmd
+        },
+        Modifiers {
+            function: true,
+            ..alt_cmd
+        },
+    ] {
+        field.key_with("down", chord, false);
+    }
     assert_eq!(ymd(field.date()), (2026, 11, 3));
     assert_eq!(field.segment(), Some(DateSegment::Day));
     assert_eq!(field.target(), Some(id(DATE)));
@@ -925,6 +936,39 @@ fn an_arrow_press_steps_and_never_presses_the_ancestor() -> TestResult {
     let day = disabled.segment_centre(DateSegment::Day)?;
     disabled.click(day);
     assert_eq!(disabled.column_presses(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_press_between_the_bezel_and_the_arrows_only_focuses_the_field() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = Field::in_column(&mut app, date(nov_15()), pressable_column())?;
+    let arrows = field.arrows()?;
+    // C3-5: the 3.25 pt gap from the bezel's right edge (the leaf less the 23.25 pt
+    // arrow column) to the arrows' 20 pt hit area.
+    let gap = point(arrows.origin.x - px(1.5), arrows.center().y);
+    let bezel_right = arrows.right() - px(23.25);
+    assert!(gap.x > bezel_right && gap.x < arrows.origin.x);
+    // An unfocused field takes focus, as `NSWindow` gives a clicked control first
+    // responder, and nothing else happens: no step and no ancestor press on release.
+    assert_eq!(field.target(), None);
+    field.click(gap);
+    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.value(), epoch(2026, 11, 15));
+    assert_eq!(field.column_presses(), 0, "a gap press is consumed");
+    // A focused field keeps its selected segment.
+    let day = field.segment_centre(DateSegment::Day)?;
+    field.click(day);
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    assert_eq!(field.column_presses(), 1);
+    field.click(gap);
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    assert_eq!(field.value(), epoch(2026, 11, 15));
+    assert_eq!(field.column_presses(), 1);
+    // Just left of the gap is still the text: the nearest segment and the anchor.
+    field.click(point(bezel_right - px(0.5), gap.y));
+    assert_eq!(field.segment(), Some(DateSegment::Year));
+    assert_eq!(field.column_presses(), 2);
     Ok(())
 }
 

@@ -4497,7 +4497,15 @@ maximum, takes the disabled face and ink, and the divider takes the disabled col
 that half's side of the split. Paint reads the live value each frame, so a pointer,
 key, AT or held-repeat step and a JS value request all dim or restore the arrow in the
 frame they request. The face is then drawn as two non-overlapping halves, so inherited
-opacity never stacks one face colour on the other. Both chevrons share one path when
+opacity never stacks one face colour on the other. While the window is inactive an
+enabled, available chevron takes `StepperColors::inactive_ink` (Light 118, Dark 223,
+DP-FIX-3 / CUA-3 C3-3; a disabled or unavailable chevron keeps the disabled ink, a
+combination no capture measured). The surface's activation observer already notifies,
+so the next frame repaints them with no JS batch. A windowless `AppKit` probe drew
+`NSStepper` and `NSDatePicker` arrows alike, 118 Light, in the one state it could
+render (its app is never active, so forcing `isKeyWindow` changed nothing); against
+ST-0's on-screen active 36 that is why the numeric Stepper greys too. Its Dark value
+was 162 against the on-screen inactive capture's 223; Tansy keeps 223. Both chevrons share one path when
 they share an ink, the common case; only a dimmed arrow splits them into two. A wrapping
 Stepper never dims an arrow. Pressing an unavailable half still shows the pressed fill:
 no native capture shows that state. Focus-visible draws a ring from 3 pt outside the frame
@@ -5249,13 +5257,18 @@ A surface without an environment controller uses `Locale::en_us()`. The segments
 Each digit maps through `digits`, and literals, bidi marks included, are kept as
 written.
 
-Layout. The intrinsic width is the widest text plus a 2 pt inset each side. The widest
-text puts the widest of the ten locale digits, shaped one by one, in every digit
-position: four for the year, two each for month and day. With arrows, the right inset
-gives way to an arrow column of a 6.75 pt gap, a 13 pt face and a 3.5 pt margin, all
-scaled by font size / 13 (DP-FIX-1). A patch of `date.arrows` restyles the leaf. The
-height is `ceil(1.2 × size) + 5` for the field alone, or the larger of that and
-2 × size with arrows. There is no control-size prop, so the small size is the 11 pt font. The default
+Layout. The widest text puts the widest of the ten locale digits, shaped one by one, in
+every digit position: four for the year, two each for month and day. Without arrows the
+intrinsic width is that text plus 2.5 pt left and 3 pt right (DP-FIX-3, CUA-3 C3-2: the
+Trip capture's 77.5 pt frame becomes `AppKit`'s 79). With arrows it is the text plus a
+2 pt left inset and an arrow column of a gap, a face and a margin. There is no
+control-size prop, so the font size picks one of two measured columns and scales it by
+font size over the column's own size: below 12 pt the small one (11 pt: the regular
+gap × 11/13, 13 × 16 face, 2 pt margin, 22 pt tall; DP-FIX-3, C3-1), from 12 pt the regular one
+(13 pt: 6.75 pt gap, 13 × 20 face, 3.5 pt margin, 26 pt tall; DP-FIX-1). The step at
+12 pt mirrors `AppKit`'s control sizes. A patch of `date.arrows` restyles the leaf. The
+height is `ceil(1.2 × size) + 5` for the field alone, or the larger of that and the
+column's height with arrows. The default
 font is the 13 pt system font, not the protocol's 14. `layout::native_intrinsic`
 applies the result as the Stepper frame is applied: rounded once to device pixels, a
 declared side wins, and on an auto axis the frame is also the minimum. The width is
@@ -5271,8 +5284,8 @@ with `CTFontGetAdvancesForGlyphs` on macOS 26.5.1):
 | Size                       | Computed  | A8      | `sizeToFit` on macOS 26.5.1 |
 | -------------------------- | --------- | ------- | --------------------------- |
 | Regular, with arrows       | 99.3 × 26 | 99 × 26 | 98 × 26                     |
-| Small (11 pt), with arrows | 85.7 × 22 | 86 × 22 | 86 × 22                     |
-| Field only                 | 78.1 × 21 | 79 × 21 | 78 × 21                     |
+| Small (11 pt), with arrows | 86.7 × 22 | 86 × 22 | 86 × 22                     |
+| Field only                 | 79.6 × 21 | 79 × 21 | 78 × 21                     |
 
 GPUI's test shaper has fixed advances, so unit tests check these numbers, and the slot
 geometry below, from the measured advances; the windowed tests check the formulas under
@@ -5300,28 +5313,37 @@ quiet frame shapes nothing. GPUI's frame cache does not own the layout.
 
 Paint. The order is the bezel, the arrow face, the selected-segment fill, then the text.
 
-- **Bezel (N3).** A rounded rectangle (radius 4.5, 1 pt border) behind the text area:
-  the leaf less the arrow column, and with arrows 1 pt (scaled) off the top and bottom,
-  24 pt of the 26 pt frame; without arrows the whole field. Its edges snap to device
-  pixels. Light: fill 255, border 243; Dark: fill 30, border 40 (the CUA-2 captures), so
+- **Bezel (N3).** A rounded rectangle with a 1 pt border behind the text area. With
+  arrows: the leaf less the arrow column, 1 pt (scaled) off the top and bottom, 24 pt
+  of the 26 pt frame, radius 4.5. Without arrows it is drawn 1 pt outside the leaf on
+  every side, as `AppKit` draws an 81 × 23 bezel for its 79 × 21 frame (DP-FIX-3, C3-2;
+  TI-1 found the same for text fields), with a 6 pt outer radius fitted to an
+  offscreen `NSDatePicker` probe. Layout, hit-testing and the intrinsic size keep the
+  frame, so a parent that clips tightly cuts the outer point off. Its edges snap to
+  device pixels. Light: fill 255, border 243; Dark: fill 30, border 40 (the CUA-2 captures), so
   the Dark label ink (223) never sits on a white card. The pair is
   `StepperColors::bezel` and `bezel_border`, which `SelectionColors::with_appearance`
   picks with the rest of the Stepper chrome (DP-FIX-1b). A disabled field keeps its bezel and dims its
   ink and arrows, as a disabled Stepper dims its face; TextInput has no native disabled
   look to match. The bezel paints over the leaf's own declared background and border.
-- **Arrows (N4).** The face is the Stepper chrome (`record_chrome`) on a 13 × 20 pt
-  rectangle (scaled), centred vertically and 3.5 pt in from the right edge, with
-  chevrons drawn at 7.5 pt wide (about 4.5 tall): the Stepper's chevron shape scaled
-  about its centre (`Look::chevron_scale`, 1 for a numeric Stepper, whose output is
-  unchanged). There is never a ring, because a date field has no whole-field focus ring
-  (A7). `stepper_geometry` returns the arrows' hit area, `NSStepper`'s: from 3.5 pt
-  (scaled) left of the face to the leaf's right edge (20 pt wide at 13 pt), the full
-  height, split at the face's middle. It returns `None` without arrows.
+- **Arrows (N4).** The face is the Stepper chrome (`record_chrome`) on the column's
+  face (13 × 20 at 13 pt, 13 × 16 at 11 pt), centred vertically and the column's margin
+  in from the right edge, with chevrons drawn 7.5 pt wide (about 4.5 tall) at both
+  sizes, as the 11 pt capture and probe show: the Stepper's chevron shape scaled about
+  its centre (`Look::chevron_scale`, 1 for a numeric Stepper, whose output is
+  unchanged). While the window is inactive the chevrons grey as a numeric Stepper's do
+  (C3-3, below). There is never a ring, because a date field has no whole-field focus
+  ring (A7). `stepper_geometry` returns the arrows' hit area, `NSStepper`'s frame: from
+  the reach left of the face (3.5 pt at 13 pt; 2 pt at 11 pt, derived from the small
+  `NSStepper`'s 17 pt frame, not clicked) to the leaf's right edge, the full height,
+  split at the face's middle. It returns `None` without arrows.
 - **No dimming (N5).** A date field never dims an arrow at min or max, as
   `NSDatePicker` does not; a step at the bound changes nothing and posts nothing.
 - **Text.** One `PaintOp::Date` names a `Scratch::date_rows` entry: the shaped line,
-  its origin and at most three colour runs. The origin is 2 pt in from the left and
-  centred vertically, snapped to device pixels. The ink is the declared `color`,
+  its origin and at most three colour runs. The origin is the left inset in from the
+  left (2 pt with arrows, 2.5 pt without) and centred vertically, without arrows 1 pt
+  (scaled) above centre, so the digits' ink centres in the frame as `AppKit`'s does in
+  the Trip capture (a centred line box inked 1 pt low). It is snapped to device pixels. The ink is the declared `color`,
   otherwise the appearance's label ink (`SelectionColors::stepper.ink`, or
   `disabled_ink` when disabled).
 - **Clip.** The text and fill are clipped to the leaf inside the clip in effect. A
@@ -5393,17 +5415,17 @@ so every site that already re-arms the Stepper hold (key dispatch, presses, comm
 after layer cancel, the menus and type-ahead, and before reorder, list and group
 navigation, Tab traversal and Enter/Space activation. It is reached only when the
 renderer has a date leaf, and acts only when the focus target is one (one hash
-lookup). `date_key` is `#[cold]`. Alt+Up/Down and Cmd+Up/Down (each modifier alone, no
-Shift) step exactly as Up/Down do, as `NSDatePicker` does (A9); they never open a
-`calendarOverlay`, whose JS opens only on an unmodified Return. Every other chord with
-Control, Alt, Cmd or Fn has no field meaning. Key events still reach JS for every key,
+lookup). `date_key` is `#[cold]`. Up/Down with Alt, Cmd or both (no Shift, Control or Fn) step
+exactly as Up/Down do, as `NSDatePicker` does (A9; Alt+Cmd from CUA-3 C3-4); they never
+open a `calendarOverlay`, whose JS opens only on an unmodified Return. Every other chord
+with Control, Alt, Cmd or Fn has no field meaning. Key events still reach JS for every key,
 consumed or not.
 
 | Key                                                                    | Behaviour                                                                                                                                                                                | Consumed           |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | Right / Left                                                           | Commit or discard, then the next or previous segment, wrapping.                                                                                                                          | yes                |
 | Tab / Shift-Tab                                                        | Commit or discard. Inner: the next or previous segment. At the last (first) segment, ordinary traversal leaves the field (R3).                                                           | inner yes, edge no |
-| Up / Down, OS repeats included; also with Alt alone or Cmd alone (A9)  | `adjust_stepper`: commit or discard, then `Tree::step_stepper_date` on the same segment (NP-1 R1.6). An unchanged value posts nothing.                                                   | yes                |
+| Up / Down, OS repeats included; also with Alt, Cmd or both (A9)        | `adjust_stepper`: commit or discard, then `Tree::step_stepper_date` on the same segment (NP-1 R1.6). An unchanged value posts nothing.                                                   | yes                |
 | Digit (`key_char` `0`–`9` or one of the locale's digits)               | `PendingDigits::push` (NP-1 R2). `Pending` and `Rejected` (the digit dropped, the buffer kept open) arm the timer again from this key; `Complete` commits at once and keeps the segment. | yes                |
 | A pattern literal's character (no whitespace, no bidi or format marks) | Commit or discard, then the next segment. At the last segment it only commits.                                                                                                           | yes                |
 | Backspace / Delete                                                     | NP-1 R1: drop the buffer's last digit, or start a buffer of the displayed digits minus the last. Cancels the timer and never arms it.                                                    | yes                |
@@ -5486,7 +5508,12 @@ ancestors under it, as `renderer.press` does, and its release delivers their `pr
 so a `calendarOverlay` anchor View opens on a click on the text, as `NSDatePicker`
 does. It starts no input caret, text selection, slider, list-selection or reorder
 gesture, and claims no window drag. A press on a disabled, hidden or out-of-scope field,
-or in an inactive window, stays consumed whole. A press on the arrows steps the
+or in an inactive window, stays consumed whole. A press in the gap between the bezel's
+right edge and the arrows' hit area (3.25 pt at 13 pt) takes pointer focus and is
+consumed, with no segment change, no step and no ancestor press, so no overlay opens
+(DP-FIX-3, C3-5: `AppKit` did nothing there on a focused picker; that the gap focuses an
+unfocused field follows `NSWindow` giving a clicked control first responder and was
+not observed). A press on the arrows steps the
 selected segment and is consumed: it never opens the overlay (`AppKit`: arrows step,
 never open). A field the press just focused has no cursor yet, so that is the
 first segment. The hold stores the segment at press-down, and its repeats step it even

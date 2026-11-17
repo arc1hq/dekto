@@ -654,6 +654,7 @@ impl Renderer {
                 tree,
                 focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
+                inactive: focus.inactive,
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
                 field_ring,
                 stepper_pressed,
@@ -674,6 +675,12 @@ impl Renderer {
         if let Some(dimmed) = dimmed {
             undim_source(nodes, animation, dimmed);
         }
+        self.post_shown();
+    }
+
+    /// Posts `show` for each pending modal this frame drew and whose entry finished,
+    /// and keeps the rest pending.
+    fn post_shown(&mut self) {
         self.pending_show.retain(|id| {
             let drawn = self.nodes.slot(*id).is_some_and(|slot| {
                 self.nodes
@@ -804,6 +811,7 @@ impl Renderer {
                     tree,
                     focus_target: None,
                     focused: None,
+                    inactive: false,
                     ring: None,
                     field_ring: None,
                     stepper_pressed: None,
@@ -986,6 +994,10 @@ struct Traversal<'a> {
     focus_target: Option<tansy_core::NodeId>,
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<tansy_core::NodeId>,
+    /// The window is inactive: Stepper and date arrows draw their chevrons grey
+    /// (CUA-3 C3-3). Activation notifies the surface, so the next frame repaints them
+    /// with no JS batch.
+    inactive: bool,
     /// The node that shows its focus style: the focus target of an active window while
     /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws
     /// its native focus ring only then.
@@ -2070,6 +2082,7 @@ fn record_stepper(
         colors: traversal.selection_colors.stepper,
         opacity,
         chevron_scale: 1.0,
+        inactive: traversal.inactive,
     };
     let bounds = Bounds {
         origin: corner,
@@ -2148,7 +2161,7 @@ fn record_date(
     scratch.quad(ClippedQuad {
         quad: quad(
             bezel.bounds,
-            Corners::all(super::date_field::BEZEL_RADIUS),
+            Corners::all(bezel.radius),
             bezel.colors.fill,
             Edges::all(super::date_field::BEZEL_BORDER),
             bezel.colors.border,

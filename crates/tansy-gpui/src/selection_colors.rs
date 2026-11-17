@@ -95,6 +95,11 @@ pub(crate) struct StepperColors {
     pub(crate) disabled_divider: Hsla,
     /// Chevron ink of a disabled or unavailable arrow: Light #B6B6B6, Dark #5C5C5C.
     pub(crate) disabled_ink: Hsla,
+    /// Chevron ink of an enabled arrow while the window is inactive (CUA-3 C3-3):
+    /// Light 118, the on-screen inactive `NSDatePicker` capture and the offscreen
+    /// `NSStepper` and `NSDatePicker` probe alike; Dark 223, unchanged, from the
+    /// on-screen inactive capture (the offscreen probe drew 162).
+    pub(crate) inactive_ink: Hsla,
     /// `NSColor.keyboardFocusIndicatorColor`, alpha kept.
     pub(crate) ring: Hsla,
     /// A date field's text-area bezel fill (CUA-2 captures, DP-FIX-1): Light 255 over
@@ -124,6 +129,7 @@ impl StepperColors {
         disabled_face: grey(245.0 / 255.0),
         disabled_divider: grey(221.0 / 255.0),
         disabled_ink: grey(182.0 / 255.0),
+        inactive_ink: grey(118.0 / 255.0),
         ring: Hsla {
             h: 0.61512,
             s: 0.84348,
@@ -142,6 +148,7 @@ impl StepperColors {
         disabled_face: grey(38.0 / 255.0),
         disabled_divider: grey(59.0 / 255.0),
         disabled_ink: grey(92.0 / 255.0),
+        inactive_ink: grey(223.0 / 255.0),
         bezel: grey(30.0 / 255.0),
         bezel_border: grey(40.0 / 255.0),
         ..Self::LIGHT

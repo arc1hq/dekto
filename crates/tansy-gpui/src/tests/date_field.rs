@@ -294,21 +294,22 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
             (NUMERIC, date_props(day(2026, 1, 1), true, small)),
         ],
     )?;
-    // "44/44/4444" at 13 pt: ten characters and 2 pt insets; with arrows the right
-    // inset gives way to the 6.75 pt gap, the 13 pt face and its 3.5 pt margin
-    // (103.25 → 103 on the 2x grid).
-    let field = 10.0 * EM + 4.0;
+    // "44/44/4444" at 13 pt: ten characters and the field-only insets, 2.5 pt left
+    // and 3 pt right (C3-2); with arrows the left inset is 2 pt and the right one gives
+    // way to the 6.75 pt gap, the 13 pt face and its 3.5 pt margin (103.25 → 103 on
+    // the 2x grid).
+    let field = 10.0 * EM + 5.5;
     let with_arrows = 103.0;
-    assert!(near(px(field - 2.0 + 23.25), 103.25));
+    assert!(near(px(10.0 * EM + 2.0 + 23.25), 103.25));
     assert_eq!(
         window.painted(DATE),
         Some(bounds(10.0, 10.0, with_arrows, 26.0))
     );
     // Without arrows: the field alone, its line box rounded up plus 5.
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, field, 21.0)));
-    // 11 pt scales the gap, the face and the margin by 11/13 (87.67 → 87.5 at 2x);
-    // it is 22 tall.
-    let small_width = 10.0 * 11.0 * 0.6 + 2.0 + 23.25 * 11.0 / 13.0;
+    // 11 pt takes the small arrow column (C3-1): the regular gap scaled by 11/13, a
+    // 13 pt face and a 2 pt margin (88.71 → 88.5 at 2x); it is 22 tall.
+    let small_width = 10.0 * 11.0 * 0.6 + 2.0 + 6.75 * 11.0 / 13.0 + 15.0;
     let Some(small) = window.painted(NUMERIC) else {
         return Err("small leaf painted".into());
     };
@@ -406,12 +407,12 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     assert_eq!(work.styled, 2);
     // One font: ten digit probes and one widest line, then each field's own line.
     assert_eq!(work.shapes, 11 + 2);
-    // 165.65 and 144.4 round to the 0.5 pt device grid.
-    let field = 8.0 * 2.0 * EM + 2.0 * EM + 4.0;
-    assert!(near(px(field), 144.4));
-    assert!(near(px(field - 2.0 + 23.25), 165.65));
+    // 165.65 and 145.9 round to the 0.5 pt device grid.
+    let text = 8.0 * 2.0 * EM + 2.0 * EM;
+    assert!(near(px(text + 5.5), 145.9));
+    assert!(near(px(text + 2.0 + 23.25), 165.65));
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.5, 26.0)));
-    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 144.5, 21.0)));
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 146.0, 21.0)));
     assert_ne!(window.painted(DATE).map(|bounds| bounds.size.width), width);
     assert_eq!(
         window.painted(NUMERIC),
@@ -621,6 +622,103 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
 }
 
 #[test]
+fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestResult {
+    let mut app = TestAppContext::single();
+    let small = Style {
+        font_size: Some(NonNegative::new(11.0)?),
+        ..Style::default()
+    };
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, small))],
+    )?;
+    let Some(leaf) = window.painted(DATE) else {
+        return Err("painted".into());
+    };
+    // C3-1: a 13 × 16 face centred in the 22 pt leaf, 2 pt in from its right edge, not
+    // the regular face scaled by 11/13 (11 × 16.9).
+    assert!(near(leaf.size.height, 22.0), "{leaf:?}");
+    let face = bounds(f32::from(leaf.right()) - 15.0, 13.0, 13.0, 16.0);
+    assert_eq!(window.fills(LIGHT.face), [face]);
+    let paths = window.paths();
+    let [(chevrons, _, _)] = paths.as_slice() else {
+        return Err(format!("one chevron path: {paths:?}").into());
+    };
+    // The chevrons stay 7.5 pt wide, as the regular size's.
+    assert!(near(chevrons.size.width, 7.5), "{chevrons:?}");
+    assert!(face.contains(&chevrons.center()), "{chevrons:?}");
+    // The hit area is the small `NSStepper`'s 17 pt frame: 2 pt left of the face.
+    let geometry =
+        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    let hit = bounds(f32::from(face.origin.x) - 2.0, 10.0, 17.0, 22.0);
+    assert_eq!(geometry, Some((hit, face.center().y)));
+    Ok(())
+}
+
+#[test]
+fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![
+            (DATE, date_props(day(2026, 11, 15), true, Style::default())),
+            (
+                OTHER,
+                date_props(day(2026, 11, 15), false, Style::default()),
+            ),
+        ],
+    )?;
+    let rows = window.rows();
+    let [(arrowed, _), (field, _)] = rows.as_slice() else {
+        return Err(format!("two date rows: {rows:?}").into());
+    };
+    // With arrows, unchanged: 2 pt in, the 15.5 pt line box centred in the 26 pt leaf
+    // (10 + 5.25 → 15.0 on the 2x grid).
+    assert_eq!(arrowed.origin, point(px(12.0), px(15.0)));
+    // Without (C3-2): 2.5 pt in, and 1 pt above centre, so the digits' ink centres in
+    // the frame as `AppKit`'s does (36 + 2.75 - 1 → 37.5).
+    assert_eq!(field.line_height, px(15.5));
+    assert_eq!(field.origin, point(px(12.5), px(37.5)));
+    Ok(())
+}
+
+#[test]
+fn chevrons_grey_while_the_window_is_inactive_and_return_on_activation() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    let inks = |window: &mut Window| -> Vec<Hsla> {
+        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+    };
+    assert_eq!(inks(&mut window), [LIGHT.ink]);
+    let before = window.counters();
+    // C3-3: activation alone repaints them, with no commit, restyle or reshape.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [LIGHT.inactive_ink]);
+    assert_eq!(LIGHT.inactive_ink, grey(118.0));
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [LIGHT.ink]);
+    let work = window.counters() - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.shapes, 0);
+    // Dark keeps its 223 ink while inactive: the on-screen capture's value.
+    let dark = SelectionColors::FALLBACK
+        .with_appearance(gpui::WindowAppearance::Dark)
+        .stepper;
+    assert_eq!(dark.inactive_ink, dark.ink);
+    Ok(())
+}
+
+#[test]
 fn text_and_fill_clip_to_the_leaf_inside_the_clip_in_effect() -> TestResult {
     let mut app = TestAppContext::single();
     let colors = palette();
@@ -701,6 +799,14 @@ impl Window {
     /// Bordered scene quads of the latest frame as (bounds, fill, border colour), in
     /// logical points.
     fn bezels(&mut self) -> Vec<(Bounds<Pixels>, Option<Hsla>, Hsla)> {
+        self.bezel_quads()
+            .into_iter()
+            .map(|(bounds, fill, border, _)| (bounds, fill, border))
+            .collect()
+    }
+
+    /// `bezels` with each quad's top-left corner radius, in logical points.
+    fn bezel_quads(&mut self) -> Vec<(Bounds<Pixels>, Option<Hsla>, Hsla, Pixels)> {
         self.cx.update(|window, _| {
             let scale = window.scale_factor();
             window
@@ -712,6 +818,7 @@ impl Window {
                         logical(quad.bounds, scale),
                         quad.background.as_solid(),
                         quad.border_color,
+                        px(quad.corner_radii.top_left.0 / scale),
                     )
                 })
                 .collect()
@@ -748,16 +855,22 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
         return Err("painted".into());
     };
     // With arrows: the leaf less the 23.25 pt arrow column, 1 pt off top and bottom,
-    // so the face stays outside it. Without: the whole field.
+    // so the face stays outside it. Without: the field grown by 1 pt on every side,
+    // as `AppKit` draws an 81 × 23 bezel for a 79 × 21 frame (C3-2), with a 6 pt
+    // corner; the leaf's own frame, which layout and hits use, is unchanged.
     // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 23.25
     // = 79.75 → 79.5.
     assert!(near(with_arrows.size.width, 103.0), "{with_arrows:?}");
+    assert_eq!(field, bounds(10.0, 36.0, 10.0 * EM + 5.5, 21.0));
     let arrowed = bounds(10.0, 11.0, 79.5, 24.0);
-    let light = [
-        (arrowed, Some(grey(255.0)), grey(243.0)),
-        (field, Some(grey(255.0)), grey(243.0)),
-    ];
-    assert_eq!(window.bezels(), light);
+    let drawn = field.dilate(px(1.0));
+    assert_eq!(
+        window.bezel_quads(),
+        [
+            (arrowed, Some(grey(255.0)), grey(243.0), px(4.5)),
+            (drawn, Some(grey(255.0)), grey(243.0), px(6.0)),
+        ]
+    );
     // Dark: a dark fill under the light ink (CUA-2: ink 223 on white was 1.3:1).
     current.set(palette().with_appearance(gpui::WindowAppearance::Dark));
     window.cx.update(|gpui_window, cx| {
@@ -768,7 +881,7 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
     window.cx.run_until_parked();
     let dark = [
         (arrowed, Some(grey(30.0)), grey(40.0)),
-        (field, Some(grey(30.0)), grey(40.0)),
+        (drawn, Some(grey(30.0)), grey(40.0)),
     ];
     assert_eq!(window.bezels(), dark);
     // A disabled field keeps its bezel; its ink and face dim instead.
@@ -915,7 +1028,7 @@ fn patching_arrows_on_a_mounted_field_resizes_and_repaints_it() -> TestResult {
         &Style::default(),
         vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
     )?;
-    let field = 10.0 * EM + 4.0;
+    let field = 10.0 * EM + 5.5;
     assert_eq!(window.fills(LIGHT.face).len(), 1);
     window.commit(vec![arrows_patch(false)])?;
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, field, 21.0)));

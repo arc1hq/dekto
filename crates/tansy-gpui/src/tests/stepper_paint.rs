@@ -866,3 +866,30 @@ fn a_js_value_request_across_a_bound_flips_the_dim_in_its_commit() -> TestResult
     }
     Ok(())
 }
+
+#[test]
+fn an_inactive_window_greys_enabled_chevrons_and_activation_restores_them() -> TestResult {
+    let mut app = TestAppContext::single();
+    // At the minimum, so Down shows the disabled ink and Up the enabled one.
+    let mut window = mounted(&mut app, bounded(0.0, false))?;
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [LIGHT.ink, LIGHT.disabled_ink]);
+    // C3-3: the offscreen probe drew `NSStepper`'s chevrons 118 in the state where
+    // `NSDatePicker`'s are 118, as the on-screen inactive capture has them. The
+    // activation change alone repaints, with no commit; the disabled ink stays.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [LIGHT.inactive_ink, LIGHT.disabled_ink]);
+    assert_eq!(LIGHT.inactive_ink, grey(118));
+    // The face and divider keep their colours.
+    assert_eq!(window.fills(LIGHT.face), [bounds(10.0, 10.0, 20.0, 13.0)]);
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [LIGHT.ink, LIGHT.disabled_ink]);
+    Ok(())
+}

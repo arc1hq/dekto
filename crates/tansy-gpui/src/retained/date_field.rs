@@ -28,50 +28,136 @@ pub(super) const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// The font size A8's regular geometry was measured at; arrow metrics scale from it.
 const REGULAR_FONT_SIZE: f32 = 13.0;
 
-/// Space between the field's left edge and its first segment slot, and, without
-/// arrows, between the last slot and the right edge. With slots of `CoreText`'s widest
-/// en-US digit (74.09 pt of text at 13 pt) the field-only width is 78.1, A8's 79 within
-/// a point and `sizeToFit`'s 78, and a right-aligned "17" inks from 6.1 pt (N1: 6.0).
+/// Space between the field's left edge and its first segment slot with arrows. With
+/// slots of `CoreText`'s widest en-US digit (74.09 pt of text at 13 pt) a right-aligned
+/// "17" inks from 6.1 pt (N1: 6.0).
 const TEXT_INSET: f32 = 2.0;
+
+/// Space either side of the slots without arrows (CUA-3 C3-2). `AppKit`'s field-only
+/// digits ink 5.5 pt in from the 79 pt frame's left edge and stop 3.5 pt short of its
+/// right one; Tansy's shaped line, 70 pt of ink in a 77.5 pt frame, inked at 5.0 and
+/// stopped 2.5 short with 2 pt either side. The frame becomes 79 pt on screen (79.6 with
+/// `CoreText`'s advances, A8's 79 within a point).
+const FIELD_INSET: Sides = Sides {
+    left: 2.5,
+    right: 3.0,
+};
+
+/// How far the field-only text sits above the frame's centre at 13 pt, scaled with
+/// the font: `AppKit` centres the digits' ink in the frame, and a centred GPUI line
+/// box put it 1 pt low (CUA-3 Trip capture).
+const FIELD_RAISE: f32 = 1.0;
+
+/// How far the field-only bezel is drawn outside the leaf's frame on every side:
+/// `AppKit` draws an 81 × 23 pt bezel for its 79 × 21 frame (CUA-3 C3-2; TI-1 found
+/// the same for text fields). Layout, hit-testing and the intrinsic size keep the frame.
+const FIELD_OUTSET: f32 = 1.0;
+
+/// The field-only bezel's outer corner radius, fitted to the 2x `AppKit` corner of an
+/// offscreen `NSDatePicker` (DP-FIX-3 probe): the arc runs about 6 pt along each edge.
+const FIELD_RADIUS: Pixels = px(6.0);
 
 /// Field height beyond the text's rounded-up line box: 21 at 13 pt and 19 at 11 pt,
 /// `NSDatePicker`'s field-only fitting heights.
 const FIELD_PADDING: f32 = 5.0;
 
-/// From the last slot's right edge to the arrow face at 13 pt, scaled with the font.
-/// The year's last digit inks about 0.75 pt inside its slot, which makes N1's 7.5 pt
-/// text-to-face gap.
-const ARROW_GAP: f32 = 6.75;
+/// The arrow column of one `NSDatePicker` control size, measured at that size's font.
+/// A leaf scales the nearer anchor (`ArrowMetrics::of`): there is no control-size prop,
+/// so the font size stands for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ArrowMetrics {
+    /// The font size the anchor was measured at.
+    font_size: f32,
+    /// From the last slot's right edge to the arrow face.
+    gap: f32,
+    face: Size2,
+    /// From the face's right edge to the leaf's.
+    margin: f32,
+    /// How far the arrows' hit area reaches left of the face: the `NSStepper` frame is
+    /// its face plus this on each side. It runs right to the leaf's edge and over the
+    /// leaf's full height.
+    reach: f32,
+    /// Leaf height with arrows.
+    height: f32,
+    /// The chevrons' width (about 0.6 of it tall); the Stepper's chevron shape is drawn
+    /// at this width, which keeps its proportions.
+    chevron_width: f32,
+}
 
-/// The date arrow face at 13 pt (CUA-2 N4: 13 × 20, centred), scaled with the font.
-const ARROW_FACE: Size2 = Size2 {
-    width: 13.0,
-    height: 20.0,
+/// The regular size at 13 pt (CUA-2 N4, A8, DP-FIX-1). The year's last digit inks about
+/// 0.75 pt inside its slot, which makes N1's 7.5 pt text-to-face gap; `NSStepper`'s 20 pt
+/// hit area starts 3.5 pt left of the face. Frame 99.3 × 26 (A8: 99 × 26).
+const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
+    font_size: 13.0,
+    gap: 6.75,
+    face: Size2 {
+        width: 13.0,
+        height: 20.0,
+    },
+    margin: 3.5,
+    reach: 3.5,
+    height: 26.0,
+    chevron_width: 7.5,
 };
 
-/// From the arrow face's right edge to the leaf's at 13 pt, scaled: `AppKit`'s 3.5.
-/// With the gap and face the regular frame is 99.3 pt and the 11 pt one 85.7 (A8: 99
-/// and 86).
-const FACE_MARGIN: f32 = 3.5;
+/// The small size at 11 pt (CUA-3 C3-1 capture and the DP-FIX-3 offscreen probe): a
+/// 13 × 16 face 2 pt in from the right with chevrons as wide as the regular ones. The
+/// gap stays the regular one scaled by 11/13, which already put the face's left edge
+/// where `AppKit`'s is (71 pt in, 6 pt after the year's ink, in the capture's shaped
+/// text); the wider face and narrower margin then make the frame `AppKit`'s 86 on screen
+/// (86.7 with `CoreText`'s advances, A8's 86 within a point). The 2 pt reach is derived
+/// from the small `NSStepper`'s 17 pt frame, not clicked.
+const SMALL_ARROWS: ArrowMetrics = ArrowMetrics {
+    font_size: 11.0,
+    gap: 6.75 * 11.0 / 13.0,
+    face: Size2 {
+        width: 13.0,
+        height: 16.0,
+    },
+    margin: 2.0,
+    reach: 2.0,
+    height: 22.0,
+    chevron_width: 7.5,
+};
 
-/// How far the arrows' hit area reaches left of the drawn face at 13 pt, scaled:
-/// `NSStepper`'s 20 pt hit area starts 3.5 pt left of its face (N4). It runs right to
-/// the leaf's edge and over the leaf's full height.
-const ARROW_REACH: f32 = 3.5;
+impl ArrowMetrics {
+    /// The anchor nearer `font_size`, small below 12 pt and regular from it, scaled by
+    /// `font_size` over the anchor's font size: the step mirrors `AppKit`'s control
+    /// sizes, and any other size keeps its anchor's proportions.
+    fn of(font_size: f32) -> Self {
+        let anchor = if font_size < 12.0 {
+            SMALL_ARROWS
+        } else {
+            REGULAR_ARROWS
+        };
+        let ratio = font_size / anchor.font_size;
+        Self {
+            font_size,
+            gap: anchor.gap * ratio,
+            face: Size2 {
+                width: anchor.face.width * ratio,
+                height: anchor.face.height * ratio,
+            },
+            margin: anchor.margin * ratio,
+            reach: anchor.reach * ratio,
+            height: anchor.height * ratio,
+            chevron_width: anchor.chevron_width * ratio,
+        }
+    }
 
-/// Leaf height with arrows at 13 pt (A8: 26; 22 at 11 pt), scaled with the font.
-const ARROWS_HEIGHT: f32 = 26.0;
-
-/// The date chevrons' width at 13 pt (N4: 7.5 × 4.5), scaled with the font. The
-/// Stepper's chevron shape is drawn at this width, which keeps its proportions.
-const CHEVRON_WIDTH: f32 = 7.5;
+    /// The column right of the bezel: gap, face and margin.
+    fn column(&self) -> f32 {
+        self.gap + self.face.width + self.margin
+    }
+}
 
 /// The bezel's inset from the leaf's top and bottom with arrows at 13 pt, scaled:
-/// 24 pt of bezel in the 26 pt frame (N3). Without arrows it fills the field.
+/// 24 pt of bezel in the 26 pt frame (N3).
 const BEZEL_INSET: f32 = 1.0;
 
-/// The bezel's corner radius, measured from the CUA-2 Dark capture (about 4.5 pt).
-pub(super) const BEZEL_RADIUS: Pixels = px(4.5);
+/// The with-arrows bezel's corner radius, measured from the CUA-2 Dark capture (about
+/// 4.5 pt).
+const BEZEL_RADIUS: Pixels = px(4.5);
 
 /// The bezel's border width.
 pub(super) const BEZEL_BORDER: Pixels = px(1.0);
@@ -87,11 +173,18 @@ const FILL_HEIGHT: f32 = 16.0;
 /// Corner radius of the selected-segment fill.
 pub(super) const SEGMENT_RADIUS: Pixels = px(4.0);
 
-/// A width and a height of one 13 pt metric, named rather than a positional pair.
-#[derive(Clone, Copy)]
+/// A width and a height of one metric, named rather than a positional pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Size2 {
     width: f32,
     height: f32,
+}
+
+/// A left and a right inset, named rather than a positional pair.
+#[derive(Clone, Copy)]
+struct Sides {
+    left: f32,
+    right: f32,
 }
 
 /// The protocol line height factor GPUI text uses, so the field's line box matches a
@@ -614,6 +707,49 @@ impl Look {
     fn line_height(&self) -> Pixels {
         self.font_size * LINE_HEIGHT
     }
+
+    /// The arrow column's metrics at this font size; meaningful only with arrows.
+    fn arrow_metrics(&self) -> ArrowMetrics {
+        ArrowMetrics::of(f32::from(self.font_size))
+    }
+
+    /// Space between the leaf's left edge and its first slot.
+    fn left_inset(&self) -> Pixels {
+        px(if self.arrows {
+            TEXT_INSET
+        } else {
+            FIELD_INSET.left
+        })
+    }
+
+    /// The drawn bezel's outer corner radius.
+    fn bezel_radius(&self) -> Pixels {
+        if self.arrows {
+            BEZEL_RADIUS
+        } else {
+            FIELD_RADIUS
+        }
+    }
+
+    /// The text line's origin in a leaf laid out at `bounds`: the left inset in, the
+    /// `line_height` box centred vertically, and without arrows `FIELD_RAISE` above
+    /// centre; both coordinates snapped by `snap`.
+    fn text_origin(
+        &self,
+        bounds: Bounds<Pixels>,
+        line_height: Pixels,
+        snap: impl Fn(Pixels) -> Pixels,
+    ) -> Point<Pixels> {
+        let raise = if self.arrows {
+            Pixels::ZERO
+        } else {
+            px(FIELD_RAISE * self.ratio())
+        };
+        point(
+            snap(bounds.origin.x + self.left_inset()),
+            snap(bounds.origin.y + (bounds.size.height - line_height) / 2.0 - raise),
+        )
+    }
 }
 
 /// Font identity for shaping: size and weight bits (the family is always the system
@@ -744,7 +880,9 @@ pub(super) struct BezelColors {
 
 /// The text area's bezel as one recording draws it, opacity applied.
 pub(super) struct Bezel {
+    /// The drawn bezel, which without arrows lies outside the leaf (C3-2).
     pub(super) bounds: Bounds<Pixels>,
+    pub(super) radius: Pixels,
     pub(super) colors: BezelColors,
 }
 
@@ -1144,7 +1282,7 @@ impl DateFields {
     }
 
     /// The arrows' hit area inside a date leaf laid out at `bounds`, `None` without
-    /// arrows or before the leaf's first restyle: from `ARROW_REACH` left of the drawn
+    /// arrows or before the leaf's first restyle: from the size's reach left of the drawn
     /// face to the leaf's right edge, over the leaf's full height. Its vertical middle
     /// is the face's, so the pointer's halves split where the paint's do.
     pub(super) fn arrow_bounds(
@@ -1154,6 +1292,25 @@ impl DateFields {
     ) -> Option<Bounds<Pixels>> {
         let look = self.leaves.get(&id)?.look?;
         look.arrows.then(|| arrow_hit(bounds, &look))
+    }
+
+    /// Whether `position` in date leaf `id` laid out at `bounds` lies in the gap between
+    /// the bezel's right edge and the arrows' hit area, where `NSDatePicker` neither
+    /// selects a segment nor passes the click on (CUA-3 C3-5). False without arrows.
+    pub(super) fn in_arrow_gap(
+        &self,
+        id: NodeId,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> bool {
+        self.leaves
+            .get(&id)
+            .and_then(|leaf| leaf.look)
+            .is_some_and(|look| {
+                look.arrows
+                    && position.x >= bezel(bounds, &look).right()
+                    && position.x < arrow_hit(bounds, &look).left()
+            })
     }
 
     /// Shapes (on a key change only) and places date leaf `id` for one recording.
@@ -1208,10 +1365,7 @@ impl DateFields {
         let snap =
             |value: Pixels| px(super::layout::device(f32::from(value), frame.scale) / frame.scale);
         let line_height = snap(look.line_height());
-        let origin = point(
-            snap(bounds.origin.x + px(TEXT_INSET)),
-            snap(bounds.origin.y + (bounds.size.height - line_height) / 2.0),
-        );
+        let origin = look.text_origin(bounds, line_height, snap);
         let fill_height = snap(px(FILL_HEIGHT * look.ratio()));
         let fill_top = snap(origin.y + (line_height - fill_height) / 2.0);
         let segments = shaped.segment_rects(origin.x, fill_top, fill_height, snap);
@@ -1243,6 +1397,7 @@ impl DateFields {
         Recorded {
             bezel: Bezel {
                 bounds: snapped(bezel(bounds, &look), snap),
+                radius: look.bezel_radius(),
                 colors: BezelColors {
                     fill: stepper_colors.bezel.opacity(opacity),
                     border: stepper_colors.bezel_border.opacity(opacity),
@@ -1250,7 +1405,7 @@ impl DateFields {
             },
             arrows: look.arrows.then(|| Arrows {
                 face: arrow_face(bounds, &look),
-                chevron_scale: CHEVRON_WIDTH * look.ratio() / super::stepper::CHEVRON_WIDTH,
+                chevron_scale: look.arrow_metrics().chevron_width / super::stepper::CHEVRON_WIDTH,
             }),
             fill: highlighted.then(|| {
                 (
@@ -1351,14 +1506,13 @@ fn colour_runs(
     (runs, count)
 }
 
-/// The arrow face of a leaf laid out at `bounds`: 13 × 20 pt at 13 pt, scaled with
-/// the font, `FACE_MARGIN` in from the right and centred vertically, never larger
-/// than the leaf.
+/// The arrow face of a leaf laid out at `bounds`: the size's face (`ArrowMetrics`),
+/// its margin in from the right and centred vertically, never larger than the leaf.
 fn arrow_face(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
-    let ratio = look.ratio();
-    let margin = px(FACE_MARGIN * ratio).min(bounds.size.width);
-    let width = px(ARROW_FACE.width * ratio).min(bounds.size.width - margin);
-    let height = px(ARROW_FACE.height * ratio).min(bounds.size.height);
+    let metrics = look.arrow_metrics();
+    let margin = px(metrics.margin).min(bounds.size.width);
+    let width = px(metrics.face.width).min(bounds.size.width - margin);
+    let height = px(metrics.face.height).min(bounds.size.height);
     Bounds::new(
         point(
             bounds.right() - margin - width,
@@ -1368,26 +1522,26 @@ fn arrow_face(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
     )
 }
 
-/// The arrows' hit area: `ARROW_REACH` left of the face to the leaf's right edge,
+/// The arrows' hit area: the size's reach left of the face to the leaf's right edge,
 /// the leaf's full height.
 fn arrow_hit(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
     let face = arrow_face(bounds, look);
-    let left = (face.origin.x - px(ARROW_REACH * look.ratio())).max(bounds.origin.x);
+    let left = (face.origin.x - px(look.arrow_metrics().reach)).max(bounds.origin.x);
     Bounds::new(
         point(left, bounds.origin.y),
         size(bounds.right() - left, bounds.size.height),
     )
 }
 
-/// The text area's bezel (N3): the leaf less the arrow column (gap, face and
-/// margin) on the right, and with arrows `BEZEL_INSET` off the top and bottom.
+/// The text area's bezel as drawn (N3): with arrows, the leaf less the arrow column on
+/// the right and `BEZEL_INSET` off the top and bottom; without, the leaf grown by
+/// `FIELD_OUTSET` on every side, as `AppKit` draws it (C3-2).
 fn bezel(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
     if !look.arrows {
-        return bounds;
+        return bounds.dilate(px(FIELD_OUTSET));
     }
-    let ratio = look.ratio();
-    let column = px((ARROW_GAP + ARROW_FACE.width + FACE_MARGIN) * ratio);
-    let inset = px(BEZEL_INSET * ratio).min(bounds.size.height / 2.0);
+    let column = px(look.arrow_metrics().column());
+    let inset = px(BEZEL_INSET * look.ratio()).min(bounds.size.height / 2.0);
     Bounds::new(
         point(bounds.origin.x, bounds.origin.y + inset),
         size(
@@ -1410,17 +1564,17 @@ fn snapped(bounds: Bounds<Pixels>, snap: impl Fn(Pixels) -> Pixels) -> Bounds<Pi
 
 /// The intrinsic size of a field whose widest text is `width` wide.
 fn intrinsic(width: Pixels, look: &Look) -> gpui::Size<Pixels> {
-    let field = size(
-        width + px(2.0 * TEXT_INSET),
-        px(f32::from(look.line_height()).ceil() + FIELD_PADDING),
-    );
+    let field_height = px(f32::from(look.line_height()).ceil() + FIELD_PADDING);
     if !look.arrows {
-        return field;
+        return size(
+            width + px(FIELD_INSET.left + FIELD_INSET.right),
+            field_height,
+        );
     }
-    let ratio = look.ratio();
+    let metrics = look.arrow_metrics();
     size(
-        width + px(TEXT_INSET + (ARROW_GAP + ARROW_FACE.width + FACE_MARGIN) * ratio),
-        field.height.max(px(ARROWS_HEIGHT * ratio)),
+        width + px(TEXT_INSET + metrics.column()),
+        field_height.max(px(metrics.height)),
     )
 }
 
@@ -1530,12 +1684,12 @@ fn date_declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
     }
 }
 
-/// Alt+Up/Down and Cmd+Up/Down, each modifier alone: `NSDatePicker` steps the
-/// selected segment with them exactly as with plain Up/Down (A9), and never opens a
+/// Up/Down with Alt, Cmd or both and nothing else: `NSDatePicker` steps the selected
+/// segment with them exactly as with plain Up/Down (A9, CUA-3 C3-4), and never opens a
 /// calendar overlay. Any other chord has no field meaning.
 fn is_step_chord(name: &str, modifiers: Modifiers) -> bool {
     matches!(name, "up" | "down")
-        && modifiers.alt != modifiers.platform
+        && (modifiers.alt || modifiers.platform)
         && !modifiers.control
         && !modifiers.function
         && !modifiers.shift
@@ -1730,7 +1884,7 @@ impl Renderer {
     }
 
     /// Keys with a field meaning on the focused date leaf `id` (the DP-4 table): the
-    /// segment moves, Up/Down (also with Alt or Cmd alone), digits, separators and
+    /// segment moves, Up/Down (also with Alt, Cmd or both), digits, separators and
     /// Backspace/Delete. Returns whether the key was consumed; Tab at the edge segment,
     /// other chords and keys with no field meaning fall through to ordinary routing. O(1) per key: no layout, no
     /// allocation, and no JS round trip before the echo.
@@ -1886,6 +2040,84 @@ mod tests {
         let small_arrows = intrinsic(small, &look(11.0, true));
         assert!(within(small_arrows.width, 86.0), "{small_arrows:?}");
         assert!(within(small_arrows.height, 22.0), "{small_arrows:?}");
+    }
+
+    fn at_origin(frame: gpui::Size<Pixels>) -> Bounds<Pixels> {
+        Bounds::new(point(px(0.0), px(0.0)), frame)
+    }
+
+    /// C3-2 against the CUA-3 Trip capture. Its 77.5 pt frame with the old 2 pt insets
+    /// puts GPUI's shaped widest text at 73.5 pt; its 70 pt of ink started 3 pt into
+    /// the slots and ended 0.5 pt before their end. `AppKit`: frame 79 × 21, bezel
+    /// drawn 81 × 23, ink 6.5 pt from the drawn left edge and 4.5 pt from the right.
+    #[test]
+    fn the_field_only_frame_and_drawn_bezel_match_the_cua3_capture() {
+        let field = look(13.0, false);
+        let text = 73.5;
+        let frame = intrinsic(px(text), &field);
+        assert_eq!(frame, size(px(79.0), px(21.0)));
+        let drawn = bezel(at_origin(frame), &field);
+        assert_eq!(
+            drawn,
+            Bounds::new(point(px(-1.0), px(-1.0)), size(px(81.0), px(23.0)))
+        );
+        let ink_start = f32::from(field.left_inset()) + 3.0;
+        let ink_end = f32::from(field.left_inset()) + text - 0.5;
+        assert!((ink_start - f32::from(drawn.left()) - 6.5).abs() < 1e-3);
+        assert!((f32::from(drawn.right()) - ink_end - 4.5).abs() < 1e-3);
+    }
+
+    /// The with-arrows geometry CUA-3 passed stays: in the 99 pt frame (99.34 on the
+    /// device grid) the face is 13 × 20 at 82.5–95.5, the hit area 20 pt from 79, and
+    /// the bezel 24 pt tall, ending at the 23.25 pt arrow column.
+    #[test]
+    fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
+        let regular = look(13.0, true);
+        let frame = at_origin(size(px(99.0), px(26.0)));
+        assert_eq!(
+            arrow_face(frame, &regular),
+            Bounds::new(point(px(82.5), px(3.0)), size(px(13.0), px(20.0)))
+        );
+        assert_eq!(
+            arrow_hit(frame, &regular),
+            Bounds::new(point(px(79.0), px(0.0)), size(px(20.0), px(26.0)))
+        );
+        assert_eq!(
+            bezel(frame, &regular),
+            Bounds::new(point(px(0.0), px(1.0)), size(px(75.75), px(24.0)))
+        );
+        let chevrons = REGULAR_ARROWS.chevron_width;
+        assert!((regular.arrow_metrics().chevron_width - chevrons).abs() < 1e-6);
+    }
+
+    /// C3-1: at 11 pt the face is `AppKit`'s 13 × 16, 2 pt from the right of the 86 pt
+    /// frame and 71 pt in, with 7.5 pt chevrons; other sizes scale the nearer anchor.
+    /// The CUA-3 small capture's 85 pt frame with the old 19.67 pt column puts GPUI's
+    /// shaped widest text at 63.33 pt (`CoreText`'s advances give 63.98).
+    #[test]
+    fn the_small_arrow_column_matches_the_cua3_capture() {
+        let small = look(11.0, true);
+        let coretext = intrinsic(px(8.0 * 7.144 + 2.0 * 3.416), &small);
+        assert!(
+            (f32::from(coretext.width) - 86.0).abs() <= 1.0,
+            "{coretext:?}"
+        );
+        let text = 85.0 - 2.0 - 23.25 * 11.0 / 13.0;
+        let frame = intrinsic(px(text), &small);
+        assert!((f32::from(frame.width) - 86.0).abs() < 0.1, "{frame:?}");
+        assert_eq!(frame.height, px(22.0));
+        let face = arrow_face(at_origin(frame), &small);
+        assert!((f32::from(face.left()) - 71.0).abs() < 0.1, "{face:?}");
+        assert_eq!(face.size, size(px(13.0), px(16.0)));
+        assert_eq!(face.top(), px(3.0));
+        assert!((small.arrow_metrics().chevron_width - 7.5).abs() < 1e-6);
+        assert_eq!(arrow_hit(at_origin(frame), &small).size.width, px(17.0));
+        // Below 12 pt the small anchor scales, from 12 pt the regular one.
+        assert_eq!(ArrowMetrics::of(11.0), SMALL_ARROWS);
+        assert_eq!(ArrowMetrics::of(13.0), REGULAR_ARROWS);
+        assert!((ArrowMetrics::of(5.5).face.height - 8.0).abs() < 1e-6);
+        assert!((ArrowMetrics::of(26.0).face.height - 40.0).abs() < 1e-6);
+        assert!((ArrowMetrics::of(12.0).face.height - 20.0 * 12.0 / 13.0).abs() < 1e-5);
     }
 
     /// `CoreText` advances of the 13 pt system font (`.SFNS-Regular`, macOS 26.5.1),

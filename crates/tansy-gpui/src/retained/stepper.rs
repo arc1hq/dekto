@@ -165,7 +165,8 @@ impl Renderer {
     /// arrow press, and any press on a numeric, disabled or unreachable Stepper, is
     /// consumed whole. A press on an enabled date field's text selects its segment and
     /// leaves ancestor press activation to run (`StepperPress::DateText`), as
-    /// `NSDatePicker` passes the click on: a `calendarOverlay` anchor opens on it.
+    /// `NSDatePicker` passes the click on: a `calendarOverlay` anchor opens on it. A
+    /// press in the gap between its bezel and arrows focuses the field and is consumed.
     pub(crate) fn press_stepper(
         &mut self,
         tree: &mut Tree,
@@ -201,6 +202,15 @@ impl Renderer {
         let date = declaration(tree, id).is_some_and(|props| props.date.is_some());
         let Some(direction) = self.stepper_half(tree, id, position) else {
             if date {
+                // The gap between the bezel and the arrows takes focus and does
+                // nothing else (C3-5): no segment, no ancestor press, no overlay.
+                if self
+                    .painted_bounds(id)
+                    .is_some_and(|bounds| self.date_fields.in_arrow_gap(id, bounds, position))
+                {
+                    self.pointer_consumed = true;
+                    return StepperPress::Consumed;
+                }
                 self.press_date_segment(tree, id, position);
                 // Not consumed: its release completes the ancestor's press.
                 return StepperPress::DateText;
@@ -516,6 +526,25 @@ pub(super) struct Look {
     /// The chevrons' size relative to the measured Stepper chevron: 1 for a numeric
     /// Stepper, smaller on a date field's narrower face (N4).
     pub(super) chevron_scale: f32,
+    /// The window is inactive: enabled, available chevrons take
+    /// `StepperColors::inactive_ink` (C3-3). Disabled and unavailable ink wins.
+    pub(super) inactive: bool,
+}
+
+impl Look {
+    /// A chevron's ink, opacity applied: the disabled ink for a disabled or unavailable
+    /// arrow, else the inactive window's grey or the active ink.
+    fn chevron_ink(&self, dim: bool) -> Hsla {
+        let colors = &self.colors;
+        if dim {
+            colors.disabled_ink
+        } else if self.inactive {
+            colors.inactive_ink
+        } else {
+            colors.ink
+        }
+        .opacity(self.opacity)
+    }
 }
 
 /// A chevron path and the ink it fills with.
@@ -631,9 +660,13 @@ impl Chrome {
         let centre_x = snap(bounds.origin.x + bounds.size.width / 2.0);
         let up = point(centre_x, snap(top + (divider - top) / 2.0));
         let down = point(centre_x, snap(divider + (bottom - divider) / 2.0));
-        let ink = |dim: bool| if dim { colors.disabled_ink } else { colors.ink }.opacity(opacity);
-        let (chevrons, down) =
-            chevron_paths(up, down, ink(dim_up), ink(dim_down), look.chevron_scale);
+        let (chevrons, down) = chevron_paths(
+            up,
+            down,
+            look.chevron_ink(dim_up),
+            look.chevron_ink(dim_down),
+            look.chevron_scale,
+        );
         let ring = look
             .ring
             .then(|| focus_ring(bounds, radius, colors.ring.opacity(opacity)));
