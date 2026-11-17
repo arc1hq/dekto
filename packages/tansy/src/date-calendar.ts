@@ -41,6 +41,8 @@ interface DateCalendarOptions
 /**
  * Dates are ISO `"YYYY-MM-DD"` strings for years 0001..9999. The calendar shows the
  * month of its value; a controlled calendar shows `value` until the app changes it.
+ * The header's arrows and today dot page the shown month only, until the next pick
+ * or value shows the value's month again.
  */
 export type DateCalendarProps = DateCalendarOptions &
   (
@@ -65,8 +67,8 @@ interface CalendarSpec {
   disabled: boolean;
   /** False in the overlay: focus never enters it (A9). */
   focusable: boolean;
-  /** A new day: `cell` for a day cell (click or key), false for the header. */
-  pick: (days: number, cell: boolean) => void;
+  /** A day the user picks by click or key; may equal `days`. */
+  pick: (days: number) => void;
   label: string | undefined;
   style: StyleInput<ViewStyle> | undefined;
 }
@@ -80,41 +82,83 @@ interface Swap {
   date: string;
 }
 
-/** Box fill, box border, ink, dim ink, accent and unemphasized selection fill. */
-type Palette = readonly [string, string, string, string, string, string];
+/**
+ * Box fill, box border, ink, dim ink, accent, unemphasized selection fill, the
+ * secondary grey of the weekday row and header controls, and the weekday hairline.
+ */
+type Palette = readonly [
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+];
 
-// The accent is A7's rendered system accent; the box, its border and the ink are
-// ComboBox's measured field bezel and text (CB-0); the dim ink is a tertiary grey.
-// The grey selection fill is AppKit's unemphasized selected day (CUA-2 N9).
+// The accent is A7's rendered system accent and the ink ComboBox's text (CB-0); the
+// dim ink is a tertiary grey. The rest is measured from NSDatePicker (CUA-2): box
+// fill and border (N8), selected-day grey (N9), the 127 / 159 of the weekday row,
+// arrows and today dot, and the hairline under the weekday row (N6).
 const LIGHT: Palette = [
   "#ffffff",
-  "#c6c6c8",
+  "#e8e8e8",
   "#222222",
   "#a6a6a6",
   "#2962d9",
   "#dcdcdc",
+  "#7f7f7f",
+  "#e6e6e6",
 ];
 const DARK: Palette = [
-  "#303033",
-  "#555558",
+  "#292929",
+  "#383838",
   "#e6e6e6",
   "#6e6e6e",
   "#2458ca",
   "#464646",
+  "#9f9f9f",
+  "#3d3d3d",
 ];
 
+// Positions are NSDatePicker's (CUA-2 captures, in points from the box's outer
+// edge): title ink at x 4, arrows and dot 14.5 pt apart centred at x 100.5, 115 and
+// 129.5 and y 10, weekday ink centred at y 28.75, the hairline at y 36.5, the first
+// row of digits at y 43. Digits and weekday names end 2.25 pt left of the column's
+// right edge: their ink ends 3 pt inside the selected fill, less SF's 0.75 pt side
+// bearing.
 const styles = StyleSheet.create({
   box: {
     width: 138.5,
     height: 148,
     paddingHorizontal: 5.25,
     borderWidth: 1,
-    borderRadius: 6,
   },
-  row: { flexDirection: "row", alignItems: "center", height: 22 },
-  title: { flex: 1, fontSize: 13, fontWeight: "semibold" },
-  button: { width: 14, textAlign: "center" },
-  label: { width: 18, fontSize: 11, textAlign: "center" },
+  row: { flexDirection: "row", alignItems: "center" },
+  header: {
+    height: 21,
+    paddingBottom: 2.5,
+    marginLeft: -3.25,
+    marginRight: -4.5,
+  },
+  title: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    fontWeight: "bold",
+  },
+  button: { width: 14.5, textAlign: "center" },
+  // One row of up to 18 pt; a wider name is clipped rather than wrapped. The box is
+  // shifted left by the right inset so a name gets the column's full 18 pt.
+  label: {
+    width: 18,
+    marginLeft: -2.25,
+    marginRight: 2.25,
+    fontSize: 11,
+    textAlign: "end",
+  },
+  hairline: { height: 1, marginHorizontal: -3.25, marginBottom: 1 },
   grid: { height: 108 },
   // A reserved transparent border becomes Button's pale blue focus ring (A7).
   cell: {
@@ -124,9 +168,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "transparent",
     borderRadius: 4,
+    paddingRight: 1.25,
     fontSize: 11,
     lineHeight: 16,
-    textAlign: "center",
+    textAlign: "end",
   },
   ring: { borderColor: "#99caff" },
   today: { fontWeight: "bold" },
@@ -219,12 +264,36 @@ function useToday(): number {
 
 const EDGE: Record<string, number> = { up: -7, down: 7, left: -1, right: 1 };
 
+/** Year × 12 + month − 1 of an epoch day: consecutive months differ by one. */
+function monthOf(days: number): number {
+  const { year, month } = civilFromDays(days);
+  return year * 12 + month - 1;
+}
+
+/** The epoch day of `day` in month index `index`, the day clamped to its length. */
+function dayIn(index: number, day: number): number {
+  const year = Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  // Day 0 of the next month is this month's last; month 13 is January (date-iso).
+  return Math.min(
+    daysFromCivil(year, month, day),
+    daysFromCivil(year, month + 1, 0),
+  );
+}
+
 function Calendar(spec: CalendarSpec): ReactNode {
-  const { days, min, max, disabled, focusable, pick } = spec;
+  const { days, min, max, disabled, focusable } = spec;
   const locale = useLocale();
-  const [box, border, ink, dim, accent, grey] =
+  const [box, border, ink, dim, accent, grey, secondary, hairline] =
     useColorScheme() === "dark" ? DARK : LIGHT;
   const today = useToday();
+  // The month the header paged to, valid only while the value is still `days`:
+  // any new value, and any pick, shows the value's month again (R6). A stale one is
+  // dropped, so a value that returns to `days` later never revives it.
+  const [view, setView] = useState<{ days: number; month: number } | null>(
+    null,
+  );
+  if (view && view.days !== days) setView(null);
   const [swap, setSwap] = useState<Swap | null>(null);
   // A JS move's swap waits for its day to become the value: an app that rejects the
   // pick, or accepts it later, never strands the focused node on an absent day.
@@ -235,22 +304,33 @@ function Calendar(spec: CalendarSpec): ReactNode {
   }
   // Read only in handlers: the focused cell's key and whether its last key was Enter.
   const [focus] = useState(() => ({ key: "", enter: false }));
+  const pick = (next: number) => {
+    setView(null);
+    spec.pick(next);
+  };
   /** A day JS moves to while native focus stays put: that cell takes the new day. */
-  const move = (key: string, next: number, cell: boolean) => {
+  const move = (key: string, next: number) => {
     next = clamp(next, min, max);
     if (next === days) return;
     const date = daysToISO(next);
     if (key) setPending({ key, date });
-    pick(next, cell);
+    pick(next);
   };
-  const { year, month, day: date } = civilFromDays(days);
-  const first = daysFromCivil(year, month, 1);
+  const shown = view && view.days === days ? view.month : monthOf(days);
+  const first = dayIn(shown, 1);
+  const { year, month } = civilFromDays(first);
   const start = first - ((weekday(first) - locale.first_weekday + 8) % 7);
   // AppKit shows "Nov 2026"; spoken labels keep the full month name.
   const yearText = digits(locale, year);
   const title = `${locale.months_standalone_abbreviated[month - 1] ?? ""} ${yearText}`;
   const spoken = `${locale.months_standalone[month - 1] ?? ""} ${yearText}`;
-  /** A header button: a month back or ahead (the day clamped), or today for 0. */
+  /**
+   * A header button: shows a month back or ahead, or today's month for 0, if it has
+   * a day in range. The value stays. A focused cell's node moves to the shown month's
+   * day with the value's day number (clamped to the month and range), so focus, and
+   * native emphasis, stay in the grid; paging back to the value's month puts it on
+   * the value again.
+   */
   const header = (label: string, delta: number, glyph: string) =>
     createElement(
       "Text",
@@ -259,26 +339,30 @@ function Calendar(spec: CalendarSpec): ReactNode {
         accessibilityLabel: label,
         ...(!disabled && {
           onPress() {
-            // Months 0 and 13 are December before and January after (date-iso).
-            const target = daysFromCivil(year, month + delta, 1);
-            move(
-              focus.key,
-              delta
-                ? target -
-                    1 +
-                    Math.min(
-                      date,
-                      daysFromCivil(year, month + delta + 1, 1) - target,
-                    )
-                : readToday(),
-              false,
+            const target = delta ? shown + delta : monthOf(readToday());
+            if (target < monthOf(min) || target > monthOf(max)) return;
+            setView({ days, month: target });
+            const date = daysToISO(
+              clamp(dayIn(target, civilFromDays(days).day), min, max),
             );
+            if (focus.key)
+              setSwap(date === focus.key ? null : { key: focus.key, date });
           },
         }),
-        style: [styles.button, { color: delta ? ink : dim }],
+        // SF's ◀ ▶ at 10 pt are 6.25 pt (AppKit 6 × 7) and its ● at 9 pt is AppKit's
+        // 7 pt dot.
+        style: [styles.button, { color: secondary, fontSize: delta ? 10 : 9 }],
       },
       glyph,
     );
+  // A short name longer than three code units, or wide (CJK "周日"), cannot fit the
+  // 18 pt column, so the row takes the very short names ("日"); the clip is the
+  // last resort for a name still too wide.
+  const weekdays = locale.weekdays_standalone_short.some(
+    (name) => name.length > 3 || (name > "\u1100" && name.length > 1),
+  )
+    ? locale.weekdays_very_short
+    : locale.weekdays_standalone_short;
   const cells: ReactNode[] = [];
   for (let index = 0; index < 42; index++) {
     const day = start + index;
@@ -321,7 +405,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       props.onPress = () => {
         // Native presses the focused cell on Return; A11 gives Return no meaning.
         if (focus.enter && focus.key === key) focus.enter = false;
-        else pick(day, true);
+        else pick(day);
       };
       props.onFocus = () => {
         focus.key = key;
@@ -345,7 +429,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
             modifiers.function
           )
         )
-          move(key, day + delta, true);
+          move(key, day + delta);
       };
     }
     cells.push(
@@ -364,36 +448,43 @@ function Calendar(spec: CalendarSpec): ReactNode {
     },
     createElement(
       "View",
-      { style: styles.row },
+      { style: [styles.row, styles.header] },
       createElement(
         "Text",
         {
           accessibilityRole: "header",
           accessibilityLabel: spoken,
+          numberOfLines: 1,
           style: [styles.title, { color: ink }],
         },
         title,
       ),
-      header("Previous month", -1, "‹"),
+      header("Previous month", -1, "◀"),
       header("Today", 0, "●"),
-      header("Next month", 1, "›"),
+      header("Next month", 1, "▶"),
     ),
     createElement(
       "View",
       {
         accessibilityElementsHidden: true,
-        style: [styles.row, { height: 18 }],
+        style: [styles.row, { height: 14.5 }],
       },
       Array.from({ length: 7 }, (_, column) =>
         createElement(
           "Text",
-          { key: column, style: [styles.label, { color: dim }] },
-          locale.weekdays_standalone_short[
-            (locale.first_weekday - 1 + column) % 7
-          ],
+          {
+            key: column,
+            numberOfLines: 1,
+            ellipsizeMode: "clip",
+            style: [styles.label, { color: secondary }],
+          },
+          weekdays[(locale.first_weekday - 1 + column) % 7],
         ),
       ),
     ),
+    createElement("View", {
+      style: [styles.hairline, { backgroundColor: hairline }],
+    }),
     createElement(
       "View",
       {
@@ -476,9 +567,9 @@ const newToken = (): AnchorToken => ({ target: null });
  * Internal: DatePicker's field with `calendarOverlay`. Native holds a controlled
  * Stepper so a day click can request its value; an uncontrolled picker keeps the
  * date in state. The anchor View takes the field's primary press, since a Stepper
- * posts none. Opening is Return or a press; Escape, blur, a day click and native
- * light dismiss close it. Each close counts a serial that keys the layer, because
- * native never shows a dismissed popover again.
+ * posts none. Opening is Return or a press; a day click keeps it open; Escape, blur
+ * and native light dismiss close it. Each close counts a serial that keys the layer,
+ * because native never shows a dismissed popover again.
  */
 export function CalendarField(spec: CalendarFieldSpec): ReactNode {
   const { host, onChange } = spec;
@@ -562,9 +653,9 @@ export function CalendarField(spec: CalendarFieldSpec): ReactNode {
               max,
               disabled: false,
               focusable: false,
-              pick(next, cell) {
+              // The overlay stays open after a day click, as AppKit's does (R5).
+              pick(next) {
                 if (next !== days) set(next);
-                if (cell) setOpen(false);
               },
               label: undefined,
               style: undefined,

@@ -644,10 +644,16 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
   // in useLocale's comparison (about 8 B), the selected cell's grey base plus its
   // native selectedStyle (about 16 B), the header's full-name spoken label (about
   // 8 B), and the split abbreviated and spoken titles with the grey palette entry.
-  expect(overlay).toBeLessThanOrEqual(3700);
-  expect(calendar).toBeLessThanOrEqual(3000);
+  // DP-FIX-2b measured 3,956 B, 3,251 B and 4,119 B against 3,657 B, 2,972 B and
+  // 3,816 B: header paging of the shown month with the focused node's swap and the
+  // stale-month reset (about 75 to 110 B against a no-op header), the very-short
+  // weekday fallback (37 B),
+  // one-row truncation (about 14 B), the hairline (about 13 B), and the measured
+  // NSDatePicker positions, glyphs and two palette entries per appearance.
+  expect(overlay).toBeLessThanOrEqual(3960);
+  expect(calendar).toBeLessThanOrEqual(3260);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(3850);
+  expect(both).toBeLessThanOrEqual(4125);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

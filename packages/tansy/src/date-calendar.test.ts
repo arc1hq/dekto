@@ -709,42 +709,342 @@ test("PageUp and PageDown are inert, Space keeps the value and Return does nothi
   expectClean(runtime);
 });
 
-test("header buttons page by a month with the day clamped and jump to today", () => {
+/** The header button labelled `label`. */
+function headerButton(runtime: Runtime, label: string): number {
+  const [id] = runtime.find((entry) => accessibility(entry).label === label);
+  if (id === undefined) throw new Error(`Missing ${label}`);
+  return id;
+}
+
+/** The raw text of the month title. */
+function title(runtime: Runtime): string {
+  const [header] = runtime.find(
+    (entry) => accessibility(entry).role === "header",
+  );
+  const child = runtime.node(header ?? 0).children[0];
+  return String(runtime.node(child ?? 0).props.raw);
+}
+
+test("header buttons change only the shown month; the value and onChange stay (R6)", () => {
   const runtime = realm();
   const calls: string[] = [];
   runtime.render("accepting", {
     record: (iso: string) => calls.push(iso),
     initial: "2026-01-31",
   });
-  const button = (label: string) => {
-    const [id] = runtime.find((entry) => accessibility(entry).label === label);
-    if (id === undefined) throw new Error(`Missing ${label}`);
-    return id;
-  };
-  runtime.press(button("Next month"));
-  runtime.press(button("Next month"));
-  runtime.press(button("Previous month"));
-  runtime.press(button("Previous month"));
-  runtime.press(button("Previous month"));
-  runtime.press(button("Today"));
-  expect(calls).toEqual([
-    "2026-02-28",
-    "2026-03-28",
-    "2026-02-28",
-    "2026-01-28",
-    "2025-12-28",
-    "2026-11-17",
+  const value = runtime.cell(spoken("2026-01-31"));
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  const shown: string[] = [];
+  for (const label of [
+    "Next month",
+    "Next month",
+    "Previous month",
+    "Previous month",
+    "Previous month",
+    "Today",
+  ]) {
+    press(label);
+    shown.push(title(runtime));
+  }
+  expect(shown).toEqual([
+    "Feb 2026",
+    "Mar 2026",
+    "Feb 2026",
+    "Jan 2026",
+    "Dec 2025",
+    "Nov 2026",
   ]);
-  expect(runtime.find((entry) => entry.props.raw === "Nov 2026")).toHaveLength(
-    1,
-  );
-  // While a cell has focus, the focused node takes the new day.
-  const focused = runtime.cell(spoken("2026-11-17"));
-  runtime.focus(focused);
-  runtime.press(button("Next month"));
-  expect(runtime.label(focused)).toBe(spoken("2026-12-17"));
-  expect(runtime.state(focused)).toEqual({ selected: true });
+  expect(calls).toEqual([]);
+  // The app's readout still holds the value; November shows no selected day.
+  expect(
+    runtime.find((entry) => entry.props.raw === "2026-01-31"),
+  ).toHaveLength(1);
+  expect(
+    runtime.cells().filter((id) => runtime.state(id)?.selected === true),
+  ).toEqual([]);
+  // Today in today's month does nothing.
+  const before = runtime.batches.length;
+  press("Today");
+  expect(runtime.batches).toHaveLength(before);
+  // Without focus in the grid no node moves: the value's cell left with January.
+  expect(runtime.live(value)).toBe(false);
   expectClean(runtime);
+});
+
+test("a new value, a pick or a click on the shown selected day shows the value's month again", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-30",
+  });
+  runtime.press(headerButton(runtime, "Next month"));
+  expect(title(runtime)).toBe("Dec 2026");
+  // December's grid opens on November 29: the value shows there, grey and selected.
+  const shownValue = runtime.cell(spoken("2026-11-30"));
+  expect(runtime.state(shownValue)).toEqual({ selected: true });
+  // Clicking it picks nothing new but shows November again.
+  runtime.press(shownValue);
+  expect(calls).toEqual([]);
+  expect(title(runtime)).toBe("Nov 2026");
+  // A pick in the shown month sets the value and keeps that month.
+  runtime.press(headerButton(runtime, "Next month"));
+  runtime.press(runtime.cell(spoken("2026-12-09")));
+  expect(calls).toEqual(["2026-12-09"]);
+  expect(title(runtime)).toBe("Dec 2026");
+  expectClean(runtime);
+  // An app value change resets the paged month to the value's.
+  const controlled = realm();
+  controlled.render("calendar", { value: "2026-11-10" });
+  controlled.press(headerButton(controlled, "Previous month"));
+  expect(title(controlled)).toBe("Oct 2026");
+  controlled.render("calendar", { value: "2026-11-12" });
+  expect(title(controlled)).toBe("Nov 2026");
+  // The paged month is gone for good: the old value coming back keeps November.
+  controlled.render("calendar", { value: "2026-11-10" });
+  expect(title(controlled)).toBe("Nov 2026");
+  expectClean(controlled);
+});
+
+test("while paged, the focused node takes the shown month's day with the value's day number", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-01-31",
+  });
+  const focused = runtime.cell(spoken("2026-01-31"));
+  runtime.focus(focused);
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  const destroyed: number[] = [];
+  const at: string[] = [];
+  for (const label of ["Next month", "Next month", "Previous month"]) {
+    const before = runtime.batches.length;
+    press(label);
+    expect(runtime.batches).toHaveLength(before + 1);
+    for (const op of opsOf(runtime.batches.at(-1), "destroy"))
+      if (op.op === "destroy") destroyed.push(op.id);
+    at.push(runtime.label(focused) ?? "");
+    // Still an enabled, focusable cell of the grid, never the selection.
+    expect(runtime.cells()).toContain(focused);
+    expect(runtime.node(focused).props.focusable).toBe(true);
+    expect(runtime.state(focused)).toBeUndefined();
+  }
+  // The day number is the value's, clamped to February's 28 days.
+  expect(at).toEqual([
+    spoken("2026-02-28"),
+    spoken("2026-03-31"),
+    spoken("2026-02-28"),
+  ]);
+  expect(destroyed).not.toContain(focused);
+  // Back in the value's month the node is the value again.
+  press("Previous month");
+  expect(runtime.label(focused)).toBe(spoken("2026-01-31"));
+  expect(runtime.state(focused)).toEqual({ selected: true });
+  // Keys act from the focused cell of the shown month: Right from February 28
+  // picks March 1, a grey day, which pages to March.
+  press("Next month");
+  runtime.arrow(focused, "right", runtime.cell(spoken("2026-03-01")));
+  expect(calls).toEqual(["2026-03-01"]);
+  expect(title(runtime)).toBe("Mar 2026");
+  // Edge paging keeps DP-8's swap: Up on March 1 pages a week back from it.
+  const first = runtime.cell(spoken("2026-03-01"));
+  runtime.key(first, "up");
+  expect(calls).toEqual(["2026-03-01", "2026-02-22"]);
+  expect(runtime.label(first)).toBe(spoken("2026-02-22"));
+  expect(runtime.state(first)).toEqual({ selected: true });
+  expectClean(runtime);
+});
+
+test("header paging stops at months with no day in range, and the focused day clamps into it", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-25",
+    minimumDate: "2026-11-05",
+    maximumDate: "2026-12-20",
+  });
+  const focused = runtime.cell(spoken("2026-11-25"));
+  runtime.focus(focused);
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  let before = runtime.batches.length;
+  press("Previous month");
+  expect(runtime.batches).toHaveLength(before);
+  press("Next month");
+  expect(title(runtime)).toBe("Dec 2026");
+  // The 25th is past the maximum: the node holds December 20, enabled.
+  expect(runtime.label(focused)).toBe(spoken("2026-12-20"));
+  expect(runtime.node(focused).props.focusable).toBe(true);
+  before = runtime.batches.length;
+  press("Next month");
+  // Today (2026-11-17) is in range: back to November, and the node to the value.
+  expect(runtime.batches).toHaveLength(before);
+  press("Today");
+  expect(title(runtime)).toBe("Nov 2026");
+  expect(runtime.label(focused)).toBe(spoken("2026-11-25"));
+  // Today's month outside the range: Today does nothing.
+  const late = realm();
+  late.render("calendar", {
+    value: "2027-02-10",
+    minimumDate: "2027-01-01",
+  });
+  before = late.batches.length;
+  late.press(headerButton(late, "Today"));
+  expect(late.batches).toHaveLength(before);
+  // At the ends of the whole range the arrows do nothing and never throw.
+  for (const [value, label] of [
+    ["9999-12-15", "Next month"],
+    ["0001-01-15", "Previous month"],
+  ] as const) {
+    const edge = realm();
+    edge.render("calendar", { value });
+    const settled = edge.batches.length;
+    edge.press(headerButton(edge, label));
+    expect(edge.batches).toHaveLength(settled);
+    expectClean(edge);
+  }
+  expect(calls).toEqual([]);
+  expectClean(runtime);
+});
+
+test("header buttons never take focus: they declare none, and a press keeps the focused cell", () => {
+  const runtime = realm();
+  runtime.render("calendar", { defaultValue: "2026-11-10" });
+  const buttons = ["Previous month", "Today", "Next month"].map((label) =>
+    headerButton(runtime, label),
+  );
+  for (const id of buttons) {
+    expect(runtime.node(id).kind).toBe("text");
+    expect(runtime.node(id).props).toMatchObject({ press: true });
+    expect(runtime.node(id).props.focusable).not.toBe(true);
+  }
+  // A press on an unfocusable target posts no blur or focus (docs/gpui.md
+  // "Primary presses without a focus destination"), so only the press arrives;
+  // the focused cell survives it, which keeps native emphasis in the grid.
+  const focused = runtime.cell(spoken("2026-11-10"));
+  runtime.focus(focused);
+  for (const id of buttons) {
+    runtime.press(id);
+    expect(runtime.live(focused)).toBe(true);
+    expect(runtime.cells()).toContain(focused);
+    expect(runtime.node(focused).props.focusable).toBe(true);
+  }
+  // A disabled calendar's buttons have no press at all.
+  runtime.render("calendar", { defaultValue: "2026-11-10", disabled: true });
+  for (const id of buttons) expect(runtime.node(id).props.press).not.toBe(true);
+  expectClean(runtime);
+});
+
+test("the box, header, weekday row, hairline and cells take NSDatePicker's measured look", () => {
+  const runtime = realm();
+  runtime.render("calendar", { value: "2026-11-10" });
+  type Look = Record<string, unknown>;
+  const style = (id: number) => runtime.node(id).props.style as Look;
+  const grid = runtime.grid();
+  const box = runtime.node(grid).parent ?? 0;
+  const [header, weekdays, hairline] = runtime.node(box).children;
+  // Square 1 pt border ≈232 on white (N8).
+  expect(style(box)).toMatchObject({
+    width: { points: 138.5 },
+    height: { points: 148 },
+    border_width: 1,
+    border_color: [232, 232, 232, 255],
+    background: [255, 255, 255, 255],
+  });
+  expect(style(box)).not.toHaveProperty("border_radius");
+  // Header 21 pt over a 14.5 pt weekday row and a 1 pt hairline ≈230 (N6): the
+  // grid starts at 38.5 pt and its six rows end at 146.5, inside the 147 pt border.
+  expect(style(header ?? 0)).toMatchObject({ height: { points: 21 } });
+  expect(style(weekdays ?? 0)).toMatchObject({ height: { points: 14.5 } });
+  expect(style(hairline ?? 0)).toMatchObject({
+    height: { points: 1 },
+    background: [230, 230, 230, 255],
+  });
+  expect(runtime.node(hairline ?? 0).children).toEqual([]);
+  expect(style(grid)).toMatchObject({ height: { points: 108 } });
+  // Grey triangles and a 9 pt dot (SF's ● at 9 pt is AppKit's 7 pt dot) (N8).
+  const glyphs = ["Previous month", "Today", "Next month"].map((label) => {
+    const id = headerButton(runtime, label);
+    return [runtime.text(id), style(id).font_size, style(id).color];
+  });
+  expect(glyphs).toEqual([
+    ["◀", 10, [127, 127, 127, 255]],
+    ["●", 9, [127, 127, 127, 255]],
+    ["▶", 10, [127, 127, 127, 255]],
+  ]);
+  // The title never wraps into the grid.
+  const [title] = runtime.find(
+    (entry) => accessibility(entry).role === "header",
+  );
+  expect(runtime.node(title ?? 0).props.number_of_lines).toBe(1);
+  // Weekday names and day digits end 2.25 pt left of their column's edge (N7).
+  for (const id of runtime.node(weekdays ?? 0).children) {
+    expect(style(id)).toMatchObject({
+      width: { points: 18 },
+      text_align: "end",
+      color: [127, 127, 127, 255],
+    });
+    expect(runtime.node(id).props).toMatchObject({
+      number_of_lines: 1,
+      ellipsize_mode: "clip",
+    });
+  }
+  for (const id of runtime.cells())
+    expect(style(id)).toMatchObject({
+      width: { points: 18 },
+      text_align: "end",
+      padding: [0, 1.25, 0, 0],
+      border_width: 1,
+    });
+  // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61.
+  runtime.publish({ color_scheme: "dark" });
+  expect(style(box)).toMatchObject({
+    background: [41, 41, 41, 255],
+    border_color: [56, 56, 56, 255],
+  });
+  expect(style(hairline ?? 0).background).toEqual([61, 61, 61, 255]);
+  expect(style(headerButton(runtime, "Today")).color).toEqual([
+    159, 159, 159, 255,
+  ]);
+  expectClean(runtime);
+});
+
+test("short weekday names too wide for the 18 pt column fall back to the very short ones", () => {
+  const row = (runtime: Runtime) => {
+    const [weekdays] = runtime
+      .node(runtime.node(runtime.grid()).parent ?? 0)
+      .children.slice(1);
+    return runtime.node(weekdays ?? 0).children.map(runtime.text);
+  };
+  const chinese = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const narrow = ["日", "一", "二", "三", "四", "五", "六"];
+  const wide = realm({
+    ...enUSLocale,
+    weekdays_standalone_short: chinese,
+    weekdays_very_short: narrow,
+  });
+  wide.render("calendar", { value: "2026-11-10" });
+  expect(row(wide)).toEqual(narrow);
+  // One long Latin name is enough to switch the whole row.
+  const long = realm({
+    ...enUSLocale,
+    weekdays_standalone_short: ["Kyakuro", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
+  });
+  long.render("calendar", { value: "2026-11-10" });
+  expect(row(long)).toEqual(enUSLocale.weekdays_very_short);
+  // German "So." and single wide characters (Japanese "日") keep the short names.
+  for (const names of [
+    ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+    ["日", "月", "火", "水", "木", "金", "土"],
+  ]) {
+    const kept = realm({ ...enUSLocale, weekdays_standalone_short: names });
+    kept.render("calendar", { value: "2026-11-10" });
+    expect(row(kept)).toEqual(names);
+    expectClean(kept);
+  }
+  expectClean(wide);
+  expectClean(long);
 });
 
 test("names and digits come from the locale", () => {
@@ -994,7 +1294,7 @@ test("the overlay opens on Return and on a press on the field, never on Alt or C
   expectClean(runtime);
 });
 
-test("a day click is one batch: the value request and the layer removal", () => {
+test("a day click sets the value in one batch and the overlay stays open (R5)", () => {
   const runtime = realm();
   const calls: string[] = [];
   runtime.render("picker", {
@@ -1019,18 +1319,45 @@ test("a day click is one batch: the value request and the layer removal", () => 
       value: days("2026-11-24"),
     },
   ]);
-  expect(opsOf(batch, "remove")).toEqual([
-    { op: "remove", parent: 0, child: layer },
-  ]);
+  expect(opsOf(batch, "remove")).toEqual([]);
   expect(calls).toEqual(["2026-11-24"]);
-  expect(layers()).toEqual([]);
-  // A click on the selected day closes with no request and no onChange.
-  runtime.press(anchor);
+  expect(layers()).toEqual([layer]);
+  expect(runtime.state(runtime.cell(spoken("2026-11-24")))).toEqual({
+    selected: true,
+  });
+  // A click on the selected day sends nothing.
   const again = runtime.batches.length;
   runtime.press(runtime.cell(spoken("2026-11-24")));
+  expect(runtime.batches).toHaveLength(again);
+  // The header pages the overlay's month only: no request, still open.
+  runtime.press(headerButton(runtime, "Next month"));
   expect(runtime.batches).toHaveLength(again + 1);
   expect(opsOf(runtime.batches.at(-1), "set_stepper_value")).toEqual([]);
-  expect(calls).toEqual(["2026-11-24"]);
+  expect(title(runtime)).toBe("Dec 2026");
+  expect(layers()).toEqual([layer]);
+  // A field edit while paged shows the new value's month again.
+  runtime.event({
+    node: stepper,
+    kind: "value_change",
+    value: days("2026-11-25"),
+    revision: 1,
+    sync: false,
+    priority: "discrete",
+  });
+  expect(title(runtime)).toBe("Nov 2026");
+  runtime.event({
+    node: stepper,
+    kind: "value_change",
+    value: days("2026-11-24"),
+    revision: 2,
+    sync: false,
+    priority: "discrete",
+  });
+  expect(title(runtime)).toBe("Nov 2026");
+  expect(calls).toEqual(["2026-11-24", "2026-11-25", "2026-11-24"]);
+  // Escape still closes it.
+  runtime.key(stepper, "escape");
+  expect(layers()).toEqual([]);
   expectClean(runtime);
 });
 
@@ -1121,8 +1448,8 @@ test("golden date-picker-overlay", () => {
   const { stepper, anchor } = overlay(runtime);
   runtime.focus(stepper);
   runtime.press(anchor);
-  // The app accepts the click: one batch updates its readout, requests the day
-  // and removes the layer.
+  // The app accepts the click: one batch updates its readout and requests the day;
+  // the overlay stays open (R5) until the unmount removes it.
   runtime.press(runtime.cell(spoken("2026-11-24")));
   runtime.render("picker", {}, "unmount");
   const golden = {

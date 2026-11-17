@@ -306,7 +306,7 @@ test("card 42 mounts an overlay field and an inline calendar with a role grid", 
   expect(runtime.errors).toEqual([]);
 });
 
-test("Return opens the meeting calendar and a day click updates the field and closes it in one batch", () => {
+test("Return opens the meeting calendar and a day click updates the field in one batch and keeps it open", () => {
   const runtime = realm();
   const meeting = field(runtime, "Meeting").id;
   runtime.event({ node: meeting, kind: "focus", priority: "discrete" });
@@ -339,7 +339,8 @@ test("Return opens the meeting calendar and a day click updates the field and cl
     expected_revision: 0,
     value: days("2026-11-27"),
   });
-  expect(ops).toContainEqual({ op: "remove", parent: 0, child: layer?.id });
+  // The overlay stays open after a day click, as AppKit's does (CUA-2 R5).
+  expect(ops.filter((op) => op.op === "remove")).toEqual([]);
   expect(runtime.errors).toEqual([]);
 });
 

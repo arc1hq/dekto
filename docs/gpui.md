@@ -5382,7 +5382,7 @@ year in locale digits, "Nov 2026" as AppKit shows it; its spoken label, and the 
 default label, keep the full `months_standalone` name; then Previous month, Today and Next
 month, which are pressable, unfocusable Text), a weekday row from
 `weekdays_standalone_short` (v49: "Su Mo Tu We Th Fr Sa", AppKit's two-letter row)
-rotated by `first_weekday`, and a grid View that declares role `grid` and
+rotated by `first_weekday`, a 1 pt hairline, and a grid View that declares role `grid` and
 `focus_group: {orientation: "both", columns: 7, wrap: false, activation: "automatic"}`.
 The grid always holds 42 cells (six rows) starting on the first weekday on or before the
 1st, grey days of the adjacent months included. Each cell is one pressable, focusable
@@ -5392,8 +5392,24 @@ label is the long date formatted in JS from `long_date_pattern`, `months`, `week
 and `digits` with the v45 grammar (native's DP-5 formatter is not reachable from JS). The
 cell for the value declares `selected`; cells outside [min, max], and every cell of a
 disabled calendar, declare `disabled` and have neither focus nor press. The calendar box
-is 138.5 × 148 (A8): 22 pt header, 18 pt weekday row and a 126 × 108 grid inside 5.25 pt
-side padding and a 1 pt border.
+is 138.5 × 148 (A8) with a square 1 pt border: a 21 pt header row, a 14.5 pt weekday row,
+the hairline, 1 pt of space and a 126 × 108 grid inside 5.25 pt side padding, so the grid
+runs from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran 2 pt past
+it).
+
+Geometry and glyphs are measured from NSDatePicker (CUA-2 captures, DP-FIX-2b), in points
+from the box's outer edge. The title "Nov 2026" is 13 pt bold, one row, its ink at x 4.
+The header controls are 14.5 pt wide Text centred at x 100.5, 115 and 129.5, about y 10:
+SF's ◀ and ▶ at 10 pt (6.25 pt triangles; AppKit's measure 6 × 7) and ● at 9 pt (a 7.1 pt
+dot; AppKit's is 7 pt), all in the secondary grey. The weekday row's ink is centred at y
+28.75 and the hairline sits at y 36.5 (N6). Weekday names and day digits are right
+aligned (N7): both end 2.25 pt left of their 18 pt column's right edge, because AppKit's
+digit ink ends 3 pt inside the selected fill and SF's digits have about 0.75 pt of right
+side bearing. A cell spends that as its 1 pt ring border plus 1.25 pt padding; a weekday
+label is an 18 pt box moved 2.25 pt left, so a name gets the column's full width. Names
+take one row and clip. A row with any short name longer than three UTF-16 units, or with
+more than one unit and a first character at or above U+1100 (CJK "周日"), uses
+`weekdays_very_short` ("日") instead, so the seven columns stay distinct.
 
 Colours per appearance (`useColorScheme`): the selected day's base look is AppKit's
 unemphasized selection (CUA-2 N9), a grey fill (220 Light, 70 Dark) keeping the ink it
@@ -5401,24 +5417,25 @@ would otherwise have, so today stays accent-coloured. It declares `selectedStyle
 with A7's rendered accent (41,98,217 Light, 36,88,202 Dark) and white ink. Protocol
 v49 applies that natively only while the grid holds focus in the active window, so
 the overlay calendar, which focus never enters, always shows the grey form. Only the
-selected cell declares the overlay. The box and its border are ComboBox's
-measured bezel (CB-0: #ffffff / #c6c6c8, #303033 / #555558) and the ink its text (#222222,
-#e6e6e6). Grey days, out-of-range days, weekday letters and the Today dot use a tertiary
-grey (#a6a6a6, #6e6e6e). Today's number is bold and accent-coloured. The ring is a
+selected cell declares the overlay. The box is NSDatePicker's (N8): white with a
+#e8e8e8 border in Light, #292929 (41) with #383838 in Dark. The hairline is #e6e6e6 /
+#3d3d3d. The weekday names, arrows and dot use AppKit's secondary grey (#7f7f7f, #9f9f9f,
+measured 127 and 159). The ink is ComboBox's text (#222222, #e6e6e6). Grey days and
+out-of-range days use a tertiary grey (#a6a6a6, #6e6e6e). Today's number is bold and
+accent-coloured. The ring is a
 reserved transparent 1 pt cell border that becomes Button's pale focus blue (#99caff)
 through `focusStyle`, so the inline calendar shows a native ring on the focused day (A7)
 with no JS. That ring is drawn around the day, not around the whole calendar as AppKit
 draws it, because Tansy focus sits on the cell.
 
 Keys and paging. Arrows are native (protocol v47) and press the new cell, which sets
-the value; the grid always shows the value's month, so landing on a grey day pages in
-the same commit. Cells are keyed by ISO date, so the focused grey cell keeps its node
+the value; the grid shows the value's month, so landing on a grey day pages in the same
+commit. Cells are keyed by ISO date, so the focused grey cell keeps its node
 across that page. A target past the grid's edge is consumed natively with no move; the
 focused cell still receives its key-down, and JS pages there (Up on the first row a week
 back, Down on the last row a week ahead, Left on cell 0 and Right on cell 41 a day),
 clamped to [min, max], in one commit. JS cannot move native focus, so a JS-initiated
-day (edge paging, the header buttons while a cell is focused) gives the new day to the
-focused node: one swapped pair of React keys (the focused key and the new date's key)
+day (edge paging) gives the new day to the focused node: one swapped pair of React keys (the focused key and the new date's key)
 moves that node to the new day's slot. Keys stay unique and the visible grid never
 depends on the swap; the node move is a remove and an insert in the same batch, which
 core applies (golden `date-calendar-edge-page`) and after which the node is still an
@@ -5426,6 +5443,23 @@ eligible stop, as List keyboard reorder relies on. PageUp/PageDown and their Shi
 forms are inert (A11). Space presses the focused cell, which is the value, so nothing
 changes. Native presses the focused cell on Return too; the cell records a non-repeated
 Return key-down and ignores the press it causes, so Return does nothing.
+
+Header paging (R6, AppKit parity). Previous month, Next month and Today change only the
+shown month (a month back, a month ahead, today's month); the value and `onChange` stay.
+A month with no day in [min, max] is never shown: a press that would page there does
+nothing. The paged month is JS state tied to the value it was set under, so any new
+value, typed, picked or set by the app, and any pick, even of the selected day where
+the paged grid shows it, shows the value's month again. Focus stays in the grid: the
+buttons are unfocusable, and a press on an unfocusable target moves no focus ("Primary
+presses without a focus destination"), so native emphasis keeps the selection accent.
+JS cannot move native focus, and the focused cell's node may not exist in the shown
+month, so a header press gives the focused node (through the same swapped pair) the
+shown month's day with the value's day number, clamped to the month's length and to
+[min, max]; that cell is always enabled. Paging back to the value's month puts the node
+on the value again. Keys then act from that cell: an arrow from it picks a day of the
+shown month (or pages from it at the grid's edge), and Space picks it. AppKit rings the
+whole calendar after a header press and shows no focused day (`cal-native-after-next.png`);
+what its keys do from there is unmeasured.
 
 "Today" is read from `new Date()` with the local getters. One `setTimeout` per mounted
 calendar fires at the next local midnight; a new day rerenders and re-arms. The calendar
@@ -5442,15 +5476,18 @@ portals a passive popover (`navigation: "none"`, side bottom, align start, offse
 holds a non-focusable calendar. The native field is then always controlled with
 `value_change` on, so typed edits move the calendar and a day click can request the
 value; an uncontrolled picker keeps its date in JS state. It opens on a non-repeated,
-unmodified Return and on a press anywhere on the field, arrows included; Alt+Down and
-Cmd+Down only step. It closes on Escape (no rollback), on blur, on a day click (one batch:
-`set_stepper_value` and the layer's `remove`; a click on the selected day removes the
-layer only), and on native `request_close` from an outside press or window
-deactivation. Header buttons in the overlay change the date and keep it open. Each close
-counts a serial that keys the layer, because native never shows a dismissed popover
-again. **DEVIATIONS** from AppKit, which keeps its overlay open: Tansy closes it on blur
-and on window deactivation (as ComboBox does). Escape inside a modal also reaches the
-modal's `request_close`, because no native link ties the field to its overlay.
+unmodified Return and on a press on the field outside its arrows; the stepper arrows
+step and never open it (AppKit: 25→26→27→26), and Alt+Down and Cmd+Down only step.
+Return while open keeps it open, as AppKit's does. A day click sets the date and keeps
+the overlay open (R5, AppKit parity): one batch with `set_stepper_value`, and a click on
+the selected day sends nothing. Header buttons page the overlay's shown month only. It
+closes on Escape (no rollback), on blur, and on native `request_close` from an outside
+press or window deactivation. Closing on deactivation is AppKit parity: AppKit's
+overlay closes when the app deactivates and stays closed after reactivation (CUA-2).
+Each close counts a serial that keys the layer, because native never shows a dismissed
+popover again. **DEVIATIONS** from AppKit: Tansy closes the overlay on blur (Tab), where
+AppKit keeps it open, as ComboBox does. Escape inside a modal also reaches the modal's
+`request_close`, because no native link ties the field to its overlay.
 Layout props in the picker's `style` apply to the field inside the anchor View.
 Visual parity with NSDatePicker's calendar is DP-9's on-screen check.
 
