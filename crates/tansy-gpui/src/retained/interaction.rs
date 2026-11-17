@@ -226,7 +226,14 @@ impl Renderer {
         let tooltip_changed = self.move_tooltip(position);
         let divider_changed = self.hover_divider(position);
         let disclosure_changed = self.hover_disclosure(Some(position), false);
-        hover || focus_changed || tooltip_changed || divider_changed || disclosure_changed
+        // Only shown overlay indicators have strips to hold, so at rest this is free.
+        let indicator_changed = self.animation.hover_indicators(Some(position));
+        hover
+            || focus_changed
+            || tooltip_changed
+            || divider_changed
+            || disclosure_changed
+            || indicator_changed
     }
 
     /// Runs only for real `MouseMove` dispatch, before the ordinary hover position updates.
@@ -251,7 +258,8 @@ impl Renderer {
         let disclosure = self.hover_disclosure(None, false);
         let stepper = self.stepper_hold.is_some();
         self.revalidate_stepper(tree);
-        effect.repaint || shown || disclosure || stepper
+        let indicator = self.animation.hover_indicators(None);
+        effect.repaint || shown || disclosure || stepper || indicator
     }
 
     /// Whether a press is held, so pointer-only responder rules do not affect other actions.

@@ -29,6 +29,7 @@ mod element;
 mod focus;
 mod hit;
 pub(crate) mod image;
+mod indicator;
 mod input;
 mod input_lines;
 mod interaction;
@@ -812,6 +813,18 @@ impl Renderer {
                     && (open || self.animation.closing(id))
                     && props(live(tree, id)).is_some_and(|props| !props.hidden)
             })
+    }
+
+    /// When an overlay scroll indicator's hold ends and its fade must start, if any
+    /// indicator is held without a frame driving it.
+    pub(crate) fn indicator_deadline(&self) -> Option<std::time::Instant> {
+        self.animation.indicator_deadline()
+    }
+
+    /// Follows the system scroller style: `true` (overlay) hides scroll indicators at
+    /// rest, `false` (legacy) always shows them. Returns whether it changed.
+    pub(crate) fn set_overlay_scrollers(&mut self, overlay: bool) -> bool {
+        self.animation.set_overlay_scrollers(overlay)
     }
 
     /// Returns the earliest current closing deadline, if any.
@@ -1932,8 +1945,12 @@ impl Renderer {
                 continue;
             };
             let input = remaining;
-            moved |= state.consume(&mut remaining);
+            let consumed = state.consume(&mut remaining);
+            moved |= consumed;
             let id = self.nodes.get(slot).id;
+            if consumed {
+                self.animation.indicator_scrolled(id);
+            }
             self.windowed_scrolled(id, input);
         }
         self.a11y_dirty |= moved;

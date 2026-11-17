@@ -766,6 +766,10 @@ impl Renderer {
         scroll.place_logical(along(geometry.axis, desired));
         let moved = scroll.logical_offset() != before;
         self.a11y_dirty |= moved;
+        if moved {
+            let id = self.nodes.get(slot).id;
+            self.animation.indicator_scrolled(id);
+        }
         moved
     }
 
@@ -1166,7 +1170,11 @@ impl Renderer {
             ListReveal::Pinned { .. } => offset,
         };
         if let Some(scroll) = self.nodes.get_mut(slot).scroll.as_deref_mut() {
+            let before = scroll.logical_offset();
             scroll.place_logical(along(geometry.axis, desired));
+            if scroll.logical_offset() != before {
+                self.animation.indicator_scrolled(traversal.list);
+            }
         }
     }
 
@@ -2743,7 +2751,9 @@ impl Renderer {
             .scroll
             .as_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"));
-        scroll.consume(&mut along(geometry.axis, current - desired));
+        if scroll.consume(&mut along(geometry.axis, current - desired)) {
+            self.animation.indicator_scrolled(id);
+        }
     }
 
     /// Logical row of mounted direct row `row` of list `list`: its binding in a
@@ -4785,12 +4795,16 @@ impl Renderer {
                 ListReveal::Offset(desired) => desired,
                 ListReveal::Pinned { .. } => current,
             };
-        self.nodes
+        if self
+            .nodes
             .get_mut(slot)
             .scroll
             .as_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"))
-            .consume(&mut along(geometry.axis, current - desired));
+            .consume(&mut along(geometry.axis, current - desired))
+        {
+            self.animation.indicator_scrolled(list);
+        }
         self.focus.reveal = Some(list);
         self.a11y_dirty = true;
     }
@@ -4809,12 +4823,16 @@ impl Renderer {
             "pagedown" => current + f64::from(geometry.viewport),
             _ => return,
         };
-        self.nodes
+        if self
+            .nodes
             .get_mut(slot)
             .scroll
             .as_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"))
-            .consume(&mut along(geometry.axis, current - desired));
+            .consume(&mut along(geometry.axis, current - desired))
+        {
+            self.animation.indicator_scrolled(list);
+        }
         self.a11y_dirty = true;
     }
 
@@ -4855,7 +4873,9 @@ impl Renderer {
             .as_deref_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"));
         let mut delta = along(geometry.axis, current - desired);
-        scroll.consume(&mut delta);
+        if scroll.consume(&mut delta) {
+            self.animation.indicator_scrolled(list);
+        }
         // The arithmetic row has no core path; the list supplies the path through
         // outer scroll ancestors without changing keyboard focus.
         self.focus.reveal = Some(list);

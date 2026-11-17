@@ -1073,6 +1073,9 @@ impl Renderer {
                 self.counters.input_reveals += 1;
             }
             self.a11y_dirty |= reveal.moved;
+            if reveal.moved {
+                self.animation.indicator_scrolled(id);
+            }
         }
     }
 
@@ -1344,6 +1347,9 @@ impl Renderer {
             })
         });
         self.a11y_dirty |= moved;
+        if moved {
+            self.animation.indicator_scrolled(id);
+        }
         moved
     }
 
@@ -2929,6 +2935,9 @@ impl Renderer {
             self.counters.input_reveals += 1;
         }
         self.a11y_dirty |= moved;
+        if moved {
+            self.animation.indicator_scrolled(id);
+        }
         if outer != Some(id) {
             return Vec::new();
         }

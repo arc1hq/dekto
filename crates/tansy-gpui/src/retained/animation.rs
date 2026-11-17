@@ -224,6 +224,8 @@ pub(super) struct Animations {
     /// A transitioning reorder source and the factor its displayed opacity is scaled
     /// by, for one recording (see `dim_transitioning`).
     dimmed: Option<(NodeId, f32)>,
+    /// Overlay scroll indicators that are not hidden; empty at rest.
+    indicators: super::indicator::Indicators,
 }
 
 impl Animations {
@@ -257,6 +259,48 @@ impl Animations {
         self.modals.remove(&id);
         self.running.remove(&id);
         self.transitions.remove(&id);
+        self.indicators.remove(id);
+    }
+
+    /// Follows the system scroller style: `true` hides scroll indicators at rest.
+    /// Returns whether it changed.
+    pub(super) fn set_overlay_scrollers(&mut self, overlay: bool) -> bool {
+        self.indicators.set_overlay(overlay)
+    }
+
+    /// Content of scroll area `id` moved through scrolling (wheel, keys, a reveal, a
+    /// programmatic scroll or autoscroll), never through layout anchoring or a clamp:
+    /// its overlay indicator shows and its hold restarts.
+    pub(super) fn indicator_scrolled(&mut self, id: NodeId) {
+        self.indicators.scrolled(id);
+    }
+
+    /// The alpha this recording draws `area`'s indicators with, from the frame's
+    /// clock; marks the frame as needing a successor while it moves.
+    // Called once per drawn scroll area with overflow; see `Indicators::sample`.
+    #[inline]
+    pub(super) fn indicator(&mut self, area: &super::indicator::Area) -> f32 {
+        let sample = self.indicators.sample(
+            area,
+            super::indicator::Frame {
+                now: self.frame_time,
+                recording: self.recording,
+                snap: self.reduce_motion,
+            },
+        );
+        self.painted |= sample.animating;
+        sample.alpha
+    }
+
+    /// Re-resolves which shown indicator the pointer holds; `None` once it left the
+    /// window. Returns whether the frame must be drawn again.
+    pub(super) fn hover_indicators(&mut self, pointer: Option<gpui::Point<Pixels>>) -> bool {
+        self.indicators.hover(pointer)
+    }
+
+    /// When the surface timer must wake to start an indicator's fade.
+    pub(super) fn indicator_deadline(&self) -> Option<Instant> {
+        self.indicators.deadline()
     }
 
     /// Starts every animatable field that differs between `previous`, the decoration
@@ -476,6 +520,7 @@ impl Animations {
     pub(super) fn begin_frame(&mut self, cx: &App) {
         if self.running.is_empty()
             && self.transitions.is_empty()
+            && self.indicators.is_empty()
             && !self.modals.values().any(|motion| motion.tween.is_some())
         {
             self.frame_time = None;
@@ -498,6 +543,7 @@ impl Animations {
     /// Starts one recording of the frame; only the final one decides demand.
     pub(super) fn begin_recording(&mut self) {
         self.painted = false;
+        self.indicators.begin_recording();
         self.recording += 1;
         self.recorded = true;
     }
@@ -506,6 +552,7 @@ impl Animations {
     pub(super) fn end_frame(&mut self) -> Vec<NodeId> {
         let mut restore = Vec::new();
         self.recorded = false;
+        self.indicators.end_frame(self.recording);
         if !self.transitions.is_empty() {
             let latest = self.recording;
             self.transitions.retain(|&id, transition| {
@@ -520,7 +567,7 @@ impl Animations {
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {
-        if self.painted && !cx.reduce_motion() {
+        if (self.painted && !cx.reduce_motion()) || self.indicators.unstamped() {
             window.request_animation_frame();
         }
     }

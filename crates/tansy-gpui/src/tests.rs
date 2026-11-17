@@ -122,6 +122,8 @@ mod incremental;
 
 mod scroll;
 
+mod scroll_indicators;
+
 mod hover;
 
 pub(crate) mod probe;

@@ -47,7 +47,8 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 # NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: tansy-gpui resolves
 # the system text selection colours under the window's effective appearance.
 # NSButton and NSControl: tansy-gpui greys the close button for in-window sheets.
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "objc2-core-foundation", "block2"] }
+# NSScroller: tansy-gpui reads the preferred scroller style, so overlay indicators hide at rest.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "objc2-core-foundation", "block2"] }
 # macOS only: `NSAppearance::performAsCurrentDrawingAppearance` takes a block; exact version
 # already locked through objc2-app-kit.
 block2 = "=0.6.2"

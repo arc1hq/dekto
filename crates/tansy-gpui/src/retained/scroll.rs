@@ -1,5 +1,6 @@
 //! Native scroll state: per-container offsets owned by Rust, wheel deltas routed from
-//! the innermost container outwards, and the static overlay indicator.
+//! the innermost container outwards, and the overlay indicator's geometry (its
+//! visibility is `indicator.rs`'s).
 //!
 //! Offsets are logical points measured from the top-left of the content, so a change of
 //! display scale keeps the visible content in place. Each frame's layout clamps every
@@ -30,6 +31,8 @@ pub(super) struct OrdinaryScroll {
     axes: Scroll,
     offset: Axes,
     max: Axes,
+    /// No frame has drawn its indicator yet; the first one flashes it.
+    unflashed: bool,
 }
 
 impl OrdinaryScroll {
@@ -39,6 +42,7 @@ impl OrdinaryScroll {
             axes,
             offset: Axes::ZERO,
             max: Axes::ZERO,
+            unflashed: true,
         })
     }
 
@@ -138,6 +142,8 @@ pub(super) enum ScrollState {
         axes: Scroll,
         offset: LogicalAxes,
         max: LogicalAxes,
+        /// No frame has drawn its indicator yet; the first one flashes it.
+        unflashed: bool,
     },
 }
 
@@ -149,6 +155,7 @@ impl ScrollState {
                 axes,
                 offset: LogicalAxes::ZERO,
                 max: LogicalAxes::ZERO,
+                unflashed: true,
             })
         } else {
             OrdinaryScroll::new(axes).map(Self::Ordinary)
@@ -172,6 +179,7 @@ impl ScrollState {
                 axes: current,
                 offset,
                 max,
+                ..
             } => {
                 *current = axes;
                 clamp_logical(axes, offset, max);
@@ -206,7 +214,10 @@ impl ScrollState {
 
     /// Clamps a list without narrowing its logical maximum or offset.
     pub(super) fn clamp_logical(&mut self, maximum: LogicalAxes) {
-        let Self::List { axes, offset, max } = self else {
+        let Self::List {
+            axes, offset, max, ..
+        } = self
+        else {
             unreachable!("logical maxima belong to lists");
         };
         *max = maximum;
@@ -216,7 +227,10 @@ impl ScrollState {
     /// Moves a list to a restored anchor position exactly, then clamps it into the
     /// maximum from `clamp_logical`. Not input: it leaves no wheel remainder.
     pub(super) fn place_logical(&mut self, position: LogicalAxes) {
-        let Self::List { axes, offset, max } = self else {
+        let Self::List {
+            axes, offset, max, ..
+        } = self
+        else {
             unreachable!("anchored positions belong to lists");
         };
         *offset = position;
@@ -251,6 +265,16 @@ impl ScrollState {
     /// Applies a displacement obtained from existing f32 focus geometry.
     pub(super) fn consume_drawing(&mut self, delta: Axes) -> bool {
         self.consume(&mut delta.into())
+    }
+
+    /// Whether a frame drawing its indicator for the first time must flash it; true
+    /// once per scroll area, and cleared by asking.
+    pub(super) fn take_flash(&mut self) -> bool {
+        let unflashed = match self {
+            Self::Ordinary(state) => &mut state.unflashed,
+            Self::List { unflashed, .. } => unflashed,
+        };
+        std::mem::take(unflashed)
     }
 
     /// Computes small overlay geometry after taking the ratio in stored precision.

@@ -5920,3 +5920,74 @@ Across codegen units (8 interleaved rounds, ratio to v0):
 | focus 5000 tab_frame          | 1.062   | 0.989   | 1.023  | 0.972  | 1.045   | 0.943   |
 | `views_1000` quiet            | 1.104   | 1.009   | 1.007  | 1.005  | 1.100   | 1.001   |
 | held over siblings_5000 quiet | 1.015   | 1.025   | 1.011  | 1.002  | 0.979   | 0.970   |
+
+## Overlay scroll indicators hide at rest (SC-1)
+
+With the overlay scroller style (`NSScroller.preferredScrollerStyle == .overlay`, System
+Settings → Show scroll bars "When scrolling", or "Automatically" without a mouse),
+the 6 pt indicator bars of ScrollViews, Lists and multiline TextInputs are hidden at
+rest, as AppKit's knobs are. With the legacy style ("Always"), or where the platform
+reports no style (headless tests, other platforms), every bar is always drawn, as before
+SC-1. Tansy has no legacy track; that gap is unchanged.
+
+**AppKit's numbers, read without a screen.** An offscreen probe
+(`/tmp/tansy-sc1/probe/`, activation policy `.prohibited`, no window ordered on screen)
+drove `NSScrollerImpPair`, the private object NSScrollView uses for overlay scrollers,
+with a delegate that logs what AppKit asks for. It also polled a real NSScrollView's
+knob alpha in an unordered window:
+
+| Event                                                                          | AppKit asks for                                                                   |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| content scrolled (wheel, gesture, `scrollToPoint` + `reflectScrolledClipView`) | knob alpha 1, duration 0                                                          |
+| 0.5 s after the last scroll, or after a scroll gesture ends                    | knob alpha 0, duration 0.25 s                                                     |
+| `flashScrollers`                                                               | alpha 1 over 0.5 s, then alpha 0 over 0.25 s starting 1.0 s after the flash       |
+| `mouseEnteredScroller` on the knob's scroller                                  | expansion 0.125 s, knob and track alpha 1; hide 0.5 s after `mouseExitedScroller` |
+
+The sampled fade is S-shaped and about half way at its midpoint, so Tansy uses GPUI's
+`ease_in_out`. A content-size change of a real NSScrollView (2000 → 4000 pt) and its
+first attachment did not flash, but that window never reached a screen, so this does
+not show what AppKit does on screen.
+
+**Behaviour.** Every scroll that moves an offset shows the bar at once and restarts a
+500 ms hold, then the bar fades out over 250 ms. Sources: wheel and trackpad (only the
+containers that moved), keyboard focus reveals (`reveal_rect`), list keyboard reveals
+and page/home/end, placeholder reveals, programmatic list scrolls (`place_list_scroll`)
+and keyboard traversal reveals, multiline caret reveals, and selection and reorder
+autoscroll. Layout anchoring, restores, clamps and `reset_list_offset` move offsets
+without showing anything, as a content-size change does not show AppKit's knob. Each
+area flashes once (fade in 500 ms, hold to 1 s, fade out 250 ms) on the first frame
+that draws it with overflow; a remounted node is a new area. While the pointer is over
+the 17 pt strip (AppKit's regular overlay scroller width on macOS 26) along the edge of
+a shown or fading bar, the bar stays fully shown. Leaving the strip or the window
+restarts the hold. Hover is resolved on every pointer move and, against the strips just recorded, after every frame's recording at the still pointer, so a wheel under a resting pointer holds the bar and an area that moves away releases it. A hidden bar ignores the pointer. Tansy's bar has no hit region,
+so it never intercepts presses, shown or hidden. Reduce Motion skips both fades: a bar
+appears at full alpha and disappears when its hold ends.
+
+**Cost.** `Animations` keeps a sparse `HashMap<NodeId, Shown>` of bars that are not
+hidden (`retained/indicator.rs`). At rest it is empty, so `begin_frame` reads no clock
+for it, a drawn scroll area with overflow costs one emptiness test, pointer moves test
+nothing, and no frame or timer is requested. `ScrollState` gains one flag for the
+flash, and `NodeState` keeps its size. Alpha is a pure function of the latest activity,
+hover and the frame's clock. A rehover second recording therefore draws the same value,
+and an occluded window that misses frames catches up. The hold is waited out by one
+surface timer (`Surface::arm_indicator_timer`, re-armed after every paint like the
+tooltip timer); frames are requested only while an alpha moves. Activity noted during
+a recording, after the clock was read (only a first-frame flash), requests exactly one
+frame to stamp it, even under Reduce Motion. Entries the final recording did not draw
+are dropped at `end_frame`, so culled, scrolled-out and detached areas are hidden when
+drawn again.
+
+**Style reads.** `crate::scroller::Preference` reads `preferredScrollerStyle` at
+startup and on every window activation (the reduce-motion path), never per frame. Tansy
+does not subscribe to `NSPreferredScrollerStyleDidChangeNotification`, so a change made
+while Tansy stays active applies at the next activation. Root `Cargo.toml` enables
+objc2-app-kit's `NSScroller` feature for the binding.
+
+**Not established; for the next on-screen check:** the 500 ms hold and 250 ms fade on
+screen; whether AppKit flashes on window appearance and on a content-size change;
+whether hovering the hidden knob's strip reveals it (the imp reveals once told the
+pointer entered, but the pair-level pointer calls did nothing, so the tracking rule
+lives in NSScroller); and AppKit's Reduce Motion behaviour. Known differences: AppKit
+expands the knob and shows a track on hover, and Tansy does not; AppKit holds the knob
+while trackpad fingers rest mid-gesture, and Tansy times the hold from the last moved
+offset; AppKit's knob can be dragged, and Tansy's cannot.

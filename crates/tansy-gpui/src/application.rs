@@ -24,6 +24,17 @@ const DATE_COMMIT_DELAY_MS: u64 = 500;
 
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
+/// The one wake for the end of an overlay scroll indicator's hold: its task and the
+/// deadline it was armed for.
+#[derive(Default)]
+pub(crate) struct IndicatorTimer {
+    task: Option<gpui::Task<()>>,
+    deadline: Option<std::time::Instant>,
+    /// Wakes armed since the surface began.
+    #[cfg(test)]
+    pub(crate) starts: usize,
+}
+
 /// The one pending-digit wake of the focused date field (A1): its task, and the
 /// buffer generation it was armed for.
 #[derive(Default)]
@@ -64,6 +75,7 @@ pub(crate) struct Surface {
     pub(crate) alerts: std::cell::RefCell<Option<crate::prompt::Controller>>,
     _activation_subscription: gpui::Subscription,
     motion: Option<crate::motion::Preference>,
+    scroller: Option<crate::scroller::Preference>,
     pub(crate) tree: Tree,
     pub(crate) renderer: Renderer,
     pub(crate) root: NodeId,
@@ -89,6 +101,7 @@ pub(crate) struct Surface {
     tooltip_timer_deadline: Option<std::time::Instant>,
     #[cfg(test)]
     pub(crate) tooltip_timer_starts: usize,
+    pub(crate) indicator_timer: IndicatorTimer,
     #[cfg(test)]
     pub(crate) modal_timer_starts: usize,
     modal_timer_deadline: Option<std::time::Instant>,
@@ -152,9 +165,7 @@ impl Surface {
         let activation_subscription =
             cx.observe_window_activation(window, |surface, window, cx| {
                 if window.is_window_active() {
-                    if let Some(motion) = &surface.motion {
-                        motion.refresh(cx);
-                    }
+                    surface.refresh_preferences(cx);
                     // Accent and contrast change in System Settings, while another
                     // app is active.
                     surface.refresh_selection_colors(window, cx);
@@ -213,6 +224,7 @@ impl Surface {
             alerts: std::cell::RefCell::default(),
             _activation_subscription: activation_subscription,
             motion: None,
+            scroller: None,
             tree,
             renderer,
             root,
@@ -240,6 +252,7 @@ impl Surface {
             tooltip_timer_deadline: None,
             #[cfg(test)]
             tooltip_timer_starts: 0,
+            indicator_timer: IndicatorTimer::default(),
             #[cfg(test)]
             modal_timer_starts: 0,
             modal_timer_deadline: None,
@@ -286,6 +299,71 @@ impl Surface {
     ) {
         preference.refresh(cx);
         self.motion = Some(preference);
+    }
+
+    /// Follows the system scroller style from now on: read now and on every
+    /// activation (the activation observer notifies), never per frame. Without a
+    /// preference, or when it reports nothing, indicators are always shown.
+    pub(crate) fn follow_scroller_style(
+        &mut self,
+        preference: crate::scroller::Preference,
+        cx: &mut Context<Self>,
+    ) {
+        self.scroller = Some(preference);
+        if self.refresh_scroller_style() {
+            cx.notify();
+        }
+    }
+
+    /// Re-reads the motion and scroller-style preferences, on activation.
+    fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
+        if let Some(motion) = &self.motion {
+            motion.refresh(cx);
+        }
+        self.refresh_scroller_style();
+    }
+
+    /// Reads the scroller style; returns whether the renderer's changed.
+    fn refresh_scroller_style(&mut self) -> bool {
+        let Some(overlay) = self
+            .scroller
+            .as_ref()
+            .and_then(crate::scroller::Preference::overlay)
+        else {
+            return false;
+        };
+        self.renderer.set_overlay_scrollers(overlay)
+    }
+
+    /// Owns at most one wake for the end of an overlay scroll indicator's hold; the
+    /// frame it requests starts the fade, whose own frames finish it. Dropping a
+    /// replaced task cancels its timer. A window at rest arms nothing.
+    pub(crate) fn arm_indicator_timer(&mut self, cx: &mut Context<Self>) {
+        let deadline = self.renderer.indicator_deadline();
+        if deadline == self.indicator_timer.deadline {
+            return;
+        }
+        self.indicator_timer.task = None;
+        self.indicator_timer.deadline = deadline;
+        if let Some(deadline) = deadline {
+            #[cfg(test)]
+            {
+                self.indicator_timer.starts += 1;
+            }
+            let timer = cx
+                .background_executor()
+                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
+            self.indicator_timer.task = Some(cx.spawn(async move |surface, cx| {
+                timer.await;
+                let _ = surface.update(cx, |surface, cx| {
+                    // Cleared before the frame re-arms, so a wake that finds the hold
+                    // still running (it was extended) arms again rather than stopping.
+                    surface.indicator_timer.task = None;
+                    surface.indicator_timer.deadline = None;
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     fn image_events(&self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -1796,6 +1874,7 @@ pub fn run_with_environment(
                 surface.clipboard.limiter = limiter;
                 surface.launch_title = launch_title;
                 surface.follow_motion(crate::motion::Preference::platform(), cx);
+                surface.follow_scroller_style(crate::scroller::Preference::platform(), cx);
                 surface.retired = callbacks.retired;
                 surface.diagnostic = Rc::from(callbacks.diagnostic);
                 surface.image_roots = options.image_roots;

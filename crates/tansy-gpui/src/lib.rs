@@ -14,6 +14,7 @@ mod overlay;
 mod paragraph;
 mod prompt;
 mod retained;
+mod scroller;
 mod selection_colors;
 mod style;
 mod transport;

@@ -159,6 +159,7 @@ impl Renderer {
                         .unwrap_or_else(|| unreachable!("the viewport came from its scroll"));
                     if state.consume(&mut remaining) {
                         moved = true;
+                        self.animation.indicator_scrolled(node.id());
                         self.windowed_scrolled(node.id(), input);
                     }
                 }

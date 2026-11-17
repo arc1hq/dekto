@@ -471,11 +471,14 @@ impl Renderer {
         self.animation.ensure_clock(cx);
         self.record_frame(tree, fill, bounds, window, &text);
         let effect = self.rehover(tree);
+        // Against the strips just recorded, at the still pointer: a bar shown under it
+        // is held, and one whose area moved away from it is released. Free at rest.
+        let held = self.animation.hover_indicators(self.interaction.pointer);
         if effect.relayout {
             self.animation.ensure_clock(cx);
             self.layout(tree, bounds, window);
         }
-        if effect.repaint || effect.relayout {
+        if effect.repaint || effect.relayout || held {
             // Rehover can start a transition in a frame that had nothing animating.
             self.animation.ensure_clock(cx);
             self.record_frame(tree, fill, bounds, window, &text);
@@ -2283,16 +2286,16 @@ fn record_input(
     let outer = scratch.clips.bounds(visited.context.clip);
     // A multiline input scrolls its own rows and takes wheel input like a container.
     let mut indicators = [None, None];
+    let mut indicator_alpha = 0.0;
     let mut offset = Pixels::ZERO;
-    if let Some(&scroll) = state.scroll.as_deref() {
-        traversal.hits.push_scroller(
-            ticket,
-            visited.bounds,
-            outer.unwrap_or_else(|| traversal.hits.viewport()),
-            visited.context.scroller,
-        );
+    if let Some(scroll) = state.scroll.as_deref_mut() {
+        let clip = outer.unwrap_or_else(|| traversal.hits.viewport());
+        traversal
+            .hits
+            .push_scroller(ticket, visited.bounds, clip, visited.context.scroller);
         let own = padding_box(visited.bounds, traversal.layout.border(state.layout), scale);
         indicators = scroll.indicators(own);
+        indicator_alpha = shown_indicators(traversal.animation, scroll, id, indicators, own, clip);
         offset = px(scroll.drawing_offset().y);
     }
     if state.interest.any() {
@@ -2359,12 +2362,37 @@ fn record_input(
         );
         scratch.ops.push(PaintOp::Input { slot: visited.slot });
     }
-    for bar in indicators.into_iter().flatten() {
-        scratch.quad(ClippedQuad {
-            quad: indicator(bar, visited.opacity),
-            clip: visited.context.clip,
-        });
+    if indicator_alpha > 0.0 {
+        for bar in indicators.into_iter().flatten() {
+            scratch.quad(ClippedQuad {
+                quad: indicator(bar, visited.opacity * indicator_alpha),
+                clip: visited.context.clip,
+            });
+        }
     }
+}
+
+/// The alpha `id`'s overflowing indicator `bars` draw with in this recording: always
+/// one without overlay scrollers, otherwise per `indicator.rs`. The first recording
+/// that draws an area's bars asks for its flash.
+fn shown_indicators(
+    animation: &mut super::animation::Animations,
+    scroll: &mut super::scroll::ScrollState,
+    id: tansy_core::NodeId,
+    bars: [Option<Bounds<Pixels>>; 2],
+    viewport: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+) -> f32 {
+    if bars.iter().all(Option::is_none) {
+        return 0.0;
+    }
+    animation.indicator(&super::indicator::Area {
+        id,
+        flash: scroll.take_flash(),
+        bars,
+        viewport,
+        clip,
+    })
 }
 
 /// Queues the text an input shows in place, moved to a reorder preview's `content` box
@@ -2429,7 +2457,8 @@ fn visit_clipping(
         clip: Some(inner_id),
         scroller: context.scroller,
     };
-    if let Some(&scroll) = state.scroll.as_deref() {
+    let id = state.id;
+    if let Some(scroll) = state.scroll.as_deref_mut() {
         children.scroller = Some(traversal.hits.push_scroller(
             ticket,
             bounds,
@@ -2441,11 +2470,15 @@ fn visit_clipping(
         if !children.row_root {
             children.parent = children.parent.scrolled(scroll.drawing_offset(), scale);
         }
-        for bar in scroll.indicators(own).into_iter().flatten() {
-            stack.push(scratch.defer(ClippedQuad {
-                quad: indicator(bar, opacity),
-                clip: Some(inner_id),
-            }));
+        let bars = scroll.indicators(own);
+        let alpha = shown_indicators(traversal.animation, scroll, id, bars, own, inner);
+        if alpha > 0.0 {
+            for bar in bars.into_iter().flatten() {
+                stack.push(scratch.defer(ClippedQuad {
+                    quad: indicator(bar, opacity * alpha),
+                    clip: Some(inner_id),
+                }));
+            }
         }
     }
     let header = if children.row_root {

@@ -1192,15 +1192,6 @@ impl Renderer {
             let mut moved = false;
             if let Some(scroll) = state.scroll.as_mut() {
                 let offset = scroll.logical_offset();
-                let adjustment = |start: f64, length: f64, viewport: f64, offset: f64| {
-                    if start < offset || length > viewport {
-                        offset - start
-                    } else if start + length > offset + viewport {
-                        offset + viewport - start - length
-                    } else {
-                        0.0
-                    }
-                };
                 let mut delta = super::scroll::LogicalAxes {
                     x: adjustment(
                         left - logical(border.left),
@@ -1245,6 +1236,9 @@ impl Renderer {
             top += logical(placement.y);
             parent = state.parent;
             child = slot;
+            if moved {
+                self.animation.indicator_scrolled(state.id);
+            }
             if moved && list {
                 moved_lists.push(slot);
             }
@@ -1748,6 +1742,19 @@ pub(super) fn descendant_of(mut node: NodeRef<'_>, ancestor: NodeId) -> bool {
             return false;
         };
         node = parent;
+    }
+}
+
+/// How far a scroll container at `offset` with a `viewport`-long view along one axis
+/// moves so `length` points from `start` are in view: to the start when the range
+/// begins before the view or is longer than it, to the end when it ends after it.
+fn adjustment(start: f64, length: f64, viewport: f64, offset: f64) -> f64 {
+    if start < offset || length > viewport {
+        offset - start
+    } else if start + length > offset + viewport {
+        offset + viewport - start - length
+    } else {
+        0.0
     }
 }
 
