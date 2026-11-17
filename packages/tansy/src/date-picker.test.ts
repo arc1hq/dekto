@@ -650,10 +650,14 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
   // weekday fallback (37 B),
   // one-row truncation (about 14 B), the hairline (about 13 B), and the measured
   // NSDatePicker positions, glyphs and two palette entries per appearance.
-  expect(overlay).toBeLessThanOrEqual(3960);
-  expect(calendar).toBeLessThanOrEqual(3260);
+  // DP-FIX-2c measured 3,978 B, 3,276 B and 4,145 B against 3,956 B, 3,251 B and
+  // 4,119 B: the box's heavier bottom edge, a line View and its style (23 to 31 B);
+  // the 18.5 pt pitch, the 19 × 16 fill, the 0.5 pt border and the new inks net
+  // out against today's dropped bold (-1 to +6 B).
+  expect(overlay).toBeLessThanOrEqual(3980);
+  expect(calendar).toBeLessThanOrEqual(3280);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4125);
+  expect(both).toBeLessThanOrEqual(4150);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

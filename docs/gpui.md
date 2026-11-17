@@ -5423,16 +5423,22 @@ rotated by `first_weekday`, a 1 pt hairline, and a grid View that declares role 
 `focus_group: {orientation: "both", columns: 7, wrap: false, activation: "automatic"}`.
 The grid always holds 42 cells (six rows) starting on the first weekday on or before the
 1st, grey days of the adjacent months included. Each cell is one pressable, focusable
-paragraph, absolutely placed on an 18 × 18 pitch, so a cell costs two nodes (Text and
+paragraph, absolutely placed on an 18.5 × 18 pitch, so a cell costs two nodes (Text and
 Raw); `role()` gives a paragraph under a View a focus stop that `activates`. A cell's
 label is the long date formatted in JS from `long_date_pattern`, `months`, `weekdays`
 and `digits` with the v45 grammar (native's DP-5 formatter is not reachable from JS). The
 cell for the value declares `selected`; cells outside [min, max], and every cell of a
 disabled calendar, declare `disabled` and have neither focus nor press. The calendar box
-is 138.5 × 148 (A8) with a square 1 pt border: a 21 pt header row, a 14.5 pt weekday row,
-the hairline, 1 pt of space and a 126 × 108 grid inside 5.25 pt side padding, so the grid
-runs from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran 2 pt past
-it).
+is 138.5 × 148 (A8) with a square 0.5 pt border and 0.5 pt of top padding, so the rows
+sit where a 1 pt border put them: a 21 pt header row, a 14.5 pt weekday row, the
+hairline, 1 pt of space and a 108 pt grid inside 2.5 pt side padding, so the grid runs
+from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran 2 pt past it).
+AppKit draws its bottom edge heavier, about 1 pt (CUA-2: 193 then 224 Light, 58 then 88
+Dark, against one 0.5 pt pixel of about 232 / 56 on the other sides). Tansy has one border
+width for all sides, so the box's last child is a 0.5 pt line absolutely placed inside
+the bottom border (which paints over children) in the dim ink, 189 / 94. AppKit's drawn
+box measures 137.5 × 147.5 pt in the captures; the frame keeps A8's 138.5 × 148, with
+a point more to the right and half a point more below (DP-FIX-2c).
 
 Geometry and glyphs are measured from NSDatePicker (CUA-2 captures, DP-FIX-2b), in points
 from the box's outer edge. The title "Nov 2026" is 13 pt bold, one row, its ink at x 4.
@@ -5440,10 +5446,16 @@ The header controls are 14.5 pt wide Text centred at x 100.5, 115 and 129.5, abo
 SF's ◀ and ▶ at 10 pt (6.25 pt triangles; AppKit's measure 6 × 7) and ● at 9 pt (a 7.1 pt
 dot; AppKit's is 7 pt), all in the secondary grey. The weekday row's ink is centred at y
 28.75 and the hairline sits at y 36.5 (N6). Weekday names and day digits are right
-aligned (N7): both end 2.25 pt left of their 18 pt column's right edge, because AppKit's
-digit ink ends 3 pt inside the selected fill and SF's digits have about 0.75 pt of right
-side bearing. A cell spends that as its 1 pt ring border plus 1.25 pt padding; a weekday
-label is an 18 pt box moved 2.25 pt left, so a name gets the column's full width. Names
+aligned (N7) on shared edges 18.5 pt apart (DP-FIX-2c; AppKit's ink edges step 37 device
+pixels): both end 2.25 pt left of the selected fill's right edge, because AppKit's digit
+ink ends 3 pt inside the fill and SF's digits have about 0.75 pt of right side bearing.
+A cell is AppKit's selected fill, 19 × 16 pt with radius 3, at x 3.5 + 18.5 × column and
+y 38.5 + 18 × row, so neighbouring cells overlap by 0.5 pt and only a selected one paints.
+It spends the 2.25 pt as its 1 pt ring border plus 1.25 pt padding. Its text keeps a
+16 pt line in the 14 pt content box: text is not clipped to its own box, so the digits
+stay where DP-FIX-2b's 18 pt cell drew them, ink top at y 43. A weekday label is an
+18.5 pt box moved 1.25 pt left, so its end is the digits' and a name gets the full pitch.
+Names
 take one row and clip. A row with any short name longer than three UTF-16 units, or with
 more than one unit and a first character at or above U+1100 (CJK "周日"), uses
 `weekdays_very_short` ("日") instead, so the seven columns stay distinct.
@@ -5457,9 +5469,11 @@ the overlay calendar, which focus never enters, always shows the grey form. Only
 selected cell declares the overlay. The box is NSDatePicker's (N8): white with a
 #e8e8e8 border in Light, #292929 (41) with #383838 in Dark. The hairline is #e6e6e6 /
 #3d3d3d. The weekday names, arrows and dot use AppKit's secondary grey (#7f7f7f, #9f9f9f,
-measured 127 and 159). The ink is ComboBox's text (#222222, #e6e6e6). Grey days and
-out-of-range days use a tertiary grey (#a6a6a6, #6e6e6e). Today's number is bold and
-accent-coloured. The ring is a
+measured 127 and 159). The ink is AppKit's label colour, measured 38 / 223 (#262626,
+#dfdfdf), also the title's. Grey days and out-of-range days use the tertiary label
+colour, measured 189 / 94 on adjacent-month days (#bdbdbd, #5e5e5e); AppKit draws
+out-of-range days fainter still (about 62 in Dark), a level Tansy does not reproduce.
+Today's number is accent-coloured at the regular weight, as AppKit draws it. The ring is a
 reserved transparent 1 pt cell border that becomes Button's pale focus blue (#99caff)
 through `focusStyle`, so the inline calendar shows a native ring on the focused day (A7)
 with no JS. That ring is drawn around the day, not around the whole calendar as AppKit

@@ -943,16 +943,28 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   const style = (id: number) => runtime.node(id).props.style as Look;
   const grid = runtime.grid();
   const box = runtime.node(grid).parent ?? 0;
-  const [header, weekdays, hairline] = runtime.node(box).children;
-  // Square 1 pt border ≈232 on white (N8).
+  const [header, weekdays, hairline, , bottom] = runtime.node(box).children;
+  // Square 0.5 pt border ≈232 on white (N8); 0.5 pt of padding keeps the rows where
+  // a 1 pt border put them.
   expect(style(box)).toMatchObject({
     width: { points: 138.5 },
     height: { points: 148 },
-    border_width: 1,
+    border_width: 0.5,
+    padding: [0.5, 2.5, 0, 2.5],
     border_color: [232, 232, 232, 255],
     background: [255, 255, 255, 255],
   });
   expect(style(box)).not.toHaveProperty("border_radius");
+  // The heavier bottom edge: a 0.5 pt line ≈193 (the dim ink's 189) inside the
+  // bottom border, the box's last child.
+  expect(runtime.node(box).children).toHaveLength(5);
+  expect(style(bottom ?? 0)).toMatchObject({
+    position: "absolute",
+    inset: ["auto", { points: 0 }, { points: 0 }, { points: 0 }],
+    height: { points: 0.5 },
+    background: [189, 189, 189, 255],
+  });
+  expect(runtime.node(bottom ?? 0).children).toEqual([]);
   // Header 21 pt over a 14.5 pt weekday row and a 1 pt hairline ≈230 (N6): the
   // grid starts at 38.5 pt and its six rows end at 146.5, inside the 147 pt border.
   expect(style(header ?? 0)).toMatchObject({ height: { points: 21 } });
@@ -978,10 +990,15 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     (entry) => accessibility(entry).role === "header",
   );
   expect(runtime.node(title ?? 0).props.number_of_lines).toBe(1);
-  // Weekday names and day digits end 2.25 pt left of their column's edge (N7).
+  // The header spans x 3 to 136.75 and the hairline 3 to 135.5, as before.
+  expect(style(header ?? 0)).toMatchObject({ margin: [0, -1.25, 0, 0] });
+  expect(style(hairline ?? 0)).toMatchObject({ margin: [0, 0, 1, 0] });
+  // Weekday names and day digits share right edges 18.5 pt apart (N7): a name's
+  // box ends at 20.25 + 18.5 × column, as a digit's text does.
   for (const id of runtime.node(weekdays ?? 0).children) {
     expect(style(id)).toMatchObject({
-      width: { points: 18 },
+      width: { points: 18.5 },
+      margin: [0, 1.25, 0, -1.25],
       text_align: "end",
       color: [127, 127, 127, 255],
     });
@@ -990,19 +1007,38 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
       ellipsize_mode: "clip",
     });
   }
-  for (const id of runtime.cells())
+  // A cell is AppKit's 19 × 16 selected fill with radius 3, at x 3.5 + 18.5 ×
+  // column and y 38.5 + 18 × row from the box's edge; the text keeps its 16 pt line.
+  for (const [index, id] of runtime.cells().entries())
     expect(style(id)).toMatchObject({
-      width: { points: 18 },
+      width: { points: 19 },
+      height: { points: 16 },
+      border_radius: 3,
+      inset: [
+        { points: Math.floor(index / 7) * 18 },
+        "auto",
+        "auto",
+        { points: 0.5 + (index % 7) * 18.5 },
+      ],
       text_align: "end",
       padding: [0, 1.25, 0, 0],
       border_width: 1,
+      line_height: 16,
     });
-  // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61.
+  // Day ink 38, adjacent-month ink 189 (AppKit's label and tertiary label).
+  const ink = (iso: string) => style(runtime.cell(spoken(iso))).color;
+  expect(ink("2026-11-11")).toEqual([38, 38, 38, 255]);
+  expect(ink("2026-12-01")).toEqual([189, 189, 189, 255]);
+  // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61,
+  // day ink 223, adjacent-month ink and the bottom line 94.
   runtime.publish({ color_scheme: "dark" });
   expect(style(box)).toMatchObject({
     background: [41, 41, 41, 255],
     border_color: [56, 56, 56, 255],
   });
+  expect(ink("2026-11-11")).toEqual([223, 223, 223, 255]);
+  expect(ink("2026-12-01")).toEqual([94, 94, 94, 255]);
+  expect(style(bottom ?? 0).background).toEqual([94, 94, 94, 255]);
   expect(style(hairline ?? 0).background).toEqual([61, 61, 61, 255]);
   expect(style(headerButton(runtime, "Today")).color).toEqual([
     159, 159, 159, 255,
@@ -1010,7 +1046,7 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   expectClean(runtime);
 });
 
-test("short weekday names too wide for the 18 pt column fall back to the very short ones", () => {
+test("short weekday names too wide for the 18.5 pt column fall back to the very short ones", () => {
   const row = (runtime: Runtime) => {
     const [weekdays] = runtime
       .node(runtime.node(runtime.grid()).parent ?? 0)
@@ -1105,7 +1141,7 @@ test("the selected day is grey with its own ink, and declares accent and white f
   runtime.render("calendar", { value: "2026-11-10" });
   expect(look("2026-11-10").style).toMatchObject({
     background: [220, 220, 220, 255],
-    color: [34, 34, 34, 255],
+    color: [38, 38, 38, 255],
   });
   expect(look("2026-11-10").selected).toEqual({
     background: [41, 98, 217, 255],
@@ -1135,7 +1171,7 @@ test("the selected day is grey with its own ink, and declares accent and white f
   runtime.render("calendar", { value: "2026-11-10" });
   expect(look("2026-11-10").style).toMatchObject({
     background: [70, 70, 70, 255],
-    color: [230, 230, 230, 255],
+    color: [223, 223, 223, 255],
   });
   expect(look("2026-11-10").selected).toEqual({
     background: [36, 88, 202, 255],
@@ -1149,25 +1185,30 @@ test("today refreshes at local midnight and on an environment delivery, with one
   runtime.render("calendar", { value: "2026-11-10" });
   const style = (iso: string) =>
     runtime.node(runtime.cell(spoken(iso))).props.style;
-  const bold = (iso: string) =>
-    (style(iso) as { font_weight?: string } | undefined)?.font_weight;
-  expect(bold("2026-11-17")).toBe("bold");
-  expect(bold("2026-11-18")).toBeUndefined();
+  // Today is the accent-inked day; AppKit draws it at the regular weight.
+  const accent = [41, 98, 217, 255];
+  const today = (iso: string) => {
+    const look = style(iso) as { color?: number[]; font_weight?: string };
+    expect(look.font_weight).toBeUndefined();
+    return look.color?.join() === accent.join();
+  };
+  expect(today("2026-11-17")).toBe(true);
+  expect(today("2026-11-18")).toBe(false);
   expect(runtime.timers.size).toBe(1);
   // The deadline is the next local midnight.
   const [armed] = [...runtime.timers.values()];
   expect(armed?.delay).toBe(local("2026-11-18", 0, 0) - local("2026-11-17"));
   runtime.clock.now = local("2026-11-18", 0, 0);
   runtime.fire();
-  expect(bold("2026-11-17")).toBeUndefined();
-  expect(bold("2026-11-18")).toBe("bold");
+  expect(today("2026-11-17")).toBe(false);
+  expect(today("2026-11-18")).toBe(true);
   expect(runtime.timers.size).toBe(1);
   // A time-zone change republishes an equal locale: today follows the clock.
   runtime.clock.now = local("2026-11-19", 1);
   const before = runtime.batches.length;
   runtime.publish();
   expect(runtime.batches).toHaveLength(before + 1);
-  expect(bold("2026-11-19")).toBe("bold");
+  expect(today("2026-11-19")).toBe(true);
   expect(runtime.timers.size).toBe(1);
   // A delivery on the same day re-arms and renders nothing.
   runtime.publish({

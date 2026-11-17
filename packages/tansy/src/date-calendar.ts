@@ -83,8 +83,9 @@ interface Swap {
 }
 
 /**
- * Box fill, box border, ink, dim ink, accent, unemphasized selection fill, the
- * secondary grey of the weekday row and header controls, and the weekday hairline.
+ * Box fill, box border, ink, dim ink (also the box's heavier bottom edge), accent,
+ * unemphasized selection fill, the secondary grey of the weekday row and header
+ * controls, and the weekday hairline.
  */
 type Palette = readonly [
   string,
@@ -97,15 +98,17 @@ type Palette = readonly [
   string,
 ];
 
-// The accent is A7's rendered system accent and the ink ComboBox's text (CB-0); the
-// dim ink is a tertiary grey. The rest is measured from NSDatePicker (CUA-2): box
-// fill and border (N8), selected-day grey (N9), the 127 / 159 of the weekday row,
-// arrows and today dot, and the hairline under the weekday row (N6).
+// The accent is A7's rendered system accent. The rest is measured from
+// NSDatePicker (CUA-2): box fill and border (N8), the day ink 38 / 223 and the
+// adjacent-month ink 189 / 94 (AppKit's label and tertiary label colours), whose
+// 189 / 94 also stands for the bottom edge's 193 / 88, the selected-day grey (N9),
+// the 127 / 159 of the weekday row, arrows and today dot, and the hairline under the
+// weekday row (N6).
 const LIGHT: Palette = [
   "#ffffff",
   "#e8e8e8",
-  "#222222",
-  "#a6a6a6",
+  "#262626",
+  "#bdbdbd",
   "#2962d9",
   "#dcdcdc",
   "#7f7f7f",
@@ -114,8 +117,8 @@ const LIGHT: Palette = [
 const DARK: Palette = [
   "#292929",
   "#383838",
-  "#e6e6e6",
-  "#6e6e6e",
+  "#dfdfdf",
+  "#5e5e5e",
   "#2458ca",
   "#464646",
   "#9f9f9f",
@@ -123,24 +126,34 @@ const DARK: Palette = [
 ];
 
 // Positions are NSDatePicker's (CUA-2 captures, in points from the box's outer
-// edge): title ink at x 4, arrows and dot 14.5 pt apart centred at x 100.5, 115 and
-// 129.5 and y 10, weekday ink centred at y 28.75, the hairline at y 36.5, the first
-// row of digits at y 43. Digits and weekday names end 2.25 pt left of the column's
-// right edge: their ink ends 3 pt inside the selected fill, less SF's 0.75 pt side
+// edge): a 0.5 pt border with a heavier bottom edge, title ink at x 4, arrows and dot
+// 14.5 pt apart centred at x 100.5, 115 and 129.5 and y 10, weekday ink centred at
+// y 28.75, the hairline at y 36.5, the first row of digits at y 43. Columns are
+// 18.5 pt apart and rows 18; a selected day's fill is 19 × 16 with radius 3, at
+// x 3.5 and y 38.5 for the first cell. Digits and weekday names end 2.25 pt left of
+// the fill's right edge: their ink ends 3 pt inside it, less SF's 0.75 pt side
 // bearing.
 const styles = StyleSheet.create({
   box: {
     width: 138.5,
     height: 148,
-    paddingHorizontal: 5.25,
-    borderWidth: 1,
+    paddingTop: 0.5,
+    paddingHorizontal: 2.5,
+    borderWidth: 0.5,
+  },
+  // Inside the bottom border, which paints over children: AppKit's 1 pt bottom.
+  bottom: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 0.5,
   },
   row: { flexDirection: "row", alignItems: "center" },
   header: {
     height: 21,
     paddingBottom: 2.5,
-    marginLeft: -3.25,
-    marginRight: -4.5,
+    marginRight: -1.25,
   },
   title: {
     flex: 1,
@@ -149,32 +162,33 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
   button: { width: 14.5, textAlign: "center" },
-  // One row of up to 18 pt; a wider name is clipped rather than wrapped. The box is
-  // shifted left by the right inset so a name gets the column's full 18 pt.
+  // One row of up to 18.5 pt; a wider name is clipped rather than wrapped. The box
+  // is shifted left so its end is the digits' and a name gets the full pitch.
   label: {
-    width: 18,
-    marginLeft: -2.25,
-    marginRight: 2.25,
+    width: 18.5,
+    marginLeft: -1.25,
+    marginRight: 1.25,
     fontSize: 11,
     textAlign: "end",
   },
-  hairline: { height: 1, marginHorizontal: -3.25, marginBottom: 1 },
+  hairline: { height: 1, marginBottom: 1 },
   grid: { height: 108 },
-  // A reserved transparent border becomes Button's pale blue focus ring (A7).
+  // A reserved transparent border becomes Button's pale blue focus ring (A7). The
+  // 16 pt line overflows the 14 pt content box unclipped, which keeps the digits
+  // where the 18 pt cell drew them.
   cell: {
     position: "absolute",
-    width: 18,
-    height: 18,
+    width: 19,
+    height: 16,
     borderWidth: 1,
     borderColor: "transparent",
-    borderRadius: 4,
+    borderRadius: 3,
     paddingRight: 1.25,
     fontSize: 11,
     lineHeight: 16,
     textAlign: "end",
   },
   ring: { borderColor: "#99caff" },
-  today: { fontWeight: "bold" },
   dimmed: { opacity: 0.5 },
 });
 
@@ -356,7 +370,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       glyph,
     );
   // A short name longer than three code units, or wide (CJK "周日"), cannot fit the
-  // 18 pt column, so the row takes the very short names ("日"); the clip is the
+  // 18.5 pt column, so the row takes the very short names ("日"); the clip is the
   // last resort for a name still too wide.
   const weekdays = locale.weekdays_standalone_short.some(
     (name) => name.length > 3 || (name > "\u1100" && name.length > 1),
@@ -383,7 +397,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       style: [
         styles.cell,
         {
-          left: (index % 7) * 18,
+          left: 0.5 + (index % 7) * 18.5,
           top: Math.floor(index / 7) * 18,
           color:
             !enabled || civil.month !== month
@@ -392,7 +406,6 @@ function Calendar(spec: CalendarSpec): ReactNode {
                 ? accent
                 : ink,
         },
-        day === today && styles.today,
         // Unemphasized: AppKit's grey with the ink it would have anyway.
         selected && { backgroundColor: grey },
       ],
@@ -500,6 +513,9 @@ function Calendar(spec: CalendarSpec): ReactNode {
       },
       cells,
     ),
+    createElement("View", {
+      style: [styles.bottom, { backgroundColor: dim }],
+    }),
   );
 }
 
