@@ -665,10 +665,16 @@ test("DatePicker's field adds at most 903 B gzip, the calendar paths their measu
   // View holding a pressable digits tile that covers the band between rows (C3-9,
   // 51 to 56 B), the box drawn inside its frame (C3-10, 6 to 7 B) and the Return
   // toggle (C3-6, 4 B).
-  expect(overlay).toBeLessThanOrEqual(4097);
-  expect(calendar).toBeLessThanOrEqual(3392);
+  // DP-FIX-6 measured 4,136 B, 3,454 B and 4,314 B against 4,077 B, 3,388 B and
+  // 4,241 B, each part removed from the final code: Dark's box drawn 1 pt inside
+  // its frame with the content held in place (C4-5, 32 to 38 B), a move the range
+  // refuses while paged showing the value's month (C4-6, 11 to 21 B), and the
+  // tile owning the band above its row (C4-4, -2 to +1 B). With CHEV-1's emitter
+  // growth on top (merged on 043877f5): 4,147 B, 3,452 B and 4,309 B.
+  expect(overlay).toBeLessThanOrEqual(4150);
+  expect(calendar).toBeLessThanOrEqual(3455);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4265);
+  expect(both).toBeLessThanOrEqual(4310);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

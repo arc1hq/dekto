@@ -36,7 +36,8 @@ interface DateCalendarOptions
   disabled?: boolean;
   /**
    * The calendar box, after its default: AppKit's 138.5 × 148 frame, which it draws
-   * 0.5 pt inside on the left, top and right (a 137.5 × 147.5 box with those margins).
+   * 0.5 pt inside on the left, top and right (a 137.5 × 147.5 box with those margins),
+   * and in Dark 1 pt inside on every side (a 136.5 × 146 box with 1 pt margins).
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -128,9 +129,10 @@ const DARK: Palette = [
   "#3d3d3d",
 ];
 
-// Positions are NSDatePicker's (CUA-2 and CUA-3 captures, in points from its
+// Positions are NSDatePicker's (CUA-2 to CUA-4 captures, in points from its
 // 138.5 × 148 frame): a 0.5 pt border drawn 0.5 pt inside the frame on the left, top
-// and right and flush with its bottom, where the edge is heavier; title ink at x 4,
+// and right and flush with its bottom, where the edge is heavier (in Dark 1 pt inside
+// on every side, the content unmoved: CUA-4's 273 × 292 px box); title ink at x 4,
 // arrows and dot 14.5 pt apart centred at x 100.5, 115 and 129.5 and y 10, weekday
 // ink centred at y 28.75, the hairline at y 37, the first row of digits at y 43.5.
 // Columns are 18.5 pt apart and rows 18; a selected day's fill is 19 × 16 with
@@ -146,6 +148,16 @@ const styles = StyleSheet.create({
     marginHorizontal: 0.5,
     paddingHorizontal: 2,
     borderWidth: 0.5,
+  },
+  // Dark's box, 0.5 pt further in on the left, top and right and 1 pt at the bottom;
+  // the padding and the header's margin keep every row and column where Light has it.
+  darkBox: {
+    width: 136.5,
+    height: 146,
+    marginTop: 1,
+    marginHorizontal: 1,
+    marginBottom: 1,
+    paddingHorizontal: 1.5,
   },
   // Inside the bottom border, which paints over children: AppKit's 1 pt bottom.
   bottom: {
@@ -190,19 +202,21 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   // The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
-  // left edge and 1 pt above it, so the tiles cover the 2 pt between rows (C3-9),
-  // each row taking the half nearer to it. Placed inside the cell's 1 pt border;
-  // the padding keeps the 16 pt line and the digits' end where the fill had them.
+  // left edge and 2 pt above it to the fill's bottom: each row owns the whole 2 pt
+  // band above it and nothing below the last row picks a day, as AppKit's (C4-4).
+  // Placed inside the cell's 1 pt border. A 14 pt line 1 pt below the fill's top
+  // centres the digits where a 16 pt line at its top did (GPUI splits the leading
+  // evenly), and fits the tile; the right padding keeps the digits' end.
   digits: {
     position: "absolute",
     left: -1,
-    top: -2,
+    top: -3,
     width: 18.5,
     height: 18,
-    paddingTop: 2,
+    paddingTop: 4,
     paddingRight: 1.75,
     fontSize: 11,
-    lineHeight: 16,
+    lineHeight: 14,
     textAlign: "end",
   },
   ring: { borderColor: "#99caff" },
@@ -315,8 +329,10 @@ function dayIn(index: number, day: number): number {
 function Calendar(spec: CalendarSpec): ReactNode {
   const { days, min, max, disabled, focusable } = spec;
   const locale = useLocale();
-  const [box, border, ink, dim, accent, grey, secondary, hairline] =
-    useColorScheme() === "dark" ? DARK : LIGHT;
+  const dark = useColorScheme() === "dark";
+  const [box, border, ink, dim, accent, grey, secondary, hairline] = dark
+    ? DARK
+    : LIGHT;
   const today = useToday();
   // The month the header paged to, valid only while the value is still `days`:
   // any new value, and any pick, shows the value's month again (R6). A stale one is
@@ -343,13 +359,20 @@ function Calendar(spec: CalendarSpec): ReactNode {
   /**
    * A day JS picks while native focus is on the cell keyed `key`: that node takes the
    * day once the value is that day. A paged month stays until then, so an app that
-   * rejects the day never strands the focused node.
+   * rejects the day never strands the focused node. A move the range refuses while
+   * paged shows the value's month with that node on the value (C4-6), never leaving
+   * focus on the paged grid's neighbour, which may be another month's grey day.
    */
   const move = (key: string, next: number) => {
     next = clamp(next, min, max);
-    if (next === days) return;
-    setPending({ key, date: daysToISO(next) });
-    spec.pick(next);
+    const iso = daysToISO(next);
+    if (next !== days) {
+      setPending({ key, date: iso });
+      spec.pick(next);
+    } else if (view) {
+      setView(null);
+      setSwap(key === iso ? null : { key, date: iso });
+    }
   };
   const shown = view && view.days === days ? view.month : monthOf(days);
   const first = dayIn(shown, 1);
@@ -497,13 +520,14 @@ function Calendar(spec: CalendarSpec): ReactNode {
       style: [
         styles.box,
         { backgroundColor: box, borderColor: border },
+        dark && styles.darkBox,
         disabled && styles.dimmed,
         spec.style,
       ],
     },
     createElement(
       "View",
-      { style: [styles.row, styles.header] },
+      { style: [styles.row, styles.header, dark && { marginTop: -0.5 }] },
       createElement(
         "Text",
         {

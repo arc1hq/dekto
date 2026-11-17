@@ -5556,14 +5556,23 @@ the frame puts them: a 21 pt header row, a 14.5 pt weekday row, the hairline (0.
 margins above and below, at y 37), and a 108 pt grid inside 2 pt side padding, so the
 grid runs from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran
 2 pt past it). The box takes the picker's `style`; a `margin` there replaces the 0.5 pt
-insets.
+insets (and Dark's 1 pt ones, below).
 AppKit draws its bottom edge heavier, about 1 pt (CUA-2: 193 then 224 Light, 58 then 88
 Dark, against one 0.5 pt pixel of about 232 / 56 on the other sides). Tansy has one border
 width for all sides, so the box's last child is a 0.5 pt line absolutely placed inside
 the bottom border (which paints over children) in the dim ink, 189 / 94. Before DP-FIX-4 the box filled
 the frame, a point wider and half a point lower than AppKit's drawing measured from
-its top left (CUA-3). In Dark AppKit draws the box one more device pixel inside on each
-measured side; Tansy keeps the Light geometry for both.
+its top left (CUA-3). In Dark AppKit draws the box further in: CUA-4's 2× captures
+(`meas/B-calendar-dark.txt`, both appearances captured from the same screen region) put
+its border pixels one device pixel further in on the left, top and right and two at the
+bottom, 273 × 292 px against Light's 275 × 295, while the hairline, weekday and digit ink
+stay on the same pixels. So Dark's box is 136.5 × 146 with 1 pt margins on every side
+(DP-FIX-6, C4-5), 1.5 pt side padding, and a −0.5 pt top margin on the header; the frame
+stays 138.5 × 148 and every row and column stays where Light has it. The colours are
+unchanged. CUA-4 also reads Dark's bottom two pixels as 58 then 88 (the brighter one
+outermost) against Tansy's 94 then 56, its side border 52 against 56, and a 1 pt
+darker line (38, 39) under its top border; none of that follows from the inset, and
+none is reproduced.
 
 Geometry and glyphs are measured from NSDatePicker (CUA-2 captures, DP-FIX-2b), in points
 from the frame's edge. The title "Nov 2026" is 13 pt bold, one row, its ink at x 4.
@@ -5577,17 +5586,22 @@ ink ends 3 pt inside the fill and SF's digits have about 0.75 pt of right side b
 A cell is AppKit's selected fill, 19 × 16 pt with radius 3, at x 3.5 + 18.5 × column and
 y 38.5 + 18 × row, so neighbouring cells overlap by 0.5 pt and only a selected one paints.
 Its digits are an 18.5 × 18 Text placed inside the cell's 1 pt ring border from the
-fill's left edge and 1 pt above it, so the tiles meet edge to edge across the grid.
-AppKit picks a day for a click in the 2 pt between two rows (CUA-3), where a 16 pt
-fill alone left a gap: each row's tile takes the half of the band nearer to it, and a
-click on the band's centre line lands on the row below, because hit bounds are
-half-open and the lower tile is painted later. Columns meet at the next cell's fill,
-which is painted after the tile to its left and so takes the 0.5 pt overlap. The top
-row's tile reaches 1 pt above the grid and the bottom row's stops 1 pt short of its
-end. A press on the tile picks like one on the cell, and native gives focus to the
-cell, its nearest focusable ancestor ("Primary presses without a focus destination").
-The tile's 2 pt top and 1.75 pt right padding keep the 16 pt line and the digits'
-end where DP-FIX-2b's 18 pt cell drew them, ink top at y 43.5. A weekday label is an
+fill's left edge and 2 pt above it to the fill's bottom, so the tiles meet edge to edge
+across the grid. AppKit picks a day for a click in the 2 pt between two rows (CUA-3),
+where a 16 pt fill alone left a gap, and gives the whole band to the row below; a click
+0.5 pt under the last row picks nothing (CUA-4, `cal/*-band-*.png`). So each row's tile
+owns the 2 pt band above its fill and none below (DP-FIX-6, C4-4; DP-FIX-4 split the
+band by halves), and the last row's tile ends with its fill, 2 pt short of the grid's
+end. The first row follows the same rule: its tile covers y 36.5 to 38.5, the hairline
+and its margins up to the weekday row. CUA-4 did not click there, so that is by the
+rule, not measured. Columns meet at the next cell's fill, which is painted after the
+tile to its left and so takes the 0.5 pt overlap. A press on the tile picks like one on
+the cell, and native gives focus to the cell, its nearest focusable ancestor ("Primary
+presses without a focus destination"). The tile's 4 pt top padding holds a 14 pt line 1
+pt below the fill's top: GPUI splits a line's leading evenly (`line.rs:557`), so its
+digits sit where a 16 pt line from the fill's top put them, and the line fills the
+tile's content box instead of overhanging it. Its 1.75 pt right padding keeps the
+digits' end; the ink top stays at y 43.5, as DP-FIX-2b drew it. A weekday label is an
 18.5 pt box moved 1.25 pt left, so its end is the digits' and a name gets the full pitch.
 Names
 take one row and clip. A row with any short name longer than three UTF-16 units, or with
@@ -5657,8 +5671,13 @@ lands (one frame or more while JS is busy), the ring sits on the stand-in's neig
 the paged month; no selection changes. When native moves nowhere (a disabled
 neighbour, or a target past the grid's edge), the key-down moves from the value at once
 on the focused node. A paged month stays until the value really changes, so an app that
-rejects the day leaves the grid, and the focused node, as they are; a value that cannot
-move (at the bound) sends nothing. The next arrow is an ordinary native move. Space
+rejects the day leaves the grid, and the focused node, as they are. A move the range
+refuses (the value at the bound that way, e.g. Dec 31 as the maximum, Previous, Right)
+shows the value's month in one batch, asks the app nothing, and puts the node native
+focused on the value through the swapped pair (DP-FIX-6, C4-6): before, the ring stayed
+on the paged grid's neighbour, which for that sequence is November's grey Dec 1. AppKit
+keeps the value there too and shows the paged month with nothing marked (CUA-4); Tansy
+follows its own C3-8 deviation instead. The next arrow is an ordinary native move. Space
 still picks the stand-in day; what AppKit's Space does there is unmeasured.
 **Deviation:** AppKit keeps showing the paged month after that first arrow, with the
 new value off the grid (`cal/native-03-right-key.png`); Tansy shows the value's month,
@@ -5780,6 +5799,8 @@ DP-FIX-4's digits tile (a third node per cell) raised `calendar_page` from 56 to
 creates and appends per page and from 16 to 30 patches; four interleaved runs against
 its base on a busy machine gave p50 1.04–1.06 ms against 0.75–0.80 ms, about 1.33×,
 inside the target.
+DP-FIX-6's C4-4 to C4-6 keep the node and op counts; two interleaved runs gave p50
+0.99–1.06 ms against its base's 0.98–0.99 ms.
 
 - **Field keys.** §7's p99 is key-to-frame-request, the `dispatch` row (about 1.1 µs);
   `key_frame` adds the drawn frame. `date_up` / `steppers_up` in the three interleaved

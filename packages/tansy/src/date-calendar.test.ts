@@ -990,8 +990,47 @@ test("after header paging, an app that rejects the day keeps the paged month and
   expect(runtime.batches).toHaveLength(settled);
   expect(runtime.live(right)).toBe(true);
   expect(runtime.label(right)).toBe(spoken("2027-01-11"));
-  // Paged with the value at the minimum, Left can move nothing: native's press
-  // sends nothing and the month stays. The next arrow still acts from the value.
+  expectClean(runtime);
+});
+
+test("after header paging, an arrow the range refuses shows the value's month with the focused node on the value (C4-6)", () => {
+  // CUA-4's sequence: December 31 is the maximum; Previous, then Right. Native
+  // moves focus from the November 30 stand-in to December 1, November's grey
+  // trailing day, and presses it. The press sends one batch, asks nothing, and the
+  // node native focused becomes the value in December.
+  const runtime = realm();
+  const asked: string[] = [];
+  runtime.render("calendar", {
+    value: "2026-12-31",
+    maximumDate: "2026-12-31",
+    onChange: (iso: string) => asked.push(iso),
+  });
+  const focused = runtime.cell(spoken("2026-12-31"));
+  runtime.focus(focused);
+  runtime.press(headerButton(runtime, "Previous month"));
+  expect(runtime.label(focused)).toBe(spoken("2026-11-30"));
+  const grey = runtime.cell(spoken("2026-12-01"));
+  const ink = (id: number) => runtime.node(runtime.digits(id)).props.style;
+  expect(ink(grey)).toMatchObject({ color: [189, 189, 189, 255] });
+  const before = runtime.batches.length;
+  runtime.key(focused, "right");
+  expect(runtime.batches).toHaveLength(before);
+  runtime.blur(focused);
+  runtime.focus(grey);
+  runtime.press(grey);
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(asked).toEqual([]);
+  expect(title(runtime)).toBe("Dec 2026");
+  expect(runtime.live(grey)).toBe(true);
+  expect(runtime.cells()).toContain(grey);
+  expect(runtime.label(grey)).toBe(spoken("2026-12-31"));
+  expect(runtime.state(grey)).toEqual({ selected: true });
+  expect(runtime.node(grey).props.focusable).toBe(true);
+  expect(ink(grey)).toMatchObject({ color: [38, 38, 38, 255] });
+  // The next arrow is ordinary: native's press picks the day it moved to.
+  runtime.arrow(grey, "left", runtime.cell(spoken("2026-12-30")));
+  expect(asked).toEqual(["2026-12-30"]);
+  // The minimum refuses Left the same way after Next.
   const bounded = realm();
   const asks: string[] = [];
   bounded.render("calendar", {
@@ -1006,13 +1045,55 @@ test("after header paging, an app that rejects the day keeps the paged month and
   const quiet = bounded.batches.length;
   bounded.arrow(held, "left", left);
   expect(asks).toEqual([]);
-  expect(bounded.batches).toHaveLength(quiet);
-  expect(title(bounded)).toBe("Dec 2026");
-  expect(bounded.label(left)).toBe(spoken("2026-12-09"));
-  bounded.arrow(left, "right", held);
+  expect(bounded.batches).toHaveLength(quiet + 1);
+  expect(title(bounded)).toBe("Nov 2026");
+  expect(bounded.label(left)).toBe(spoken("2026-11-10"));
+  expect(bounded.state(left)).toEqual({ selected: true });
+  bounded.arrow(left, "right", bounded.cell(spoken("2026-11-11")));
   expect(asks).toEqual(["2026-11-11"]);
+  // A key native consumes, Up past the grid's first row, is refused in JS at once
+  // and does the same with the stand-in, December 3, which native kept focused.
+  const edge = realm();
+  const edgeAsks: string[] = [];
+  edge.render("calendar", {
+    value: "2026-11-03",
+    minimumDate: "2026-11-03",
+    onChange: (iso: string) => edgeAsks.push(iso),
+  });
+  const stand = edge.cell(spoken("2026-11-03"));
+  edge.focus(stand);
+  edge.press(headerButton(edge, "Next month"));
+  expect(edge.label(stand)).toBe(spoken("2026-12-03"));
+  expect(edge.cells().indexOf(stand)).toBe(4);
+  const settled = edge.batches.length;
+  edge.key(stand, "up");
+  expect(edge.batches).toHaveLength(settled + 1);
+  expect(edgeAsks).toEqual([]);
+  expect(title(edge)).toBe("Nov 2026");
+  expect(edge.label(stand)).toBe(spoken("2026-11-03"));
+  expect(edge.state(stand)).toEqual({ selected: true });
+  // Unpaged, a refused arrow still sends nothing.
+  edge.key(stand, "up");
+  expect(edge.batches).toHaveLength(settled + 1);
+  // Nor does it move a node onto the value when focus is elsewhere, as after a
+  // pick the app refused: Up past the first row from November 3 clamps to the
+  // minimum, the value, and the cells keep their keys.
+  const refusing = realm();
+  refusing.render("calendar", {
+    value: "2026-11-01",
+    minimumDate: "2026-11-01",
+  });
+  const third = refusing.cell(spoken("2026-11-03"));
+  refusing.focus(third);
+  refusing.press(third);
+  const still = refusing.batches.length;
+  refusing.key(third, "up");
+  expect(refusing.batches).toHaveLength(still);
+  expect(refusing.label(third)).toBe(spoken("2026-11-03"));
   expectClean(runtime);
   expectClean(bounded);
+  expectClean(edge);
+  expectClean(refusing);
 });
 
 test("a click anywhere on a day's 18.5 × 18 tile picks it, the band between rows included (C3-9)", () => {
@@ -1199,10 +1280,12 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   }
   // A cell is AppKit's 19 × 16 selected fill with radius 3, at x 3.5 + 18.5 ×
   // column and y 38.5 + 18 × row from the frame's edge. Its digits sit inside its
-  // 1 pt border on an 18.5 × 18 tile from x 3.5 + 18.5 × column and y 37.5 + 18 ×
-  // row: the tiles meet edge to edge, so a click between two rows lands on the
-  // nearer one (C3-9). Their 16 pt line still starts 1 pt below the fill's top and
-  // ends 2.25 pt inside its right edge.
+  // 1 pt border on an 18.5 × 18 tile from x 3.5 + 18.5 × column and y 36.5 + 18 ×
+  // row to the fill's bottom: the tiles meet edge to edge, each row owning the
+  // whole 2 pt band above it, and the last row's tile ends with its fill, 2 pt
+  // short of the grid's end (C4-4). Their 14 pt line, 1 pt lower than the 16 pt
+  // line the fill's top would hold, centres the digits where that line did, and
+  // fills the tile's content box; it ends 2.25 pt inside the fill's right edge.
   for (const [index, id] of runtime.cells().entries()) {
     expect(style(id)).toMatchObject({
       width: { points: 19 },
@@ -1219,13 +1302,13 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     expect(style(id)).not.toHaveProperty("padding");
     expect(style(runtime.digits(id))).toMatchObject({
       position: "absolute",
-      inset: [{ points: -2 }, "auto", "auto", { points: -1 }],
+      inset: [{ points: -3 }, "auto", "auto", { points: -1 }],
       width: { points: 18.5 },
       height: { points: 18 },
-      padding: [2, 1.75, 0, 0],
+      padding: [4, 1.75, 0, 0],
       text_align: "end",
       font_size: 11,
-      line_height: 16,
+      line_height: 14,
     });
   }
   // Day ink 38, adjacent-month ink 189 (AppKit's label and tertiary label).
@@ -1233,13 +1316,42 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     style(runtime.digits(runtime.cell(spoken(iso)))).color;
   expect(ink("2026-11-11")).toEqual([38, 38, 38, 255]);
   expect(ink("2026-12-01")).toEqual([189, 189, 189, 255]);
+  /** The frame the box sits in, and where its content starts in that frame. */
+  const frame = () => {
+    const look = style(box);
+    const [top, right, bottom, left] = look.margin as number[];
+    const [, , , padding] = look.padding as number[];
+    const [shift = 0] =
+      (style(header ?? 0).margin as number[] | undefined) ?? [];
+    const size = (key: string) => (look[key] as { points: number }).points;
+    return {
+      width: (left ?? 0) + size("width") + (right ?? 0),
+      height: (top ?? 0) + size("height") + (bottom ?? 0),
+      x: (left ?? 0) + 0.5 + (padding ?? 0),
+      y: (top ?? 0) + 0.5 + shift,
+    };
+  };
+  const light = frame();
+  expect(light).toEqual({ width: 138.5, height: 148, x: 3, y: 1 });
   // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61,
-  // day ink 223, adjacent-month ink and the bottom line 94.
+  // day ink 223, adjacent-month ink and the bottom line 94. AppKit draws Dark's box
+  // 1 pt inside the frame on every side, 273 × 292 px at 2× (CUA-4, C4-5): 0.5 pt
+  // inside Light's on the left, top and right and 1 pt at the bottom, with the
+  // content unmoved, so the frame and the content's start stay Light's.
   runtime.publish({ color_scheme: "dark" });
   expect(style(box)).toMatchObject({
+    width: { points: 136.5 },
+    height: { points: 146 },
+    margin: [1, 1, 1, 1],
+    padding: [0, 1.5, 0, 1.5],
     background: [41, 41, 41, 255],
     border_color: [56, 56, 56, 255],
   });
+  expect(style(header ?? 0)).toMatchObject({
+    height: { points: 21 },
+    margin: [-0.5, -1.25, 0, 0],
+  });
+  expect(frame()).toEqual(light);
   expect(ink("2026-11-11")).toEqual([223, 223, 223, 255]);
   expect(ink("2026-12-01")).toEqual([94, 94, 94, 255]);
   expect(style(bottom ?? 0).background).toEqual([94, 94, 94, 255]);
@@ -1247,6 +1359,15 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   expect(style(headerButton(runtime, "Today")).color).toEqual([
     159, 159, 159, 255,
   ]);
+  // Back in Light the box is Light's again.
+  runtime.publish({ color_scheme: "light" });
+  expect(style(box)).toMatchObject({
+    width: { points: 137.5 },
+    height: { points: 147.5 },
+    margin: [0.5, 0.5, 0, 0.5],
+    padding: [0, 2, 0, 2],
+  });
+  expect(style(header ?? 0)).toMatchObject({ margin: [0, -1.25, 0, 0] });
   expectClean(runtime);
 });
 
