@@ -4991,11 +4991,13 @@ input's `combobox.list` and `combobox.button` are anchor tokens that the emitter
 resolves at flush, so opening is one batch: the layer's creates, its root append,
 `list_rows` and the input's `combobox` patch naming the new list. A token with no
 element yet (the list while closed) is omitted from the link. Unused, the module
-contributes no byte to a bundle. Used, it adds at most 2,000 B gzip over the
+contributes no byte to a bundle. Used, it adds at most 2,100 B gzip over the
 components it is built from. CB-6 measured 1,643 B against a 1,800 B budget.
 CB-FIX-1 measured 1,942 B: the style split and outer box cost about 125 B, the
 exact-match open about 60 B, and the chevron button, popup border and flip overlap
-the rest.
+the rest. CB-FIX-2 measured 2,092 B and raised the budget from 2,000 B: AppKit's
+Return selection (the Enter marker, the selection map and its surrogate guard)
+costs about 150 B.
 
 JS opens the popup on plain Down (no modifier, not Up or Alt+Down), on a chevron
 press (a second press closes it), and on a text edit only with `openOnType`
@@ -5016,12 +5018,40 @@ change or caret move does not reveal again; a text edit or a native highlight mo
 drops it.
 
 A commit (native `row_action`, from Enter on the highlight or a click) calls
-`onSelect(item, index)`, sets an uncontrolled field to `itemText(item)` with all of
-it selected, and closes, in one batch: `set_input_state` with `selection` 0..length
-and the layer's removal. Enter with no highlight reaches `onSubmit(text)` after
-native's close. The field text never follows the highlight. `completes` (default
+`onSelect(item, index)` and closes. Return follows NSComboBox as NP-1 measured it
+(rule R3, which replaces CB-0's "Return selects all"), with `completes` on or off:
+
+- **Popup closed.** Native submits: `onSubmit(text)`, and the text is selected
+  whole, (0, length), whatever the caret or selection was. Already selected whole,
+  nothing is sent.
+- **Popup open, a highlighted row whose text differs.** An uncontrolled field shows
+  `itemText(item)`, and the prior selection (location s, length l, on old length L)
+  maps onto the new length N: the whole old text, empty included, becomes the whole
+  new text, (0, N); otherwise a caret at the old end becomes a caret at the new end,
+  (N, 0); otherwise both endpoints keep their offsets, clamped to N, and an endpoint
+  that would split a surrogate pair moves back to the pair's start. The text, the
+  selection (`set_input_state`) and the layer's removal are one batch.
+- **Popup open with no highlight, or a highlight equal to the text.** Return only
+  closes: no `set_input_state`, so the text and selection stay exactly as they were
+  (a backward selection included). `onSelect` still fires for the highlighted item
+  (its text is the field's); with no highlight `onSubmit(text)` follows native's
+  close. This covers the exact-match highlight on open (N11): "Apricot" with the
+  caret at 2 keeps (2, 0).
+
+JS tells the cases apart by the Enter `key_down` that native posts first: Enter
+while the popup is shown sets a marker that native's `row_action` or `submit` reads
+and clears. Any other key, a text or selection snapshot, a highlight change and a
+blur clear it, so an Enter native consumed without a commit (an unmounted cursor
+row) does not leak into a later click. A click (`row_action` with no Enter before
+it) still sets the item's text with all of it selected; NP-1 measured Return only,
+so this is unmeasured. A repeated Enter, which native leaves to the input, submits
+with the popup still open and changes no selection; Shift+Enter acts as Enter, and
+Control, Option, Command or Fn+Enter neither commits nor submits. The prior
+selection is the field's as JS last saw it in a `change_text` snapshot or
+requested it. The field text never follows the highlight. `completes` (default
 false) completes typing at the end of the field to the first item whose `itemText`
-starts with it (case-sensitive), with the suffix selected; it never completes a
+starts with it (case-sensitive, as NP-1 measured on NSComboBox: "Apr" completes to
+"Apricot", "apr" does not), with the suffix selected; it never completes a
 deletion or marked text, and it reruns on the next native snapshot when a request
 was stale. While shown, the completed item is highlighted through the List's
 controlled selection, which outlives native's clear-on-type, and revealed with a

@@ -43,11 +43,17 @@ export interface ComboBoxProps<Item>
   onChangeText?: (text: string) => void;
   /**
    * Called when the user commits an item: Enter on the highlighted item, or a click on
-   * one. An uncontrolled field then shows `itemText(item)` with all of it selected; a
-   * controlled one sets `value` here. The popup closes in the same commit.
+   * one. An uncontrolled field then shows `itemText(item)`; a controlled one sets
+   * `value` here. The popup closes in the same commit. As NSComboBox, Enter keeps the
+   * selection where it maps onto the item's text (all stays all, a caret at the end
+   * stays at the end, else clamped) and changes nothing when the item's text is the
+   * field's; a click selects all of it.
    */
   onSelect?: (item: Item, index: number) => void;
-  /** Enter with no highlighted item: the field's text. */
+  /**
+   * Enter with no highlighted item: the field's text. With the popup closed, Enter
+   * also selects all of the text, as NSComboBox; with it open, Enter only closes it.
+   */
   onSubmit?: (text: string) => void;
   /** Called when native moves the highlight (keys, pointer, typing clears it). */
   onHighlightChange?: (item: Item | undefined) => void;
@@ -247,6 +253,9 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     anchor: text.length,
     head: text.length,
   });
+  // Whether the last key was Enter on the shown popup, not yet answered by native's
+  // `row_action` or `submit`; a click commits without one.
+  const entered = useRef(false);
   const dark = useColorScheme() === "dark";
   const ink = [styles.ink, dark && styles.darkInk];
   const open = openProp ?? popup.open;
@@ -301,6 +310,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     onChangeText(next, { selection, composing }) {
       const previous = caret.current;
       caret.current = selection;
+      entered.current = false;
       setIntent(null);
       if (next === text) return;
       setMatch(null);
@@ -335,8 +345,17 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       if (openOnType) setOpen(true);
       onChangeText?.(shownText);
     },
-    onSubmit: () => onSubmit?.(text),
+    onSubmit() {
+      // Enter on the closed popup selects all; on the open one it only closed it.
+      if (!entered.current)
+        request({ text, selection: { anchor: 0, head: text.length } });
+      entered.current = false;
+      onSubmit?.(text);
+    },
     onKeyDown({ key, modifiers }) {
+      // A repeated Enter, which native leaves to the input, submits with the popup
+      // still open, so it too leaves the selection alone.
+      entered.current = shown && key === "enter";
       // While shown, native handled Up, Down, Escape and Enter itself.
       if (!shown && key === "down" && !Object.values(modifiers).includes(true))
         setOpen(true);
@@ -344,6 +363,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     onFocus: () => setFocused(true),
     // Native dismisses on blur and requests close; refocusing does not reopen.
     onBlur() {
+      entered.current = false;
       setFocused(false);
       setOpen(false);
     },
@@ -377,6 +397,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       selection: keys ?? highlight,
       popup: (key === undefined && match) || declaration,
       onSelectionChange(next) {
+        // A press on another row ends an Enter that native left unanswered.
+        entered.current = false;
         // Typing clears the native highlight; a completion's outlives that.
         if (!next.size && keys) return;
         setIntent(null);
@@ -390,11 +412,29 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       onRowAction({ item, index }) {
         onSelect?.(item, index);
         const committed = itemText(item);
-        if (!controlled) setLocalText(committed);
-        request({
-          text: committed,
-          selection: { anchor: 0, head: committed.length },
-        });
+        const length = committed.length;
+        const { anchor, head } = caret.current;
+        // NSComboBox's Return (NP-1): all of the old text maps to all of the new,
+        // empty included, a caret at the old end to the new end, and anything else
+        // keeps its offsets, clamped and moved off a surrogate pair's low half.
+        const clamp = (at: number) => {
+          const end = Math.min(at, length);
+          return (committed.charCodeAt(end) & 0xfc00) === 0xdc00
+            ? end - 1
+            : end;
+        };
+        const selection =
+          !entered.current || Math.abs(head - anchor) === text.length
+            ? { anchor: 0, head: length }
+            : anchor === text.length && head === anchor
+              ? { anchor: length, head: length }
+              : { anchor: clamp(anchor), head: clamp(head) };
+        // Enter on the field's own text closes and changes nothing (CB-FIX-2).
+        if (!entered.current || committed !== text) {
+          if (!controlled) setLocalText(committed);
+          request({ text: committed, selection });
+        }
+        entered.current = false;
         setOpen(false);
       },
       renderItem: ({ item, selected }) =>
