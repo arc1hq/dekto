@@ -231,3 +231,26 @@ test("ComboBox card: the 1,000-entry catalogue filters in one batch per keystrok
   expect(JSON.stringify(last)).toContain("Catalogue: 8 matches");
   expect(runtime.caught).toEqual([]);
 });
+
+test("ComboBox card: the completes-off field keeps typed text and commits its own status", () => {
+  const runtime = realm();
+  const plain = field(runtime, "Fruit, no completion");
+  expect(plain).not.toBe(field(runtime, "Fruit"));
+  runtime.event({ node: plain, kind: "focus", priority: "discrete" });
+  const before = runtime.batches.length;
+  // "B" stays "B": no completion request, and the popup stays closed.
+  runtime.event(typed(plain, "B", 1));
+  expect(runtime.batches).toHaveLength(before);
+  runtime.event({ node: plain, kind: "submit", priority: "discrete" });
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "No completion: submitted B",
+  );
+  // The completing field next to it completes the same keystroke.
+  const fruit = field(runtime, "Fruit");
+  runtime.event({ node: fruit, kind: "focus", priority: "discrete" });
+  runtime.event(typed(fruit, "B", 1));
+  expect(opsOf(runtime.batches.at(-1), "set_input_state")).toMatchObject([
+    { id: fruit, text: "Banana" },
+  ]);
+  expect(runtime.caught).toEqual([]);
+});

@@ -9,17 +9,24 @@
           "op": "create",
           "id": 65536,
           "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
             "view": {
               "style": {
                 "padding": [0, 0, 0, 10],
-                "margin": [0, 2, 1, -10]
+                "margin": [2, 2, 1, -10]
               }
             }
           }
         },
         {
           "op": "create",
-          "id": 65537,
+          "id": 65538,
           "kind": {
             "view": {
               "style": {
@@ -33,14 +40,14 @@
                 "border_color": [198, 198, 200, 255],
                 "background": [255, 255, 255, 255],
                 "padding": [0, 0, 0, 6],
-                "margin": [0, -2, -1, 0]
+                "margin": [-2, -2, -1, 0]
               }
             }
           }
         },
         {
           "op": "create",
-          "id": 65538,
+          "id": 65539,
           "kind": {
             "text_input": {
               "style": {
@@ -69,30 +76,33 @@
               "change_text": true,
               "submit": true,
               "combobox": {
-                "button": 65539
+                "button": 65540
               }
             }
           }
         },
         {
           "op": "append",
-          "parent": 65537,
-          "child": 65538
+          "parent": 65538,
+          "child": 65539
         },
         {
           "op": "create",
-          "id": 65539,
+          "id": 65540,
           "kind": {
             "view": {
               "style": {
                 "width": {
-                  "points": 18
+                  "points": 23.5
                 },
                 "height": {
-                  "points": 20
+                  "points": 17.5
                 },
+                "border_radius": 5,
+                "background": [236, 236, 236, 255],
                 "align": "center",
-                "justify": "center"
+                "justify": "center",
+                "margin": [0, 2, 0, 0]
               },
               "accessibility": {
                 "role": "button",
@@ -104,7 +114,7 @@
         },
         {
           "op": "create",
-          "id": 65540,
+          "id": 65541,
           "kind": {
             "text": {
               "style": {
@@ -119,10 +129,15 @@
         },
         {
           "op": "create",
-          "id": 65541,
+          "id": 65542,
           "kind": {
             "raw": "⌄"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
         },
         {
           "op": "append",
@@ -131,13 +146,13 @@
         },
         {
           "op": "append",
-          "parent": 65539,
+          "parent": 65538,
           "child": 65540
         },
         {
           "op": "append",
           "parent": 65537,
-          "child": 65539
+          "child": 65538
         },
         {
           "op": "append",
@@ -156,21 +171,23 @@
       "ops": [
         {
           "op": "create",
-          "id": 65542,
+          "id": 65543,
           "kind": {
             "view": {
               "style": {
+                "border_width": 1,
+                "border_color": [168, 168, 168, 255],
                 "border_radius": 13,
                 "background": [230, 231, 230, 255],
                 "height": {
                   "points": 100
                 },
-                "padding": [5, 5, 5, 5]
+                "padding": [4, 4, 4, 4]
               },
               "layer": {
                 "popover": {
                   "anchor": {
-                    "node": 65536
+                    "node": 65537
                   },
                   "side": "bottom",
                   "align": "start",
@@ -184,7 +201,7 @@
         },
         {
           "op": "create",
-          "id": 65543,
+          "id": 65544,
           "kind": {
             "view": {
               "style": {
@@ -204,14 +221,14 @@
         },
         {
           "op": "create",
-          "id": 65544,
+          "id": 65545,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65545,
+          "id": 65546,
           "kind": {
             "text": {
               "style": {
@@ -229,10 +246,15 @@
         },
         {
           "op": "create",
-          "id": 65546,
+          "id": 65547,
           "kind": {
             "raw": "Apple"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
         },
         {
           "op": "append",
@@ -245,20 +267,15 @@
           "child": 65545
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65544
-        },
-        {
           "op": "create",
-          "id": 65547,
+          "id": 65548,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65548,
+          "id": 65549,
           "kind": {
             "text": {
               "style": {
@@ -276,10 +293,15 @@
         },
         {
           "op": "create",
-          "id": 65549,
+          "id": 65550,
           "kind": {
             "raw": "Apricot"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
         },
         {
           "op": "append",
@@ -288,24 +310,19 @@
         },
         {
           "op": "append",
-          "parent": 65547,
+          "parent": 65544,
           "child": 65548
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65547
-        },
-        {
           "op": "create",
-          "id": 65550,
+          "id": 65551,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65551,
+          "id": 65552,
           "kind": {
             "text": {
               "style": {
@@ -323,10 +340,15 @@
         },
         {
           "op": "create",
-          "id": 65552,
+          "id": 65553,
           "kind": {
             "raw": "Banana"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
         },
         {
           "op": "append",
@@ -335,24 +357,19 @@
         },
         {
           "op": "append",
-          "parent": 65550,
+          "parent": 65544,
           "child": 65551
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65550
-        },
-        {
           "op": "create",
-          "id": 65553,
+          "id": 65554,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65554,
+          "id": 65555,
           "kind": {
             "text": {
               "style": {
@@ -370,10 +387,15 @@
         },
         {
           "op": "create",
-          "id": 65555,
+          "id": 65556,
           "kind": {
             "raw": "Cherry"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65556
         },
         {
           "op": "append",
@@ -382,24 +404,19 @@
         },
         {
           "op": "append",
-          "parent": 65553,
+          "parent": 65544,
           "child": 65554
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65553
-        },
-        {
           "op": "create",
-          "id": 65556,
+          "id": 65557,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65557,
+          "id": 65558,
           "kind": {
             "text": {
               "style": {
@@ -417,10 +434,15 @@
         },
         {
           "op": "create",
-          "id": 65558,
+          "id": 65559,
           "kind": {
             "raw": "apple pie"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65559
         },
         {
           "op": "append",
@@ -429,24 +451,19 @@
         },
         {
           "op": "append",
-          "parent": 65556,
+          "parent": 65544,
           "child": 65557
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65556
-        },
-        {
           "op": "create",
-          "id": 65559,
+          "id": 65560,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65560,
+          "id": 65561,
           "kind": {
             "text": {
               "style": {
@@ -464,10 +481,15 @@
         },
         {
           "op": "create",
-          "id": 65561,
+          "id": 65562,
           "kind": {
             "raw": "Date"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65561,
+          "child": 65562
         },
         {
           "op": "append",
@@ -476,24 +498,19 @@
         },
         {
           "op": "append",
-          "parent": 65559,
+          "parent": 65544,
           "child": 65560
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65559
-        },
-        {
           "op": "create",
-          "id": 65562,
+          "id": 65563,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65563,
+          "id": 65564,
           "kind": {
             "text": {
               "style": {
@@ -511,10 +528,15 @@
         },
         {
           "op": "create",
-          "id": 65564,
+          "id": 65565,
           "kind": {
             "raw": "Elderberry"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65564,
+          "child": 65565
         },
         {
           "op": "append",
@@ -523,24 +545,19 @@
         },
         {
           "op": "append",
-          "parent": 65562,
+          "parent": 65544,
           "child": 65563
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65562
-        },
-        {
           "op": "create",
-          "id": 65565,
+          "id": 65566,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65566,
+          "id": 65567,
           "kind": {
             "text": {
               "style": {
@@ -558,10 +575,15 @@
         },
         {
           "op": "create",
-          "id": 65567,
+          "id": 65568,
           "kind": {
             "raw": "Fig"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65567,
+          "child": 65568
         },
         {
           "op": "append",
@@ -570,24 +592,19 @@
         },
         {
           "op": "append",
-          "parent": 65565,
+          "parent": 65544,
           "child": 65566
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65565
-        },
-        {
           "op": "create",
-          "id": 65568,
+          "id": 65569,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65569,
+          "id": 65570,
           "kind": {
             "text": {
               "style": {
@@ -605,10 +622,15 @@
         },
         {
           "op": "create",
-          "id": 65570,
+          "id": 65571,
           "kind": {
             "raw": "Grape"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65570,
+          "child": 65571
         },
         {
           "op": "append",
@@ -617,24 +639,19 @@
         },
         {
           "op": "append",
-          "parent": 65568,
+          "parent": 65544,
           "child": 65569
         },
         {
-          "op": "append",
-          "parent": 65543,
-          "child": 65568
-        },
-        {
           "op": "create",
-          "id": 65571,
+          "id": 65572,
           "kind": {
             "view": {}
           }
         },
         {
           "op": "create",
-          "id": 65572,
+          "id": 65573,
           "kind": {
             "text": {
               "style": {
@@ -652,10 +669,15 @@
         },
         {
           "op": "create",
-          "id": 65573,
+          "id": 65574,
           "kind": {
             "raw": "Kiwi"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65573,
+          "child": 65574
         },
         {
           "op": "append",
@@ -664,39 +686,34 @@
         },
         {
           "op": "append",
-          "parent": 65571,
+          "parent": 65544,
           "child": 65572
         },
         {
           "op": "append",
           "parent": 65543,
-          "child": 65571
-        },
-        {
-          "op": "append",
-          "parent": 65542,
-          "child": 65543
+          "child": 65544
         },
         {
           "op": "append",
           "parent": 0,
-          "child": 65542
+          "child": 65543
         },
         {
           "op": "patch",
-          "id": 65538,
+          "id": 65539,
           "props": {
             "combobox": {
               "set": {
-                "list": 65543,
-                "button": 65539
+                "list": 65544,
+                "button": 65540
               }
             }
           }
         },
         {
           "op": "list_rows",
-          "id": 65543,
+          "id": 65544,
           "revision": 1,
           "count": 10,
           "mounted": [
@@ -721,15 +738,15 @@
         {
           "op": "remove",
           "parent": 0,
-          "child": 65542
+          "child": 65543
         },
         {
           "op": "destroy",
-          "id": 65542
+          "id": 65543
         },
         {
           "op": "set_input_state",
-          "id": 65538,
+          "id": 65539,
           "expected_revision": 0,
           "text": "Banana",
           "selection": {

@@ -21,7 +21,7 @@ import { batchSchema } from "./protocol.schema.js";
 // The public component through the real reconciler, with schema-checked batches.
 // `Filtering` is an app that filters by prefix, `Controlled` one that owns `value`.
 const source = `import React from 'react';
-import {createRoot, ComboBox} from './src/index.ts';
+import {createRoot, ComboBox, View} from './src/index.ts';
 const root = createRoot(0);
 function Filtering(props) {
   const [query, setQuery] = React.useState("");
@@ -40,7 +40,11 @@ function Controlled(props) {
     onSelect(item, index) { setValue(item); props.onSelect?.(item, index); },
   });
 }
-const kinds = { plain: ComboBox, filter: Filtering, controlled: Controlled };
+// A 390 pt column whose children stretch, as the gallery's cards are.
+function Stretch(props) {
+  return React.createElement(View, { style: { width: 390 } }, React.createElement(ComboBox, props));
+}
+const kinds = { plain: ComboBox, filter: Filtering, controlled: Controlled, stretch: Stretch };
 globalThis.api = {
   page(kind, props) { root.render(React.createElement(kinds[kind], props)); },
 };`;
@@ -74,7 +78,7 @@ const FRUITS = [
   "Kiwi",
 ];
 
-type Kind = "plain" | "filter" | "controlled";
+type Kind = "plain" | "filter" | "controlled" | "stretch";
 type Props = Partial<ComboBoxProps<string>>;
 const NONE = {
   control: false,
@@ -374,7 +378,7 @@ test("plain Down opens one passive popup batch whose list the input links", () =
   expect(
     anchor && "view" in anchor.kind && anchor.kind.view.style,
   ).toMatchObject({
-    margin: [0, 2, 1, -10],
+    margin: [2, 2, 1, -10],
     padding: [0, 0, 0, 10],
   });
   expect(layer.kind.view.focusable).toBeUndefined();
@@ -727,6 +731,174 @@ test("invalid props throw before any batch", () => {
   }
 });
 
+/** The View with `id`'s latest create, or throws. */
+function created(runtime: Runtime, id: number) {
+  const op = creates(runtime).find((create) => create.id === id);
+  if (!op || !("view" in op.kind)) throw new Error("Missing view");
+  return op.kind.view;
+}
+
+/** The parent `child` was appended to. */
+function parentOf(runtime: Runtime, child: number): number {
+  const op = runtime.batches
+    .flatMap((batch) => batch.ops)
+    .find((entry) => entry.op === "append" && entry.child === child);
+  if (op?.op !== "append") throw new Error("Missing append");
+  return op.parent;
+}
+
+test("placement keys size an outer box the anchor fills, so a stretching parent cannot widen the popup (B4)", () => {
+  const { runtime, input } = mounted("stretch", {
+    style: [
+      { width: 200, margin: 4, flexGrow: 1 },
+      [{ height: 30, backgroundColor: "#ff0000" }, null],
+    ],
+  });
+  const field = parentOf(runtime, input);
+  const anchor = parentOf(runtime, field);
+  const outer = parentOf(runtime, anchor);
+  // The outer box takes every placement key; the stretching card sizes only it.
+  expect(created(runtime, outer).style).toEqual({
+    width: { points: 200 },
+    margin: [4, 4, 4, 4],
+    grow: 1,
+  });
+  // The anchor has no size of its own: it fills the outer box, 8 pt wider than the
+  // field through its margins, so the matched popup is the field's width + 8.
+  expect(created(runtime, anchor).style).toEqual({
+    margin: [2, 2, 1, -10],
+    padding: [0, 0, 0, 10],
+  });
+  const own = created(runtime, field).style;
+  expect(own).toMatchObject({
+    height: { points: 30 },
+    background: [255, 0, 0, 255],
+    margin: [-2, -2, -1, 0],
+  });
+  expect(own).not.toHaveProperty("width");
+  expect(own).not.toHaveProperty("grow");
+  runtime.key(input, "down");
+  const layer = layerOf(runtime);
+  if (!("view" in layer.kind)) throw new Error("not a view");
+  const popover = layer.kind.view.layer;
+  if (!popover || !("popover" in popover)) throw new Error("not a popover");
+  expect(popover.popover.anchor).toEqual({ node: anchor });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", () => {
+  for (const [scheme, button, border, fill] of [
+    ["light", [236, 236, 236, 255], [168, 168, 168, 255], [230, 231, 230, 255]],
+    ["dark", [65, 65, 68, 255], [107, 107, 107, 255], [85, 85, 85, 255]],
+  ] as const) {
+    const runtime = realm(scheme);
+    runtime.page("plain", {});
+    const input = inputOf(runtime).id;
+    runtime.signal(input, "focus");
+    runtime.key(input, "down");
+    expect(buttonOf(runtime).kind).toMatchObject({
+      view: {
+        style: {
+          width: { points: 23.5 },
+          height: { points: 17.5 },
+          margin: [0, 2, 0, 0],
+          border_radius: 5,
+          background: button,
+        },
+      },
+    });
+    // Border and padding still inset the rows 5 pt, and the height stays 5 x 18 + 10.
+    expect(layerOf(runtime).kind).toMatchObject({
+      view: {
+        style: {
+          padding: [4, 4, 4, 4],
+          border_width: 1,
+          border_color: border,
+          background: fill,
+          height: { points: 100 },
+        },
+      },
+    });
+  }
+});
+
+test("opening on an exact item highlights and reveals it in the opening batch (N11)", () => {
+  const highlighted: (string | undefined)[] = [];
+  const { runtime, input } = mounted("plain", {
+    onHighlightChange: (item) => highlighted.push(item),
+  });
+  runtime.events(runtime.typed(input, "Apricot"));
+  expect(runtime.batches).toHaveLength(1);
+  runtime.key(input, "down");
+  expect(runtime.batches).toHaveLength(2);
+  const ops = lastOps(runtime);
+  const list = listOf(runtime);
+  if (!("view" in list.kind)) throw new Error("not a view");
+  expect(list.kind.view.list?.selection).toMatchObject({ mode: "single" });
+  const rows = ops.findIndex((op) => op.op === "list_rows");
+  const selection = ops.findIndex(
+    (op) =>
+      op.op === "set_list_selection" &&
+      op.id === list.id &&
+      op.anchor === 1 &&
+      op.cursor === 1 &&
+      op.ranges.length === 1 &&
+      op.ranges[0]?.start === 1 &&
+      op.ranges[0]?.count === 1,
+  );
+  const scroll = ops.findIndex(
+    (op) =>
+      op.op === "scroll_list" &&
+      op.id === list.id &&
+      op.index === 1 &&
+      op.view_position === 0,
+  );
+  expect(rows).toBeGreaterThanOrEqual(0);
+  expect(selection).toBeGreaterThan(rows);
+  expect(scroll).toBeGreaterThan(rows);
+  // The field's text and selection are left alone (R3 is pending).
+  expect(ops.some((op) => op.op === "set_input_state")).toBe(false);
+  const sent = runtime.batches.length;
+  // A caret move keeps the highlight; new items with the same keys reveal nothing.
+  runtime.events(
+    runtime.typed(input, "Apricot", { selection: { anchor: 2, head: 2 } }),
+  );
+  runtime.page("plain", {
+    items: [...FRUITS],
+    onHighlightChange: (item) => highlighted.push(item),
+  });
+  expect(runtime.batches).toHaveLength(sent);
+  expect(highlighted).toEqual([]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("the exact match is case-sensitive, takes the first item and applies to the chevron too", () => {
+  const lower = mounted();
+  lower.runtime.events(lower.runtime.typed(lower.input, "apricot"));
+  lower.runtime.key(lower.input, "down");
+  expect(
+    lastOps(lower.runtime).some(
+      (op) => op.op === "set_list_selection" || op.op === "scroll_list",
+    ),
+  ).toBe(false);
+  const twice = mounted("plain", {
+    items: ["Fig", "Kiwi", "Fig"],
+    itemKey: (item, index) => `${item}${index}`,
+  });
+  twice.runtime.events(twice.runtime.typed(twice.input, "Fig"));
+  twice.runtime.signal(buttonOf(twice.runtime).id, "press");
+  expect(lastOps(twice.runtime)).toContainEqual(
+    expect.objectContaining({ op: "scroll_list", index: 0, view_position: 0 }),
+  );
+  // Reopening after a close reveals again, in the new layer's batch.
+  const layer = layerOf(twice.runtime).id;
+  twice.runtime.signal(layer, "request_close");
+  twice.runtime.key(twice.input, "down");
+  expect(lastOps(twice.runtime)).toContainEqual(
+    expect.objectContaining({ op: "scroll_list", index: 0, view_position: 0 }),
+  );
+});
+
 test("golden: combobox-open-commit", () => {
   const runtime = realm();
   runtime.page("plain", { placeholder: "Fruit", accessibilityLabel: "Fruit" });
@@ -795,7 +967,10 @@ async function publicBundle(contents: string, strip: boolean, names = true) {
   return { code, own: own?.[1].bytesInOutput ?? 0 };
 }
 
-test("ComboBox adds at most 1,800 B gzip and nothing when unused", async () => {
+// CB-6 measured 1,643 B against a 1,800 B budget. CB-FIX-1 measured 1,942 B: the
+// placement split and outer box (B4) ~125 B, the exact-match open (N11) ~60 B, the
+// chevron button, popup border and flip overlap (N10) the rest.
+test("ComboBox adds at most 2,000 B gzip and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker was measured: the components ComboBox is built from, then the same
   // entry with ComboBox. The public barrel's own increment depends on where the
@@ -818,7 +993,7 @@ test("ComboBox adds at most 1,800 B gzip and nothing when unused", async () => {
     `ComboBox gzip (level 9): parts=${gzip(without.code)}, with ComboBox=${gzip(full.code)}, added=${added}; public barrel added=${barrel}`,
   );
   expect(added).toBeGreaterThan(0);
-  expect(added).toBeLessThanOrEqual(1800);
+  expect(added).toBeLessThanOrEqual(2000);
   expect(full.own).toBeGreaterThan(0);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from the module, and the

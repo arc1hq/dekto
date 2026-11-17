@@ -4913,7 +4913,10 @@ the wire, with native role and orientation mapping covered by the a11y unit test
 While a focused input's resolved popup is shown, primary press-down on a mounted
 item selects it with cursor and anchor, preserving input focus. Release on the
 same item posts `row_action`, dismisses natively, then posts `request_close`.
-Release elsewhere and unmounted placeholders never commit. A double-click needs
+Release elsewhere and unmounted placeholders never commit. A primary release outside
+the popup's placed box (on the field too) also dismisses natively and posts
+`request_close`, as AppKit ends its tracking there (CB-FIX-1, N12); a release on
+another item inside the popup keeps it open with the pressed item highlighted. A double-click needs
 no separate action: its first release already commits. Unlinked passive lists
 retain ordinary LS-3 selection and double-click activation.
 
@@ -4965,7 +4968,11 @@ input's `combobox.list` and `combobox.button` are anchor tokens that the emitter
 resolves at flush, so opening is one batch: the layer's creates, its root append,
 `list_rows` and the input's `combobox` patch naming the new list. A token with no
 element yet (the list while closed) is omitted from the link. Unused, the module
-contributes no byte to a bundle.
+contributes no byte to a bundle. Used, it adds at most 2,000 B gzip over the
+components it is built from. CB-6 measured 1,643 B against a 1,800 B budget.
+CB-FIX-1 measured 1,942 B: the style split and outer box cost about 125 B, the
+exact-match open about 60 B, and the chevron button, popup border and flip overlap
+the rest.
 
 JS opens the popup on plain Down (no modifier, not Up or Alt+Down), on a chevron
 press (a second press closes it), and on a text edit only with `openOnType`
@@ -4974,6 +4981,16 @@ it is shown, JS ignores key events, because native moves the highlight, commits 
 closes. It closes on `request_close`, on a commit, and when an uncontrolled popup's
 items become empty. Every close counts a serial that keys the layer, so a close and
 an open in one commit mount a new popover: native never shows a dismissed one again.
+
+Showing the popup while the text is exactly an item's `itemText` (case-sensitive, as
+completion; the first such item) highlights that item and reveals it at the top in
+the batch that shows it, as NSComboBox does with "Apricot" (CB-FIX-1, N11). Apple's
+reference describes no matching rule for this; NSComboBox completion is
+case-sensitive by default, so Tansy matches case-sensitively. It applies to
+every show: Down, the chevron, `openOnType` and a controlled `open`. The field's text
+and selection are not touched. The reveal is kept by identity, so a later items
+change or caret move does not reveal again; a text edit or a native highlight move
+drops it.
 
 A commit (native `row_action`, from Enter on the highlight or a click) calls
 `onSelect(item, index)`, sets an uncontrolled field to `itemText(item)` with all of
@@ -4989,13 +5006,39 @@ controlled selection, which outlives native's clear-on-type, and revealed with a
 `inputSelection` host prop: a controlled input owes a request while native's
 selection differs from it, and ComboBox drops it at the next user edit.
 
-Geometry follows CB-0. The anchor is a wrapper View whose box is the popup frame:
-margin-left −10 with padding-left 10, margin-right 2 and margin-bottom 1, while the
-field overflows it by margin-right −2 and margin-bottom −1. With `side: bottom`,
-`align: start`, `offset: 0` and `match_width`, the popup sits at field x − 10, is
-field width + 8 wide and overlaps the field bottom by 1 pt; the existing flip
-places it above. Height is `min(item count, visibleItems (5)) × itemHeight (18) + 10`, with 5 pt
-padding, radius 13, fill RGB 230,231,230 (Light) or 85 (Dark), and text 34 or 230.
+Geometry follows CB-0 and CUA-2. Three Views nest: an outer box, the anchor and the
+field. `style` is split by key. The placement keys (`width`, `minWidth`, `maxWidth`,
+`flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins, `position` and the offsets)
+go on the outer box, and every other key (height, border, fill, padding and the
+rest) goes on the field. `hidden` goes on the outer box too. Tansy has no
+`alignSelf`. The anchor is a column child of the outer box and has no size of its
+own, so the outer box, not the parent's alignment, sets the field's width: a
+stretching parent can no longer widen the popup (CUA-2 B4: 398 pt for a 200 pt
+field in a 390 pt card). The anchor's box is the popup frame: margin-left −10 with
+padding-left 10, margin-right 2, margin-top 2 and margin-bottom 1. The field
+overflows it by margin-right −2, margin-top −2 and margin-bottom −1. With
+`side: bottom`, `align: start`, `offset: 0` and `match_width`, the popup sits at
+field x − 10, is field width + 8 wide and overlaps the field bottom by 1 pt. The
+existing flip places it above, overlapping the field top by 2 pt (CUA-2: ≈2).
+`the_popup_is_the_field_width_plus_8_and_overlaps_1_below_or_2_above` lays out
+these boxes natively in a stretching 390 pt column.
+Height is `min(item count, visibleItems (5)) × itemHeight (18) + 10`. The popup
+has a 1 pt border and 4 pt padding, so rows stay 5 pt inside its edge. The border
+is RGB 168 in Light (CUA-2) and 107 in Dark. The Dark value is the ≈1 pt rim
+(101–113) in `dark-cb-native.png`; AppKit also draws a ≈0.5 pt near-black line
+outside that rim, which Tansy does not. Radius 13, fill RGB 230,231,230 (Light) or
+85 (Dark), and text 34 or 230.
+The chevron sits in a rounded button 23.5 × 17.5 pt, radius 5, whose right edge is
+3 pt inside the field's outer edge (1 pt border + 2 pt margin), centred vertically.
+Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`. In Dark it is
+65,65,68. AppKit's Dark button is 47 on a field of 30, a lift of 17, and Tansy keeps
+that lift over its own Dark field fill of 48. The glyph is still the "⌄" text
+character, not AppKit's drawn chevron.
+Focus ring: a ComboBox shows none after a pointer focus, and neither does a plain
+single-line TextInput. `pointer_focus` always focuses without focus-visible, and
+TextInput declares no default `focusStyle`. AppKit rings both, so this is an open
+TextInput finding (CB-FIX-1), not a ComboBox one. The ComboBox stays consistent with
+TextInput.
 The highlight is native list selection paint (system accent) with white
 `selectedStyle` text; its radius is the native 6, not CB-0's ≈ 9, and it spans the
 row inset by the popup's 5 pt padding. At 50 items or more the list is windowed.

@@ -708,13 +708,21 @@ impl Renderer {
             .as_mut()
             .and_then(|state| state.combobox_press.take());
         if let Some(pressed) = pressed {
-            if primary
-                && !self.focus.inactive
-                && let Some(popup) = self
-                    .combobox_shown()
-                    .filter(|popup| popup.list == pressed.list)
-                && self.list_press_target(tree, position, true)
-                    == Some((pressed.list, Some(pressed.row)))
+            let Some(popup) = self
+                .combobox_shown()
+                .filter(|popup| primary && !self.focus.inactive && popup.list == pressed.list)
+            else {
+                return;
+            };
+            // AppKit ends the popup's tracking on a release outside it: no commit, and
+            // the popup closes. A release on another row inside it only commits nothing.
+            if !self.popover_contains(popup.popover, position) {
+                self.dismiss_passive(popup.popover);
+                self.combobox = None;
+                return;
+            }
+            if self.list_press_target(tree, position, true)
+                == Some((pressed.list, Some(pressed.row)))
                 && self.selection_item(tree, pressed.list, pressed.row) == Some(pressed.index)
             {
                 self.focus.post(Event {

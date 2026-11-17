@@ -216,20 +216,47 @@ fn press_selects_release_commits_once_in_order_without_moving_focus() -> TestRes
 }
 
 #[test]
-fn releasing_on_another_row_or_outside_does_not_commit() -> TestResult {
-    for outside in [false, true] {
+fn releasing_on_another_row_commits_nothing_and_keeps_the_popup() -> TestResult {
+    let mut native = native(false)?;
+    let pressed = row(&mut native, 0)?;
+    let released = row(&mut native, 1)?;
+    native.press_down(pressed);
+    native.take_events();
+    native.release(released);
+    assert!(native.take_events().is_empty());
+    assert!(native.painted_bounds(id(65538)).is_some());
+    // The press still ended: a second release there commits nothing either.
+    native.release(released);
+    assert!(native.take_events().is_empty());
+    Ok(())
+}
+
+#[test]
+fn releasing_outside_the_popup_closes_it_without_a_commit() -> TestResult {
+    // Outside everything, and on the anchored input itself (AppKit: N12).
+    for released in [(600.0, 400.0), (100.0, 12.0)] {
         let mut native = native(false)?;
         let pressed = row(&mut native, 0)?;
-        let released = if outside {
-            (600.0, 400.0)
-        } else {
-            row(&mut native, 1)?
-        };
         native.press_down(pressed);
         native.take_events();
         native.release(released);
-        assert!(native.take_events().is_empty());
-        assert!(native.painted_bounds(id(65538)).is_some());
+        assert_eq!(
+            native.take_events(),
+            vec![Event {
+                node: id(65538),
+                kind: EventKind::RequestClose
+            }]
+        );
+        assert!(native.painted_bounds(id(65538)).is_none());
+        assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+        // The popup is gone: Down no longer moves a highlight natively.
+        native.key("down", Modifiers::default(), false, false);
+        assert!(
+            !native
+                .take_events()
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::SelectionChange(_)))
+        );
     }
     Ok(())
 }
@@ -436,5 +463,130 @@ fn scroll_rehover_does_not_track_until_a_real_move_and_hover_never_reveals() -> 
         native.scroll_offset(id(65539)).map(|offset| offset.y),
         Some(10.0)
     );
+    Ok(())
+}
+
+/// The `ComboBox`'s JS boxes (`combo-box.ts`) in a 390 pt column that stretches its
+/// children, with the popup anchored on the anchor box, at `top` in the window.
+fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
+    let points = |value: f64| -> Result<Length, Box<dyn std::error::Error>> {
+        Ok(Length::Points(NonNegative::new(value)?))
+    };
+    let edges = |top: f64,
+                 right: f64,
+                 bottom: f64,
+                 left: f64|
+     -> Result<Edges, Box<dyn std::error::Error>> {
+        Ok(Edges {
+            top: Finite::new(top)?,
+            right: Finite::new(right)?,
+            bottom: Finite::new(bottom)?,
+            left: Finite::new(left)?,
+        })
+    };
+    let styled = |node: u64, style: Style| {
+        view(
+            node,
+            Props {
+                style: style.into(),
+                ..Props::default()
+            },
+        )
+    };
+    let popover = Props {
+        view: Layer::Popover(PopoverLayer {
+            anchor: PopoverAnchor::Node(id(70002)),
+            navigation: PopoverNavigation::None,
+            side: PopoverSide::Bottom,
+            align: PopoverAlign::Start,
+            offset: NonNegative::ZERO,
+            match_width: true,
+            initial_focus: PopoverInitialFocus::First,
+        })
+        .into(),
+        style: Style {
+            height: Some(points(100.0)?),
+            ..Style::default()
+        }
+        .into(),
+        ..Props::default()
+    };
+    Ok(vec![
+        styled(
+            70000,
+            Style {
+                width: Some(points(390.0)?),
+                margin: Some(edges(top, 0.0, 0.0, 20.0)?),
+                ..Style::default()
+            },
+        ),
+        append(0, 70000),
+        styled(
+            70001,
+            Style {
+                width: Some(points(200.0)?),
+                ..Style::default()
+            },
+        ),
+        append(70000, 70001),
+        styled(
+            70002,
+            Style {
+                margin: Some(edges(2.0, 2.0, 1.0, -10.0)?),
+                padding: Some(Edges {
+                    top: NonNegative::ZERO,
+                    right: NonNegative::ZERO,
+                    bottom: NonNegative::ZERO,
+                    left: NonNegative::new(10.0)?,
+                }),
+                ..Style::default()
+            },
+        ),
+        append(70001, 70002),
+        styled(
+            70003,
+            Style {
+                height: Some(points(22.0)?),
+                margin: Some(edges(-2.0, -2.0, -1.0, 0.0)?),
+                border_width: Some(NonNegative::new(1.0)?),
+                ..Style::default()
+            },
+        ),
+        append(70002, 70003),
+        view(70004, popover),
+        append(0, 70004),
+    ])
+}
+
+#[test]
+fn the_popup_is_the_field_width_plus_8_and_overlaps_1_below_or_2_above() -> TestResult {
+    for flipped in [false, true] {
+        let mut native = crate::headless::Headless::new()?;
+        native.resize(800.0, 600.0);
+        native
+            .handle()
+            .submit(batch(combo_box_layout(if flipped { 560.0 } else { 40.0 })?))?;
+        native.apply_next()?;
+        // Width matching reads the anchor's last painted width, so a frame follows.
+        native.next_frame();
+        let field = native.painted_bounds(id(70003)).ok_or("field")?;
+        let popup = native.painted_bounds(id(70004)).ok_or("popup")?;
+        // The stretching column is 390 pt wide; the popup follows the 200 pt field.
+        let near = |actual: f32, expected: f32| (actual - expected).abs() < 0.01;
+        assert!(near(field.x, 20.0) && near(field.width, 200.0), "{field:?}");
+        assert!(
+            near(popup.x, field.x - 10.0) && near(popup.width, field.width + 8.0),
+            "{popup:?} against {field:?}"
+        );
+        let overlap = if flipped {
+            popup.y + popup.height - field.y
+        } else {
+            field.y + field.height - popup.y
+        };
+        assert!(
+            near(overlap, if flipped { 2.0 } else { 1.0 }),
+            "flipped {flipped}: {popup:?} against {field:?}"
+        );
+    }
     Ok(())
 }

@@ -3449,6 +3449,7 @@ const COMBO_MATCH_LIMIT = 200;
 
 function ComboBoxSection(): ReactNode {
   const [status, setStatus] = useState("none");
+  const [plain, setPlain] = useState("none");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState("none");
   const needle = query.toLowerCase();
@@ -3459,7 +3460,8 @@ function ComboBoxSection(): ReactNode {
     <Card number={41} title="ComboBox" accent={accents.controls}>
       <Text style={styles.caption}>
         Down or the chevron opens the list; Up/Down, Enter, Escape and clicks
-        are native. Fruit completes inline; the catalogue filters 1,000 entries.
+        are native. Fruit completes inline, the second field does not; the
+        catalogue filters 1,000 entries.
       </Text>
       <ComboBox
         accessibilityLabel="Fruit"
@@ -3471,6 +3473,15 @@ function ComboBoxSection(): ReactNode {
         style={{ width: 200 }}
       />
       <Text>{`Fruit: ${status}`}</Text>
+      <ComboBox
+        accessibilityLabel="Fruit, no completion"
+        placeholder="Fruit (completes off)"
+        items={comboFruits}
+        onSelect={(item) => setPlain(`selected ${item}`)}
+        onSubmit={(text) => setPlain(`submitted ${text || "nothing"}`)}
+        style={{ width: 200 }}
+      />
+      <Text>{`No completion: ${plain}`}</Text>
       <ComboBox
         accessibilityLabel="Catalogue"
         placeholder="Search 1,000 entries"

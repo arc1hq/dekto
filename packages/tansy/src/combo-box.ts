@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { IndexedList } from "./list.js";
+import { IndexedList, type PopupList } from "./list.js";
 import { arrayRowSource } from "./list-diff.js";
 import type { ListSelection } from "./list-selection.js";
 import { anchorProps, usePopoverLayer } from "./menu.js";
@@ -73,7 +73,12 @@ export interface ComboBoxProps<Item>
   placeholder?: string;
   editable?: boolean;
   hidden?: boolean;
-  /** The field box. Its right and bottom margins are reserved for the popup anchor. */
+  /**
+   * The ComboBox's box. The keys that place it among its siblings (`width`,
+   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins,
+   * `position` and offsets) size an outer box the field fills; every other key styles
+   * the field itself. The popup is the field's width + 8 whatever the parent's layout.
+   */
   style?: StyleInput<ViewStyle>;
   /** The TextInput, after the borderless defaults. */
   inputStyle?: SingleLineTextInputProps["style"];
@@ -93,12 +98,37 @@ const NONE: readonly string[] = [];
 
 const newToken = (): AnchorToken => ({ target: null });
 
-// Measured on NSComboBox (CB-0): the popup's fill, text and 5 pt padding, the
-// field's bezel. The highlight is the native selection fill (system accent).
+// Keys that place the ComboBox among its siblings; they go on the outer box, so the
+// anchor inside it, not the parent, decides the popup's width.
+const PLACEMENT =
+  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|position|inset|top|right|bottom|left|margin\w*)$/;
+
+/** Splits `style` into the outer box's placement keys and the field's own keys. */
+function split(
+  style: StyleInput<ViewStyle>,
+  outer: Record<string, unknown>,
+  field: Record<string, unknown>,
+): void {
+  if (Array.isArray(style))
+    for (const entry of style) split(entry, outer, field);
+  else if (style)
+    for (const key of Object.keys(style))
+      (PLACEMENT.test(key) ? outer : field)[key] = Reflect.get(style, key);
+}
+
+// Measured on NSComboBox (CB-0, CUA-2): the popup's fill, text, border and 5 pt
+// row inset, the field's bezel and chevron button. The highlight is the native selection fill (system accent).
 const styles = StyleSheet.create({
   // The anchor box is the measured popup frame: 10 pt left of the field, 8 pt
-  // wider, 1 pt above its bottom. The field overflows it through negative margins.
-  anchor: { marginLeft: -10, paddingLeft: 10, marginRight: 2, marginBottom: 1 },
+  // wider, 1 pt above its bottom and 2 pt below its top, so a flipped popup overlaps
+  // the field by 2 pt. The field overflows it through negative margins.
+  anchor: {
+    marginLeft: -10,
+    paddingLeft: 10,
+    marginRight: 2,
+    marginTop: 2,
+    marginBottom: 1,
+  },
   field: {
     flexDirection: "row",
     alignItems: "center",
@@ -110,7 +140,7 @@ const styles = StyleSheet.create({
     paddingLeft: 6,
   },
   darkField: { borderColor: "#555558", backgroundColor: "#303033" },
-  overflow: { marginRight: -2, marginBottom: -1 },
+  overflow: { marginRight: -2, marginTop: -2, marginBottom: -1 },
   input: {
     flex: 1,
     minWidth: 0,
@@ -123,14 +153,27 @@ const styles = StyleSheet.create({
   ink: { color: "#222222", fontSize: 13 },
   darkInk: { color: "#e6e6e6" },
   white: { color: "#ffffff" },
+  // NSComboBox's chevron sits in a grey 23.5 x 17.5 pt rounded button, 3 pt inside
+  // the field's right edge (CUA-2). Dark keeps native's lift over the field fill.
   button: {
-    width: 18,
-    height: 20,
+    width: 23.5,
+    height: 17.5,
+    marginRight: 2,
+    borderRadius: 5,
+    backgroundColor: "#ececec",
     alignItems: "center",
     justifyContent: "center",
   },
-  popup: { padding: 5, borderRadius: 13, backgroundColor: "#e6e7e6" },
-  darkPopup: { backgroundColor: "#555555" },
+  darkButton: { backgroundColor: "#414144" },
+  // 1 pt border + 4 pt padding keeps the rows 5 pt inside the popup's edge.
+  popup: {
+    padding: 4,
+    borderWidth: 1,
+    borderColor: "#a8a8a8",
+    borderRadius: 13,
+    backgroundColor: "#e6e7e6",
+  },
+  darkPopup: { borderColor: "#6b6b6b", backgroundColor: "#555555" },
 });
 
 /**
@@ -189,6 +232,10 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     NONE,
   );
   const [intent, setIntent] = useState<Intent | null>(null);
+  // Whether the popup showed in the last render, and the exact-match reveal that
+  // showing it made, kept by identity so the list reveals it only once.
+  const [showing, setShowing] = useState(false);
+  const [match, setMatch] = useState<PopupList | null>(null);
   const [tokens] = useState(() => ({
     field: newToken(),
     list: newToken(),
@@ -209,6 +256,16 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     setHighlight(NONE);
   }
   const shown = open && focused && items.length > 0;
+  // As NSComboBox, showing the popup while the text is exactly an item's (case
+  // sensitive, the first such item) highlights that item and reveals it at the top.
+  if (shown !== showing) {
+    setShowing(shown);
+    const index = shown
+      ? items.findIndex((item) => itemText(item) === text)
+      : -1;
+    setMatch(index < 0 ? null : { token: tokens.list, reveal: index });
+    if (index >= 0) setHighlight([keyOf(items[index] as Item, index)]);
+  }
   const live = intent?.text === text ? intent : null;
   const keys = live?.keys;
   // A new declaration reveals the completed item once, in the commit carrying it.
@@ -246,6 +303,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       caret.current = selection;
       setIntent(null);
       if (next === text) return;
+      setMatch(null);
       let shownText = next;
       // An insertion leaves more text than the old selection's surroundings.
       if (
@@ -317,11 +375,12 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       windowed: items.length >= 50,
       selectionMode: "single",
       selection: keys ?? highlight,
-      popup: declaration,
+      popup: (key === undefined && match) || declaration,
       onSelectionChange(next) {
         // Typing clears the native highlight; a completion's outlives that.
         if (!next.size && keys) return;
         setIntent(null);
+        setMatch(null);
         setHighlight(next);
         const [selected] = next.keys();
         onHighlightChange?.(
@@ -353,41 +412,42 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     }),
   });
 
+  const outer: Record<string, unknown> = {};
+  const own: Record<string, unknown> = {};
+  split(style, outer, own);
   return createElement(
     View,
-    anchorProps(
-      {
-        style: styles.anchor,
-        ...(hidden === undefined ? {} : { hidden }),
-      },
-      tokens.field,
-    ),
+    { style: outer, ...(hidden === undefined ? {} : { hidden }) },
     createElement(
       View,
-      {
-        style: [styles.field, dark && styles.darkField, style, styles.overflow],
-      },
-      createElement(TextInput, input),
-      showButton === false
-        ? null
-        : createElement(
-            Pressable,
-            anchorProps<PressableProps>(
-              {
-                accessibilityRole: "button",
-                accessibilityLabel: "Show suggestions",
-                focusable: false,
-                onPress: () => setOpen(!shown),
-                style: styles.button,
-              },
-              tokens.button,
+      anchorProps({ style: styles.anchor }, tokens.field),
+      createElement(
+        View,
+        {
+          style: [styles.field, dark && styles.darkField, own, styles.overflow],
+        },
+        createElement(TextInput, input),
+        showButton === false
+          ? null
+          : createElement(
+              Pressable,
+              anchorProps<PressableProps>(
+                {
+                  accessibilityRole: "button",
+                  accessibilityLabel: "Show suggestions",
+                  focusable: false,
+                  onPress: () => setOpen(!shown),
+                  style: [styles.button, dark && styles.darkButton],
+                },
+                tokens.button,
+              ),
+              createElement(
+                Text,
+                { accessibilityElementsHidden: true, style: ink },
+                "⌄",
+              ),
             ),
-            createElement(
-              Text,
-              { accessibilityElementsHidden: true, style: ink },
-              "⌄",
-            ),
-          ),
+      ),
     ),
     // Keyed by the close count, so each open after a close is a new layer.
     createElement(Fragment, { key: popup.serial }, layer),

@@ -209,6 +209,19 @@ impl Renderer {
         })
     }
 
+    /// Whether `position` lies in the popover's placed box as last painted; an unpainted
+    /// popover contains nothing.
+    pub(super) fn popover_contains(
+        &self,
+        popover: NodeId,
+        position: gpui::Point<gpui::Pixels>,
+    ) -> bool {
+        self.nodes
+            .slot(popover)
+            .and_then(|slot| self.nodes.get(slot).painted)
+            .is_some_and(|painted| painted.bounds.contains(&position))
+    }
+
     /// Blur is queued first, including when the old input was hidden or destroyed.
     pub(super) fn leave_combobox(&mut self, previous: Option<NodeId>) {
         if let Some(popup) = self.combobox.take() {
