@@ -523,23 +523,23 @@ test("a click commit is one batch: the item text, all selected, and the close", 
   expect(runtime.batches).toHaveLength(3);
 });
 
-test("clicking the item already typed still selects all of it", () => {
-  const { runtime, input } = mounted();
-  runtime.events(runtime.typed(input, "Fig"));
+test("clicking the item already typed only closes, as Return does (C3-13)", () => {
+  const selected: string[] = [];
+  const { runtime, input } = mounted("plain", {
+    onSelect: (item) => selected.push(item),
+  });
+  // All of it, backwards: rule 2's map would send it forwards.
+  runtime.events(
+    runtime.typed(input, "Fig", { selection: { anchor: 3, head: 0 } }),
+  );
   runtime.key(input, "down");
   const list = listOf(runtime).id;
   const layer = layerOf(runtime).id;
   runtime.events(action(runtime, list, 7));
+  expect(selected).toEqual(["Fig"]);
   expect(lastOps(runtime)).toEqual([
     { op: "remove", parent: 0, child: layer },
     { op: "destroy", id: layer },
-    {
-      op: "set_input_state",
-      id: input,
-      expected_revision: 1,
-      text: "Fig",
-      selection: { anchor: 0, head: 3 },
-    },
   ]);
 });
 
@@ -587,12 +587,15 @@ interface ReturnCase {
   moves?: number[];
   /** Delivers native's Return events one turn each instead of in one turn. */
   separate?: boolean;
+  /** Clicks row `highlight` instead: its `row_action` alone, with no Enter. */
+  click?: boolean;
 }
 
 /**
  * Presses Return as native answers it (`key_down` first, then `row_action` and
  * `request_close` on a highlight, `request_close` and `submit` on an open popup
- * without one, `submit` alone while closed) and returns the batches it caused.
+ * without one, `submit` alone while closed), or clicks the highlighted row, and
+ * returns the batches it caused.
  */
 function pressReturn(spec: ReturnCase) {
   const submitted: string[] = [];
@@ -650,7 +653,11 @@ function pressReturn(spec: ReturnCase) {
     priority: "discrete",
   });
   const submit: Event = { node: input, kind: "submit", priority: "discrete" };
-  if (list !== undefined && layer !== undefined)
+  if (spec.click) {
+    if (list === undefined || spec.highlight === undefined)
+      throw new Error("A click needs an open popup and a row");
+    events.splice(0, 1, action(runtime, list, spec.highlight));
+  } else if (list !== undefined && layer !== undefined)
     events.push(
       ...(spec.highlight === undefined
         ? [close(layer), submit]
@@ -685,6 +692,15 @@ function pressReturn(spec: ReturnCase) {
 const at = (location: number, length = 0): TextSelection => ({
   anchor: location,
   head: location + length,
+});
+
+const enter = (node: number): Event => ({
+  node,
+  kind: "key_down",
+  priority: "discrete",
+  key: "enter",
+  modifiers: NONE,
+  repeat: false,
 });
 
 test("R3: Return on the closed popup commits and selects all, whatever the selection", () => {
@@ -788,27 +804,31 @@ test("R3: NP-1's three grids map the prior range exactly, completes on and off",
     ["Blueberry", 2, [3, 6], [3, 3]],
     ["Blueberry", 2, [0, 0], [0, 0]],
   ];
-  for (const completes of [false, true])
-    for (const [text, row, [location, length], expected] of grid) {
-      const result = pressReturn({
-        text,
-        selection: at(location, length),
-        completes,
-        open: true,
-        highlight: row,
-        separate: completes,
-      });
-      expect([text, location, length, result.range]).toEqual([
-        text,
-        location,
-        length,
-        [PROBE[row], ...expected],
-      ]);
-      expect(result.ops.slice(0, 2)).toEqual([
-        { op: "remove", parent: 0, child: result.layer },
-        { op: "destroy", id: result.layer },
-      ]);
-    }
+  // A click maps as Return does (CUA-3 C3-13).
+  for (const click of [false, true])
+    for (const completes of [false, true])
+      for (const [text, row, [location, length], expected] of grid) {
+        const result = pressReturn({
+          text,
+          selection: at(location, length),
+          completes,
+          open: true,
+          highlight: row,
+          separate: completes,
+          click,
+        });
+        expect([click, text, location, length, result.range]).toEqual([
+          click,
+          text,
+          location,
+          length,
+          [PROBE[row], ...expected],
+        ]);
+        expect(result.ops.slice(0, 2)).toEqual([
+          { op: "remove", parent: 0, child: result.layer },
+          { op: "destroy", id: result.layer },
+        ]);
+      }
 });
 
 test("R3: Return with no highlight, or on the field's own text, only closes", () => {
@@ -885,7 +905,11 @@ test("R3: a clamped endpoint never splits a surrogate pair", () => {
   });
 });
 
-test("R3: only an Enter native answers with the commit maps; a later click selects all", () => {
+test("C3-13: a click maps the selection as Return does, whatever came before it", () => {
+  // CUA-3: AppKit "Ba" (2,0), click Cherry: (6,0).
+  expect(
+    pressReturn({ open: true, type: "Ba", highlight: 4, click: true }).range,
+  ).toEqual(["Cherry", 6, 0]);
   const clicked = (prepare: (runtime: Runtime, input: number) => void) => {
     const { runtime, input } = mounted("plain", {
       items: PROBE,
@@ -898,18 +922,18 @@ test("R3: only an Enter native answers with the commit maps; a later click selec
     runtime.events(action(runtime, list, 3));
     return lastOps(runtime).at(-1);
   };
-  const all = {
+  const mapped = (caret: number) => ({
     op: "set_input_state",
     text: "Blueberry",
-    selection: { anchor: 0, head: 9 },
-  };
+    selection: at(caret),
+  });
   // A press on another row after an Enter native consumed (an unmounted row).
   expect(
     clicked((runtime, input) => {
       runtime.key(input, "enter");
       runtime.events(runtime.highlight(listOf(runtime).id, 2, 3));
     }),
-  ).toMatchObject(all);
+  ).toMatchObject(mapped(2));
   // A blur, then the chevron (no key) and a click whose press moved nothing.
   expect(
     clicked((runtime, input) => {
@@ -918,7 +942,7 @@ test("R3: only an Enter native answers with the commit maps; a later click selec
       runtime.signal(input, "focus");
       runtime.signal(buttonOf(runtime).id, "press");
     }),
-  ).toMatchObject(all);
+  ).toMatchObject(mapped(2));
   // An Enter native answered with `submit`, then the chevron.
   expect(
     clicked((runtime, input) => {
@@ -933,22 +957,64 @@ test("R3: only an Enter native answers with the commit maps; a later click selec
       );
       runtime.signal(buttonOf(runtime).id, "press");
     }),
-  ).toMatchObject(all);
-  // Any other key, or a native text edit, ends the Enter too.
-  expect(
-    clicked((runtime, input) => {
-      runtime.key(input, "enter");
-      runtime.key(input, "left");
-    }),
-  ).toMatchObject(all);
+  ).toMatchObject(mapped(2));
+  // A native text edit moves the caret the click maps.
   expect(
     clicked((runtime, input) => {
       runtime.key(input, "enter");
       runtime.events(runtime.typed(input, "Banana", { selection: at(1) }));
     }),
-  ).toMatchObject(all);
+  ).toMatchObject(mapped(1));
   // A click with the caret at 2 and no Enter at all.
-  expect(clicked(() => {})).toMatchObject(all);
+  expect(clicked(() => {})).toMatchObject(mapped(2));
+});
+
+test("R3: Enter reads its own key, so a commit by Enter leaves no marker behind", () => {
+  // Each `submit` follows its own Enter `key_down`: after a commit by Enter, Enter
+  // on the closed popup selects all again, in either delivery shape.
+  for (const separate of [false, true]) {
+    const submitted: string[] = [];
+    const { runtime, input } = mounted("plain", {
+      items: PROBE,
+      onSubmit: (text) => submitted.push(text),
+    });
+    runtime.events(runtime.typed(input, "Ba", { selection: at(1) }));
+    runtime.key(input, "down");
+    const list = listOf(runtime).id;
+    const layer = layerOf(runtime).id;
+    runtime.events(runtime.highlight(list, 2, 4));
+    const commit: Event[] = [
+      enter(input),
+      action(runtime, list, 4),
+      { node: layer, kind: "request_close", priority: "discrete" },
+    ];
+    if (separate) for (const event of commit) runtime.events(event);
+    else runtime.events(...commit);
+    expect(lastOps(runtime).at(-1)).toMatchObject({
+      op: "set_input_state",
+      text: "Cherry",
+      selection: at(1),
+    });
+    // Native applies the request and acknowledges it.
+    runtime.events(
+      runtime.typed(input, "Cherry", { selection: at(1), sync: true }),
+    );
+    runtime.events(enter(input), {
+      node: input,
+      kind: "submit",
+      priority: "discrete",
+    });
+    expect(submitted).toEqual(["Cherry"]);
+    expect(lastOps(runtime)).toEqual([
+      {
+        op: "set_input_state",
+        id: input,
+        expected_revision: 2,
+        text: "Cherry",
+        selection: { anchor: 0, head: 6 },
+      },
+    ]);
+  }
 });
 
 test("completion is case-sensitive, selects the suffix and skips deletion and composition", () => {
@@ -1181,15 +1247,68 @@ test("placement keys size an outer box the anchor fills, so a stretching parent 
 });
 
 test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", () => {
-  for (const [scheme, button, border, fill] of [
-    ["light", [236, 236, 236, 255], [168, 168, 168, 255], [230, 231, 230, 255]],
-    ["dark", [65, 65, 68, 255], [107, 107, 107, 255], [85, 85, 85, 255]],
+  // [scheme, button, popup border, popup fill, field border, field fill, ink]:
+  // CUA-3 C3-12 for the field and the Dark button, 17 over the field as AppKit's.
+  for (const [scheme, button, border, fill, bezel, field, ink] of [
+    [
+      "light",
+      [236, 236, 236, 255],
+      [168, 168, 168, 255],
+      [230, 231, 230, 255],
+      [243, 243, 243, 255],
+      [255, 255, 255, 255],
+      [34, 34, 34, 255],
+    ],
+    [
+      "dark",
+      [47, 47, 47, 255],
+      [107, 107, 107, 255],
+      [85, 85, 85, 255],
+      [40, 40, 40, 255],
+      [30, 30, 30, 255],
+      [230, 230, 230, 255],
+    ],
   ] as const) {
     const runtime = realm(scheme);
     runtime.page("plain", {});
     const input = inputOf(runtime).id;
     runtime.signal(input, "focus");
     runtime.key(input, "down");
+    // The field View holds the input and the button; TI-1 rings it because it
+    // paints a border while the input paints none.
+    const box = latest(
+      runtime,
+      (op) =>
+        "view" in op.kind &&
+        op.kind.view.style?.border_radius === 6 &&
+        op.kind.view.style.direction === "row",
+    );
+    expect(box.kind).toMatchObject({
+      view: {
+        style: { border_width: 1, border_color: bezel, background: field },
+      },
+    });
+    expect(inputOf(runtime).kind).toMatchObject({
+      text_input: { style: { border_width: 0, background: [0, 0, 0, 0] } },
+    });
+    // A centred 7.5 x 4.5 pt chevron (C3-11): U+2335 at 13.6 pt bold, its line box
+    // 3 pt up (a -6 top margin in the centring button).
+    latest(runtime, (op) => "raw" in op.kind && op.kind.raw === "⌵");
+    expect(
+      latest(
+        runtime,
+        (op) => "text" in op.kind && op.kind.text.style?.font_size === 13.6,
+      ).kind,
+    ).toMatchObject({
+      text: {
+        style: {
+          font_size: 13.6,
+          font_weight: "bold",
+          margin: [-6, 0, 0, 0],
+          color: ink,
+        },
+      },
+    });
     expect(buttonOf(runtime).kind).toMatchObject({
       view: {
         style: {
@@ -1365,7 +1484,9 @@ async function publicBundle(contents: string, strip: boolean, names = true) {
 // placement split and outer box (B4) ~125 B, the exact-match open (N11) ~60 B, the
 // chevron button, popup border and flip overlap (N10) the rest. CB-FIX-2 measured
 // 2,092 B against a revised 2,100 B: AppKit's Return (R3), the Enter marker, the
-// selection map and its surrogate guard, cost ~150 B.
+// selection map and its surrogate guard, cost ~150 B. CB-FIX-3 measured 2,100 B:
+// the chevron's glyph style (C3-11) cost 8 B more than the Enter marker's dropped
+// clear points (C3-13) saved.
 test("ComboBox adds at most 2,100 B gzip and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker was measured: the components ComboBox is built from, then the same

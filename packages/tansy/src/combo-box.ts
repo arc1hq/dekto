@@ -44,10 +44,10 @@ export interface ComboBoxProps<Item>
   /**
    * Called when the user commits an item: Enter on the highlighted item, or a click on
    * one. An uncontrolled field then shows `itemText(item)`; a controlled one sets
-   * `value` here. The popup closes in the same commit. As NSComboBox, Enter keeps the
-   * selection where it maps onto the item's text (all stays all, a caret at the end
-   * stays at the end, else clamped) and changes nothing when the item's text is the
-   * field's; a click selects all of it.
+   * `value` here. The popup closes in the same commit. As NSComboBox, Enter and a click
+   * keep the selection where it maps onto the item's text (all stays all, a caret at
+   * the end stays at the end, else clamped) and change nothing when the item's text
+   * is the field's.
    */
   onSelect?: (item: Item, index: number) => void;
   /**
@@ -122,8 +122,9 @@ function split(
       (PLACEMENT.test(key) ? outer : field)[key] = Reflect.get(style, key);
 }
 
-// Measured on NSComboBox (CB-0, CUA-2): the popup's fill, text, border and 5 pt
-// row inset, the field's bezel and chevron button. The highlight is the native selection fill (system accent).
+// Measured on NSComboBox (CB-0, CUA-2, CUA-3): the popup's fill, text, border and
+// 5 pt row inset, the field's bezel and chevron button. The highlight is the native
+// selection fill (system accent).
 const styles = StyleSheet.create({
   // The anchor box is the measured popup frame: 10 pt left of the field, 8 pt
   // wider, 1 pt above its bottom and 2 pt below its top, so a flipped popup overlaps
@@ -141,11 +142,12 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: "#c6c6c8",
+    // AppKit's bezel line (CUA-3); Dark is the date field's bezel pair.
+    borderColor: "#f3f3f3",
     backgroundColor: "#ffffff",
     paddingLeft: 6,
   },
-  darkField: { borderColor: "#555558", backgroundColor: "#303033" },
+  darkField: { borderColor: "#282828", backgroundColor: "#1e1e1e" },
   overflow: { marginRight: -2, marginTop: -2, marginBottom: -1 },
   input: {
     flex: 1,
@@ -160,7 +162,7 @@ const styles = StyleSheet.create({
   darkInk: { color: "#e6e6e6" },
   white: { color: "#ffffff" },
   // NSComboBox's chevron sits in a grey 23.5 x 17.5 pt rounded button, 3 pt inside
-  // the field's right edge (CUA-2). Dark keeps native's lift over the field fill.
+  // the field's right edge (CUA-2); Dark is AppKit's 47, 17 over the field's 30.
   button: {
     width: 23.5,
     height: 17.5,
@@ -170,7 +172,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  darkButton: { backgroundColor: "#414144" },
+  darkButton: { backgroundColor: "#2f2f2f" },
+  // AppKit draws a centred 7.5 x 4.5 pt chevron (CUA-3). U+2335, which CoreText
+  // takes from Menlo-Bold, is 7.49 x 4.48 at 13.6 pt bold. Centring its line box
+  // leaves the ink 3 pt low (CoreText metrics, calibrated on the "⌄" this replaced),
+  // and a centred box moves up by half of a negative top margin.
+  chevron: { fontSize: 13.6, fontWeight: "bold", marginTop: -6 },
   // 1 pt border + 4 pt padding keeps the rows 5 pt inside the popup's edge.
   popup: {
     padding: 4,
@@ -253,8 +260,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     anchor: text.length,
     head: text.length,
   });
-  // Whether the last key was Enter on the shown popup, not yet answered by native's
-  // `row_action` or `submit`; a click commits without one.
+  // Whether the last key was Enter on the shown popup. Native posts the `key_down`
+  // before every `submit`, so `submit` reads the key that caused it.
   const entered = useRef(false);
   const dark = useColorScheme() === "dark";
   const ink = [styles.ink, dark && styles.darkInk];
@@ -310,7 +317,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     onChangeText(next, { selection, composing }) {
       const previous = caret.current;
       caret.current = selection;
-      entered.current = false;
       setIntent(null);
       if (next === text) return;
       setMatch(null);
@@ -349,7 +355,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       // Enter on the closed popup selects all; on the open one it only closed it.
       if (!entered.current)
         request({ text, selection: { anchor: 0, head: text.length } });
-      entered.current = false;
       onSubmit?.(text);
     },
     onKeyDown({ key, modifiers }) {
@@ -363,7 +368,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     onFocus: () => setFocused(true),
     // Native dismisses on blur and requests close; refocusing does not reopen.
     onBlur() {
-      entered.current = false;
       setFocused(false);
       setOpen(false);
     },
@@ -397,8 +401,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       selection: keys ?? highlight,
       popup: (key === undefined && match) || declaration,
       onSelectionChange(next) {
-        // A press on another row ends an Enter that native left unanswered.
-        entered.current = false;
         // Typing clears the native highlight; a completion's outlives that.
         if (!next.size && keys) return;
         setIntent(null);
@@ -414,9 +416,10 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
         const committed = itemText(item);
         const length = committed.length;
         const { anchor, head } = caret.current;
-        // NSComboBox's Return (NP-1): all of the old text maps to all of the new,
-        // empty included, a caret at the old end to the new end, and anything else
-        // keeps its offsets, clamped and moved off a surrogate pair's low half.
+        // NSComboBox's Return (NP-1) and click (CUA-3): all of the old text maps to
+        // all of the new, empty included, a caret at the old end to the new end, and
+        // anything else keeps its offsets, clamped and moved off a surrogate pair's
+        // low half.
         const clamp = (at: number) => {
           const end = Math.min(at, length);
           return (committed.charCodeAt(end) & 0xfc00) === 0xdc00
@@ -424,17 +427,16 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
             : end;
         };
         const selection =
-          !entered.current || Math.abs(head - anchor) === text.length
+          Math.abs(head - anchor) === text.length
             ? { anchor: 0, head: length }
             : anchor === text.length && head === anchor
               ? { anchor: length, head: length }
               : { anchor: clamp(anchor), head: clamp(head) };
-        // Enter on the field's own text closes and changes nothing (CB-FIX-2).
-        if (!entered.current || committed !== text) {
+        // The field's own text closes and changes nothing (CB-FIX-2).
+        if (committed !== text) {
           if (!controlled) setLocalText(committed);
           request({ text: committed, selection });
         }
-        entered.current = false;
         setOpen(false);
       },
       renderItem: ({ item, selected }) =>
@@ -483,8 +485,11 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
               ),
               createElement(
                 Text,
-                { accessibilityElementsHidden: true, style: ink },
-                "⌄",
+                {
+                  accessibilityElementsHidden: true,
+                  style: [ink, styles.chevron],
+                },
+                "⌵",
               ),
             ),
       ),

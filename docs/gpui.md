@@ -4997,7 +4997,8 @@ CB-FIX-1 measured 1,942 B: the style split and outer box cost about 125 B, the
 exact-match open about 60 B, and the chevron button, popup border and flip overlap
 the rest. CB-FIX-2 measured 2,092 B and raised the budget from 2,000 B: AppKit's
 Return selection (the Enter marker, the selection map and its surrogate guard)
-costs about 150 B.
+costs about 150 B. CB-FIX-3 measured 2,100 B: the chevron's glyph style cost 8 B
+more than the Enter marker's dropped clear points saved.
 
 JS opens the popup on plain Down (no modifier, not Up or Alt+Down), on a chevron
 press (a second press closes it), and on a text edit only with `openOnType`
@@ -5019,7 +5020,9 @@ drops it.
 
 A commit (native `row_action`, from Enter on the highlight or a click) calls
 `onSelect(item, index)` and closes. Return follows NSComboBox as NP-1 measured it
-(rule R3, which replaces CB-0's "Return selects all"), with `completes` on or off:
+(rule R3, which replaces CB-0's "Return selects all"), with `completes` on or off.
+A click commits exactly as Return on that row does (CB-FIX-3): CUA-3 measured
+AppKit's "Ba" (2, 0), click Cherry, as (6, 0), rule 2's caret at the old end.
 
 - **Popup closed.** Native submits: `onSubmit(text)`, and the text is selected
   whole, (0, length), whatever the caret or selection was. Already selected whole,
@@ -5038,13 +5041,14 @@ A commit (native `row_action`, from Enter on the highlight or a click) calls
   close. This covers the exact-match highlight on open (N11): "Apricot" with the
   caret at 2 keeps (2, 0).
 
-JS tells the cases apart by the Enter `key_down` that native posts first: Enter
-while the popup is shown sets a marker that native's `row_action` or `submit` reads
-and clears. Any other key, a text or selection snapshot, a highlight change and a
-blur clear it, so an Enter native consumed without a commit (an unmounted cursor
-row) does not leak into a later click. A click (`row_action` with no Enter before
-it) still sets the item's text with all of it selected; NP-1 measured Return only,
-so this is unmeasured. A repeated Enter, which native leaves to the input, submits
+A `row_action` takes rules 2 and 3 whether Enter or a click sent it, so only
+`submit` needs to know the popup was open. Native posts the Enter `key_down` before
+every `submit` (`route_key` pushes it before the input acts), and each `key_down`
+sets a marker to whether it was Enter while the popup was shown; `submit` reads it.
+A marker left by an Enter native consumed without a commit (an unmounted cursor
+row) is overwritten by the next key, so no clear points are needed. A click on the
+row equal to the field's text only closes, as Return does; AppKit's click on such
+a row was not measured. A repeated Enter, which native leaves to the input, submits
 with the popup still open and changes no selection; Shift+Enter acts as Enter, and
 Control, Option, Command or Fn+Enter neither commits nor submits. The prior
 selection is the field's as JS last saw it in a `change_text` snapshot or
@@ -5081,12 +5085,23 @@ is RGB 168 in Light (CUA-2) and 107 in Dark. The Dark value is the ≈1 pt rim
 (101–113) in `dark-cb-native.png`; AppKit also draws a ≈0.5 pt near-black line
 outside that rim, which Tansy does not. Radius 13, fill RGB 230,231,230 (Light) or
 85 (Dark), and text 34 or 230.
+The field's bezel line is RGB 243 on a fill of 255 in Light, and 40 on a fill of 30
+in Dark, the date field's bezel pair (CUA-3 C3-12, replacing CB-0's 198 and 48).
 The chevron sits in a rounded button 23.5 × 17.5 pt, radius 5, whose right edge is
 3 pt inside the field's outer edge (1 pt border + 2 pt margin), centred vertically.
-Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`. In Dark it is
-65,65,68. AppKit's Dark button is 47 on a field of 30, a lift of 17, and Tansy keeps
-that lift over its own Dark field fill of 48. The glyph is still the "⌄" text
-character, not AppKit's drawn chevron.
+Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`, and 47 in Dark,
+AppKit's value: a lift of 17 over the field's 30.
+AppKit draws a 7.5 × 4.5 pt chevron centred in the button (CUA-3 C3-11). Tansy has
+no path primitive in JS, so the chevron is the text "⌵" (U+2335) at 13.6 pt bold.
+The system font lacks it, and CoreText's cascade takes it from Menlo-Bold, whose
+ink there is 7.49 × 4.48 pt. GPUI centres the line box on the font's ascent and
+descent, which leaves this ink about 3 pt below the box centre: the CoreText
+metrics predict 3.36, less the 0.41 by which they over-predicted the "⌄" it
+replaces (4.41 against 4.0 measured on screen at 2x). A −6 top margin in the
+centring button moves the box up 3 pt. The horizontal residual of "⌄" was 0.25 pt
+left, half a device pixel at 2x, and is not corrected. The metrics are CoreText
+`CTLineGetImageBounds` and the system font's ascent and descent; only an on-screen
+capture confirms the result.
 Focus ring: the field View (input and chevron), not the borderless input, carries
 the native text-field ring after a click, a chevron press or Tab, as NSComboBox
 does. CB-FIX-1 found no ring at all; TI-1 (Text-field focus ring, below) closed it.
