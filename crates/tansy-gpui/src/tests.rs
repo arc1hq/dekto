@@ -163,6 +163,8 @@ mod stepper;
 
 mod stepper_paint;
 
+mod date_field;
+
 mod split_drag;
 
 mod table_layout;

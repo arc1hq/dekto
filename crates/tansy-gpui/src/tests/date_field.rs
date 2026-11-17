@@ -1,0 +1,850 @@
+//! Date-mode Stepper layout and paint (DP-3) through the production element in GPUI's
+//! test window: the value-independent intrinsic frame, locale digits and re-measure,
+//! the selected-segment fill and ink (focused in the active window only), pending and
+//! empty segments, the unchanged arrow chrome, clipping, appearance changes, and the
+//! work quiet frames and non-date nodes cost.
+//!
+//! GPUI's test shaper gives every BMP character 0.6 em and every astral one 1.2 em, so
+//! widths here follow that table; A8's sizes against real `CoreText` advances are the
+//! pure-geometry test in `retained::date_field`.
+use super::{fixtures::*, *};
+use crate::application::environment::NativeLocale;
+use crate::locale::Captured;
+use crate::retained::date_field::DateRowProbe;
+use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
+use gpui::{Hsla, Pixels, VisualTestContext};
+use std::cell::Cell;
+use std::sync::Arc;
+use tansy_core::{
+    CivilDate, DateMode, DateSegment, Edges, Locale, Overflow, PendingDigits, StepperProps,
+    StepperValueRequest,
+};
+
+/// Creation order is identity order: the parent, then the date leaves.
+const PARENT: u64 = 65_536;
+
+const DATE: u64 = 65_537;
+
+const OTHER: u64 = 65_538;
+
+const NUMERIC: u64 = 65_539;
+
+const LIGHT: StepperColors = SelectionColors::FALLBACK.stepper;
+
+/// One BMP character's advance at 13 pt in GPUI's test shaper.
+const EM: f32 = 13.0 * 0.6;
+
+/// A palette whose four selection backgrounds differ, so a test can tell the accent
+/// fill from every grey.
+fn palette() -> SelectionColors {
+    SelectionColors {
+        active: rgb(0x00b3_d7ff),
+        inactive: rgb(0x00dc_dcdc),
+        content_active: rgb(0x0029_62d9),
+        content_inactive: rgb(0x00ca_caca),
+        ..SelectionColors::FALLBACK
+    }
+}
+
+fn rgb(hex: u32) -> Hsla {
+    gpui::rgba((hex << 8) | 0xff).into()
+}
+
+fn day(year: i32, month: i32, day: i32) -> f64 {
+    let epoch = tansy_core::days_from_civil(CivilDate { year, month, day })
+        .unwrap_or_else(|error| unreachable!("test date: {error}"));
+    f64::from(epoch)
+}
+
+fn date_props(value: f64, arrows: bool, style: Style) -> StepperProps {
+    let mut props = StepperProps {
+        date: Some(Box::new(DateMode { arrows })),
+        min: f64::from(tansy_core::MIN_DAY),
+        max: f64::from(tansy_core::MAX_DAY),
+        // Controlled, so a test can request values as JS does.
+        value: Some(value),
+        ..StepperProps::default()
+    };
+    *props.props.style = style;
+    props
+}
+
+fn stepper(node: u64, props: StepperProps) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Stepper(Box::new(props)),
+    }
+}
+
+fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+        size(
+            px(bounds.size.width.0 / scale),
+            px(bounds.size.height.0 / scale),
+        ),
+    )
+}
+
+/// A column parent with 10 pt padding that does not stretch its children.
+fn padded(extra: &Style) -> Result<Op, Box<dyn Error>> {
+    let edge = NonNegative::new(10.0)?;
+    Ok(view(
+        PARENT,
+        styled(Style {
+            padding: Some(Edges {
+                top: edge,
+                right: edge,
+                bottom: edge,
+                left: edge,
+            }),
+            align: Some(tansy_core::Align::Start),
+            ..extra.clone()
+        }),
+    ))
+}
+
+struct Window {
+    entity: gpui::Entity<Surface>,
+    cx: VisualTestContext,
+}
+
+impl Window {
+    /// The padded parent holding `leaves` in order, in an active window whose palette
+    /// is `palette()`.
+    fn new(
+        app: &mut TestAppContext,
+        parent: &Style,
+        leaves: Vec<(u64, StepperProps)>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::with_palette(app, parent, leaves, &Rc::new(Cell::new(palette())))
+    }
+
+    /// As `new`, with the surface reading its colours from `colors` at every refresh.
+    fn with_palette(
+        app: &mut TestAppContext,
+        parent: &Style,
+        leaves: Vec<(u64, StepperProps)>,
+        colors: &Rc<Cell<SelectionColors>>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let read = colors.clone();
+        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut cx = cx.clone();
+        cx.update(|window, _| window.activate_window());
+        let mut ops = vec![padded(parent)?];
+        let ids: Vec<u64> = leaves.iter().map(|(node, _)| *node).collect();
+        ops.extend(leaves.into_iter().map(|(node, props)| stepper(node, props)));
+        ops.extend(ids.into_iter().map(|node| append(PARENT, node)));
+        ops.push(append(0, PARENT));
+        commit(&mut cx, &entity, ops)?;
+        Ok(Self { entity, cx })
+    }
+
+    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
+        commit(&mut self.cx, &self.entity, ops)
+    }
+
+    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
+        self.cx.update(|_, cx| read(self.entity.read(cx)))
+    }
+
+    fn update<R>(&mut self, update: impl FnOnce(&mut Surface) -> R) -> R {
+        let entity = self.entity.clone();
+        let result = self
+            .cx
+            .update(|_, cx| entity.update(cx, |surface, _| update(surface)));
+        self.redraw();
+        result
+    }
+
+    fn key(&mut self, name: &str) {
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            ..Default::default()
+        };
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    fn redraw(&mut self) {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+    }
+
+    /// Solid-filled scene quads of the latest frame in `color`, in logical points.
+    fn fills(&mut self, color: Hsla) -> Vec<Bounds<Pixels>> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.background.as_solid() == Some(color) && quad.border_widths.top.0 == 0.0
+                })
+                .map(|quad| logical(quad.bounds, scale))
+                .collect()
+        })
+    }
+
+    /// Scene quads with a visible border: focus rings.
+    fn bordered(&mut self) -> usize {
+        self.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.border_widths.top.0 > 0.0)
+                .count()
+        })
+    }
+
+    fn rows(&mut self) -> Vec<(DateRowProbe, Bounds<Pixels>)> {
+        self.read(|surface| surface.renderer.recorded_date_rows())
+    }
+
+    fn row(&mut self) -> Result<DateRowProbe, Box<dyn Error>> {
+        let rows = self.rows();
+        match rows.as_slice() {
+            [(row, _)] => Ok(row.clone()),
+            _ => Err(format!("one date row: {rows:?}").into()),
+        }
+    }
+
+    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
+        self.read(|surface| surface.renderer.painted_bounds(id(node)))
+    }
+
+    fn counters(&mut self) -> crate::retained::Counters {
+        self.read(|surface| surface.renderer.counters())
+    }
+
+    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+        self.read(|surface| surface.renderer.recorded_paths())
+    }
+
+    fn segments(
+        &mut self,
+        node: u64,
+    ) -> Option<crate::retained::date_field::PerSegment<Bounds<Pixels>>> {
+        self.read(|surface| surface.renderer.date_segments(id(node)))
+            .map(|(segments, _)| segments)
+    }
+
+    fn set_value(&mut self, node: u64, value: f64) -> TestResult {
+        let revision = self
+            .read(|surface| {
+                surface
+                    .tree
+                    .stepper_state(id(node))
+                    .map(tansy_core::StepperState::revision)
+            })
+            .ok_or("a stepper")?;
+        self.commit(vec![Op::SetStepperValue(Box::new(
+            StepperValueRequest::new(id(node), revision, value)?,
+        ))])?;
+        Ok(())
+    }
+
+    fn cursor(&mut self, segment: DateSegment, pending: Option<PendingDigits>) -> TestResult {
+        if self.update(|surface| {
+            surface
+                .renderer
+                .set_date_cursor(id(DATE), Some(segment), pending)
+        }) {
+            Ok(())
+        } else {
+            Err("a date leaf".into())
+        }
+    }
+}
+
+/// Whether two logical lengths agree to well under a device pixel.
+fn near(left: Pixels, right: f32) -> bool {
+    (f32::from(left) - right).abs() < 1e-3
+}
+
+fn uniform(row: &DateRowProbe) -> Option<Hsla> {
+    match row.runs.as_slice() {
+        [(range, color)] if *range == (0..row.text.len()) => Some(*color),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestResult {
+    let mut app = TestAppContext::single();
+    let small = Style {
+        font_size: Some(NonNegative::new(11.0)?),
+        ..Style::default()
+    };
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![
+            (DATE, date_props(day(2026, 1, 1), true, Style::default())),
+            (OTHER, date_props(day(2026, 1, 1), false, Style::default())),
+            (NUMERIC, date_props(day(2026, 1, 1), true, small)),
+        ],
+    )?;
+    // "44/44/4444" at 13 pt: ten characters, plus 2 pt insets, gap 7.5 and face 13.
+    let field = 10.0 * EM + 4.0;
+    assert_eq!(
+        window.painted(DATE),
+        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
+    );
+    // Without arrows: the field alone, its line box rounded up plus 5.
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, field, 21.0)));
+    // 11 pt scales the gap by 11/13 and the face too, but no narrower than the 11.6 pt
+    // chevrons (87.95 → 88 at 2x); it is 22 tall.
+    let small_width = 10.0 * 11.0 * 0.6 + 4.0 + 7.5 * 11.0 / 13.0 + 11.6;
+    let Some(small) = window.painted(NUMERIC) else {
+        return Err("small leaf painted".into());
+    };
+    assert!(
+        (f32::from(small.size.width) - small_width).abs() <= 0.25,
+        "{small:?}"
+    );
+    assert!(near(small.size.height, 22.0), "{small:?}");
+    assert_eq!(window.row_count(), 3);
+    let before = window.counters();
+    window.set_value(DATE, day(2026, 12, 31))?;
+    let work = window.counters() - before;
+    assert_eq!(
+        window.painted(DATE),
+        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
+    );
+    // A value change touches no style or layout and reshapes one line.
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.shapes, 1);
+    let rows = window.rows();
+    assert!(
+        rows.iter().any(|(row, _)| row.text == "12/31/2026"),
+        "{rows:?}"
+    );
+    Ok(())
+}
+
+impl Window {
+    fn row_count(&mut self) -> usize {
+        self.rows().len()
+    }
+}
+
+#[test]
+fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![
+            (DATE, date_props(day(2026, 11, 15), true, Style::default())),
+            (
+                OTHER,
+                date_props(day(2026, 11, 15), false, Style::default()),
+            ),
+            (NUMERIC, StepperProps::default()),
+        ],
+    )?;
+    window.cx.update(|gpui_window, cx| {
+        window.entity.update(cx, |surface, cx| {
+            surface.install_environment(
+                gpui_window,
+                cx,
+                Rc::new(|_| {}),
+                Rc::new(|_| unreachable!("valid native sample")),
+                crate::Titlebar::Standard,
+                NativeLocale::fixed(Captured::en_us()),
+            )
+        })
+    })?;
+    window.redraw();
+    assert_eq!(
+        window.read(|surface| surface.renderer.date_locale_revision()),
+        0
+    );
+    let width = window.painted(DATE).map(|bounds| bounds.size.width);
+    // Digit 7 is an astral character, twice as wide as the rest in the test shaper:
+    // every digit position takes it, and the digits paint through the table.
+    let mut wide = Locale::en_us();
+    wide.tag = "x-wide".into();
+    wide.digits = ["0", "1", "2", "3", "4", "5", "6", "\u{1d7d5}", "8", "9"].map(Box::from);
+    wide.validate()?;
+    let wide = Arc::new(wide);
+    let before = window.counters();
+    let publish = |window: &mut Window, locale: &Arc<Locale>| {
+        let captured = Captured {
+            locale: Arc::clone(locale),
+            fallback: None,
+        };
+        window.cx.update(|_, cx| {
+            window
+                .entity
+                .update(cx, |surface, cx| surface.locale_changed(captured, cx));
+        });
+        window.cx.run_until_parked();
+    };
+    publish(&mut window, &wide);
+    let work = window.counters() - before;
+    assert_eq!(
+        window.read(|surface| surface.renderer.date_locale_revision()),
+        1
+    );
+    // The two date leaves restyle; the numeric Stepper and the parent do not.
+    assert_eq!(work.styled, 2);
+    // One font: ten digit probes and one widest line, then each field's own line.
+    assert_eq!(work.shapes, 11 + 2);
+    // 164.9 and 144.4 round to the 0.5 pt device grid.
+    let field = 8.0 * 2.0 * EM + 2.0 * EM + 4.0;
+    assert!(near(px(field), 144.4));
+    assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.0, 26.0)));
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 144.5, 21.0)));
+    assert_ne!(window.painted(DATE).map(|bounds| bounds.size.width), width);
+    assert_eq!(
+        window.painted(NUMERIC),
+        Some(bounds(10.0, 57.0, 20.0, 26.0))
+    );
+    let rows = window.rows();
+    assert!(
+        rows.iter().all(|(row, _)| row.text == "11/15/2026"),
+        "no 7 in the value: {rows:?}"
+    );
+    window.set_value(DATE, day(2027, 7, 17))?;
+    let rows = window.rows();
+    assert!(
+        rows.iter()
+            .any(|(row, _)| row.text == "\u{1d7d5}/1\u{1d7d5}/202\u{1d7d5}"),
+        "{rows:?}"
+    );
+    // A time-zone republish carries an equal locale: nothing re-measures or reshapes.
+    let before = window.counters();
+    publish(&mut window, &Arc::new((*wide).clone()));
+    let work = window.counters() - before;
+    assert_eq!(
+        window.read(|surface| surface.renderer.date_locale_revision()),
+        1
+    );
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.shapes, 0);
+    Ok(())
+}
+
+#[test]
+fn the_selected_segment_fills_only_while_focused_in_the_active_window() -> TestResult {
+    let mut app = TestAppContext::single();
+    let colors = palette();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    // Unfocused: one label-ink run, no fill.
+    assert_eq!(uniform(&window.row()?), Some(LIGHT.ink));
+    assert!(window.fills(colors.content_active).is_empty());
+    window.key("tab");
+    let row = window.row()?;
+    assert_eq!(row.text, "11/15/2026");
+    // The first segment in pattern order (the month) is selected: white ink on it.
+    assert_eq!(
+        row.runs,
+        [(0..2, colors.alternate_selected_text), (2..10, LIGHT.ink),]
+    );
+    let Some(segments) = window.segments(DATE) else {
+        return Err("segment rects".into());
+    };
+    assert_eq!(window.fills(colors.content_active), [segments.month]);
+    // The fill covers the month's glyphs plus 1 pt each side, on the line box.
+    assert!(near(segments.month.origin.x, 12.0 - 1.0), "{segments:?}");
+    // 2 × 7.8 + 2 = 17.6, its right edge snapped to the 0.5 pt device grid.
+    assert!(near(segments.month.size.width, 17.5), "{segments:?}");
+    assert!(
+        near(segments.month.size.height, row.line_height.into()),
+        "{segments:?}"
+    );
+    assert!(segments.month.right() < segments.day.origin.x);
+    assert!(segments.day.right() < segments.year.origin.x);
+    // No whole-field ring: the selected segment is the focus indicator (A7).
+    assert_eq!(window.bordered(), 0);
+    window.cx.deactivate_window();
+    window.redraw();
+    // Inactive: no fill at all, in no grey either, and plain ink.
+    for color in [
+        colors.content_active,
+        colors.content_inactive,
+        colors.active,
+        colors.inactive,
+    ] {
+        assert!(window.fills(color).is_empty(), "{color:?}");
+    }
+    assert_eq!(uniform(&window.row()?), Some(LIGHT.ink));
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.redraw();
+    assert_eq!(window.fills(colors.content_active), [segments.month]);
+    Ok(())
+}
+
+#[test]
+fn pending_digits_paint_raw_and_an_empty_buffer_paints_a_blank_selected_segment() -> TestResult {
+    let mut app = TestAppContext::single();
+    let colors = palette();
+    let value = day(2026, 11, 15);
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(value, true, Style::default()))],
+    )?;
+    window.key("tab");
+    #[allow(clippy::cast_possible_truncation)] // A civil epoch day.
+    let epoch = value as i32;
+    // One typed 1 in the month: unpadded, white, selected.
+    let mut typed = PendingDigits::new(epoch, DateSegment::Month)?;
+    typed.push(1);
+    window.cursor(DateSegment::Month, Some(typed))?;
+    let row = window.row()?;
+    assert_eq!(row.text, "1/15/2026");
+    assert_eq!(
+        row.runs,
+        [(0..1, colors.alternate_selected_text), (1..9, LIGHT.ink)]
+    );
+    // A typed leading zero shows as typed.
+    let mut zero = PendingDigits::new(epoch, DateSegment::Day)?;
+    zero.push(0);
+    window.cursor(DateSegment::Day, Some(zero))?;
+    assert_eq!(window.row()?.text, "11/0/2026");
+    // An empty buffer keeps the committed text's place but paints it blank, selected.
+    let empty = PendingDigits::new(epoch, DateSegment::Day)?;
+    window.cursor(DateSegment::Day, Some(empty))?;
+    let row = window.row()?;
+    assert_eq!(row.text, "11/15/2026");
+    assert_eq!(
+        row.runs,
+        [
+            (0..3, LIGHT.ink),
+            (3..5, Hsla::transparent_black()),
+            (5..10, LIGHT.ink),
+        ]
+    );
+    let Some(segments) = window.segments(DATE) else {
+        return Err("segment rects".into());
+    };
+    assert!(segments.day.size.width > px(0.0));
+    assert_eq!(window.fills(colors.content_active), [segments.day]);
+    // The stored value never changed.
+    let stored = window.read(|surface| {
+        surface
+            .tree
+            .stepper_state(id(DATE))
+            .map(tansy_core::StepperState::value)
+    });
+    assert_eq!(stored, Some(value));
+    Ok(())
+}
+
+#[test]
+fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    let Some(leaf) = window.painted(DATE) else {
+        return Err("painted".into());
+    };
+    let face = bounds(f32::from(leaf.right()) - 13.0, 10.0, 13.0, 26.0);
+    assert_eq!(window.fills(LIGHT.face), [face]);
+    let paths = window.paths();
+    let [(chevrons, clip, ink)] = paths.as_slice() else {
+        return Err(format!("one chevron path: {paths:?}").into());
+    };
+    assert_eq!(*ink, LIGHT.ink);
+    assert!(near(chevrons.size.width, 11.6), "{chevrons:?}");
+    assert!(face.contains(&chevrons.center()), "{chevrons:?}");
+    assert!(clip.contains(&face.origin));
+    // Pointer halves follow the painted face, not the whole leaf.
+    let geometry = window.read(|surface| {
+        surface
+            .renderer
+            .stepper_geometry(&surface.tree, id(DATE))
+            .map(|(bounds, _)| bounds)
+    });
+    assert_eq!(geometry, Some(face));
+    window.commit(vec![
+        Op::Remove {
+            parent: id(PARENT),
+            child: id(DATE),
+        },
+        Op::Destroy { id: id(DATE) },
+        stepper(
+            OTHER,
+            date_props(day(2026, 11, 15), false, Style::default()),
+        ),
+        append(PARENT, OTHER),
+    ])?;
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert!(window.paths().is_empty());
+    assert_eq!(window.row()?.text, "11/15/2026");
+    let geometry =
+        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(OTHER)));
+    assert!(geometry.is_none());
+    // The destroyed leaf's state went with it.
+    assert_eq!(window.read(|surface| surface.renderer.date_leaves()), 1);
+    Ok(())
+}
+
+#[test]
+fn text_and_fill_clip_to_the_leaf_inside_the_clip_in_effect() -> TestResult {
+    let mut app = TestAppContext::single();
+    let colors = palette();
+    // The parent clips to its 50 pt width less 10 pt padding each side.
+    let mut window = Window::new(
+        &mut app,
+        &Style {
+            width: Some(points(50.0)),
+            overflow: Some(Overflow::Hidden),
+            ..Style::default()
+        },
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    window.key("tab");
+    let rows = window.rows();
+    let [(_, clip)] = rows.as_slice() else {
+        return Err(format!("one row: {rows:?}").into());
+    };
+    // The parent's padding box ends at 50.
+    assert_eq!(*clip, bounds(10.0, 10.0, 40.0, 26.0));
+    // The arrow face is outside the clip and records nothing.
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert_eq!(window.fills(colors.content_active).len(), 1);
+    // A leaf scrolled wholly outside the clip records no row.
+    window.commit(vec![Op::Patch {
+        id: id(DATE),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(
+                Style {
+                    margin: Some(Edges {
+                        top: tansy_core::Finite::new(0.0)?,
+                        right: tansy_core::Finite::new(0.0)?,
+                        bottom: tansy_core::Finite::new(0.0)?,
+                        left: tansy_core::Finite::new(60.0)?,
+                    }),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..tansy_core::PropsPatch::default()
+        },
+    }])?;
+    assert!(window.rows().is_empty());
+    assert!(window.fills(colors.content_active).is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_appearance_switch_recolours_ink_and_arrows_without_reshaping() -> TestResult {
+    let mut app = TestAppContext::single();
+    let current = Rc::new(Cell::new(palette()));
+    let mut window = Window::with_palette(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+        &current,
+    )?;
+    assert_eq!(uniform(&window.row()?), Some(LIGHT.ink));
+    let dark = palette().with_appearance(gpui::WindowAppearance::Dark);
+    assert_ne!(dark.stepper.ink, LIGHT.ink);
+    current.set(dark);
+    let before = window.counters();
+    window.cx.update(|gpui_window, cx| {
+        window.entity.update(cx, |surface, cx| {
+            surface.refresh_selection_colors(gpui_window, cx);
+        });
+    });
+    window.cx.run_until_parked();
+    let work = window.counters() - before;
+    assert_eq!(uniform(&window.row()?), Some(dark.stepper.ink));
+    assert_eq!(window.fills(dark.stepper.face).len(), 1);
+    assert_eq!(work.shapes, 0);
+    assert_eq!(work.styled, 0);
+    Ok(())
+}
+
+#[test]
+fn a_quiet_frame_reshapes_nothing_and_selection_moves_only_recolour() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    window.key("tab");
+    let records = window.read(|surface| surface.renderer.date_records());
+    let before = window.counters();
+    window.redraw();
+    window.redraw();
+    let work = window.counters() - before;
+    assert!(window.read(|surface| surface.renderer.date_records()) > records);
+    assert_eq!(work.shapes, 0);
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.measures, 0);
+    let before = window.counters();
+    window.cursor(DateSegment::Year, None)?;
+    let work = window.counters() - before;
+    assert_eq!(work.shapes, 0);
+    assert_eq!(window.row()?.runs.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn non_date_nodes_do_no_date_work() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(NUMERIC, StepperProps::default())],
+    )?;
+    let mut ops = Vec::new();
+    for index in 0..1_000 {
+        let node = 70_000 + index;
+        ops.push(view(node, styled(sized(4.0, 4.0))));
+        ops.push(append(PARENT, node));
+    }
+    window.commit(ops)?;
+    window.key("tab");
+    window.redraw();
+    assert_eq!(window.read(|surface| surface.renderer.date_records()), 0);
+    assert_eq!(window.read(|surface| surface.renderer.date_leaves()), 0);
+    assert!(window.rows().is_empty());
+    // The numeric Stepper keeps its full-frame face and its ring.
+    assert_eq!(window.fills(LIGHT.face), [bounds(10.0, 10.0, 20.0, 26.0)]);
+    assert!(window.bordered() > 0);
+    Ok(())
+}
+
+fn arrows_patch(arrows: bool) -> Op {
+    Op::Patch {
+        id: id(DATE),
+        props: tansy_core::PropsPatch {
+            slider: Some(Box::new(tansy_core::SliderPatch {
+                stepper: Some(Box::new(tansy_core::StepperPatch {
+                    date: tansy_core::Patch::Set(Box::new(DateMode { arrows })),
+                    ..tansy_core::StepperPatch::default()
+                })),
+                ..tansy_core::SliderPatch::default()
+            })),
+            ..tansy_core::PropsPatch::default()
+        },
+    }
+}
+
+#[test]
+fn patching_arrows_on_a_mounted_field_resizes_and_repaints_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+    )?;
+    let field = 10.0 * EM + 4.0;
+    assert_eq!(window.fills(LIGHT.face).len(), 1);
+    window.commit(vec![arrows_patch(false)])?;
+    assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, field, 21.0)));
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert!(window.paths().is_empty());
+    let geometry =
+        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    assert!(geometry.is_none());
+    window.commit(vec![arrows_patch(true)])?;
+    assert_eq!(
+        window.painted(DATE),
+        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
+    );
+    assert_eq!(window.fills(LIGHT.face).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn declared_colour_and_disabled_ink_replace_the_label_ink() -> TestResult {
+    let mut app = TestAppContext::single();
+    let red = tansy_core::Color {
+        r: 200,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    let mut disabled = date_props(day(2026, 11, 15), true, Style::default());
+    disabled.disabled = true;
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![
+            (
+                DATE,
+                date_props(
+                    day(2026, 11, 15),
+                    true,
+                    Style {
+                        color: Some(red),
+                        ..Style::default()
+                    },
+                ),
+            ),
+            (OTHER, disabled),
+        ],
+    )?;
+    let rows = window.rows();
+    let inks: Vec<_> = rows.iter().map(|(row, _)| uniform(row)).collect();
+    assert_eq!(
+        inks,
+        [Some(crate::style::color(red)), Some(LIGHT.disabled_ink)]
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_press_on_the_arrow_face_steps_the_value() -> TestResult {
+    let mut app = TestAppContext::single();
+    let value = day(2026, 11, 15);
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(value, true, Style::default()))],
+    )?;
+    let stored = |window: &mut Window| {
+        window.read(|surface| {
+            surface
+                .tree
+                .stepper_state(id(DATE))
+                .map(tansy_core::StepperState::value)
+        })
+    };
+    let press = |window: &mut Window, x: f32, y: f32| {
+        let at = point(px(x), px(y));
+        window
+            .cx
+            .simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::default());
+        window
+            .cx
+            .simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::default());
+    };
+    // On the text: no step (DP-4 gives it a segment meaning).
+    press(&mut window, 20.0, 23.0);
+    assert_eq!(stored(&mut window), Some(value));
+    // On the face's upper half: one step up.
+    let Some(leaf) = window.painted(DATE) else {
+        return Err("painted".into());
+    };
+    press(&mut window, f32::from(leaf.right()) - 6.5, 14.0);
+    assert_eq!(stored(&mut window), Some(value + 1.0));
+    Ok(())
+}

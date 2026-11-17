@@ -5035,3 +5035,89 @@ O(painted scroll containers). The claim walk stays O(depth).
 Not covered: disabled Text and TextInput nodes record no box; only View and Image
 content does. A disabled TextInput is still a TextInput, which the walk treats as
 taking the press whenever a region of it is hit. `Interest`'s byte is now full.
+
+### Date field paint
+
+DP-3. A Stepper with `date` set is drawn by `retained/date_field.rs` and one
+`date.is_some()` branch in `record_stepper`. Nothing else changes for a numeric Stepper
+or any other node: style conversion reaches the date code only from the existing
+Stepper kind match, and paint only from `Interest::STEPPER`. Date leaves have no
+`NodeState` field. Their state is a `HashMap<NodeId, _>` in the renderer, filled at
+restyle and emptied in `retire_resources`, and only while it is nonempty.
+
+The text comes from the environment locale. `Surface::flush_environment` hands each
+published snapshot to `Renderer::set_locale`, which compares the `Locale` value and
+does nothing when it is equal. Bounds, appearance and time-zone republishes carry an
+equal locale. A different locale moves a renderer-local revision, parses
+`date_pattern` once, drops the widest-text cache and restyles only the date leaves.
+A surface without an environment controller uses `Locale::en_us()`. The segments are
+`M` unpadded, `MM` and `dd` zero-padded and `y` the full year (at least one digit).
+Each digit maps through `digits`, and literals, bidi marks included, are kept as
+written.
+
+Layout. The intrinsic width is the widest text plus a 2 pt inset each side. The widest
+text puts the widest of the ten locale digits, shaped one by one, in every digit
+position: four for the year, two each for month and day. With arrows, the width adds a
+gap of 7.5 pt and an arrow face of 13 pt, both scaled by font size / 13, the face never
+narrower than the 11.6 pt chevrons. A patch of `date.arrows` restyles the leaf. The height is
+`ceil(1.2 × size) + 5` for the field alone, or the larger of that and 2 × size with
+arrows. There is no control-size prop, so the small size is the 11 pt font. The default
+font is the 13 pt system font, not the protocol's 14. `layout::native_intrinsic`
+applies the result as the Stepper frame is applied: rounded once to device pixels, a
+declared side wins, and on an auto axis the frame is also the minimum. The width is
+measured once per (locale revision, font), needs 11 shapes, and never depends on the
+value. A value change, a typed digit or a moved cursor therefore does no style or
+layout work. GPUI's text system is bound at the first `layout`, because
+`convert_styles` has no window.
+
+A8 against the system font's `CoreText` advances (widest digit 4: 8.290 pt at 13 pt
+and 7.144 pt at 11 pt; `/` is 3.885 pt and 3.416 pt):
+
+| Size                       | Computed  | A8      | `sizeToFit` on macOS 26.5.1 |
+| -------------------------- | --------- | ------- | --------------------------- |
+| Regular, with arrows       | 98.6 × 26 | 99 × 26 | 98 × 26                     |
+| Small (11 pt), with arrows | 85.9 × 22 | 86 × 22 | 86 × 22                     |
+| Field only                 | 78.1 × 21 | 79 × 21 | 78 × 21                     |
+
+GPUI's test shaper has fixed advances, so a unit test checks these numbers from the
+measured advances, and the windowed tests check the formula under the test shaper.
+
+Shaping. Each leaf holds one `Arc<LineLayout>` from `layout_line`. Its key is the
+value, the pending digits shown, the locale revision and the font (size and weight
+bits). Colour is not in the key: `LineLayout::paint` takes the decoration runs at paint
+time. Selection, focus, window activation, appearance and opacity never reshape, and a
+quiet frame shapes nothing. GPUI's frame cache does not own the layout.
+
+Paint. The order is the arrow face, the selected-segment fill, then the text.
+
+- **Arrows.** The face is the unchanged Stepper chrome (`record_chrome`) on its own
+  rectangle at the right edge, full height. There is never a ring, because a date
+  field has no whole-field focus ring (A7). `stepper_geometry` returns the same
+  rectangle, so pointer halves match the paint, and it returns `None` without arrows.
+- **Text.** One `PaintOp::Date` names a `Scratch::date_rows` entry: the shaped line,
+  its origin and at most three colour runs. The origin is 2 pt in from the left and
+  centred vertically, snapped to device pixels. The ink is the declared `color`,
+  otherwise the appearance's label ink (`SelectionColors::stepper.ink`, or
+  `disabled_ink` when disabled).
+- **Clip.** The text and fill are clipped to the leaf inside the clip in effect. A
+  leaf with nothing visible records nothing.
+
+The selected segment is the renderer's cursor, by default the pattern's first segment.
+
+- **Fill and white ink.** These show only while the leaf is the emphasized focus
+  target: focused in the active window, with the surface holding GPUI focus (A7). The
+  fill is `content_active`, the system accent (the list selection lane), and the ink is
+  `alternate_selected_text`. The fill covers the segment's glyphs plus 1 pt a side, on
+  the line box, with a 4 pt radius, its edges snapped to device pixels. In an inactive
+  window there is no fill and no grey.
+- **Pending digits.** A pending buffer paints its typed digits unpadded, keeping typed
+  leading zeroes (A1).
+- **Empty buffer.** It keeps the committed text's glyphs and space but paints them
+  transparent, still selected. Its fill is the committed segment's width (A5).
+
+DP-4 drives `set_date_cursor` and reads `date_segments`, the latest recorded segment
+rectangles in pattern order, for hit-testing. Tests drive both now.
+
+Not measured: the fill's padding and radius, and whether NSDatePicker draws a field
+bezel. Tansy draws none, beyond the leaf's own declared background and border. DP-0's
+captures were lost, and DP-9 compares both on screen.

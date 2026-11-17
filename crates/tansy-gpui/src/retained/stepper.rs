@@ -44,13 +44,18 @@ fn declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
 
 impl Renderer {
     /// Clipped arrow bounds and device-rounded divider; the divider belongs to Down.
+    /// A date Stepper's arrows are its arrow face only, the rectangle paint draws them
+    /// in, and a date field without arrows has none.
     pub(crate) fn stepper_geometry(
         &self,
         tree: &Tree,
         id: NodeId,
     ) -> Option<(Bounds<Pixels>, Pixels)> {
-        declaration(tree, id)?;
+        let props = declaration(tree, id)?;
         let mut bounds = self.painted_bounds(id)?;
+        if props.date.is_some() {
+            bounds = self.date_fields.arrow_bounds(id, bounds)?;
+        }
         let scale = self.scale?;
         let mut ancestor = tree.get(id)?.parent();
         while let Some(node) = ancestor {
@@ -379,6 +384,10 @@ const CHEVRON_DROP: f32 = 5.0;
 
 /// Half the stroke width, measured perpendicular to an arm, and the end caps' radius.
 const CHEVRON_RADIUS: f32 = 0.8;
+
+/// A chevron path's full width: both arms' reach plus their round caps (11.6 pt). An
+/// arrow face never draws narrower, so the chevrons stay inside it.
+pub(super) const CHEVRON_WIDTH: f32 = 2.0 * (CHEVRON_REACH + CHEVRON_RADIUS);
 
 /// A round cap's vertices as weights of the arm's outer normal and its direction: a
 /// semicircle from the outer edge round the end to the inner edge, in four triangles.

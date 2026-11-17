@@ -23,6 +23,7 @@ mod animation;
 mod autoscroll;
 mod combobox;
 mod context_menu;
+pub(crate) mod date_field;
 mod drag;
 mod element;
 mod focus;
@@ -466,6 +467,8 @@ pub(crate) struct Renderer {
     stepper_hold: Option<stepper::Hold>,
     stepper_generation: stepper::Generation,
     stepper_diagnostics: Vec<crate::RenderDiagnostic>,
+    /// Date-mode Stepper fields: the parsed locale and per-leaf shaping.
+    date_fields: date_field::DateFields,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
@@ -565,6 +568,7 @@ impl Renderer {
             stepper_hold: None,
             stepper_generation: stepper::Generation::default(),
             stepper_diagnostics: Vec::new(),
+            date_fields: date_field::DateFields::default(),
             ready_images: HashMap::new(),
             estimated_lists: NodeSet::default(),
             resized_images: HashSet::new(),
@@ -862,6 +866,11 @@ impl Renderer {
             self.resized_images.remove(id);
             self.dormant_scroll.remove(id);
         }
+        if !self.date_fields.is_empty() {
+            for id in destroyed {
+                self.date_fields.remove(*id);
+            }
+        }
     }
 
     fn refresh_animations(&mut self, changes: &[(&tansy_core::NodeChange, NodeRef<'_>)]) {
@@ -927,6 +936,7 @@ impl Renderer {
                 Activity::IDLE
             };
             let restyled = change.style || applied_overlay_changed(change, activity);
+            self.restyle_changed_arrows(change.slider, slot, node);
             if restyled
                 || overlays
                 || change.focusable
@@ -1632,6 +1642,7 @@ impl Renderer {
             self.split_passes = 0;
         }
         self.measurement_pending = false;
+        self.date_fields.bind(window.text_system());
         let scale = window.scale_factor();
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
             self.rescale(scale);
@@ -1828,8 +1839,20 @@ impl Renderer {
                     unreachable!("views and paragraphs have props")
                 }
             };
-            if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) {
-                layout::stepper_intrinsic(&mut style, scale);
+            if let NodeKind::Element(Kind::Stepper(stepper)) = node.kind() {
+                match (stepper.date.as_deref(), effective.as_ref()) {
+                    (Some(date), Some(effective)) => {
+                        let native = self.date_fields.restyle(
+                            id,
+                            effective,
+                            date.arrows,
+                            &mut self.counters,
+                        );
+                        layout::native_intrinsic(&mut style, native, scale);
+                    }
+                    (None, _) => layout::stepper_intrinsic(&mut style, scale),
+                    (Some(_), None) => unreachable!("steppers have props"),
+                }
             }
             if timing.is_some()
                 && let Some(margin) = self.animation.margin(id)

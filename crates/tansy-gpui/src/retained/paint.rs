@@ -161,6 +161,8 @@ enum PaintOp {
         color: Hsla,
         clip: Bounds<Pixels>,
     },
+    /// A date field's text: `row` of `Scratch::date_rows`, inside `clip`.
+    Date { row: usize, clip: Bounds<Pixels> },
     Image {
         slot: Slot,
         content: Bounds<Pixels>,
@@ -190,6 +192,8 @@ pub(super) struct Scratch {
     stack: Vec<Visit>,
     /// Text rows of inputs in a reorder preview; always empty in a frame's own buffers.
     preview_rows: Vec<super::input::PreviewRow>,
+    /// Date fields' shaped lines and colour runs, one per `PaintOp::Date`.
+    date_rows: Vec<super::date_field::DateRow>,
 }
 
 impl Scratch {
@@ -200,6 +204,7 @@ impl Scratch {
         self.deferred.clear();
         self.clips.0.clear();
         self.preview_rows.clear();
+        self.date_rows.clear();
     }
 
     fn quad(&mut self, quad: ClippedQuad) {
@@ -211,7 +216,8 @@ impl Scratch {
                 | PaintOp::Input { .. }
                 | PaintOp::PreviewInput { .. }
                 | PaintOp::Image { .. }
-                | PaintOp::Path { .. },
+                | PaintOp::Path { .. }
+                | PaintOp::Date { .. },
             )
             | None => {
                 self.ops.push(PaintOp::Quads { count: 1 });
@@ -263,6 +269,21 @@ impl Scratch {
             .iter()
             .filter_map(|op| match op {
                 PaintOp::Path { path, color, clip } => Some((path.bounds, *clip, *color)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Date rows of the latest recording with the clip each paints under.
+    #[cfg(test)]
+    fn recorded_date_rows(&self) -> Vec<(super::date_field::DateRowProbe, Bounds<Pixels>)> {
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                PaintOp::Date { row, clip } => self
+                    .date_rows
+                    .get(*row)
+                    .map(|recorded| (recorded.probe(), *clip)),
                 _ => None,
             })
             .collect()
@@ -574,14 +595,13 @@ impl Renderer {
             list_indices,
             selection_look,
             split_layouts,
+            date_fields,
             ..
         } = self;
         animation.begin_recording();
         hits.begin(window.content_mask().bounds);
-        paint.ops.clear();
-        paint.quads.clear();
-        paint.deferred.clear();
-        paint.clips.0.clear();
+        // A frame's own preview rows are always empty, so this clears what it records.
+        paint.clear_recording();
         let window_fill = Decoration {
             background: Some(fill),
             ..Decoration::NONE
@@ -616,6 +636,7 @@ impl Renderer {
                 splits: split_layouts,
                 counters,
                 text,
+                date_fields,
                 tree,
                 focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
@@ -684,6 +705,8 @@ impl Renderer {
     /// throwaway index and its stamps are restored. A text input keeps one placement for
     /// painting and IME geometry, so the preview draws the text that input shows in place
     /// from the input's state without recording it (`record_preview_input`).
+    // One line per `Traversal` field: the literal grew past the limit with the date one.
+    #[allow(clippy::too_many_lines)]
     #[cold]
     #[inline(never)]
     fn paint_reorder_preview(
@@ -704,6 +727,7 @@ impl Renderer {
             frame,
             selection_look,
             split_layouts,
+            date_fields,
             ..
         } = self;
         let Some(preview) = super::drag::preview_frame(reorder.as_deref_mut()) else {
@@ -761,6 +785,7 @@ impl Renderer {
                     splits: split_layouts,
                     counters,
                     text,
+                    date_fields,
                     tree,
                     focus_target: None,
                     focused: None,
@@ -832,6 +857,14 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn recorded_paths(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
         self.paint.recorded_paths()
+    }
+
+    /// Date rows of the latest frame's recording and the clip each paints under.
+    #[cfg(test)]
+    pub(crate) fn recorded_date_rows(
+        &self,
+    ) -> Vec<(super::date_field::DateRowProbe, Bounds<Pixels>)> {
+        self.paint.recorded_date_rows()
     }
 }
 
@@ -929,6 +962,8 @@ struct Traversal<'a> {
     counters: &'a mut Counters,
     /// Shapes paragraphs whose hit geometry is recorded before the frame is emitted.
     text: &'a WindowTextSystem,
+    /// Date Stepper fields; only `record_stepper`'s date branch reads it.
+    date_fields: &'a mut super::date_field::DateFields,
     /// Live edit text of inputs, read while recording; never mutated by a frame.
     tree: &'a Tree,
     /// Retained focus target, including while its window is inactive.
@@ -1891,13 +1926,14 @@ fn record_slider(
 /// between its background and its border, under the clip in effect at the node, in the
 /// colours the appearance lane cached. The ring shows while the Stepper shows its focus
 /// style, unless it is disabled or declares a focus style of its own. Arrows dim from
-/// the live value each frame, so no input path needs to invalidate them.
+/// the live value each frame, so no input path needs to invalidate them. A date
+/// Stepper branches once, to `record_date`.
 ///
 /// Out of line and not `#[cold]` (see `record_node`), taking scalars as `record_native`
 /// does.
 #[inline(never)]
 fn record_stepper(
-    traversal: &Traversal<'_>,
+    traversal: &mut Traversal<'_>,
     scratch: &mut Scratch,
     slot: Slot,
     corner: gpui::Point<Pixels>,
@@ -1910,8 +1946,9 @@ fn record_stepper(
         scratch.stepper_records += 1;
     }
     let id = traversal.nodes.get(slot).id;
+    let tree = traversal.tree;
     let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper))) =
-        traversal.tree.get(id).map(tansy_core::NodeRef::kind)
+        tree.get(id).map(tansy_core::NodeRef::kind)
     else {
         unreachable!("stepper interest is set only for live steppers");
     };
@@ -1928,9 +1965,11 @@ fn record_stepper(
             .map(|(_, direction)| direction),
         disabled: stepper.disabled,
         unavailable: super::stepper::Unavailable::of(stepper),
+        // A date field's focus indicator is its selected segment (A7).
         ring: traversal.ring == Some(id)
             && !stepper.disabled
-            && stepper.props.focus_style.is_empty(),
+            && stepper.props.focus_style.is_empty()
+            && stepper.date.is_none(),
         colors: traversal.selection_colors.stepper,
         opacity,
     };
@@ -1938,7 +1977,23 @@ fn record_stepper(
         origin: corner,
         size,
     };
-    let Some(chrome) = super::stepper::Chrome::new(bounds, visible, look, traversal.scale) else {
+    if stepper.date.is_some() {
+        record_date(traversal, scratch, id, stepper, bounds, visible, look, clip);
+        return;
+    }
+    record_chrome(scratch, bounds, visible, look, traversal.scale, clip);
+}
+
+/// Queues the arrow chrome of a Stepper face laid out at `bounds`.
+fn record_chrome(
+    scratch: &mut Scratch,
+    bounds: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
+    look: super::stepper::Look,
+    scale: f32,
+    clip: Option<ClipId>,
+) {
+    let Some(chrome) = super::stepper::Chrome::new(bounds, visible, look, scale) else {
         return;
     };
     for quad in std::iter::once(chrome.face).chain(chrome.fills.into_iter().flatten()) {
@@ -1954,6 +2009,64 @@ fn record_stepper(
     if let Some(quad) = chrome.ring {
         scratch.quad(ClippedQuad { quad, clip });
     }
+}
+
+/// Queues a date Stepper laid out at `bounds`: the arrow face (unchanged Stepper
+/// chrome on its own rectangle, never a ring), then the selected segment's fill, then
+/// the field text, the fill and text clipped to the leaf inside the clip in effect.
+/// The fill shows only while the leaf is the emphasized focus target (A7).
+// Each argument is a value `record_stepper` already holds.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn record_date(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    id: tansy_core::NodeId,
+    stepper: &tansy_core::StepperProps,
+    bounds: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
+    look: super::stepper::Look,
+    clip: Option<ClipId>,
+) {
+    let shown = bounds.intersect(&visible);
+    if look.opacity <= 0.0 || shown.size.width <= Pixels::ZERO || shown.size.height <= Pixels::ZERO
+    {
+        return;
+    }
+    let frame = super::date_field::Frame {
+        bounds,
+        scale: traversal.scale,
+        emphasized: traversal.emphasized == Some(id),
+        colors: &traversal.selection_colors,
+        opacity: look.opacity,
+        preview: traversal.preview,
+    };
+    let recorded =
+        traversal
+            .date_fields
+            .record(id, stepper, &frame, traversal.text, traversal.counters);
+    if let Some(arrows) = recorded.arrows {
+        record_chrome(scratch, arrows, visible, look, traversal.scale, clip);
+    }
+    if let Some((fill, color)) = recorded.fill {
+        let leaf = scratch.clips.push(shown);
+        scratch.quad(ClippedQuad {
+            quad: quad(
+                fill,
+                Corners::all(super::date_field::SEGMENT_RADIUS),
+                color,
+                Edges::default(),
+                Hsla::transparent_black(),
+                BorderStyle::default(),
+            ),
+            clip: Some(leaf),
+        });
+    }
+    scratch.ops.push(PaintOp::Date {
+        row: scratch.date_rows.len(),
+        clip: shown,
+    });
+    scratch.date_rows.push(recorded.row);
 }
 
 /// Records only positive ready images reached by the visible traversal.
@@ -2638,6 +2751,9 @@ fn emit(
             PaintOp::PreviewInput { rows, clip } => {
                 paint_preview_rows(&scratch.preview_rows, rows.clone(), *clip, window, cx);
             }
+            PaintOp::Date { row, clip } => {
+                paint_date_row(&scratch.date_rows, *row, *clip, window, cx);
+            }
         }
     }
     debug_assert!(quads.next().is_none(), "every recorded quad is emitted");
@@ -2662,6 +2778,24 @@ fn paint_preview_rows(
         for row in rows {
             row.paint(window, cx);
         }
+    });
+}
+
+/// Paints date row `row` inside `clip`. Out of line, so `emit`'s loop carries only a
+/// call for an op that only date Steppers record.
+#[inline(never)]
+fn paint_date_row(
+    rows: &[super::date_field::DateRow],
+    row: usize,
+    clip: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let row = rows
+        .get(row)
+        .unwrap_or_else(|| unreachable!("date ops name rows recorded with them"));
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        row.paint(window, cx);
     });
 }
 

@@ -887,18 +887,31 @@ pub(super) const STEPPER_HEIGHT: f32 = 26.0;
 /// leaves keep theirs. Applied at style conversion only, so a value change does no
 /// layout work.
 pub(super) fn stepper_intrinsic(style: &mut taffy::Style, scale: f32) {
-    let native = |side: f32| Dimension::length(device(side, scale));
-    let floor = |side: f32| LengthPercentageAuto::length(device(side, scale));
+    native_intrinsic(
+        style,
+        gpui::size(px(STEPPER_WIDTH), px(STEPPER_HEIGHT)),
+        scale,
+    );
+}
+
+/// Gives a native leaf the logical frame `native` on each axis its style leaves auto,
+/// with `stepper_intrinsic`'s rules: device-rounded once, a declared side wins, and
+/// on an auto axis the frame is also the minimum unless the style sets one. A date
+/// Stepper passes its locale- and font-derived frame, which never follows the value,
+/// so typing does no layout work.
+pub(super) fn native_intrinsic(style: &mut taffy::Style, native: gpui::Size<Pixels>, scale: f32) {
+    let length = |side: Pixels| Dimension::length(device(f32::from(side), scale));
+    let floor = |side: Pixels| LengthPercentageAuto::length(device(f32::from(side), scale));
     if style.size.width == Dimension::auto() {
-        style.size.width = native(STEPPER_WIDTH);
+        style.size.width = length(native.width);
         if style.min_size.width == LengthPercentageAuto::auto() {
-            style.min_size.width = floor(STEPPER_WIDTH);
+            style.min_size.width = floor(native.width);
         }
     }
     if style.size.height == Dimension::auto() {
-        style.size.height = native(STEPPER_HEIGHT);
+        style.size.height = length(native.height);
         if style.min_size.height == LengthPercentageAuto::auto() {
-            style.min_size.height = floor(STEPPER_HEIGHT);
+            style.min_size.height = floor(native.height);
         }
     }
 }

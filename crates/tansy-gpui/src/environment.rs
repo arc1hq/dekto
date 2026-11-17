@@ -203,6 +203,9 @@ impl Surface {
     ) -> Result<EnvironmentSnapshot, EnvironmentError> {
         let initial = capture(self.root, window, titlebar, &locale.current.locale);
         let state = State::new(initial.clone(), cx.background_executor().now())?;
+        if self.renderer.set_locale(&initial.locale) {
+            cx.notify();
+        }
         let bounds = cx.observe_window_bounds(window, |surface, window, cx| {
             surface.sample_environment(window, cx);
         });
@@ -310,7 +313,12 @@ impl Surface {
         };
         let now = cx.background_executor().now();
         match controller.state.publish(now) {
-            Ok(Some(snapshot)) => (controller.callback)(snapshot),
+            Ok(Some(snapshot)) => {
+                if self.renderer.set_locale(&snapshot.locale) {
+                    cx.notify();
+                }
+                (controller.callback)(snapshot);
+            }
             Err(error) => (controller.diagnostic)(error),
             Ok(None) => {}
         }
