@@ -165,6 +165,8 @@ mod stepper;
 
 mod stepper_paint;
 
+mod chevron;
+
 mod field_ring;
 
 mod date_field;

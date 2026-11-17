@@ -1380,6 +1380,13 @@ fn record_native(
     if interest.stepper() {
         record_stepper(traversal, scratch, slot, corner, size, opacity, clip);
     }
+    if interest.chevron() {
+        let bounds = Bounds {
+            origin: corner,
+            size,
+        };
+        record_chevron(traversal, scratch, slot, bounds, opacity, clip);
+    }
     // Pushed before the children, so it pops after the panes.
     if interest.split() && container && traversal.splits.contains_key(&slot) {
         stack.push(Visit::Dividers {
@@ -2096,6 +2103,45 @@ fn record_stepper(
         return;
     }
     record_chrome(scratch, bounds, visible, look, traversal.scale, clip);
+}
+
+/// Queues a `chevron` View's mark, centred in its content box, after its background
+/// and before its children and border, in the declared ink times `opacity`, under the
+/// clip in effect. The template is cached; recording only translates it.
+#[inline(never)]
+fn record_chevron(
+    traversal: &Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let state = traversal.nodes.get(slot);
+    let Some(chevron) = traversal
+        .tree
+        .get(state.id)
+        .and_then(super::props)
+        .and_then(|props| props.chevron)
+    else {
+        unreachable!("chevron interest is set only for live Views declaring one");
+    };
+    if opacity <= 0.0 {
+        return;
+    }
+    let content =
+        super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
+    let viewport = traversal.hits.viewport();
+    let visible = scratch
+        .clips
+        .bounds(clip)
+        .unwrap_or(viewport)
+        .intersect(&viewport);
+    scratch.ops.push(PaintOp::Path {
+        path: super::chevron::path(chevron.direction, content, traversal.scale),
+        color: crate::style::color(chevron.color).opacity(opacity),
+        clip: visible,
+    });
 }
 
 /// Queues the arrow chrome of a Stepper face laid out at `bounds`.

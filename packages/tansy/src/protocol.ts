@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 49 as const;
+export const PROTOCOL_VERSION = 50 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -243,6 +243,8 @@ export interface Props {
   table?: Table;
   /** View-only body cell, inert unless the View is a child of a table body row. */
   table_cell?: TableCell;
+  /** View-only native chevron mark (v50). */
+  chevron?: Chevron;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -259,6 +261,7 @@ export type TextNodeProps = Omit<
   | "outline_row"
   | "table"
   | "table_cell"
+  | "chevron"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -360,6 +363,7 @@ export interface PropsPatch {
   outline_row?: Patch<OutlineRow>;
   table?: Patch<Table>;
   table_cell?: Patch<TableCell>;
+  chevron?: Patch<Chevron>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -753,6 +757,16 @@ export interface Table {
 /** Body cell (v39): the in-flow header pane ordinal `0..=MAX_TABLE_COLUMN`. */
 export interface TableCell {
   column: number;
+}
+/**
+ * Native chevron mark (v50): `down` (the default) is NSComboBox's 7.5 x 4.5 pt
+ * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair. Native draws it centred in
+ * the View's content box in `color`; auto sides take the mark's size. Accessibility
+ * sees nothing of it.
+ */
+export interface Chevron {
+  direction?: "down" | "up_down";
+  color: Color;
 }
 /** Ordered revision-bound intent; stale row spaces must be discarded. */
 export interface Disclosure {

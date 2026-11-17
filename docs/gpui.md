@@ -5099,17 +5099,8 @@ The chevron sits in a rounded button 23.5 × 17.5 pt, radius 5, whose right edge
 3 pt inside the field's outer edge (1 pt border + 2 pt margin), centred vertically.
 Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`, and 47 in Dark,
 AppKit's value: a lift of 17 over the field's 30.
-AppKit draws a 7.5 × 4.5 pt chevron centred in the button (CUA-3 C3-11). Tansy has
-no path primitive in JS, so the chevron is the text "⌵" (U+2335) at 13.6 pt bold.
-The system font lacks it, and CoreText's cascade takes it from Menlo-Bold, whose
-ink there is 7.49 × 4.48 pt. GPUI centres the line box on the font's ascent and
-descent, which leaves this ink about 3 pt below the box centre: the CoreText
-metrics predict 3.36, less the 0.41 by which they over-predicted the "⌄" it
-replaces (4.41 against 4.0 measured on screen at 2x). A −6 top margin in the
-centring button moves the box up 3 pt. The horizontal residual of "⌄" was 0.25 pt
-left, half a device pixel at 2x, and is not corrected. The metrics are CoreText
-`CTLineGetImageBounds` and the system font's ascent and descent; only an on-screen
-capture confirms the result.
+AppKit draws a 7.5 × 4.5 pt chevron centred in the button (CUA-3 C3-11); the
+button declares the native `chevron` mark (see "Native chevron mark" below).
 Focus ring: the field View (input and chevron), not the borderless input, carries
 the native text-field ring after a click, a chevron press or Tab, as NSComboBox
 does. CB-FIX-1 found no ring at all; TI-1 (Text-field focus ring, below) closed it.
@@ -5991,3 +5982,78 @@ lives in NSScroller); and AppKit's Reduce Motion behaviour. Known differences: A
 expands the knob and shows a track on hover, and Tansy does not; AppKit holds the knob
 while trackpad fingers rest mid-gesture, and Tansy times the hold from the last moved
 offset; AppKit's knob can be dragged, and Tansy's cannot.
+
+## Native chevron mark (CHEV-1, protocol v50)
+
+A View declaring `chevron` draws AppKit's combo-box chevron (`down`) or pop-up
+button pair (`up_down`) natively. It replaced the "⌵" Menlo-Bold fallback glyph
+that ComboBox's button used (13.6 pt bold, −6 top margin); the button now declares
+the mark itself.
+
+**Measured targets.** Measured without the screen: a Swift probe
+(`/tmp/tansy-chev1/probe/probe.swift`) renders NSComboBox and NSPopUpButton at regular
+size into 2x bitmaps with `cacheDisplay(in:to:)`. Activation policy is `.prohibited`,
+and the window is never ordered on screen, so it is never key. macOS 26.5.1 (25F80).
+
+- **NSComboBox** draws a 7.5 x 4.5 pt chevron (15 x 9 device px) whose box is
+  centred exactly in its button, with whole-pixel edges. This agrees with CUA-3.
+  Enabled and disabled, Light and Dark: same geometry.
+- **NSPopUpButton (pop-up)** draws an up chevron over a down one, each 7.5 x 4.5 pt,
+  centres 6 pt apart (10.5 pt in all). It draws no accent box here. The window was
+  never key, so this is the inactive look. A pull-down draws a single down chevron.
+- **Stroke.** Rendering candidates with CoreGraphics and fitting them to the 2x
+  coverage gives 45 degree arms with a centre-line reach of about 2.95 pt, a stroke of
+  1.45 to 1.55 pt, round caps and a round join. The covered area is about 14 pt² per
+  chevron.
+- **Inks.** Offscreen inks are not on-screen inks: ComboBox Light 48 on a 239 button
+  (CUA-3 measured 36 on 236 on screen), Dark 229 on 63; disabled 158 and 111. The
+  probe is used for geometry only, and the inks JS declares are unchanged.
+
+**Template.** `retained/chevron.rs` builds both marks once (`LazyLock`):
+
+- reach = drop = 3.0 pt, half stroke 0.75 pt, so the box is exactly 7.5 x 4.5 pt;
+- 18 triangles per chevron, tiled without overlap, because GPUI's path pipeline blends
+  each triangle over the last and an overlap would double a translucent ink;
+- cap and join vertices on the box's extreme points, so the path bounds are the true
+  ink box.
+
+Recording translates the template: its box origin is snapped to whole device pixels
+so that at 2x the 15 x 9 px box lies on pixel edges, as AppKit's does.
+
+**Paint and layout.**
+
+- **Interest.** `Interest` grew to 16 bits for the `CHEVRON` flag, part of the
+  one-mask `NATIVE` test, so Views without a chevron take no new branch. `NodeState`
+  stays 200 bytes. The paint-loop cost of the wider field is not measured: CHEV-1 ran
+  no release build, so `render_timing` was not run.
+- **Paint.** `record_chevron` pushes one `PaintOp::Path` in the declared colour times
+  the inherited opacity, under the clip in effect. It records nothing at zero opacity.
+- **Layout.** `convert_styles` gives the View the ink box on auto axes through
+  `native_intrinsic`, as the Stepper's frame.
+- **Accessibility.** Nothing new: an undeclared View is transparent to the
+  accessibility walk.
+
+**Bundles** (gzip level 9). "Before" is this tree with the base commit's
+`op-emitter.ts` swapped back in, so it isolates the emitter's share:
+
+| Measure                 | Before   | CHEV-1   | Ceiling              |
+| ----------------------- | -------- | -------- | -------------------- |
+| ComboBox                | 2,089 B  | 2,091 B  | 2,100 B, unchanged   |
+| Common parts            | 68,836 B | 68,937 B | none                 |
+| DatePicker field        | 897 B    | 903 B    | 903 B, was 900 B     |
+| DatePicker with overlay | 4,077 B  | 4,097 B  | 4,097 B, was 4,080 B |
+| DateCalendar            | 3,386 B  | 3,392 B  | 3,392 B, was 3,390 B |
+| Both                    | 4,241 B  | 4,265 B  | 4,265 B, was 4,245 B |
+| Environment facades     | 1,025 B  | 1,047 B  | 1,047 B, was 1,024 B |
+
+- The common parts are the emitter code every app ships.
+- The DatePicker and environment modules did not change. Their increments moved only
+  because the shared emitter grew, so their ceilings take the measured values.
+
+**Only an on-screen check confirms:**
+
+- antialiasing of the 1.5 pt stroke against AppKit at 1x and 2x, since GPUI uses 4x
+  MSAA for paths;
+- Dark inks;
+- whether the active pop-up button's accent box and white chevrons should be built;
+- that the ComboBox mark sits where CUA-3 measured AppKit's.

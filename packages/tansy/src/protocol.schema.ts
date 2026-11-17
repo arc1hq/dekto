@@ -372,6 +372,10 @@ export const table = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+export const chevron = z.strictObject({
+  direction: z.enum(["down", "up_down"]).optional(),
+  color,
+});
 export const tableCell = z.strictObject({
   column: z.number().int().min(0).max(MAX_TABLE_COLUMN),
 });
@@ -426,6 +430,7 @@ export const props = z
     outline_row: outlineRow,
     table,
     table_cell: tableCell,
+    chevron,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -647,6 +652,7 @@ export const propsPatch = z
     outline_row: patch(outlineRow),
     table: patch(table),
     table_cell: patch(tableCell),
+    chevron: patch(chevron),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));

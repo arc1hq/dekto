@@ -21,6 +21,7 @@
 pub(crate) mod a11y;
 mod animation;
 mod autoscroll;
+mod chevron;
 mod combobox;
 mod context_menu;
 pub(crate) mod date_field;
@@ -1867,6 +1868,9 @@ impl Renderer {
                     (None, _) => layout::stepper_intrinsic(&mut style, scale),
                     (Some(_), None) => unreachable!("steppers have props"),
                 }
+            }
+            if let Some(chevron) = props(node).and_then(|props| props.chevron) {
+                layout::native_intrinsic(&mut style, chevron::intrinsic(chevron.direction), scale);
             }
             if timing.is_some()
                 && let Some(margin) = self.animation.margin(id)

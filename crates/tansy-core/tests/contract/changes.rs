@@ -29,7 +29,10 @@ fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
                 && old.focus_style.same_layout(&new.focus_style)
                 && old.drop_style.same_layout(&new.drop_style)
                 && old.number_of_lines == new.number_of_lines
-                && old.ellipsize_mode == new.ellipsize_mode)
+                && old.ellipsize_mode == new.ellipsize_mode
+                // A chevron's mark is its View's intrinsic size; its ink is paint only.
+                && old.chevron.map(|chevron| chevron.direction)
+                    == new.chevron.map(|chevron| chevron.direction))
         }
         _ => false,
     };
@@ -143,6 +146,8 @@ impl Mirror {
                     old.style.clone_from(&new.style);
                     old.number_of_lines = new.number_of_lines;
                     old.ellipsize_mode = new.ellipsize_mode;
+                    // A chevron change reports as a style change (v50).
+                    old.chevron = new.chevron;
                 }
                 if change.focusable {
                     old.focusable = new.focusable;

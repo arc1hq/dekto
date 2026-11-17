@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "create",
@@ -11,10 +11,10 @@
           "kind": {
             "view": {
               "style": {
+                "direction": "column",
                 "height": {
                   "points": 120
-                },
-                "direction": "column"
+                }
               },
               "scroll": "vertical"
             }
@@ -26,9 +26,9 @@
           "kind": {
             "view": {
               "style": {
-                "shrink": 0,
                 "gap": 2,
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "shrink": 0
               }
             }
           }
@@ -94,7 +94,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -102,10 +102,10 @@
           "props": {
             "style": {
               "set": {
-                "shrink": 0,
                 "direction": "row",
                 "gap": 2,
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "shrink": 0
               }
             }
           }
@@ -116,10 +116,10 @@
           "props": {
             "style": {
               "set": {
+                "direction": "row",
                 "height": {
                   "points": 120
-                },
-                "direction": "row"
+                }
               }
             },
             "scroll": {
@@ -130,7 +130,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "create",
@@ -159,7 +159,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "remove",
@@ -173,7 +173,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "create",
@@ -216,7 +216,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -230,7 +230,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -242,7 +242,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -256,7 +256,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "remove",

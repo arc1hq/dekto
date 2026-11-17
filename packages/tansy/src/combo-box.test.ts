@@ -1291,24 +1291,20 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
     expect(inputOf(runtime).kind).toMatchObject({
       text_input: { style: { border_width: 0, background: [0, 0, 0, 0] } },
     });
-    // A centred 7.5 x 4.5 pt chevron (C3-11): U+2335 at 13.6 pt bold, its line box
-    // 3 pt up (a -6 top margin in the centring button).
-    latest(runtime, (op) => "raw" in op.kind && op.kind.raw === "⌵");
+    // A centred 7.5 x 4.5 pt chevron (C3-11), drawn natively in the ink by the
+    // button itself: the button has no child, and no glyph Text remains.
     expect(
-      latest(
-        runtime,
-        (op) => "text" in op.kind && op.kind.text.style?.font_size === 13.6,
-      ).kind,
-    ).toMatchObject({
-      text: {
-        style: {
-          font_size: 13.6,
-          font_weight: "bold",
-          margin: [-6, 0, 0, 0],
-          color: ink,
-        },
-      },
-    });
+      creates(runtime).filter(
+        (op) =>
+          "raw" in op.kind && (op.kind.raw === "⌵" || op.kind.raw === "⌄"),
+      ),
+    ).toEqual([]);
+    const buttonId = buttonOf(runtime).id;
+    expect(
+      runtime.batches
+        .flatMap((batch) => batch.ops)
+        .filter((op) => op.op === "append" && op.parent === buttonId),
+    ).toEqual([]);
     expect(buttonOf(runtime).kind).toMatchObject({
       view: {
         style: {
@@ -1318,6 +1314,8 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
           border_radius: 5,
           background: button,
         },
+        // `down` is the default, so ComboBox omits it.
+        chevron: { color: ink },
       },
     });
     // Border and padding still inset the rows 5 pt, and the height stays 5 x 18 + 10.
@@ -1486,7 +1484,9 @@ async function publicBundle(contents: string, strip: boolean, names = true) {
 // 2,092 B against a revised 2,100 B: AppKit's Return (R3), the Enter marker, the
 // selection map and its surrogate guard, cost ~150 B. CB-FIX-3 measured 2,100 B:
 // the chevron's glyph style (C3-11) cost 8 B more than the Enter marker's dropped
-// clear points (C3-13) saved.
+// clear points (C3-13) saved. CHEV-1 (v50) measured 2,091 B: the button declares the
+// native chevron itself (its default `down` direction omitted), replacing the glyph
+// Text child and its calibrated style.
 test("ComboBox adds at most 2,100 B gzip and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker was measured: the components ComboBox is built from, then the same

@@ -71,49 +71,52 @@ pub(super) struct OrderedChild {
 /// The pointer input a node takes a hit region for, and whether paint visits it for
 /// native content beyond its decoration (a slider's parts, a split's dividers).
 ///
-/// One byte of flags: paint tests the rare native-content flags with one mask test per
+/// Two bytes of flags: paint tests the rare native-content flags with one mask test per
 /// node, so a declaration only split containers carry adds no per-node branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interest {
-    flags: u8,
+    flags: u16,
 }
 
 impl Interest {
-    const PRESS: u8 = 1;
+    const PRESS: u16 = 1;
 
-    const HOVER: u8 = 1 << 1;
+    const HOVER: u16 = 1 << 1;
 
-    const SLIDER: u8 = 1 << 2;
+    const SLIDER: u16 = 1 << 2;
 
-    const TOOLTIP: u8 = 1 << 3;
+    const TOOLTIP: u16 = 1 << 3;
 
     /// Not pointer input: the node declares a split, whose dividers paint records.
-    const SPLIT: u8 = 1 << 4;
+    const SPLIT: u16 = 1 << 4;
 
     /// Not pointer input: the node is an expandable outline row, whose disclosure
     /// triangle and hit slot paint records after its subtree.
-    const OUTLINE: u8 = 1 << 5;
+    const OUTLINE: u16 = 1 << 5;
 
     /// Not pointer input on its own: the node is a Stepper, whose arrows paint records.
     /// Its hit region comes from the common hover interest.
-    const STEPPER: u8 = 1 << 6;
+    const STEPPER: u16 = 1 << 6;
 
     /// Not pointer input: the node's accessibility state is `disabled`, so paint
     /// records its box as a window-drag blocker (`HitIndex::push_disabled`), which
     /// no hover, press, cursor or context-menu query sees.
-    const DISABLED: u8 = 1 << 7;
+    const DISABLED: u16 = 1 << 7;
+
+    /// Not pointer input: the View declares a `chevron`, whose mark paint records.
+    const CHEVRON: u16 = 1 << 8;
 
     /// Interests that take a hit region.
-    const POINTER: u8 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
+    const POINTER: u16 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
 
     /// Interests paint records anything in the hit index for, tested with one mask.
-    const RECORDED: u8 = Self::POINTER | Self::DISABLED;
+    const RECORDED: u16 = Self::POINTER | Self::DISABLED;
 
     /// Interests whose node paint records native content for.
-    const NATIVE: u8 = Self::SLIDER | Self::SPLIT | Self::OUTLINE | Self::STEPPER;
+    const NATIVE: u16 = Self::SLIDER | Self::SPLIT | Self::OUTLINE | Self::STEPPER | Self::CHEVRON;
 
     pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
-        let flag = |set: bool, flag: u8| if set { flag } else { 0 };
+        let flag = |set: bool, flag: u16| if set { flag } else { 0 };
         Self {
             flags: flag(props.press, Self::PRESS)
                 // A drop target needs a region to resolve to, as a context-menu node and
@@ -141,7 +144,8 @@ impl Interest {
                         .outline_row
                         .is_some_and(tansy_core::OutlineRow::expandable),
                     Self::OUTLINE,
-                ),
+                )
+                | flag(props.chevron.is_some(), Self::CHEVRON),
         }
     }
 
@@ -191,6 +195,12 @@ impl Interest {
         self.flags & Self::STEPPER != 0
     }
 
+    /// Whether the View declares a chevron. Takes no hit region of its own.
+    #[inline]
+    pub(super) fn chevron(self) -> bool {
+        self.flags & Self::CHEVRON != 0
+    }
+
     /// Whether the node's accessibility state is `disabled`. Takes no hit region.
     #[inline]
     pub(super) fn disabled(self) -> bool {
@@ -225,7 +235,7 @@ impl Interest {
     }
 
     /// Whether paint records native content for the node: a slider, a split, an
-    /// expandable outline row or a stepper.
+    /// expandable outline row, a stepper or a chevron.
     #[inline]
     pub(super) fn native(self) -> bool {
         self.flags & Self::NATIVE != 0
@@ -555,6 +565,31 @@ mod tests {
         let plain = Interest::new(&tansy_core::Props::default(), false);
         assert_eq!(plain, Interest::default());
         assert!(!plain.native() && !plain.any());
+    }
+
+    #[test]
+    fn a_chevron_declaration_is_native_paint_but_takes_no_hit_region() {
+        let props = tansy_core::Props {
+            view: tansy_core::ViewDeclarations {
+                chevron: Some(tansy_core::Chevron {
+                    direction: tansy_core::ChevronDirection::Down,
+                    color: tansy_core::Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 255,
+                    },
+                }),
+                ..tansy_core::ViewDeclarations::default()
+            }
+            .into(),
+            ..tansy_core::Props::default()
+        };
+        let interest = Interest::new(&props, false);
+        assert!(interest.chevron() && interest.native());
+        assert!(!interest.any() && !interest.recorded() && !interest.split());
+        assert!(!interest.stepper() && !interest.outline() && !interest.slider());
+        assert!(!Interest::new(&tansy_core::Props::default(), false).chevron());
     }
 
     #[test]

@@ -3865,6 +3865,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.outline_row, update.outline_row);
     patch_optional(&mut current.table, update.table);
     patch_optional(&mut current.table_cell, update.table_cell);
+    patch_optional(&mut current.chevron, update.chevron);
     patch_optional(&mut current.focus_group, update.focus_group);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
@@ -3916,7 +3917,12 @@ fn split_range_valid(props: &Props) -> bool {
 fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     let text_layout_changed = props.number_of_lines != current.number_of_lines
         || props.ellipsize_mode != current.ellipsize_mode;
-    change.style = props.style != current.style || text_layout_changed;
+    // A chevron's mark sets the View's intrinsic size, so a new mark is a layout change;
+    // a new ink alone is a paint-only style change.
+    let chevron_mark_changed = props.chevron.map(|chevron| chevron.direction)
+        != current.chevron.map(|chevron| chevron.direction);
+    change.style =
+        props.style != current.style || text_layout_changed || props.chevron != current.chevron;
     change.hover_style = props.hover_style != current.hover_style;
     change.focus_style = props.focus_style != current.focus_style;
     change.pressed_style = props.pressed_style != current.pressed_style;
@@ -3954,6 +3960,7 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
                 | NodeChange::SELECTION_RESYNC));
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = text_layout_changed
+        || chevron_mark_changed
         || (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
@@ -4150,6 +4157,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.split_pane.is_some()
                 || props.table.is_some()
                 || props.table_cell.is_some()
+                || props.chevron.is_some()
         })
     {
         return Err(Reason::Kind { id });
@@ -4293,10 +4301,11 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 }
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
-/// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`)
-/// unchanged, as a patch must on every other kind with props.
+/// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
+/// `chevron`) unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
+        && props.chevron == Patch::Keep
         && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep

@@ -603,6 +603,16 @@ pub struct ViewDeclarations {
         )
     )]
     pub table_cell: Option<crate::TableCell>,
+    /// View-only native chevron mark (v50); absence draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub chevron: Option<crate::Chevron>,
 }
 
 #[cfg(feature = "serde")]
@@ -660,6 +670,8 @@ pub struct ViewPatch {
     pub table: Patch<crate::Table>,
     /// Keep, remove or replace the View-only body cell declaration.
     pub table_cell: Patch<crate::TableCell>,
+    /// Keep, remove or replace the View-only chevron declaration.
+    pub chevron: Patch<crate::Chevron>,
     /// Keep, remove or replace the View-only native focus-group declaration.
     pub focus_group: Patch<FocusGroup>,
 }
@@ -1408,6 +1420,7 @@ mod text_props {
             || props.outline_row.is_some()
             || props.table.is_some()
             || props.table_cell.is_some()
+            || props.chevron.is_some()
         {
             return Err(serde::ser::Error::custom(
                 "text has no scroll, list, layer or focus_group prop",
@@ -3080,6 +3093,8 @@ mod props_patch {
         table: Patch<crate::Table>,
         #[serde(default)]
         table_cell: Patch<crate::TableCell>,
+        #[serde(default)]
+        chevron: Patch<crate::Chevron>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -3176,6 +3191,7 @@ mod props_patch {
                     outline_row: wire.outline_row,
                     table: wire.table,
                     table_cell: wire.table_cell,
+                    chevron: wire.chevron,
                 }
                 .into(),
             }
@@ -3277,6 +3293,7 @@ mod props_patch {
                 outline_row: patch.view.outline_row.clone(),
                 table: patch.view.table.clone(),
                 table_cell: patch.view.table_cell.clone(),
+                chevron: patch.view.chevron.clone(),
             }
         }
     }

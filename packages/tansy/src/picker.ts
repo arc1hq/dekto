@@ -332,7 +332,10 @@ export function Picker(props: PickerProps): ReactNode {
           { style: [props.itemStyle, selected < 0 && styles.placeholder] },
           text,
         ),
-        createElement(Text, null, "⌄"),
+        // NSPopUpButton's up-and-down pair, in the Text default ink the glyph had.
+        createElement("View", {
+          chevron: { direction: "up_down", color: [0, 0, 0, 255] },
+        }),
       ),
     ),
     createElement(

@@ -26,6 +26,7 @@ import {
   props as propsSchema,
   reasonSchema,
   table as tableSchema,
+  chevron as chevronSchema,
   tableCell as tableCellSchema,
   startupSchema,
   environmentSchema,
@@ -1177,16 +1178,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(49);
+    expect(PROTOCOL_VERSION).toBe(50);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 48 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 49 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 49, ops: [] })).toBe(true);
+    expect(isBatch({ version: 50, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1414,6 +1415,84 @@ describe("table declarations from host props", () => {
       // No create carrying either declaration reaches native.
       expect(JSON.stringify(runtime.batches)).not.toMatch(/table/);
     }
+  });
+});
+
+describe("chevron declaration v50", () => {
+  const NODE = 65536;
+  test("chevron is emitted at create, compared by value, patched on change and reset on removal", () => {
+    const runtime = emitter();
+    runtime.render("View", { chevron: { color: [34, 34, 34, 255] } });
+    expect(runtime.batches[0]?.ops[0]).toEqual({
+      op: "create",
+      id: NODE,
+      kind: { view: { chevron: { color: [34, 34, 34, 255] } } },
+    });
+    // Components rebuild the declaration each render; an equal one, and the explicit
+    // default direction, send nothing.
+    runtime.render("View", { chevron: { color: [34, 34, 34, 255] } });
+    runtime.render("View", {
+      chevron: { direction: "down", color: [34, 34, 34, 255] },
+    });
+    expect(runtime.batches).toHaveLength(1);
+    runtime.render("View", {
+      chevron: { direction: "down", color: [230, 230, 230, 255] },
+    });
+    expect(runtime.batches[1]?.ops).toEqual([
+      {
+        op: "patch",
+        id: NODE,
+        props: {
+          chevron: { set: { direction: "down", color: [230, 230, 230, 255] } },
+        },
+      },
+    ]);
+    runtime.render("View", {
+      chevron: { direction: "up_down", color: [230, 230, 230, 255] },
+    });
+    expect(runtime.batches[2]?.ops).toEqual([
+      {
+        op: "patch",
+        id: NODE,
+        props: {
+          chevron: {
+            set: { direction: "up_down", color: [230, 230, 230, 255] },
+          },
+        },
+      },
+    ]);
+    runtime.render("View", {});
+    expect(runtime.batches[3]?.ops).toEqual([
+      { op: "patch", id: NODE, props: { chevron: "reset" } },
+    ]);
+    expect(runtime.caught).toEqual([]);
+  });
+
+  test("only a View draws a chevron", () => {
+    const runtime = emitter();
+    runtime.render("Text", { chevron: { color: [0, 0, 0, 255] } });
+    expect(String(runtime.caught[0])).toMatch(/Text cannot draw a chevron/);
+    expect(JSON.stringify(runtime.batches)).not.toMatch(/chevron/);
+  });
+
+  test("the schema takes an optional direction and a required colour", () => {
+    expect(chevronSchema.safeParse({ color: [0, 0, 0, 255] }).success).toBe(
+      true,
+    );
+    for (const direction of ["down", "up_down"])
+      expect(
+        chevronSchema.safeParse({ direction, color: [0, 0, 0, 255] }).success,
+      ).toBe(true);
+    for (const value of [
+      {},
+      { direction: "down" },
+      { direction: "Down", color: [0, 0, 0, 255] },
+      { direction: "upDown", color: [0, 0, 0, 255] },
+      { color: [0, 0, 0] },
+      { color: [0, 0, 256, 255] },
+      { color: [0, 0, 0, 255], extra: true },
+    ])
+      expect(chevronSchema.safeParse(value).success).toBe(false);
   });
 });
 

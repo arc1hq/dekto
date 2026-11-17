@@ -57,6 +57,10 @@ mod outline;
 
 pub use outline::*;
 
+mod chevron;
+
+pub use chevron::*;
+
 mod split;
 
 pub use split::*;
@@ -90,7 +94,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 49;
+pub const PROTOCOL_VERSION: u32 = 50;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

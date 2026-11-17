@@ -1,4 +1,4 @@
-# Tansy protocol version 44
+# Tansy protocol version 50
 
 ## Ownership and transport
 
@@ -3246,3 +3246,58 @@ group) at most.
 
 **Nesting.** The nearer owner wins. A `selected_style` node inside a focus group's cell
 inside a list row follows the cell, not the row. No shipped component nests these.
+
+## Version 50: chevron declaration
+
+Host interface remains 3. Version 49 bundles and hosts are incompatible with version 50.
+There is no new op, event, error code or host channel, and `Props` stays 64 bytes: the
+declaration lives in the shared rare View declarations.
+
+A View may declare `chevron`, a native chevron mark that native draws from a cached
+template. It replaces text glyphs ("⌵", "⌄") whose size and position depended on
+CoreText font fallback and line-box metrics.
+
+```json
+"chevron": {"direction": "up_down", "color": [34, 34, 34, 255]}
+```
+
+| Field       | Value                                     | Default |
+| ----------- | ----------------------------------------- | ------- |
+| `direction` | `"down"` or `"up_down"`                   | `down`  |
+| `color`     | Color: four integer channels in `0..=255` | none    |
+
+- **Decode.** `color` is required and `direction` optional; serialization writes both.
+  Any other key, another direction (`"Down"`, `"up-down"`, `"left"`, a trailing
+  space), `null` for the declaration or either field, a non-object, and a colour that
+  is not exactly four integers in `0..=255` fail decode, in create props and in a patch
+  `set`. The patch is `"keep"`, `"reset"` (no mark) or `{"set": …}`.
+- **Kinds.** View only. Text props have no `chevron` key, so a Text create naming one
+  fails decode; a patch that sets or resets it on any kind but View is an apply `kind`
+  error, as for `table`. JS throws `Text cannot draw a chevron` before anything is sent.
+- **Paint.** The mark is centred in the View's content box (inside border and padding)
+  after the View's background and before its children and border, in `color` times the
+  inherited opacity. Its ink box is snapped to whole device pixels. Hover, pressed,
+  focus and selected overlays do not change `color`; a component that needs another
+  ink patches the declaration.
+- **Geometry.** `down` is NSComboBox's chevron: a 7.5 x 4.5 pt ink box, 45 degree
+  arms, a 1.5 pt stroke with round caps and a round join. `up_down` is NSPopUpButton's
+  pair: an up chevron above a down one, centres 6 pt apart, 7.5 x 10.5 pt. These were
+  measured from AppKit controls rendered offscreen at 2x (CHEV-1).
+- **Layout.** On each axis its style leaves auto, the View takes the ink box's size as
+  its size and minimum, as a Stepper takes its native frame, so a childless chevron
+  View needs no font. A declared width or height wins.
+- **Changes.** A new `direction` is a layout change (the intrinsic size); a new
+  `color` alone is a paint-only style change.
+- **Accessibility.** The mark publishes nothing. A chevron View is published only by
+  its own declaration, like any View: without one it is transparent, and on a labelled
+  button the button keeps its label and gains no child.
+- **Input.** The declaration takes no hit region; a chevron View is interactive only
+  through its other props.
+- **JS.** Host prop `chevron` on View, in the wire shape. Equality is by value (an
+  omitted direction equals `"down"`), so a component that rebuilds the object each
+  render sends nothing until a field changes. `ComboBox` declares it on its button
+  (`{color}`, Light 34, Dark 230). `Picker` draws `up_down` in opaque black, the
+  Text default its "⌄" had.
+- **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
+  `reset` and `keep`, the Text apply error and every decode reject in create and in
+  patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.

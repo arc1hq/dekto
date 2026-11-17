@@ -484,6 +484,20 @@ test.each([
   },
 );
 
+test("the trigger draws NSPopUpButton's native up-and-down chevrons, not a glyph", () => {
+  const runtime = realm();
+  runtime.page(spec);
+  const marks = created(runtime.batches).filter(
+    (node) => node.props.chevron !== undefined,
+  );
+  expect(marks.map((node) => node.props.chevron)).toEqual([
+    { direction: "up_down", color: [0, 0, 0, 255] },
+  ]);
+  // The mark is a childless View with no accessibility declaration of its own.
+  expect(marks[0]?.props.accessibility).toBeUndefined();
+  expect(() => rawId(runtime.batches, "⌄")).toThrow("no raw text");
+});
+
 test.each([undefined, "missing"])(
   "no matching value %s shows placeholder and checks nothing",
   (selectedValue) => {

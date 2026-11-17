@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "create",
@@ -11,21 +11,21 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255],
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "background": [255, 255, 255, 255]
               },
               "hover_style": {
                 "background": [238, 238, 238, 255]
               },
               "pressed_style": {
-                "background": [221, 221, 221, 255],
-                "padding": [8, 4, 4, 4]
+                "padding": [8, 4, 4, 4],
+                "background": [221, 221, 221, 255]
               },
+              "press": true,
               "focusable": true,
               "accessibility": {
                 "role": "button"
-              },
-              "press": true
+              }
             }
           }
         },
@@ -68,7 +68,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -84,7 +84,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -99,14 +99,14 @@
           "props": {
             "style": {
               "set": {
-                "background": [255, 255, 255, 255],
-                "padding": [6, 6, 6, 6]
+                "padding": [6, 6, 6, 6],
+                "background": [255, 255, 255, 255]
               }
             },
             "pressed_style": {
               "set": {
-                "background": [221, 221, 221, 255],
-                "padding": [8, 6, 6, 6]
+                "padding": [8, 6, 6, 6],
+                "background": [221, 221, 221, 255]
               }
             }
           }
@@ -114,7 +114,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -122,8 +122,8 @@
           "props": {
             "style": {
               "set": {
-                "background": [255, 255, 255, 255],
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "background": [255, 255, 255, 255]
               }
             },
             "hover_style": "reset",
@@ -136,7 +136,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "patch",
@@ -150,7 +150,7 @@
       ]
     },
     {
-      "version": 49,
+      "version": 50,
       "ops": [
         {
           "op": "remove",

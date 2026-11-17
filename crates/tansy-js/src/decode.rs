@@ -275,6 +275,7 @@ pub(crate) struct Keys {
     outline_row: Persistent<Atom<'static>>,
     table: Persistent<Atom<'static>>,
     table_cell: Persistent<Atom<'static>>,
+    chevron: Persistent<Atom<'static>>,
     alternating: Persistent<Atom<'static>>,
     column: Persistent<Atom<'static>>,
     expandable: Persistent<Atom<'static>>,
@@ -507,6 +508,7 @@ impl Keys {
             outline_row: key("outline_row")?,
             table: key("table")?,
             table_cell: key("table_cell")?,
+            chevron: key("chevron")?,
             alternating: key("alternating")?,
             column: key("column")?,
             expandable: key("expandable")?,
@@ -1626,8 +1628,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     /// The View props scan list. Keys shared with Text come first, so their presence
-    /// bits agree between the two shapes; rare declarations follow at bits 16..=21.
-    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 22] {
+    /// bits agree between the two shapes; rare declarations follow at bits 16..=22.
+    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 23] {
         [
             &self.keys.style,
             &self.keys.hover_style,
@@ -1651,6 +1653,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.table,
             &self.keys.table_cell,
             &self.keys.window_drag,
+            &self.keys.chevron,
         ]
     }
 
@@ -1758,7 +1761,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(props)
     }
 
-    /// Decodes rare View declarations at presence bits 16 through 20.
+    /// Decodes rare View declarations at presence bits 16 through 20 and 22.
     fn view_declarations(
         &self,
         object: &Object<'_>,
@@ -1795,6 +1798,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("table_cell")?,
             );
         }
+        if present & (1 << 22) != 0 {
+            props.chevron = Some(
+                self.chevron(self.get(object, &self.keys.chevron)?)
+                    .field("chevron")?,
+            );
+        }
         Ok(())
     }
 
@@ -1814,6 +1823,24 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         tansy_core::TableCell::new(column)
             .map_err(|error| fail(error.into()))
             .field("column")
+    }
+
+    /// A `{direction?, color}` object: `color` is required, `direction` defaults to
+    /// `down`.
+    fn chevron(&self, value: Value<'_>) -> Result<tansy_core::Chevron, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.direction, &self.keys.color])?;
+        if present & 2 == 0 {
+            return Err(fail(Reason::MissingField)).field("color");
+        }
+        let direction = if present & 1 != 0 {
+            chevron_direction(self.get(&object, &self.keys.direction)?).field("direction")?
+        } else {
+            tansy_core::ChevronDirection::Down
+        };
+        let color = self
+            .color(self.get(&object, &self.keys.color)?)
+            .field("color")?;
+        Ok(tansy_core::Chevron { direction, color })
     }
 
     fn outline_row(&self, value: Value<'_>) -> Result<tansy_core::OutlineRow, DecodeError> {
@@ -2930,6 +2957,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.window_drag,
                 &self.keys.combobox,
                 &self.keys.date,
+                &self.keys.chevron,
             ],
         )
     }
@@ -3037,8 +3065,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
-    /// Decodes rare View declaration patches at presence bits 40 through 42, 45 and 46
-    /// of the `props_patch` scan list.
+    /// Decodes rare View declaration patches at presence bits 40 through 42, 45, 46 and
+    /// 52 of the `props_patch` scan list.
     fn view_declarations_patch(
         &mut self,
         object: &Object<'_>,
@@ -3082,6 +3110,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.table_cell(value),
                 )
                 .field("table_cell")?;
+        }
+        if present & (1 << 52) != 0 {
+            result.chevron = self
+                .patch(self.get(object, &self.keys.chevron)?, |decoder, value| {
+                    decoder.chevron(value)
+                })
+                .field("chevron")?;
         }
         Ok(())
     }
@@ -3853,6 +3888,13 @@ fn divider_drag(value: Value<'_>) -> Result<tansy_core::DividerDrag, DecodeError
     match text(value, 32)?.as_str() {
         "adjacent" => Ok(tansy_core::DividerDrag::Adjacent),
         "last" => Ok(tansy_core::DividerDrag::Last),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn chevron_direction(value: Value<'_>) -> Result<tansy_core::ChevronDirection, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "down" => Ok(tansy_core::ChevronDirection::Down),
+        "up_down" => Ok(tansy_core::ChevronDirection::UpDown),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

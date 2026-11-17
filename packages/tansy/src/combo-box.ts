@@ -173,11 +173,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   darkButton: { backgroundColor: "#2f2f2f" },
-  // AppKit draws a centred 7.5 x 4.5 pt chevron (CUA-3). U+2335, which CoreText
-  // takes from Menlo-Bold, is 7.49 x 4.48 at 13.6 pt bold. Centring its line box
-  // leaves the ink 3 pt low (CoreText metrics, calibrated on the "⌄" this replaced),
-  // and a centred box moves up by half of a negative top margin.
-  chevron: { fontSize: 13.6, fontWeight: "bold", marginTop: -6 },
   // 1 pt border + 4 pt padding keeps the rows 5 pt inside the popup's edge.
   popup: {
     padding: 4,
@@ -473,23 +468,20 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
           ? null
           : createElement(
               Pressable,
-              anchorProps<PressableProps>(
+              anchorProps<PressableProps & Pick<HostProps, "chevron">>(
                 {
                   accessibilityRole: "button",
                   accessibilityLabel: "Show suggestions",
                   focusable: false,
                   onPress: () => setOpen(!shown),
                   style: [styles.button, dark && styles.darkButton],
+                  // AppKit's 7.5 x 4.5 pt chevron, drawn natively centred in the
+                  // button in the field's ink.
+                  chevron: {
+                    color: dark ? [230, 230, 230, 255] : [34, 34, 34, 255],
+                  },
                 },
                 tokens.button,
-              ),
-              createElement(
-                Text,
-                {
-                  accessibilityElementsHidden: true,
-                  style: [ink, styles.chevron],
-                },
-                "⌵",
               ),
             ),
       ),

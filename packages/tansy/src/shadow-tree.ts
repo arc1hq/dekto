@@ -124,6 +124,8 @@ export interface HostProps
   table?: import("./protocol.js").Table;
   /** View only: the `table_cell` declaration of a body cell (v39). */
   tableCell?: import("./protocol.js").TableCell;
+  /** View only: the native `chevron` mark (v50). */
+  chevron?: import("./protocol.js").Chevron;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;

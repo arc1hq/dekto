@@ -606,7 +606,7 @@ async function publicBundle(
   return { code, own };
 }
 
-test("DatePicker's field adds at most 900 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
+test("DatePicker's field adds at most 903 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker and ComboBox were measured: a minimal app, then the same entry with
   // the component forced in. Its helpers count, since the component reaches them.
@@ -635,7 +635,12 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
     `Date gzip (level 9): parts=${gzip(without.code)}, DatePicker field=${field}, with overlay=${overlay}, DateCalendar=${calendar}, both=${both}`,
   );
   expect(field).toBeGreaterThan(0);
-  expect(field).toBeLessThanOrEqual(900);
+  // CHEV-1 (v50) measured 903 B against 900 B with no change to these modules: the
+  // shared op emitter grew by the chevron declaration (about 100 B in every app),
+  // which moves this gzip difference. With the base emitter swapped back in, the same
+  // tree measures 897, 4,077, 3,386 and 4,241 B; with CHEV-1's, 903, 4,097, 3,392
+  // and 4,265 B. The four ceilings below take those numbers.
+  expect(field).toBeLessThanOrEqual(903);
   // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
   // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
   // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from
@@ -660,10 +665,10 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
   // View holding a pressable digits tile that covers the band between rows (C3-9,
   // 51 to 56 B), the box drawn inside its frame (C3-10, 6 to 7 B) and the Return
   // toggle (C3-6, 4 B).
-  expect(overlay).toBeLessThanOrEqual(4080);
-  expect(calendar).toBeLessThanOrEqual(3390);
+  expect(overlay).toBeLessThanOrEqual(4097);
+  expect(calendar).toBeLessThanOrEqual(3392);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4245);
+  expect(both).toBeLessThanOrEqual(4265);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

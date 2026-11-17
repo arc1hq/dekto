@@ -15,6 +15,7 @@ import {
   type Props,
   type PropsPatch,
   type SetInputStateOp,
+  type Chevron,
   type Split,
   type SplitPane,
   type Table,
@@ -361,6 +362,16 @@ function validateTable(type: string, props: HostProps): void {
     (props.table !== undefined || props.tableCell !== undefined)
   )
     throw new TypeError(`${type} cannot be a table or a table cell`);
+  if (type !== "View" && props.chevron)
+    throw new TypeError(`${type} cannot draw a chevron`);
+}
+
+/**
+ * Components rebuild the declaration each render, so it compares by value: the
+ * direction (omitted is `down`) and the channels, as one string.
+ */
+function chevronKey(chevron: Chevron | undefined): string | undefined {
+  return chevron && (chevron.direction ?? "down") + chevron.color;
 }
 
 /** `{}` and `{alternating: false}` are the same declaration. */
@@ -798,6 +809,7 @@ export function createEmitter(
         validateTable(current.type, current.props);
         if (current.props.table) props.table = current.props.table;
         if (current.props.tableCell) props.table_cell = current.props.tableCell;
+        if (current.props.chevron) props.chevron = current.props.chevron;
         const layer = current.type === "View" ? current.props.layer : undefined;
         if (layer) {
           if (anchorToken(layer))
@@ -1052,6 +1064,8 @@ export function createEmitter(
       props.tableCell,
       instance.props.tableCell,
     );
+    const chevronChanged =
+      chevronKey(props.chevron) !== chevronKey(instance.props.chevron);
     const splitChanged = !sameSplit(props.split, instance.props.split);
     const splitPaneChanged = !sameSplitPane(
       props.splitPane,
@@ -1390,6 +1404,7 @@ export function createEmitter(
         outlineRowChanged ||
         tableChanged ||
         tableCellChanged ||
+        chevronChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
@@ -1454,6 +1469,8 @@ export function createEmitter(
         patch.table = props.table ? { set: props.table } : "reset";
       if (tableCellChanged)
         patch.table_cell = props.tableCell ? { set: props.tableCell } : "reset";
+      if (chevronChanged)
+        patch.chevron = props.chevron ? { set: props.chevron } : "reset";
       if (entry) entry.patched = patch;
       else if (layerChanged && props.layer)
         patch.layer = { set: wireLayer(props.layer) };
