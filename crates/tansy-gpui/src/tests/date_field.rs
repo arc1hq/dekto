@@ -294,17 +294,21 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
             (NUMERIC, date_props(day(2026, 1, 1), true, small)),
         ],
     )?;
-    // "44/44/4444" at 13 pt: ten characters, plus 2 pt insets, gap 7.5 and face 13.
+    // "44/44/4444" at 13 pt: ten characters and 2 pt insets; with arrows the right
+    // inset gives way to the 6.75 pt gap, the 13 pt face and its 3.5 pt margin
+    // (103.25 → 103 on the 2x grid).
     let field = 10.0 * EM + 4.0;
+    let with_arrows = 103.0;
+    assert!(near(px(field - 2.0 + 23.25), 103.25));
     assert_eq!(
         window.painted(DATE),
-        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
+        Some(bounds(10.0, 10.0, with_arrows, 26.0))
     );
     // Without arrows: the field alone, its line box rounded up plus 5.
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, field, 21.0)));
-    // 11 pt scales the gap by 11/13 and the face too, but no narrower than the 11.6 pt
-    // chevrons (87.95 → 88 at 2x); it is 22 tall.
-    let small_width = 10.0 * 11.0 * 0.6 + 4.0 + 7.5 * 11.0 / 13.0 + 11.6;
+    // 11 pt scales the gap, the face and the margin by 11/13 (87.67 → 87.5 at 2x);
+    // it is 22 tall.
+    let small_width = 10.0 * 11.0 * 0.6 + 2.0 + 23.25 * 11.0 / 13.0;
     let Some(small) = window.painted(NUMERIC) else {
         return Err("small leaf painted".into());
     };
@@ -319,7 +323,7 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
     let work = window.counters() - before;
     assert_eq!(
         window.painted(DATE),
-        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
+        Some(bounds(10.0, 10.0, with_arrows, 26.0))
     );
     // A value change touches no style or layout and reshapes one line.
     assert_eq!(work.styled, 0);
@@ -402,10 +406,11 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     assert_eq!(work.styled, 2);
     // One font: ten digit probes and one widest line, then each field's own line.
     assert_eq!(work.shapes, 11 + 2);
-    // 164.9 and 144.4 round to the 0.5 pt device grid.
+    // 165.65 and 144.4 round to the 0.5 pt device grid.
     let field = 8.0 * 2.0 * EM + 2.0 * EM + 4.0;
     assert!(near(px(field), 144.4));
-    assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.0, 26.0)));
+    assert!(near(px(field - 2.0 + 23.25), 165.65));
+    assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.5, 26.0)));
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 144.5, 21.0)));
     assert_ne!(window.painted(DATE).map(|bounds| bounds.size.width), width);
     assert_eq!(
@@ -461,18 +466,22 @@ fn the_selected_segment_fills_only_while_focused_in_the_active_window() -> TestR
         return Err("segment rects".into());
     };
     assert_eq!(window.fills(colors.content_active), [segments.month]);
-    // The fill covers the month's glyphs plus 1 pt each side, on the line box.
+    // The fill covers the month's two-digit slot plus 1 pt each side (N2).
     assert!(near(segments.month.origin.x, 12.0 - 1.0), "{segments:?}");
     // 2 × 7.8 + 2 = 17.6, its right edge snapped to the 0.5 pt device grid.
     assert!(near(segments.month.size.width, 17.5), "{segments:?}");
+    // 16 pt at 13 pt, centred on the line box to the 0.5 pt device grid.
+    assert!(near(segments.month.size.height, 16.0), "{segments:?}");
+    let line_middle = row.origin.y + row.line_height / 2.0;
     assert!(
-        near(segments.month.size.height, row.line_height.into()),
-        "{segments:?}"
+        (f32::from(segments.month.center().y - line_middle)).abs() <= 0.5,
+        "{segments:?} {row:?}"
     );
     assert!(segments.month.right() < segments.day.origin.x);
     assert!(segments.day.right() < segments.year.origin.x);
-    // No whole-field ring: the selected segment is the focus indicator (A7).
-    assert_eq!(window.bordered(), 0);
+    // No whole-field ring: the selected segment is the focus indicator (A7). The one
+    // bordered quad is the text area's bezel (N3).
+    assert_eq!(window.bordered(), 1);
     window.cx.deactivate_window();
     window.redraw();
     // Inactive: no fill at all, in no grey either, and plain ink.
@@ -561,24 +570,33 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     let Some(leaf) = window.painted(DATE) else {
         return Err("painted".into());
     };
-    let face = bounds(f32::from(leaf.right()) - 13.0, 10.0, 13.0, 26.0);
+    // N4: a 13 × 20 face centred in the 26 pt leaf, 3.5 pt in from its right edge.
+    let face = bounds(f32::from(leaf.right()) - 16.5, 13.0, 13.0, 20.0);
     assert_eq!(window.fills(LIGHT.face), [face]);
     let paths = window.paths();
     let [(chevrons, clip, ink)] = paths.as_slice() else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     assert_eq!(*ink, LIGHT.ink);
-    assert!(near(chevrons.size.width, 11.6), "{chevrons:?}");
+    // Both 7.5 × 4.5 pt chevrons in one path: 7.5 wide, each about 4.5 tall.
+    assert!(near(chevrons.size.width, 7.5), "{chevrons:?}");
+    assert!(
+        (f32::from(chevrons.size.height) - (10.0 + 4.5)).abs() <= 0.5,
+        "{chevrons:?}"
+    );
     assert!(face.contains(&chevrons.center()), "{chevrons:?}");
     assert!(clip.contains(&face.origin));
-    // Pointer halves follow the painted face, not the whole leaf.
-    let geometry = window.read(|surface| {
-        surface
-            .renderer
-            .stepper_geometry(&surface.tree, id(DATE))
-            .map(|(bounds, _)| bounds)
-    });
-    assert_eq!(geometry, Some(face));
+    // The pointer's arrows are N4's hit area: from 3.5 pt left of the face to the
+    // leaf's right edge, full height, split at the face's middle.
+    let geometry =
+        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    let hit = bounds(
+        f32::from(face.origin.x) - 3.5,
+        10.0,
+        20.0,
+        f32::from(leaf.size.height),
+    );
+    assert_eq!(geometry, Some((hit, face.center().y)));
     window.commit(vec![
         Op::Remove {
             parent: id(PARENT),
@@ -679,6 +697,148 @@ fn an_appearance_switch_recolours_ink_and_arrows_without_reshaping() -> TestResu
     Ok(())
 }
 
+impl Window {
+    /// Bordered scene quads of the latest frame as (bounds, fill, border colour), in
+    /// logical points.
+    fn bezels(&mut self) -> Vec<(Bounds<Pixels>, Option<Hsla>, Hsla)> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.border_widths.top.0 > 0.0)
+                .map(|quad| {
+                    (
+                        logical(quad.bounds, scale),
+                        quad.background.as_solid(),
+                        quad.border_color,
+                    )
+                })
+                .collect()
+        })
+    }
+}
+
+fn grey(level: f32) -> Hsla {
+    Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: level / 255.0,
+        a: 1.0,
+    }
+}
+
+#[test]
+fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
+    let mut app = TestAppContext::single();
+    let current = Rc::new(Cell::new(palette()));
+    let mut window = Window::with_palette(
+        &mut app,
+        &Style::default(),
+        vec![
+            (DATE, date_props(day(2026, 11, 15), true, Style::default())),
+            (
+                OTHER,
+                date_props(day(2026, 11, 15), false, Style::default()),
+            ),
+        ],
+        &current,
+    )?;
+    let (Some(with_arrows), Some(field)) = (window.painted(DATE), window.painted(OTHER)) else {
+        return Err("painted".into());
+    };
+    // With arrows: the leaf less the 23.25 pt arrow column, 1 pt off top and bottom,
+    // so the face stays outside it. Without: the whole field.
+    // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 23.25
+    // = 79.75 → 79.5.
+    assert!(near(with_arrows.size.width, 103.0), "{with_arrows:?}");
+    let arrowed = bounds(10.0, 11.0, 79.5, 24.0);
+    let light = [
+        (arrowed, Some(grey(255.0)), grey(243.0)),
+        (field, Some(grey(255.0)), grey(243.0)),
+    ];
+    assert_eq!(window.bezels(), light);
+    // Dark: a dark fill under the light ink (CUA-2: ink 223 on white was 1.3:1).
+    current.set(palette().with_appearance(gpui::WindowAppearance::Dark));
+    window.cx.update(|gpui_window, cx| {
+        window.entity.update(cx, |surface, cx| {
+            surface.refresh_selection_colors(gpui_window, cx);
+        });
+    });
+    window.cx.run_until_parked();
+    let dark = [
+        (arrowed, Some(grey(30.0)), grey(40.0)),
+        (field, Some(grey(30.0)), grey(40.0)),
+    ];
+    assert_eq!(window.bezels(), dark);
+    // A disabled field keeps its bezel; its ink and face dim instead.
+    let mut disabled = date_props(day(2026, 11, 15), true, Style::default());
+    disabled.disabled = true;
+    let mut window = Window::new(&mut app, &Style::default(), vec![(DATE, disabled)])?;
+    assert_eq!(window.bezels(), [(arrowed, Some(grey(255.0)), grey(243.0))]);
+    Ok(())
+}
+
+#[test]
+fn a_narrow_value_and_a_pending_digit_fill_their_whole_slot() -> TestResult {
+    let mut app = TestAppContext::single();
+    let colors = palette();
+    // "1/5/2026": one-digit month and day, each in a two-digit slot (N1).
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 1, 5), true, Style::default()))],
+    )?;
+    window.key("tab");
+    assert_eq!(window.row()?.text, "1/5/2026");
+    let Some(segments) = window.segments(DATE) else {
+        return Err("segment rects".into());
+    };
+    // 2 × 7.8 + 2 = 17.6 on the 0.5 pt grid, for one glyph as for two (N2).
+    assert!(near(segments.month.size.width, 17.5), "{segments:?}");
+    assert!(near(segments.day.size.width, 17.5), "{segments:?}");
+    assert_eq!(window.fills(colors.content_active), [segments.month]);
+    // The slots never move with the value: the day's slot starts where a
+    // two-digit month's would end, plus the slash.
+    let day_left = 12.0 + 2.0 * EM + EM - 1.0;
+    assert!(
+        (f32::from(segments.day.origin.x) - day_left).abs() <= 0.25,
+        "{segments:?}"
+    );
+    // The glyphs paint right-aligned in their slots: the one-digit month and day
+    // each move right by one test-shaper digit from their shaped place, the year by
+    // none; the slash after the month sits at the month slot's end.
+    let row = window.row()?;
+    // Where the glyph `position` characters in paints unshifted.
+    let shaped = |position: f32| 12.0 + EM * position;
+    // Whether glyph `index` of `row` paints at `x`, to well under a device pixel.
+    let painted = |row: &DateRowProbe, index: usize, x: f32| {
+        row.glyphs
+            .iter()
+            .find(|(glyph, _)| *glyph == index)
+            .is_some_and(|(_, painted)| near(*painted, x))
+    };
+    assert!(painted(&row, 0, shaped(0.0) + EM), "month {row:?}");
+    assert!(painted(&row, 1, shaped(1.0) + EM), "slash {row:?}");
+    assert!(painted(&row, 2, shaped(2.0) + 2.0 * EM), "day {row:?}");
+    assert!(painted(&row, 4, shaped(4.0) + 2.0 * EM), "year {row:?}");
+    // A pending digit keeps the full slot's fill.
+    let epoch = tansy_core::days_from_civil(CivilDate {
+        year: 2026,
+        month: 1,
+        day: 5,
+    })?;
+    let mut typed = PendingDigits::new(epoch, DateSegment::Day)?;
+    typed.push(1);
+    window.cursor(DateSegment::Day, Some(typed))?;
+    // The typed "1" right-aligns in the day's slot, as "5" did.
+    let row = window.row()?;
+    assert_eq!(row.text, "1/1/2026");
+    assert!(painted(&row, 2, shaped(2.0) + 2.0 * EM), "pending {row:?}");
+    assert_eq!(window.fills(colors.content_active), [segments.day]);
+    Ok(())
+}
+
 #[test]
 fn a_quiet_frame_reshapes_nothing_and_selection_moves_only_recolour() -> TestResult {
     let mut app = TestAppContext::single();
@@ -765,10 +925,7 @@ fn patching_arrows_on_a_mounted_field_resizes_and_repaints_it() -> TestResult {
         window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
     assert!(geometry.is_none());
     window.commit(vec![arrows_patch(true)])?;
-    assert_eq!(
-        window.painted(DATE),
-        Some(bounds(10.0, 10.0, field + 20.5, 26.0))
-    );
+    assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 103.0, 26.0)));
     assert_eq!(window.fills(LIGHT.face).len(), 1);
     Ok(())
 }

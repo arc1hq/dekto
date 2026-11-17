@@ -431,12 +431,21 @@ impl Element for SurfaceElement {
                             renderer.cancel_selection_press();
                             return (renderer.focus_events(), surface.event.clone());
                         }
-                        if renderer.press_stepper(
+                        let stepper = renderer.press_stepper(
                             tree,
                             event.position,
                             cx.background_executor().now(),
-                        ) {
+                        );
+                        if stepper != super::stepper::StepperPress::None {
                             renderer.cancel_selection_press();
+                            // A date field's text press focused the field and selected
+                            // a segment; it still presses its pressable ancestors, so
+                            // a `calendarOverlay` anchor opens on release. It starts no
+                            // input caret, text selection, slider, list or reorder
+                            // gesture: the field owns the pointer as a control does.
+                            if stepper == super::stepper::StepperPress::DateText {
+                                renderer.press(tree, event.position);
+                            }
                             surface.arm_stepper_timer(cx);
                             surface.deliver_frame_output(cx);
                             cx.notify();

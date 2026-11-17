@@ -78,6 +78,16 @@ struct Field {
 
 impl Field {
     fn new(app: &mut TestAppContext, props: StepperProps) -> Result<Self, Box<dyn Error>> {
+        Self::in_column(app, props, view_op(COLUMN))
+    }
+
+    /// As `new`, with `column` as the field's parent: a pressable one stands in for
+    /// `calendarOverlay`'s anchor View.
+    fn in_column(
+        app: &mut TestAppContext,
+        props: StepperProps,
+        column: tansy_core::Op,
+    ) -> Result<Self, Box<dyn Error>> {
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
         let (view, cx) = app.add_window_view(move |window, cx| {
@@ -93,7 +103,7 @@ impl Field {
             &mut cx,
             &view,
             vec![
-                view_op(COLUMN),
+                column,
                 tansy_core::Op::Create {
                     id: id(BEFORE),
                     kind: Kind::View(focusable()),
@@ -126,16 +136,24 @@ impl Field {
     }
 
     fn chord(&mut self, name: &str, shift: bool, held: bool) {
+        self.key_with(
+            name,
+            Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+            held,
+        );
+    }
+
+    fn key_with(&mut self, name: &str, modifiers: Modifiers, held: bool) {
         let mut characters = name.chars();
         let key_char = match (characters.next(), characters.next()) {
             (Some(_), None) => Some(name.to_owned()),
             _ => None,
         };
         let keystroke = gpui::Keystroke {
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
+            modifiers,
             key: name.to_owned(),
             key_char,
         };
@@ -556,6 +574,70 @@ fn up_and_down_commit_then_step_the_same_segment_with_carry() -> TestResult {
 }
 
 #[test]
+fn alt_and_cmd_arrows_step_the_selected_segment_like_plain_arrows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = Field::focused(&mut app, date(nov_15()))?;
+    field.keys(&["right"]);
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    };
+    field.key_with("down", alt, false);
+    assert_eq!(ymd(field.date()), (2026, 11, 14));
+    field.key_with("down", cmd, false);
+    assert_eq!(ymd(field.date()), (2026, 11, 13));
+    field.key_with("up", alt, true);
+    assert_eq!(ymd(field.date()), (2026, 11, 14), "an OS repeat steps too");
+    field.key_with("up", cmd, false);
+    assert_eq!(ymd(field.date()), (2026, 11, 15));
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    // As plain Up does, the chord commits pending digits, then steps their segment.
+    field.keys(&["2"]);
+    field.key_with("up", alt, false);
+    assert_eq!(ymd(field.date()), (2026, 11, 3));
+    assert_eq!(field.pending(), None);
+    assert_eq!(field.changes().len(), 6);
+    // Other chords keep no field meaning: Alt+Left, Control+Down, Alt+Cmd+Down and
+    // Shift+Alt+Down neither step nor move the segment.
+    field.key_with("left", alt, false);
+    field.key_with(
+        "down",
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+        false,
+    );
+    field.key_with(
+        "down",
+        Modifiers {
+            alt: true,
+            platform: true,
+            ..Modifiers::default()
+        },
+        false,
+    );
+    field.key_with(
+        "down",
+        Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::default()
+        },
+        false,
+    );
+    assert_eq!(ymd(field.date()), (2026, 11, 3));
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    assert_eq!(field.target(), Some(id(DATE)));
+    Ok(())
+}
+
+#[test]
 fn keys_without_a_field_meaning_route_as_before() -> TestResult {
     let mut app = TestAppContext::single();
     let mut field = Field::focused(&mut app, date(nov_15()))?;
@@ -576,9 +658,11 @@ fn keys_without_a_field_meaning_route_as_before() -> TestResult {
         .filter(|event| event.node == id(DATE) && matches!(event.kind, EventKind::KeyDown { .. }))
         .count();
     assert_eq!(downs, 9);
-    // Chords have no field meaning either: Cmd+Up does not step.
-    field.cx.simulate_keystrokes("cmd-up");
+    // Other chords have no field meaning either: Control+Up does not step. (Alt+Up
+    // and Cmd+Up step, as plain Up does: A9.)
+    field.cx.simulate_keystrokes("ctrl-up");
     assert_eq!(field.date(), civil(nov_15()));
+    assert_eq!(field.pending(), Some((1, 1)));
     Ok(())
 }
 
@@ -737,6 +821,97 @@ fn a_press_selects_its_segment_and_commits_pending_digits() -> TestResult {
     Ok(())
 }
 
+/// The column as a pressable, non-focusable View: `calendarOverlay`'s anchor.
+fn pressable_column() -> tansy_core::Op {
+    view(
+        COLUMN,
+        Props {
+            press: true,
+            style: Style {
+                align: Some(tansy_core::Align::Start),
+                ..Style::default()
+            }
+            .into(),
+            ..Props::default()
+        },
+    )
+}
+
+impl Field {
+    /// Presses the column received since the log was last cleared.
+    fn column_presses(&mut self) -> usize {
+        self.events
+            .borrow()
+            .iter()
+            .filter(|event| event.node == id(COLUMN) && event.kind == EventKind::Press)
+            .count()
+    }
+}
+
+#[test]
+fn a_segment_press_selects_it_and_still_presses_the_ancestor() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = Field::in_column(&mut app, date(nov_15()), pressable_column())?;
+    let day = field.segment_centre(DateSegment::Day)?;
+    field.down(day);
+    // The press focuses the field without a ring and selects the segment at once.
+    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.segment(), Some(DateSegment::Day));
+    assert!(!field.read(|surface| surface.renderer.focus_ring_on(id(DATE))));
+    // Press-down delivers nothing; the release completes the anchor's press.
+    assert_eq!(field.column_presses(), 0);
+    field.up(day);
+    assert_eq!(field.column_presses(), 1, "the anchor's press activates");
+    // A second press on another segment commits a pending digit and presses again.
+    field.keys(&["2"]);
+    assert_eq!(field.pending(), Some((2, 1)));
+    let year = field.segment_centre(DateSegment::Year)?;
+    field.click(year);
+    assert_eq!(ymd(field.date()), (2026, 11, 2));
+    assert_eq!(field.segment(), Some(DateSegment::Year));
+    assert_eq!(field.column_presses(), 2);
+    assert_eq!(
+        field.value(),
+        epoch(2026, 11, 2),
+        "the text press never steps"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_arrow_press_steps_and_never_presses_the_ancestor() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = Field::in_column(&mut app, date(nov_15()), pressable_column())?;
+    let arrows = field.arrows()?;
+    let up = point(
+        arrows.center().x,
+        arrows.origin.y + arrows.size.height / 4.0,
+    );
+    field.click(up);
+    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(ymd(field.date()), (2026, 12, 15));
+    assert_eq!(field.column_presses(), 0, "an arrow press is consumed");
+    // Held: the hold repeats natively and the release still presses nothing.
+    field.down(up);
+    field.wake(500);
+    field.up(up);
+    assert_eq!(ymd(field.date()), (2027, 2, 15));
+    assert_eq!(field.column_presses(), 0);
+    // A disabled field consumes a text press too: nothing under it activates.
+    let mut disabled = Field::in_column(
+        &mut app,
+        StepperProps {
+            disabled: true,
+            ..date(nov_15())
+        },
+        pressable_column(),
+    )?;
+    let day = disabled.segment_centre(DateSegment::Day)?;
+    disabled.click(day);
+    assert_eq!(disabled.column_presses(), 0);
+    Ok(())
+}
+
 #[test]
 fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
     let mut app = TestAppContext::single();
@@ -804,7 +979,7 @@ fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
 }
 
 #[test]
-fn date_arrows_dim_at_the_bounds_although_wraps_defaults_true() -> TestResult {
+fn date_arrows_never_dim_at_the_bounds_and_a_step_there_is_a_no_op() -> TestResult {
     let mut app = TestAppContext::single();
     let face_halves = |field: &mut Field| {
         field.cx.update(|window, _| {
@@ -813,26 +988,34 @@ fn date_arrows_dim_at_the_bounds_although_wraps_defaults_true() -> TestResult {
                 .into_iter()
                 .filter(|quad| {
                     let color: Option<Hsla> = quad.background.as_solid();
-                    color == Some(LIGHT.disabled_face) && quad.border_widths.top.0 == 0.0
+                    color == Some(LIGHT.disabled_face)
                 })
                 .count()
         })
     };
     let mut at_max = Field::new(&mut app, bounded(nov_15(), tansy_core::MIN_DAY, nov_15()))?;
-    assert!(
-        at_max.read(
-            |surface| surface.tree.get(id(DATE)).is_some_and(|node| matches!(
-                node.kind(),
-                NodeKind::Element(Kind::Stepper(props)) if props.wraps
-            ))
-        ),
-        "date mode leaves `wraps` at its default"
+    assert_eq!(face_halves(&mut at_max), 0, "Up stays drawn at max");
+    let arrows = at_max.arrows()?;
+    let up = point(
+        arrows.center().x,
+        arrows.origin.y + arrows.size.height / 4.0,
     );
-    assert_eq!(face_halves(&mut at_max), 1, "Up dims at max");
+    at_max.click(up);
+    assert_eq!(at_max.value(), nov_15(), "a step at the bound does nothing");
+    assert!(at_max.changes().is_empty());
+    at_max.redraw();
+    assert_eq!(face_halves(&mut at_max), 0);
     let mut at_min = Field::new(&mut app, bounded(nov_15(), nov_15(), tansy_core::MAX_DAY))?;
-    assert_eq!(face_halves(&mut at_min), 1, "Down dims at min");
-    let mut inside = Field::new(&mut app, date(nov_15()))?;
-    assert_eq!(face_halves(&mut inside), 0);
+    assert_eq!(face_halves(&mut at_min), 0, "Down stays drawn at min");
+    // A disabled date field still draws its whole face disabled.
+    let mut disabled = Field::new(
+        &mut app,
+        StepperProps {
+            disabled: true,
+            ..date(nov_15())
+        },
+    )?;
+    assert_eq!(face_halves(&mut disabled), 1);
     Ok(())
 }
 

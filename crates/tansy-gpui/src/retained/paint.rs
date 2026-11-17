@@ -1967,6 +1967,7 @@ fn record_stepper(
             && stepper.date.is_none(),
         colors: traversal.selection_colors.stepper,
         opacity,
+        chevron_scale: 1.0,
     };
     let bounds = Bounds {
         origin: corner,
@@ -2006,9 +2007,10 @@ fn record_chrome(
     }
 }
 
-/// Queues a date Stepper laid out at `bounds`: the arrow face (unchanged Stepper
-/// chrome on its own rectangle, never a ring), then the selected segment's fill, then
-/// the field text, the fill and text clipped to the leaf inside the clip in effect.
+/// Queues a date Stepper laid out at `bounds`: the text area's bezel, the arrow face
+/// (Stepper chrome on its own rectangle with smaller chevrons, never a ring), then the
+/// selected segment's fill, then the field text, the fill and text clipped to the leaf
+/// inside the clip in effect.
 /// The fill shows only while the leaf is the emphasized focus target (A7).
 // Each argument is a value `record_stepper` already holds.
 #[allow(clippy::too_many_arguments)]
@@ -2040,8 +2042,24 @@ fn record_date(
         traversal
             .date_fields
             .record(id, stepper, &frame, traversal.text, traversal.counters);
+    let bezel = recorded.bezel;
+    scratch.quad(ClippedQuad {
+        quad: quad(
+            bezel.bounds,
+            Corners::all(super::date_field::BEZEL_RADIUS),
+            bezel.colors.fill,
+            Edges::all(super::date_field::BEZEL_BORDER),
+            bezel.colors.border,
+            BorderStyle::default(),
+        ),
+        clip,
+    });
     if let Some(arrows) = recorded.arrows {
-        record_chrome(scratch, arrows, visible, look, traversal.scale, clip);
+        let look = super::stepper::Look {
+            chevron_scale: arrows.chevron_scale,
+            ..look
+        };
+        record_chrome(scratch, arrows.face, visible, look, traversal.scale, clip);
     }
     if let Some((fill, color)) = recorded.fill {
         let leaf = scratch.clips.push(shown);
@@ -2747,7 +2765,7 @@ fn emit(
                 paint_preview_rows(&scratch.preview_rows, rows.clone(), *clip, window, cx);
             }
             PaintOp::Date { row, clip } => {
-                paint_date_row(&scratch.date_rows, *row, *clip, window, cx);
+                paint_date_row(&scratch.date_rows, *row, *clip, window);
             }
         }
     }
@@ -2784,13 +2802,12 @@ fn paint_date_row(
     row: usize,
     clip: Bounds<Pixels>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let row = rows
         .get(row)
         .unwrap_or_else(|| unreachable!("date ops name rows recorded with them"));
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-        row.paint(window, cx);
+        row.paint(window);
     });
 }
 

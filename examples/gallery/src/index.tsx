@@ -3502,6 +3502,8 @@ function ComboBoxSection(): ReactNode {
 
 function DatePickerSection(): ReactNode {
   const [due, setDue] = useState("2026-11-17");
+  const [small, setSmall] = useState("2026-11-17");
+  const [bounded, setBounded] = useState("2026-03-19");
   const [trip, setTrip] = useState("2026-07-01");
   const [meeting, setMeeting] = useState("2026-11-20");
   const [day, setDay] = useState("2026-11-17");
@@ -3519,6 +3521,29 @@ function DatePickerSection(): ReactNode {
         />
         <Text style={styles.stepperReadout}>{`Due: ${due}`}</Text>
       </View>
+      <View style={styles.row}>
+        <DatePicker
+          value={small}
+          onChange={setSmall}
+          style={{ fontSize: 11 }}
+          accessibilityLabel="Small date"
+        />
+        <Text style={styles.stepperReadout}>{`Small: ${small}`}</Text>
+      </View>
+      <View style={styles.row}>
+        <DatePicker
+          value={bounded}
+          onChange={setBounded}
+          minimumDate="2026-03-10"
+          maximumDate="2026-03-20"
+          accessibilityLabel="Bounded date"
+        />
+        <Text style={styles.stepperReadout}>{`Bounded: ${bounded}`}</Text>
+      </View>
+      <Text style={styles.caption}>
+        11 pt above; March 10 to 20 here, where an arrow at a bound does nothing
+        and never dims.
+      </Text>
       <View style={styles.row}>
         <DatePicker
           display="field"

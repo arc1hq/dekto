@@ -14,7 +14,7 @@
 use super::{Counters, Renderer};
 use gpui::{
     Bounds, DecorationRun, Font, FontWeight, Hsla, LineLayout, Pixels, Point, SharedString,
-    TextAlign, TextRun, WindowTextSystem, point, px, size,
+    TextRun, WindowTextSystem, point, px, size,
 };
 use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 use tansy_core::{
@@ -28,31 +28,71 @@ pub(super) const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// The font size A8's regular geometry was measured at; arrow metrics scale from it.
 const REGULAR_FONT_SIZE: f32 = 13.0;
 
-/// Horizontal space between the field edge and its text, on each side. Fitted so the
-/// widest en-US text at 13 pt (74.09 pt in `CoreText`) plus both insets is A8's 79 pt
-/// field-only width within a point, and the 11 pt text (63.98 pt) is `sizeToFit`'s 69.
-const FIELD_INSET: f32 = 2.0;
+/// Space between the field's left edge and its first segment slot, and, without
+/// arrows, between the last slot and the right edge. With slots of `CoreText`'s widest
+/// en-US digit (74.09 pt of text at 13 pt) the field-only width is 78.1, A8's 79 within
+/// a point and `sizeToFit`'s 78, and a right-aligned "17" inks from 6.1 pt (N1: 6.0).
+const TEXT_INSET: f32 = 2.0;
 
 /// Field height beyond the text's rounded-up line box: 21 at 13 pt and 19 at 11 pt,
 /// `NSDatePicker`'s field-only fitting heights.
 const FIELD_PADDING: f32 = 5.0;
 
-/// Visible gap between the field and the arrow face at 13 pt (A8), scaled with the font.
-const ARROW_GAP: f32 = 7.5;
+/// From the last slot's right edge to the arrow face at 13 pt, scaled with the font.
+/// The year's last digit inks about 0.75 pt inside its slot, which makes N1's 7.5 pt
+/// text-to-face gap.
+const ARROW_GAP: f32 = 6.75;
 
-/// Width of the arrow face at 13 pt (A8: about 13), scaled with the font but never
-/// narrower than the Stepper's chevrons.
-const ARROW_FACE: f32 = 13.0;
+/// The date arrow face at 13 pt (CUA-2 N4: 13 × 20, centred), scaled with the font.
+const ARROW_FACE: Size2 = Size2 {
+    width: 13.0,
+    height: 20.0,
+};
+
+/// From the arrow face's right edge to the leaf's at 13 pt, scaled: `AppKit`'s 3.5.
+/// With the gap and face the regular frame is 99.3 pt and the 11 pt one 85.7 (A8: 99
+/// and 86).
+const FACE_MARGIN: f32 = 3.5;
+
+/// How far the arrows' hit area reaches left of the drawn face at 13 pt, scaled:
+/// `NSStepper`'s 20 pt hit area starts 3.5 pt left of its face (N4). It runs right to
+/// the leaf's edge and over the leaf's full height.
+const ARROW_REACH: f32 = 3.5;
 
 /// Leaf height with arrows at 13 pt (A8: 26; 22 at 11 pt), scaled with the font.
 const ARROWS_HEIGHT: f32 = 26.0;
 
-/// How far the selected-segment fill reaches past the segment's glyphs on each side.
-/// DP-0's capture was lost: DP-9 compares this, and the radius, on screen.
+/// The date chevrons' width at 13 pt (N4: 7.5 × 4.5), scaled with the font. The
+/// Stepper's chevron shape is drawn at this width, which keeps its proportions.
+const CHEVRON_WIDTH: f32 = 7.5;
+
+/// The bezel's inset from the leaf's top and bottom with arrows at 13 pt, scaled:
+/// 24 pt of bezel in the 26 pt frame (N3). Without arrows it fills the field.
+const BEZEL_INSET: f32 = 1.0;
+
+/// The bezel's corner radius, measured from the CUA-2 Dark capture (about 4.5 pt).
+pub(super) const BEZEL_RADIUS: Pixels = px(4.5);
+
+/// The bezel's border width.
+pub(super) const BEZEL_BORDER: Pixels = px(1.0);
+
+/// How far the selected-segment fill reaches past the segment's slot on each side.
+/// A 2-digit slot at 13 pt (16.58 pt) plus both is CUA-2's 18.5 pt fill within 0.1.
 pub(super) const SEGMENT_PAD: f32 = 1.0;
+
+/// The selected-segment fill's height at 13 pt (N2: 16), scaled with the font and
+/// centred on the line box.
+const FILL_HEIGHT: f32 = 16.0;
 
 /// Corner radius of the selected-segment fill.
 pub(super) const SEGMENT_RADIUS: Pixels = px(4.0);
+
+/// A width and a height of one 13 pt metric, named rather than a positional pair.
+#[derive(Clone, Copy)]
+struct Size2 {
+    width: f32,
+    height: f32,
+}
 
 /// The protocol line height factor GPUI text uses, so the field's line box matches a
 /// Text leaf of the same size.
@@ -324,6 +364,22 @@ impl Format {
         (text, ranges)
     }
 
+    /// The pieces of a text `display` formatted with segment `ranges`, in byte order.
+    fn pieces(&self, ranges: &Ranges) -> Vec<Piece> {
+        let mut pieces = Vec::with_capacity(self.parts.len());
+        let mut cursor = 0;
+        for part in &self.parts {
+            let (bytes, segment) = match part {
+                Part::Literal(literal) => (cursor..cursor + literal.len(), None),
+                Part::Field { segment, .. } => (ranges.get(*segment).clone(), Some(*segment)),
+            };
+            debug_assert_eq!(bytes.start, cursor, "parts tile the text in order");
+            cursor = bytes.end;
+            pieces.push(Piece { bytes, segment });
+        }
+        pieces
+    }
+
     /// The widest text any value can show: every digit position in the widest of the
     /// locale's digits, four for the year and two for month and day (A8: the width
     /// never follows the value).
@@ -347,6 +403,118 @@ impl Format {
         }
         text
     }
+}
+
+/// How many widest digits a segment's slot holds: four for the year, two for month
+/// and day, whatever their padding (A8: the width never follows the value).
+fn slot_digits(segment: DateSegment) -> u8 {
+    if segment == DateSegment::Year { 4 } else { 2 }
+}
+
+/// One run of a formatted field's text: a segment, or a pattern literal between
+/// segments. Pieces tile the text in byte order.
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    bytes: Range<usize>,
+    segment: Option<DateSegment>,
+}
+
+/// Where one piece's glyphs paint: the shaped line's glyphs from byte `start` on
+/// (to the next piece's start) move right by `shift`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shift {
+    start: usize,
+    shift: Pixels,
+}
+
+/// The slot layout of one shaped line, built when its shape key changes and never on
+/// a quiet frame or a recolour.
+#[derive(Debug, Clone, PartialEq)]
+struct Slots {
+    /// Byte-ordered piece shifts; the first starts at byte 0.
+    shifts: Arc<[Shift]>,
+    /// Each segment's slot as x offsets from the line origin.
+    segments: PerSegment<Range<Pixels>>,
+    /// The laid-out line's width: the slots and literals end to end.
+    width: Pixels,
+}
+
+impl Slots {
+    /// Lays `layout`'s pieces out left to right in their visual order: each segment
+    /// in a slot of `slot_digits` × `digit`, its glyphs right-aligned in it (N1), and
+    /// each literal at its shaped advance. A pending buffer's digits right-align in
+    /// their segment's full slot (N2). Bidi marks may reorder pieces visually; the
+    /// order is the pieces' shaped positions, so an RTL pattern keeps its reordering.
+    fn new(layout: &LineLayout, pieces: &[Piece], digit: Pixels) -> Self {
+        let mut placed: Vec<Placed<'_>> = pieces
+            .iter()
+            .map(|piece| {
+                let start = layout.x_for_index(piece.bytes.start);
+                let end = layout.x_for_index(piece.bytes.end);
+                Placed {
+                    left: start.min(end),
+                    right: start.max(end),
+                    piece,
+                }
+            })
+            .collect();
+        placed.sort_by(|first, second| {
+            f32::from(first.left)
+                .total_cmp(&f32::from(second.left))
+                .then(first.piece.bytes.start.cmp(&second.piece.bytes.start))
+        });
+        let mut shifts: Vec<Shift> = Vec::with_capacity(placed.len());
+        let mut slots = PerSegment::<Range<Pixels>>::default();
+        let mut cursor = Pixels::ZERO;
+        for Placed { left, right, piece } in placed {
+            let advance = right - left;
+            let shift = if let Some(segment) = piece.segment {
+                let slot = digit * f32::from(slot_digits(segment));
+                *slots.get_mut(segment) = cursor..cursor + slot;
+                cursor += slot;
+                cursor - advance - left
+            } else {
+                let shift = cursor - left;
+                cursor += advance;
+                shift
+            };
+            shifts.push(Shift {
+                start: piece.bytes.start,
+                shift,
+            });
+        }
+        shifts.sort_by_key(|entry| entry.start);
+        debug_assert_eq!(
+            shifts.first().map(|entry| entry.start),
+            Some(0),
+            "the pieces tile the text from byte 0"
+        );
+        Self {
+            shifts: shifts.into(),
+            segments: slots,
+            width: cursor,
+        }
+    }
+}
+
+/// One piece at its shaped extent, before the slot layout moves it.
+struct Placed<'a> {
+    left: Pixels,
+    right: Pixels,
+    piece: &'a Piece,
+}
+
+/// The shift of the glyph at byte `index`: that of the last piece starting at or
+/// before it. `Slots::new` makes the first piece start at byte 0, so one always does.
+fn shift_at(shifts: &[Shift], index: usize) -> Pixels {
+    let after = shifts.partition_point(|entry| entry.start <= index);
+    let Some(entry) = after
+        .checked_sub(1)
+        .and_then(|position| shifts.get(position))
+    else {
+        unreachable!("the first piece starts at byte 0, at or before every glyph");
+    };
+    entry.shift
 }
 
 /// Entry `index` of a locale name list; callers index by a civil month or weekday.
@@ -427,6 +595,16 @@ impl Look {
         }
     }
 
+    /// The text ink: the declared colour, else the appearance's label ink, dimmed
+    /// for a disabled field.
+    fn ink(&self, colors: &crate::selection_colors::SelectionColors, disabled: bool) -> Hsla {
+        self.color.unwrap_or(if disabled {
+            colors.stepper.disabled_ink
+        } else {
+            colors.stepper.ink
+        })
+    }
+
     /// Font size relative to the 13 pt the arrow metrics were measured at.
     fn ratio(&self) -> f32 {
         f32::from(self.font_size) / REGULAR_FONT_SIZE
@@ -461,6 +639,7 @@ struct Shaped {
     layout: Arc<LineLayout>,
     text: SharedString,
     ranges: Ranges,
+    slots: Slots,
 }
 
 /// The renderer state of one date leaf.
@@ -500,8 +679,8 @@ pub(super) struct DateFields {
     /// The window's text system, bound by the first layout: style conversion measures
     /// a new font's widest text with it.
     text: Option<Rc<WindowTextSystem>>,
-    /// Widest text width per font, for the current locale revision only.
-    widths: Vec<(FontKey, Pixels)>,
+    /// Widest digit and widest text per font, for the current locale revision only.
+    widths: Vec<(FontKey, Metrics)>,
     leaves: HashMap<NodeId, Leaf>,
     /// The leaf whose segment cursor is live: the focus target, once the renderer
     /// has seen it focused. At most one leaf has a cursor or a buffer.
@@ -536,10 +715,42 @@ impl Default for DateFields {
     }
 }
 
+/// One font's measurements, taken once per (locale revision, font).
+#[derive(Debug, Clone, Copy)]
+struct Metrics {
+    /// The widest of the locale's ten digits: one slot position.
+    digit: Pixels,
+    /// The widest text any value can show.
+    text: Pixels,
+}
+
+/// The bezel's fill and border colours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BezelColors {
+    pub(super) fill: Hsla,
+    pub(super) border: Hsla,
+}
+
+/// The text area's bezel as one recording draws it, opacity applied.
+pub(super) struct Bezel {
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) colors: BezelColors,
+}
+
+/// A date field's arrows as one recording draws them.
+pub(super) struct Arrows {
+    /// The drawn face, centred vertically at the leaf's right.
+    pub(super) face: Bounds<Pixels>,
+    /// The chevron size relative to the numeric Stepper's (N4: 7.5 pt at 13 pt).
+    pub(super) chevron_scale: f32,
+}
+
 /// The parts of one date field a recording draws, in window points.
 pub(super) struct Recorded {
+    /// The text area's bezel (N3).
+    pub(super) bezel: Bezel,
     /// The arrow face, `None` for `arrows: false`.
-    pub(super) arrows: Option<Bounds<Pixels>>,
+    pub(super) arrows: Option<Arrows>,
     /// The selected segment's fill and colour, opacity applied.
     pub(super) fill: Option<(Bounds<Pixels>, Hsla)>,
     pub(super) row: DateRow,
@@ -566,6 +777,11 @@ pub(super) struct DateRow {
     line_height: Pixels,
     runs: [DecorationRun; 3],
     run_count: usize,
+    /// The slot layout's per-piece glyph shifts, shared with the shaped line.
+    shifts: Arc<[Shift]>,
+    /// The slot layout's width, which the paint layer covers so the shifted glyphs
+    /// order above the fill and bezel they overlap.
+    width: Pixels,
     #[cfg(test)]
     text: SharedString,
 }
@@ -577,18 +793,63 @@ impl DateRow {
             .unwrap_or_else(|| unreachable!("at most three runs are recorded"))
     }
 
-    /// Paints the line with GPUI's own line painter and this row's runs.
-    pub(super) fn paint(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
-        // GPUI's text element logs and skips lines whose glyphs cannot be rasterized.
-        let _ = self.layout.paint(
+    /// The colour of the glyph at byte `index`: its run's.
+    fn color_at(&self, index: usize) -> Hsla {
+        let mut end = 0;
+        let mut color = Hsla::transparent_black();
+        for run in self.runs() {
+            end += run.len as usize;
+            color = run.color;
+            if index < end {
+                break;
+            }
+        }
+        color
+    }
+
+    /// Each shaped glyph with its paint origin: its shaped position on the baseline
+    /// GPUI's line painter uses, moved right by its piece's slot shift. `paint` and
+    /// the test probe both read it, so a test sees exactly where glyphs paint.
+    fn glyphs(&self) -> impl Iterator<Item = (gpui::FontId, &gpui::ShapedGlyph, Point<Pixels>)> {
+        let layout = &*self.layout;
+        let padding_top = (self.line_height - layout.ascent - layout.descent) / 2.0;
+        let baseline = self.origin.y + padding_top + layout.ascent;
+        layout.runs.iter().flat_map(move |run| {
+            run.glyphs.iter().map(move |glyph| {
+                let origin = point(
+                    self.origin.x + glyph.position.x + shift_at(&self.shifts, glyph.index),
+                    baseline + glyph.position.y,
+                );
+                (run.font_id, glyph, origin)
+            })
+        })
+    }
+
+    /// Paints the shaped glyphs as GPUI's line painter does (same baseline, glyph
+    /// calls and layer), each at its `glyphs` origin and coloured by its run. No
+    /// shaping and no allocation. A fully transparent glyph (a blank segment) is
+    /// skipped.
+    pub(super) fn paint(&self, window: &mut gpui::Window) {
+        let layout = &*self.layout;
+        let bounds = Bounds::new(
             self.origin,
-            self.line_height,
-            TextAlign::Left,
-            None,
-            self.runs(),
-            window,
-            cx,
+            size(layout.width.max(self.width), self.line_height),
         );
+        window.paint_layer(bounds, |window| {
+            for (font_id, glyph, origin) in self.glyphs() {
+                // As GPUI's line painter does, a glyph that cannot be rasterized is
+                // skipped (its error carries nothing to report).
+                let _ = if glyph.is_emoji {
+                    window.paint_emoji(origin, font_id, glyph.id, layout.font_size)
+                } else {
+                    let color = self.color_at(glyph.index);
+                    if color.a <= 0.0 {
+                        continue;
+                    }
+                    window.paint_glyph(origin, font_id, glyph.id, layout.font_size, color)
+                };
+            }
+        });
     }
 
     /// The row's text, origin and runs as (byte range, colour), for tests.
@@ -606,6 +867,10 @@ impl DateRow {
             })
             .collect();
         DateRowProbe {
+            glyphs: self
+                .glyphs()
+                .map(|(_, glyph, origin)| (glyph.index, origin.x))
+                .collect(),
             text: self.text.to_string(),
             origin: self.origin,
             line_height: self.line_height,
@@ -618,6 +883,8 @@ impl DateRow {
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DateRowProbe {
+    /// Each glyph's byte index and the x it paints at.
+    pub(crate) glyphs: Vec<(usize, Pixels)>,
     pub(crate) text: String,
     pub(crate) origin: Point<Pixels>,
     pub(crate) line_height: Pixels,
@@ -803,9 +1070,9 @@ impl DateFields {
     }
 
     /// Records date leaf `id`'s effective `style` and returns its intrinsic size in
-    /// logical points: the widest text plus the field insets, and with arrows the gap
-    /// and the arrow face. It depends on the locale and font only, never on the value,
-    /// and measures each (locale revision, font) once.
+    /// logical points: the widest text plus the text insets, and with arrows the gap,
+    /// the arrow face and its margin. It depends on the locale and font only, never on
+    /// the value, and measures each (locale revision, font) once.
     pub(super) fn restyle(
         &mut self,
         id: NodeId,
@@ -815,14 +1082,16 @@ impl DateFields {
     ) -> gpui::Size<Pixels> {
         let look = Look::of(style, arrows);
         self.leaves.entry(id).or_default().look = Some(look);
-        let width = self.widest_width(&look, counters);
-        intrinsic(width, &look)
+        let metrics = self.metrics(&look, counters);
+        intrinsic(metrics.text, &look)
     }
 
-    fn widest_width(&mut self, look: &Look, counters: &mut Counters) -> Pixels {
+    /// The widest digit's advance and the widest text's width for `look`'s font: 11
+    /// shapes the first time per (locale revision, font), a lookup afterwards.
+    fn metrics(&mut self, look: &Look, counters: &mut Counters) -> Metrics {
         let font = look.font();
-        if let Some((_, width)) = self.widths.iter().find(|(key, _)| *key == font) {
-            return *width;
+        if let Some((_, metrics)) = self.widths.iter().find(|(key, _)| *key == font) {
+            return *metrics;
         }
         let Some(text) = self.text.as_deref() else {
             unreachable!("layout binds the text system before it converts any style");
@@ -836,9 +1105,12 @@ impl DateFields {
                 widest_advance = advance;
             }
         }
-        let width = shape(text, &self.format.widest(widest), look, counters).width;
-        self.widths.push((font, width));
-        width
+        let metrics = Metrics {
+            digit: widest_advance,
+            text: shape(text, &self.format.widest(widest), look, counters).width,
+        };
+        self.widths.push((font, metrics));
+        metrics
     }
 
     /// Adopts `locale` if it differs from the current one; returns the date leaves to
@@ -853,15 +1125,17 @@ impl DateFields {
         Some(self.leaves.keys().copied())
     }
 
-    /// The arrow face inside a date leaf laid out at `bounds`, `None` without arrows
-    /// or before the leaf's first restyle.
+    /// The arrows' hit area inside a date leaf laid out at `bounds`, `None` without
+    /// arrows or before the leaf's first restyle: from `ARROW_REACH` left of the drawn
+    /// face to the leaf's right edge, over the leaf's full height. Its vertical middle
+    /// is the face's, so the pointer's halves split where the paint's do.
     pub(super) fn arrow_bounds(
         &self,
         id: NodeId,
         bounds: Bounds<Pixels>,
     ) -> Option<Bounds<Pixels>> {
         let look = self.leaves.get(&id)?.look?;
-        look.arrows.then(|| arrow_face(bounds, &look))
+        look.arrows.then(|| arrow_hit(bounds, &look))
     }
 
     /// Shapes (on a key change only) and places date leaf `id` for one recording.
@@ -877,13 +1151,15 @@ impl DateFields {
         {
             self.records += 1;
         }
-        let format = &self.format;
         // Style conversion, which every layout runs before paint, registers the leaf.
-        let Some(leaf) = self.leaves.get_mut(&id) else {
+        let Some(look) = self.leaves.get(&id).and_then(|leaf| leaf.look) else {
             unreachable!("a painted date leaf was restyled");
         };
-        let Some(look) = leaf.look else {
-            unreachable!("restyle stores a date leaf's look");
+        // Restyle measured this font, so this is a lookup.
+        let digit = self.metrics(&look, counters).digit;
+        let format = &self.format;
+        let Some(leaf) = self.leaves.get_mut(&id) else {
+            unreachable!("looked up just above");
         };
         let value = epoch_day(stepper);
         let date = tansy_core::civil_from_days(value)
@@ -904,14 +1180,7 @@ impl DateFields {
             font: look.font(),
         };
         if leaf.shaped.as_ref().is_none_or(|shaped| shaped.key != key) {
-            let (content, ranges) = format.display(date, pending);
-            let layout = shape(text, &content, &look, counters);
-            leaf.shaped = Some(Shaped {
-                key,
-                layout,
-                text: content.into(),
-                ranges,
-            });
+            leaf.shaped = Some(Shaped::new(format, key, date, text, &look, digit, counters));
         }
         let Some(shaped) = leaf.shaped.as_ref() else {
             unreachable!("shaped just above");
@@ -921,23 +1190,18 @@ impl DateFields {
             |value: Pixels| px(super::layout::device(f32::from(value), frame.scale) / frame.scale);
         let line_height = snap(look.line_height());
         let origin = point(
-            snap(bounds.origin.x + px(FIELD_INSET)),
+            snap(bounds.origin.x + px(TEXT_INSET)),
             snap(bounds.origin.y + (bounds.size.height - line_height) / 2.0),
         );
-        let segments = shaped.segment_rects(origin, line_height, snap);
+        let fill_height = snap(px(FILL_HEIGHT * look.ratio()));
+        let fill_top = snap(origin.y + (line_height - fill_height) / 2.0);
+        let segments = shaped.segment_rects(origin.x, fill_top, fill_height, snap);
         if !frame.preview {
             leaf.segments = Some(segments);
         }
         let colors = frame.colors;
         let opacity = frame.opacity;
-        let ink = look
-            .color
-            .unwrap_or(if stepper.disabled {
-                colors.stepper.disabled_ink
-            } else {
-                colors.stepper.ink
-            })
-            .opacity(opacity);
+        let ink = look.ink(colors, stepper.disabled).opacity(opacity);
         // An empty buffer blanks its segment (A5) whether or not the fill shows.
         let blank = leaf.pending.is_some_and(|pending| pending.is_empty());
         let highlighted = frame.emphasized && !stepper.disabled;
@@ -954,8 +1218,19 @@ impl DateFields {
             ink,
             selected_ink,
         );
+        let bezel_colors = bezel_colors(&colors.stepper);
         Recorded {
-            arrows: look.arrows.then(|| arrow_face(bounds, &look)),
+            bezel: Bezel {
+                bounds: snapped(bezel(bounds, &look), snap),
+                colors: BezelColors {
+                    fill: bezel_colors.fill.opacity(opacity),
+                    border: bezel_colors.border.opacity(opacity),
+                },
+            },
+            arrows: look.arrows.then(|| Arrows {
+                face: arrow_face(bounds, &look),
+                chevron_scale: CHEVRON_WIDTH * look.ratio() / super::stepper::CHEVRON_WIDTH,
+            }),
             fill: highlighted.then(|| {
                 (
                     *segments.get(segment),
@@ -968,6 +1243,8 @@ impl DateFields {
                 line_height,
                 runs,
                 run_count,
+                shifts: Arc::clone(&shaped.slots.shifts),
+                width: shaped.slots.width,
                 #[cfg(test)]
                 text: shaped.text.clone(),
             },
@@ -976,26 +1253,49 @@ impl DateFields {
 }
 
 impl Shaped {
-    /// Each segment's glyph extent plus `SEGMENT_PAD` a side, on the line box at
-    /// `origin`, its edges snapped to device pixels as the scene places the fill.
+    /// Formats, shapes once and lays out the slots of `date` (with `key`'s pending
+    /// digits) in `look`'s font, whose widest digit is `digit`.
+    fn new(
+        format: &Format,
+        key: ShapeKey,
+        date: CivilDate,
+        text: &WindowTextSystem,
+        look: &Look,
+        digit: Pixels,
+        counters: &mut Counters,
+    ) -> Self {
+        let (content, ranges) = format.display(date, key.pending);
+        let layout = shape(text, &content, look, counters);
+        let slots = Slots::new(&layout, &format.pieces(&ranges), digit);
+        Self {
+            key,
+            layout,
+            text: content.into(),
+            ranges,
+            slots,
+        }
+    }
+
+    /// Each segment's slot plus `SEGMENT_PAD` a side, `fill_height` tall from
+    /// `fill_top`, for a line whose origin is at `left`: the selected fill and the
+    /// pointer's hit rectangles. Edges snap to device pixels as the scene places them.
     fn segment_rects(
         &self,
-        origin: Point<Pixels>,
-        line_height: Pixels,
+        left: Pixels,
+        fill_top: Pixels,
+        fill_height: Pixels,
         snap: impl Fn(Pixels) -> Pixels,
     ) -> PerSegment<Bounds<Pixels>> {
-        let rect = |range: &Range<usize>| {
-            let start = self.layout.x_for_index(range.start);
-            let end = self.layout.x_for_index(range.end);
-            // Bidi marks can put a segment's end left of its start.
-            let left = snap(origin.x + start.min(end) - px(SEGMENT_PAD));
-            let right = snap(origin.x + start.max(end) + px(SEGMENT_PAD));
-            Bounds::new(point(left, origin.y), size(right - left, line_height))
+        let rect = |slot: &Range<Pixels>| {
+            let start = snap(left + slot.start - px(SEGMENT_PAD));
+            let end = snap(left + slot.end + px(SEGMENT_PAD));
+            Bounds::new(point(start, fill_top), size(end - start, fill_height))
         };
+        let slots = &self.slots.segments;
         PerSegment {
-            year: rect(&self.ranges.year),
-            month: rect(&self.ranges.month),
-            day: rect(&self.ranges.day),
+            year: rect(&slots.year),
+            month: rect(&slots.month),
+            day: rect(&slots.day),
         }
     }
 }
@@ -1030,23 +1330,92 @@ fn colour_runs(
     (runs, count)
 }
 
-/// The arrow face at the right of a leaf laid out at `bounds`, full height.
+/// The arrow face of a leaf laid out at `bounds`: 13 × 20 pt at 13 pt, scaled with
+/// the font, `FACE_MARGIN` in from the right and centred vertically, never larger
+/// than the leaf.
 fn arrow_face(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
-    let width = face_width(look).min(bounds.size.width);
+    let ratio = look.ratio();
+    let margin = px(FACE_MARGIN * ratio).min(bounds.size.width);
+    let width = px(ARROW_FACE.width * ratio).min(bounds.size.width - margin);
+    let height = px(ARROW_FACE.height * ratio).min(bounds.size.height);
     Bounds::new(
-        point(bounds.right() - width, bounds.origin.y),
-        size(width, bounds.size.height),
+        point(
+            bounds.right() - margin - width,
+            bounds.origin.y + (bounds.size.height - height) / 2.0,
+        ),
+        size(width, height),
     )
 }
 
-fn face_width(look: &Look) -> Pixels {
-    px((ARROW_FACE * look.ratio()).max(super::stepper::CHEVRON_WIDTH))
+/// The arrows' hit area: `ARROW_REACH` left of the face to the leaf's right edge,
+/// the leaf's full height.
+fn arrow_hit(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
+    let face = arrow_face(bounds, look);
+    let left = (face.origin.x - px(ARROW_REACH * look.ratio())).max(bounds.origin.x);
+    Bounds::new(
+        point(left, bounds.origin.y),
+        size(bounds.right() - left, bounds.size.height),
+    )
+}
+
+/// The text area's bezel (N3): the leaf less the arrow column (gap, face and
+/// margin) on the right, and with arrows `BEZEL_INSET` off the top and bottom.
+fn bezel(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
+    if !look.arrows {
+        return bounds;
+    }
+    let ratio = look.ratio();
+    let column = px((ARROW_GAP + ARROW_FACE.width + FACE_MARGIN) * ratio);
+    let inset = px(BEZEL_INSET * ratio).min(bounds.size.height / 2.0);
+    Bounds::new(
+        point(bounds.origin.x, bounds.origin.y + inset),
+        size(
+            (bounds.size.width - column).max(Pixels::ZERO),
+            bounds.size.height - inset * 2.0,
+        ),
+    )
+}
+
+/// `bounds` with each edge snapped by `snap` (device pixels keep the bezel's 1 pt
+/// border crisp).
+fn snapped(bounds: Bounds<Pixels>, snap: impl Fn(Pixels) -> Pixels) -> Bounds<Pixels> {
+    let left = snap(bounds.origin.x);
+    let top = snap(bounds.origin.y);
+    Bounds::new(
+        point(left, top),
+        size(snap(bounds.right()) - left, snap(bounds.bottom()) - top),
+    )
+}
+
+/// The bezel's fill and border for the appearance (CUA-2 captures: Light fill 255 and
+/// border 243 over white; Dark fill 30 and border 40). The renderer's only appearance
+/// signal is the Stepper chrome the appearance lane picked, whose face is light in
+/// Light and dark in Dark. The bezel is the same for a disabled field, whose ink and
+/// arrows dim instead, as a disabled Stepper's do.
+fn bezel_colors(stepper: &crate::selection_colors::StepperColors) -> BezelColors {
+    let grey = |level: f32| Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: level / 255.0,
+        a: 1.0,
+    };
+    if stepper.face.l < 0.5 {
+        BezelColors {
+            fill: grey(30.0),
+            border: grey(40.0),
+        }
+    } else {
+        BezelColors {
+            fill: grey(255.0),
+            border: grey(243.0),
+        }
+    }
 }
 
 /// The intrinsic size of a field whose widest text is `width` wide.
 fn intrinsic(width: Pixels, look: &Look) -> gpui::Size<Pixels> {
     let field = size(
-        width + px(2.0 * FIELD_INSET),
+        width + px(2.0 * TEXT_INSET),
         px(f32::from(look.line_height()).ceil() + FIELD_PADDING),
     );
     if !look.arrows {
@@ -1054,7 +1423,7 @@ fn intrinsic(width: Pixels, look: &Look) -> gpui::Size<Pixels> {
     }
     let ratio = look.ratio();
     size(
-        field.width + px(ARROW_GAP * ratio) + face_width(look),
+        width + px(TEXT_INSET + (ARROW_GAP + ARROW_FACE.width + FACE_MARGIN) * ratio),
         field.height.max(px(ARROWS_HEIGHT * ratio)),
     )
 }
@@ -1159,6 +1528,17 @@ fn date_declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
         NodeKind::Element(Kind::Stepper(props)) if props.date.is_some() => Some(props),
         _ => None,
     }
+}
+
+/// Alt+Up/Down and Cmd+Up/Down, each modifier alone: `NSDatePicker` steps the
+/// selected segment with them exactly as with plain Up/Down (A9), and never opens a
+/// calendar overlay. Any other chord has no field meaning.
+fn is_step_chord(name: &str, modifiers: Modifiers) -> bool {
+    matches!(name, "up" | "down")
+        && modifiers.alt != modifiers.platform
+        && !modifiers.control
+        && !modifiers.function
+        && !modifiers.shift
 }
 
 /// A new buffer for `segment` of the live `value`, which core keeps in the civil range.
@@ -1350,9 +1730,9 @@ impl Renderer {
     }
 
     /// Keys with a field meaning on the focused date leaf `id` (the DP-4 table): the
-    /// segment moves, Up/Down, digits, separators and Backspace/Delete. Returns
-    /// whether the key was consumed; Tab at the edge segment, chords and keys with no
-    /// field meaning fall through to ordinary routing. O(1) per key: no layout, no
+    /// segment moves, Up/Down (also with Alt or Cmd alone), digits, separators and
+    /// Backspace/Delete. Returns whether the key was consumed; Tab at the edge segment,
+    /// other chords and keys with no field meaning fall through to ordinary routing. O(1) per key: no layout, no
     /// allocation, and no JS round trip before the echo.
     #[cold]
     #[inline(never)]
@@ -1364,7 +1744,9 @@ impl Renderer {
         text: &str,
         modifiers: Modifiers,
     ) -> bool {
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if (modifiers.control || modifiers.alt || modifiers.platform || modifiers.function)
+            && !is_step_chord(name, modifiers)
+        {
             return false;
         }
         if date_declaration(tree, id).is_none_or(|props| props.disabled) {
@@ -1475,7 +1857,8 @@ mod tests {
     }
 
     /// A8 against the widest en-US text `CoreText` measured for the system font
-    /// (digit 4 is widest: 8.290 at 13 pt, 7.144 at 11 pt; `/` is 3.885 and 3.416).
+    /// (digit 4 is widest: 8.290 at 13 pt, 7.144 at 11 pt; `/` is 3.885 and 3.416),
+    /// re-measured for DP-FIX-1 with `CTFontGetAdvancesForGlyphs` on macOS 26.5.1.
     /// GPUI's test shaper has fixed advances, so the real advances are injected.
     #[test]
     fn en_us_geometry_matches_a8_within_a_point() {
@@ -1491,6 +1874,177 @@ mod tests {
         let small_arrows = intrinsic(small, &look(11.0, true));
         assert!(within(small_arrows.width, 86.0), "{small_arrows:?}");
         assert!(within(small_arrows.height, 22.0), "{small_arrows:?}");
+    }
+
+    /// `CoreText` advances of the 13 pt system font (`.SFNS-Regular`, macOS 26.5.1),
+    /// and the ink extents the N1 checks need.
+    fn advance_13(character: char) -> f32 {
+        match character {
+            '0' => 8.112,
+            '1' => 5.954,
+            '2' => 7.770,
+            '3' => 8.074,
+            '4' => 8.290,
+            '5' => 7.960,
+            '6' | '9' => 8.201,
+            '7' => 7.325,
+            '8' => 8.227,
+            '/' => 3.885,
+            _ => unreachable!("test text holds digits and slashes"),
+        }
+    }
+
+    /// Ink of "1" starts 0.832 pt into its advance; ink of "6" ends at 7.465 pt.
+    const ONE_INK_START: f32 = 0.832;
+
+    const SIX_INK_END: f32 = 7.465;
+
+    /// `text` shaped as one LTR run with `advance` per character.
+    fn line(text: &str, advance: impl Fn(char) -> f32) -> LineLayout {
+        let mut x = 0.0;
+        let glyphs = text
+            .char_indices()
+            .map(|(index, character)| {
+                let glyph = gpui::ShapedGlyph {
+                    id: gpui::GlyphId(0),
+                    position: point(px(x), px(0.0)),
+                    index,
+                    is_emoji: false,
+                };
+                x += advance(character);
+                glyph
+            })
+            .collect();
+        LineLayout {
+            font_size: px(13.0),
+            width: px(x),
+            ascent: px(12.0),
+            descent: px(3.0),
+            runs: vec![gpui::ShapedRun {
+                font_id: gpui::FontId(0),
+                glyphs,
+            }],
+            len: text.len(),
+        }
+    }
+
+    fn slots(format: &Format, date: CivilDate, pending: Option<PendingShown>) -> (String, Slots) {
+        let (text, ranges) = format.display(date, pending);
+        let layout = line(&text, advance_13);
+        let slots = Slots::new(&layout, &format.pieces(&ranges), px(advance_13('4')));
+        (text, slots)
+    }
+
+    /// N1 and N2 at 13 pt against `CoreText`'s advances, in the d/M/y locale CUA-2
+    /// measured "17/ 11/2026" in.
+    #[test]
+    fn segment_slots_match_the_cua2_measurements() -> Result<(), Box<dyn std::error::Error>> {
+        let mut locale = Locale::en_us();
+        locale.date_pattern = "d/M/y".into();
+        locale.validate()?;
+        let format = Format::new(Arc::new(locale), 1);
+        let date = CivilDate {
+            year: 2026,
+            month: 11,
+            day: 17,
+        };
+        let (text, slots) = slots(&format, date, None);
+        assert_eq!(text, "17/11/2026");
+        let digit = advance_13('4');
+        let within =
+            |actual: f32, target: f32, tolerance: f32| (actual - target).abs() <= tolerance;
+        // The day's slot is two widest digits from the text inset; "17" right-aligns
+        // in it, inking 6.0 pt in (N1).
+        assert_eq!(slots.segments.day.start, px(0.0));
+        assert!(within(f32::from(slots.segments.day.end), 2.0 * digit, 1e-3));
+        let ink_start = TEXT_INSET + f32::from(shift_at(&slots.shifts, 0)) + ONE_INK_START;
+        assert!(within(ink_start, 6.0, 0.25), "{ink_start}");
+        // N2: the fill is the whole slot plus the pad, 18.5 × 16 pt.
+        let fill = 2.0 * digit + 2.0 * SEGMENT_PAD;
+        assert!(within(fill, 18.5, 0.1), "{fill}");
+        assert!(within(FILL_HEIGHT * look(13.0, true).ratio(), 16.0, 0.0));
+        // The slash follows the day's slot; "11" right-aligns in the month's slot.
+        let month = &slots.segments.month;
+        assert!(within(
+            f32::from(month.start),
+            2.0 * digit + advance_13('/'),
+            1e-3
+        ));
+        let month_shift = shift_at(&slots.shifts, 3);
+        let month_glyphs = 2.0 * advance_13('1');
+        let month_x = advance_13('1') + advance_13('7') + advance_13('/');
+        assert!(within(
+            f32::from(month_shift) + month_x + month_glyphs,
+            f32::from(month.end),
+            1e-3
+        ));
+        // The slots tile the widest text exactly, so the frame never moves.
+        let widest = 8.0 * digit + 2.0 * advance_13('/');
+        assert!(within(f32::from(slots.segments.year.end), widest, 1e-3));
+        // N1: 7.5 pt from the year's ink to the arrow face in the intrinsic frame.
+        let frame = intrinsic(px(widest), &look(13.0, true));
+        let face = arrow_face(
+            Bounds::new(point(px(0.0), px(0.0)), frame),
+            &look(13.0, true),
+        );
+        let six = text.len() - 1;
+        let six_x = f32::from(line(&text, advance_13).x_for_index(six));
+        let ink_end = TEXT_INSET + f32::from(shift_at(&slots.shifts, six)) + six_x + SIX_INK_END;
+        let gap = f32::from(face.origin.x) - ink_end;
+        assert!(within(gap, 7.5, 0.25), "{gap}");
+        // N4: a 13 × 20 face centred in the 26 pt frame, 3.5 pt from its right edge;
+        // the hit area is 20 pt wide from 3.5 pt left of the face, full height.
+        assert_eq!(face.size, size(px(13.0), px(20.0)));
+        assert_eq!(face.origin.y, px(3.0));
+        let hit = arrow_hit(
+            Bounds::new(point(px(0.0), px(0.0)), frame),
+            &look(13.0, true),
+        );
+        assert!(within(f32::from(hit.size.width), 20.0, 1e-3), "{hit:?}");
+        assert_eq!(hit.size.height, frame.height);
+        // N3: the bezel stops where the arrow column starts, 1 pt off top and bottom.
+        let bezel = bezel(
+            Bounds::new(point(px(0.0), px(0.0)), frame),
+            &look(13.0, true),
+        );
+        assert!(within(f32::from(bezel.right()), TEXT_INSET + widest, 1e-3));
+        assert_eq!((bezel.origin.y, bezel.size.height), (px(1.0), px(24.0)));
+        Ok(())
+    }
+
+    /// N2: a pending digit right-aligns in its segment's full slot, and a narrow
+    /// value leaves its slot's slack on the left.
+    #[test]
+    fn a_pending_digit_right_aligns_in_the_full_slot() {
+        let format = Format::new(Arc::new(Locale::en_us()), 0);
+        let date = CivilDate {
+            year: 2026,
+            month: 1,
+            day: 5,
+        };
+        let pending = PendingShown {
+            segment: DateSegment::Day,
+            number: 1,
+            len: 1,
+        };
+        let (text, slots) = slots(&format, date, Some(pending));
+        assert_eq!(text, "1/1/2026");
+        let digit = advance_13('4');
+        let day = &slots.segments.day;
+        assert!((f32::from(day.end - day.start) - 2.0 * digit).abs() < 1e-3);
+        // The "1" of the day (byte 2) ends at its slot's right edge.
+        let day_x = advance_13('1') + advance_13('/');
+        let end = f32::from(shift_at(&slots.shifts, 2)) + day_x + advance_13('1');
+        assert!((end - f32::from(day.end)).abs() < 1e-3, "{end} {day:?}");
+        // The month's "1" too, with the slack before it.
+        let month_end = f32::from(shift_at(&slots.shifts, 0)) + advance_13('1');
+        assert!((month_end - 2.0 * digit).abs() < 1e-3);
+        // The slash between them sits at the month slot's end, unshifted in place.
+        let slash = f32::from(shift_at(&slots.shifts, 1));
+        assert!(
+            (slash - (2.0 * digit - advance_13('1'))).abs() < 1e-3,
+            "{slash}"
+        );
     }
 
     #[test]

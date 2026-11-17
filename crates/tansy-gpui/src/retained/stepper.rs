@@ -37,6 +37,18 @@ pub(super) struct Hold {
     inside: bool,
 }
 
+/// What `Renderer::press_stepper` did with a primary press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepperPress {
+    /// No Stepper is under the press: ordinary press handling runs.
+    None,
+    /// The Stepper took the press whole: no ancestor activates on its release.
+    Consumed,
+    /// A date field's text took focus and selected a segment; the press still marks
+    /// and activates the pressable ancestors under it (B1).
+    DateText,
+}
+
 fn declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
     match tree.get(id)?.kind() {
         NodeKind::Element(Kind::Stepper(props)) => Some(props),
@@ -149,29 +161,32 @@ impl Renderer {
         true
     }
 
-    /// Consumes a Stepper press before ancestor activation or list gestures begin.
+    /// Takes a Stepper press before ancestor activation or list gestures begin. An
+    /// arrow press, and any press on a numeric, disabled or unreachable Stepper, is
+    /// consumed whole. A press on an enabled date field's text selects its segment and
+    /// leaves ancestor press activation to run (`StepperPress::DateText`), as
+    /// `NSDatePicker` passes the click on: a `calendarOverlay` anchor opens on it.
     pub(crate) fn press_stepper(
         &mut self,
         tree: &mut Tree,
         position: Point<Pixels>,
         now: Instant,
-    ) -> bool {
+    ) -> StepperPress {
         let Some(id) = self
             .hits
             .hover_target(position)
             .filter(|id| declaration(tree, *id).is_some())
         else {
-            return false;
+            return StepperPress::None;
         };
         if self
             .stepper_hold
             .as_ref()
             .is_some_and(|hold| hold.node == id)
         {
-            return true;
+            return StepperPress::Consumed;
         }
         self.cancel_press(tree);
-        self.pointer_consumed = true;
         self.focus.last_input = LastInput::Pointer;
         self.interaction.pointer = Some(position);
         if !self.shown(tree, id)
@@ -179,16 +194,21 @@ impl Renderer {
             || self.focus.inactive
             || declaration(tree, id).is_none_or(|props| props.disabled)
         {
-            return true;
+            self.pointer_consumed = true;
+            return StepperPress::Consumed;
         }
         self.pointer_focus(tree, Some(id));
         let date = declaration(tree, id).is_some_and(|props| props.date.is_some());
         let Some(direction) = self.stepper_half(tree, id, position) else {
             if date {
                 self.press_date_segment(tree, id, position);
+                // Not consumed: its release completes the ancestor's press.
+                return StepperPress::DateText;
             }
-            return true;
+            self.pointer_consumed = true;
+            return StepperPress::Consumed;
         };
+        self.pointer_consumed = true;
         // The arrows step the selected segment: the first one when the press focused
         // the field, since a blurred leaf keeps no cursor.
         let segment = date.then(|| {
@@ -198,7 +218,7 @@ impl Renderer {
         let autorepeat = declaration(tree, id).is_some_and(|props| props.autorepeat);
         self.stepper_generation.0 = self.stepper_generation.0.wrapping_add(1);
         let Some(adjust) = self.adjust_stepper_segment(tree, id, direction, segment) else {
-            return true;
+            return StepperPress::Consumed;
         };
         let repeatable = adjust.repeatable();
         self.focus.pointer_press = Some(id);
@@ -216,7 +236,7 @@ impl Renderer {
             deadline: (autorepeat && repeatable).then(|| now + Duration::from_millis(500)),
             inside: true,
         });
-        true
+        StepperPress::Consumed
     }
 
     /// Native edit shared by pointer, keys and accessibility. Errors never change value.
@@ -465,12 +485,14 @@ pub(super) struct Unavailable {
 impl Unavailable {
     /// A non-wrapping Stepper's arrow is unavailable while one step would not change its
     /// live value (core's `repeatable` rule), so a value that reaches a bound by any path
-    /// dims that arrow in the next frame. A wrapping Stepper never dims an arrow. Date
-    /// mode never wraps, whatever `wraps` holds: Up dims at max and Down at min, for
-    /// every segment, because any segment's step moves the date towards its bound.
+    /// dims that arrow in the next frame. A wrapping Stepper never dims an arrow, and
+    /// neither does a date Stepper: `NSDatePicker` draws both arrows alike at min and
+    /// max, where a step simply changes nothing (CUA-2 N5).
     pub(super) fn of(props: &StepperProps) -> Self {
-        let wraps = props.wraps && props.date.is_none();
-        let blocked = |direction| !wraps && !props.repeatable(direction);
+        if props.date.is_some() {
+            return Self::default();
+        }
+        let blocked = |direction| !props.wraps && !props.repeatable(direction);
         Self {
             increment: blocked(StepperDirection::Increment),
             decrement: blocked(StepperDirection::Decrement),
@@ -491,6 +513,9 @@ pub(super) struct Look {
     pub(super) colors: StepperColors,
     /// Accumulated opacity of the node and its ancestors.
     pub(super) opacity: f32,
+    /// The chevrons' size relative to the measured Stepper chevron: 1 for a numeric
+    /// Stepper, smaller on a date field's narrower face (N4).
+    pub(super) chevron_scale: f32,
 }
 
 /// A chevron path and the ink it fills with.
@@ -607,7 +632,8 @@ impl Chrome {
         let up = point(centre_x, snap(top + (divider - top) / 2.0));
         let down = point(centre_x, snap(divider + (bottom - divider) / 2.0));
         let ink = |dim: bool| if dim { colors.disabled_ink } else { colors.ink }.opacity(opacity);
-        let (chevrons, down) = chevron_paths(up, down, ink(dim_up), ink(dim_down));
+        let (chevrons, down) =
+            chevron_paths(up, down, ink(dim_up), ink(dim_down), look.chevron_scale);
         let ring = look
             .ring
             .then(|| focus_ring(bounds, radius, colors.ring.opacity(opacity)));
@@ -622,20 +648,22 @@ impl Chrome {
 }
 
 /// Both chevrons as one path in their shared ink, or each in its own path and ink.
+/// Both chevrons, `scale` times the measured size about their centres.
 fn chevron_paths(
     up: Point<Pixels>,
     down: Point<Pixels>,
     up_ink: Hsla,
     down_ink: Hsla,
+    scale: f32,
 ) -> (Inked, Option<Inked>) {
     let [upper_template, lower_template] = &*CHEVRONS;
     let shared = up_ink == down_ink;
-    let mut upper = upper_template.path(up, if shared { 2 } else { 1 });
+    let mut upper = upper_template.path(up, if shared { 2 } else { 1 }, scale);
     if shared {
-        lower_template.append(&mut upper, down);
+        lower_template.append(&mut upper, down, scale);
         return ((upper, up_ink), None);
     }
-    let lower = lower_template.path(down, 1);
+    let lower = lower_template.path(down, 1, scale);
     ((upper, up_ink), Some((lower, down_ink)))
 }
 
@@ -762,29 +790,31 @@ impl ChevronTemplate {
         }
     }
 
-    fn path(&self, centre: Point<Pixels>, count: usize) -> Path<Pixels> {
+    /// The chevron at `centre`, `scale` times the template's size (1 keeps every
+    /// vertex exact), with room for `count` chevrons.
+    fn path(&self, centre: Point<Pixels>, count: usize, scale: f32) -> Path<Pixels> {
         let mut path = Path::new(centre);
         path.vertices = Vec::with_capacity(self.vertices.len() * count);
-        path.bounds = self.bounds(centre);
-        self.append_vertices(&mut path, centre);
+        path.bounds = self.bounds(centre, scale);
+        self.append_vertices(&mut path, centre, scale);
         path
     }
 
-    fn bounds(&self, centre: Point<Pixels>) -> Bounds<Pixels> {
-        let minimum = centre + self.minimum;
-        let maximum = centre + self.maximum;
+    fn bounds(&self, centre: Point<Pixels>, scale: f32) -> Bounds<Pixels> {
+        let minimum = centre + self.minimum * scale;
+        let maximum = centre + self.maximum * scale;
         Bounds::new(minimum, size(maximum.x - minimum.x, maximum.y - minimum.y))
     }
 
-    fn append(&self, path: &mut Path<Pixels>, centre: Point<Pixels>) {
-        path.bounds = path.bounds.union(&self.bounds(centre));
-        self.append_vertices(path, centre);
+    fn append(&self, path: &mut Path<Pixels>, centre: Point<Pixels>, scale: f32) {
+        path.bounds = path.bounds.union(&self.bounds(centre, scale));
+        self.append_vertices(path, centre, scale);
     }
 
-    fn append_vertices(&self, path: &mut Path<Pixels>, centre: Point<Pixels>) {
+    fn append_vertices(&self, path: &mut Path<Pixels>, centre: Point<Pixels>, scale: f32) {
         path.vertices
             .extend(self.vertices.iter().map(|offset| PathVertex {
-                xy_position: centre + *offset,
+                xy_position: centre + *offset * scale,
                 st_position: point(0.0, 1.0),
                 content_mask: ContentMask::default(),
             }));
@@ -806,7 +836,7 @@ mod tests {
                 (point(px(1001.0), px(999.5)), point(px(1001.0), px(1012.5))),
             ] {
                 for down_ink in [ink, dim] {
-                    let (actual, actual_down) = chevron_paths(up, down, ink, down_ink);
+                    let (actual, actual_down) = chevron_paths(up, down, ink, down_ink, 1.0);
                     let mut expected = Path::new(chevron_tip(up, -1.0));
                     chevron(&mut expected, up, -1.0);
                     if ink == down_ink {

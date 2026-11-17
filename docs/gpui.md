@@ -5123,11 +5123,11 @@ written.
 
 Layout. The intrinsic width is the widest text plus a 2 pt inset each side. The widest
 text puts the widest of the ten locale digits, shaped one by one, in every digit
-position: four for the year, two each for month and day. With arrows, the width adds a
-gap of 7.5 pt and an arrow face of 13 pt, both scaled by font size / 13, the face never
-narrower than the 11.6 pt chevrons. A patch of `date.arrows` restyles the leaf. The height is
-`ceil(1.2 × size) + 5` for the field alone, or the larger of that and 2 × size with
-arrows. There is no control-size prop, so the small size is the 11 pt font. The default
+position: four for the year, two each for month and day. With arrows, the right inset
+gives way to an arrow column of a 6.75 pt gap, a 13 pt face and a 3.5 pt margin, all
+scaled by font size / 13 (DP-FIX-1). A patch of `date.arrows` restyles the leaf. The
+height is `ceil(1.2 × size) + 5` for the field alone, or the larger of that and
+2 × size with arrows. There is no control-size prop, so the small size is the 11 pt font. The default
 font is the 13 pt system font, not the protocol's 14. `layout::native_intrinsic`
 applies the result as the Stepper frame is applied: rounded once to device pixels, a
 declared side wins, and on an auto axis the frame is also the minimum. The width is
@@ -5137,16 +5137,32 @@ layout work. GPUI's text system is bound at the first `layout`, because
 `convert_styles` has no window.
 
 A8 against the system font's `CoreText` advances (widest digit 4: 8.290 pt at 13 pt
-and 7.144 pt at 11 pt; `/` is 3.885 pt and 3.416 pt):
+and 7.144 pt at 11 pt; `/` is 3.885 pt and 3.416 pt; DP-FIX-1 re-measured every digit
+with `CTFontGetAdvancesForGlyphs` on macOS 26.5.1):
 
 | Size                       | Computed  | A8      | `sizeToFit` on macOS 26.5.1 |
 | -------------------------- | --------- | ------- | --------------------------- |
-| Regular, with arrows       | 98.6 × 26 | 99 × 26 | 98 × 26                     |
-| Small (11 pt), with arrows | 85.9 × 22 | 86 × 22 | 86 × 22                     |
+| Regular, with arrows       | 99.3 × 26 | 99 × 26 | 98 × 26                     |
+| Small (11 pt), with arrows | 85.7 × 22 | 86 × 22 | 86 × 22                     |
 | Field only                 | 78.1 × 21 | 79 × 21 | 78 × 21                     |
 
-GPUI's test shaper has fixed advances, so a unit test checks these numbers from the
-measured advances, and the windowed tests check the formula under the test shaper.
+GPUI's test shaper has fixed advances, so unit tests check these numbers, and the slot
+geometry below, from the measured advances; the windowed tests check the formulas under
+the test shaper.
+
+**Segment slots (N1, N2).** Each segment sits in a fixed slot of its digit count times
+the widest digit's advance (two for month and day, four for the year, whatever the
+padding), its digits right-aligned in it; each literal takes its shaped advance between
+the slots. The slots tile the widest text exactly, so nothing moves with the value, and
+a narrow value leaves the slack on its left ("17/ 11/2026" in d/M/y). With the
+measured advances a right-aligned "17" inks 6.1 pt from the field's left edge (CUA-2:
+6.0) and the year's last digit inks 7.5 pt short of the arrow face (CUA-2: 7.5). The
+line is still shaped once per shape key: `Slots::new` lays the pieces out from the
+shaped line's own positions at that reshape (sorted by their shaped x, so bidi marks
+keep their visual order) and keeps one shift per piece, shared with each recording by
+`Arc`. A quiet frame or a recolour computes nothing. `DateRow::paint` paints the glyphs
+itself, as GPUI's line painter does (same baseline, `paint_glyph` and layer), adding its
+piece's shift and its run's colour to each glyph and skipping transparent ones.
 
 Shaping. Each leaf holds one `Arc<LineLayout>` from `layout_line`. Its key is the
 value, the pending digits shown, the locale revision and the font (size and weight
@@ -5154,12 +5170,27 @@ bits). Colour is not in the key: `LineLayout::paint` takes the decoration runs a
 time. Selection, focus, window activation, appearance and opacity never reshape, and a
 quiet frame shapes nothing. GPUI's frame cache does not own the layout.
 
-Paint. The order is the arrow face, the selected-segment fill, then the text.
+Paint. The order is the bezel, the arrow face, the selected-segment fill, then the text.
 
-- **Arrows.** The face is the unchanged Stepper chrome (`record_chrome`) on its own
-  rectangle at the right edge, full height. There is never a ring, because a date
-  field has no whole-field focus ring (A7). `stepper_geometry` returns the same
-  rectangle, so pointer halves match the paint, and it returns `None` without arrows.
+- **Bezel (N3).** A rounded rectangle (radius 4.5, 1 pt border) behind the text area:
+  the leaf less the arrow column, and with arrows 1 pt (scaled) off the top and bottom,
+  24 pt of the 26 pt frame; without arrows the whole field. Its edges snap to device
+  pixels. Light: fill 255, border 243; Dark: fill 30, border 40 (the CUA-2 captures), so
+  the Dark label ink (223) never sits on a white card. The renderer reaches the
+  appearance only through `SelectionColors`, whose Stepper face is light in Light and
+  dark in Dark; `bezel_colors` reads that. A disabled field keeps its bezel and dims its
+  ink and arrows, as a disabled Stepper dims its face; TextInput has no native disabled
+  look to match. The bezel paints over the leaf's own declared background and border.
+- **Arrows (N4).** The face is the Stepper chrome (`record_chrome`) on a 13 × 20 pt
+  rectangle (scaled), centred vertically and 3.5 pt in from the right edge, with
+  chevrons drawn at 7.5 pt wide (about 4.5 tall): the Stepper's chevron shape scaled
+  about its centre (`Look::chevron_scale`, 1 for a numeric Stepper, whose output is
+  unchanged). There is never a ring, because a date field has no whole-field focus ring
+  (A7). `stepper_geometry` returns the arrows' hit area, `NSStepper`'s: from 3.5 pt
+  (scaled) left of the face to the leaf's right edge (20 pt wide at 13 pt), the full
+  height, split at the face's middle. It returns `None` without arrows.
+- **No dimming (N5).** A date field never dims an arrow at min or max, as
+  `NSDatePicker` does not; a step at the bound changes nothing and posts nothing.
 - **Text.** One `PaintOp::Date` names a `Scratch::date_rows` entry: the shaped line,
   its origin and at most three colour runs. The origin is 2 pt in from the left and
   centred vertically, snapped to device pixels. The ink is the declared `color`,
@@ -5173,20 +5204,21 @@ The selected segment is the renderer's cursor, by default the pattern's first se
 - **Fill and white ink.** These show only while the leaf is the emphasized focus
   target: focused in the active window, with the surface holding GPUI focus (A7). The
   fill is `content_active`, the system accent (the list selection lane), and the ink is
-  `alternate_selected_text`. The fill covers the segment's glyphs plus 1 pt a side, on
-  the line box, with a 4 pt radius, its edges snapped to device pixels. In an inactive
-  window there is no fill and no grey.
+  `alternate_selected_text`. The fill covers the segment's whole slot plus 1 pt a side
+  (18.6 × 16 pt for a two-digit slot at 13 pt; CUA-2: 18.5 × 16), 16 pt scaled with the
+  font and centred on the line box, with a 4 pt radius, its edges snapped to device
+  pixels. In an inactive window there is no fill and no grey.
 - **Pending digits.** A pending buffer paints its typed digits unpadded, keeping typed
-  leading zeroes (A1).
+  leading zeroes (A1), right-aligned in the full slot under the full fill.
 - **Empty buffer.** It keeps the committed text's glyphs and space but paints them
-  transparent, still selected. Its fill is the committed segment's width (A5).
+  transparent, still selected, under the full slot's fill (A5).
 
 DP-4 drives `set_date_cursor` and reads `date_segments`, the latest recorded segment
 rectangles in pattern order, for hit-testing. Tests drive both now.
 
-Not measured: the fill's padding and radius, and whether NSDatePicker draws a field
-bezel. Tansy draws none, beyond the leaf's own declared background and border. DP-0's
-captures were lost, and DP-9 compares both on screen.
+Measured by CUA-2 from captures; not yet checked on screen after DP-FIX-1: the slot
+widths and ink positions under the real font, the bezel's look in both appearances and
+its radius (fitted to about 4.5 from one Dark capture), and the smaller chevrons.
 
 ### Grid focus groups
 
@@ -5231,14 +5263,17 @@ so every site that already re-arms the Stepper hold (key dispatch, presses, comm
 after layer cancel, the menus and type-ahead, and before reorder, list and group
 navigation, Tab traversal and Enter/Space activation. It is reached only when the
 renderer has a date leaf, and acts only when the focus target is one (one hash
-lookup). `date_key` is `#[cold]`. Chords with Control, Alt, Cmd or Fn have no field
-meaning. Key events still reach JS for every key, consumed or not.
+lookup). `date_key` is `#[cold]`. Alt+Up/Down and Cmd+Up/Down (each modifier alone, no
+Shift) step exactly as Up/Down do, as `NSDatePicker` does (A9); they never open a
+`calendarOverlay`, whose JS opens only on an unmodified Return. Every other chord with
+Control, Alt, Cmd or Fn has no field meaning. Key events still reach JS for every key,
+consumed or not.
 
 | Key                                                                    | Behaviour                                                                                                                                                   | Consumed           |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | Right / Left                                                           | Commit, then the next or previous segment, wrapping.                                                                                                        | yes                |
 | Tab / Shift-Tab                                                        | Commit. Inner: the next or previous segment. At the last (first) segment, ordinary traversal leaves the field (R3).                                         | inner yes, edge no |
-| Up / Down, OS repeats included                                         | `adjust_stepper`: commit, then `Tree::step_stepper_date` on the same segment. An unchanged value posts nothing. On an empty buffer, steps the stored value. | yes                |
+| Up / Down, OS repeats included; also with Alt alone or Cmd alone (A9)  | `adjust_stepper`: commit, then `Tree::step_stepper_date` on the same segment. An unchanged value posts nothing. On an empty buffer, steps the stored value. | yes                |
 | Digit (`key_char` `0`–`9` or one of the locale's digits)               | `PendingDigits::push`. `Pending` buffers and re-arms the timer. `Complete` and `Rejected` (A3, the digit dropped) commit at once and keep the segment.      | yes                |
 | A pattern literal's character (no whitespace, no bidi or format marks) | Commit, then the next segment. At the last segment it only commits.                                                                                         | yes                |
 | Backspace / Delete                                                     | Pop the buffer's last digit, or start an empty buffer (A5).                                                                                                 | yes                |
@@ -5278,16 +5313,21 @@ idle field arms nothing and requests no frame. A fatal apply, window close and a
 cancel it with the Stepper timer. Tests drive it with `advance_clock`.
 
 **Pointer.** Any primary press first commits pending digits. A press on a date leaf
-outside its arrows takes pointer focus (not keyboard-visible) and selects the segment
-under the pointer, else the horizontally nearest one, from the rectangles DP-3
-recorded (so `date_segments` is now a test probe only). A press on the arrows steps
-the selected segment. A field the press just focused has no cursor yet, so that is the
+outside its arrows' hit area takes pointer focus (not keyboard-visible) and selects the
+segment under the pointer, else the horizontally nearest one, from the slot rectangles
+the latest recording kept (so `date_segments` is now a test probe only). That press is
+not consumed (B1, `StepperPress::DateText`): it then marks and presses the pressable
+ancestors under it, as `renderer.press` does, and its release delivers their `press`,
+so a `calendarOverlay` anchor View opens on a click on the text, as `NSDatePicker`
+does. It starts no input caret, text selection, slider, list-selection or reorder
+gesture, and claims no window drag. A press on a disabled, hidden or out-of-scope field,
+or in an inactive window, stays consumed whole. A press on the arrows steps the
+selected segment and is consumed: it never opens the overlay (`AppKit`: arrows step,
+never open). A field the press just focused has no cursor yet, so that is the
 first segment. The hold stores the segment at press-down, and its repeats step it even
 if a key moves the cursor. Core's `repeatable` is exact in date mode for every segment
-(any step moves towards its bound), so a held arrow stops at max or min. Arrow dimming
-(`stepper::Unavailable::of`) now ignores `wraps` in date mode, which never wraps: Up dims
-at max and Down at min. DP-3 dimmed neither, because date mode leaves `wraps` at its
-default `true`.
+(any step moves towards its bound), so a held arrow stops at max or min. Arrows never
+dim in date mode (`stepper::Unavailable::of`, CUA-2 N5, reversing DP-4's dimming).
 
 **IME.** The leaf registers no platform text handler (`focused_input` is `None`), so
 digits arrive as plain key events. A digit outside ASCII and the locale's own ten is
@@ -5431,7 +5471,7 @@ leaves the value unchanged (at a bound) posts nothing. No new entry point was ne
 
 **Bounds.** The published box is the whole field. A numeric Stepper still publishes its
 clipped arrow box. Before DP-5, a rebuild on a settled frame took the date field's
-`stepper_geometry`, which is only its arrow face.
+`stepper_geometry`, which is only its arrows' hit area.
 
 **What VoiceOver says (inferred).** On focus: "<label>, Sunday, November 15, 2026, date
 field". VO-Up and VO-Down step the selected segment, and VoiceOver reads the new long

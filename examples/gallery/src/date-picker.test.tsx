@@ -195,6 +195,36 @@ test("card 42 mounts three date fields with their declarations", () => {
   expect(runtime.errors).toEqual([]);
 });
 
+test("card 42 mounts an 11 pt field and a bounded field with arrows", () => {
+  const runtime = realm();
+  const small = field(runtime, "Small date");
+  expect(small.props).toMatchObject({
+    date: { arrows: true },
+    value: days("2026-11-17"),
+    value_change: true,
+  });
+  const smallCreate = creates(runtime).find((op) => op.id === small.id);
+  expect(smallCreate?.kind.stepper?.style).toMatchObject({ font_size: 11 });
+  expect(field(runtime, "Bounded date").props).toMatchObject({
+    date: { arrows: true },
+    min: days("2026-03-10"),
+    max: days("2026-03-20"),
+    value: days("2026-03-19"),
+    value_change: true,
+  });
+  raw(runtime, "Small: 2026-11-17");
+  raw(runtime, "Bounded: 2026-03-19");
+  edit(runtime, field(runtime, "Bounded date").id, "2026-03-20", 1);
+  expect(runtime.batches.at(-1)?.ops).toEqual([
+    {
+      op: "text",
+      id: raw(runtime, "Bounded: 2026-03-19"),
+      text: "Bounded: 2026-03-20",
+    },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
 test("a native date edit updates its ISO echo in one batch with no request", () => {
   const runtime = realm();
   const due = field(runtime, "Due date").id;
