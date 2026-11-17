@@ -5411,3 +5411,108 @@ lowest to highest of three runs, each `render_timing` run alternated with
   replaced, under §7's 42, but each cell is two nodes (Text and Raw), so 56 created nodes
   exceed a reading of the target as nodes. Node's JIT, not QuickJS, ran it, so the
   timing is a lower bound on the device.
+
+### Paint-loop regression PF-1
+
+TL-9 made focus frames about 5% slower. DP-4 added about 3% more to focus frames and
+11% to the `views_1000` quiet frame, which runs no date code. PF-1 recovers both and
+changes no behaviour.
+
+**Cause 1: the run union moved between codegen units (`views_1000`, DP-4).** DP-4 does
+not touch `paint.rs`, `hit.rs` or `nodes.rs` (its `scroll.rs` change is one constant).
+Its new code regrouped the crate's codegen units. Before DP-4, `paint_quad_run`'s union
+fold was one out-of-line function with `ClippedQuad::visible` and GPUI's
+`Bounds::union` inlined into it. After DP-4 the fold was inlined into `emit`, which
+then called `visible` and `Bounds::union` once per painted quad. `Bounds::union` is
+generic and has no `#[inline]`, so its one instance lives in whichever unit rustc
+picks, and LLVM can inline it only inside that unit. Sampling (`/usr/bin/sample`, 8 s of
+`views_1000` quiet frames) put the fold at 8% of the frame before DP-4 and 14% after.
+The same source built with tansy-gpui at 8 codegen units gives 1.007 × v0, against
+1.104 at 16 and 1.100 at 32. So the cost comes from codegen layout alone. The fix below
+alone takes the row from 1.104 to 1.003–1.005 × v0: it recovers the whole regression.
+
+Fix: `paint::union` computes the same box locally. `Pixels` compares by `total_cmp`,
+where equal means identical, so `Ord::min` and `Ord::max` pick exactly GPUI's
+corners. A unit test checks this bit for bit, including signed zeros, NaN and negative
+sizes. `ClippedQuad::visible` is `#[inline]`. The fold is now the same 344-byte
+function at 8, 16 and 32 units, with `visible`, `union` and `intersect` inlined.
+
+**Cause 2: extra tests and copies per recorded node (focus frames, TL-9).** A focus
+frame over 20,000 siblings is 92% `drain` and its `push`, and every focusable node
+takes the region branch. TL-9 compiled that branch to the `recorded()` test, then
+`any()`, two 16-byte copies of the bounds and clip into fresh stack slots, the `push`
+call, then `disabled()` (and `push_disabled` for a disabled node). DP-4's further 3%
+has no source change in `drain`: register allocation moved one argument to the stack.
+PF-1 measures 0.985–0.989 × v0 net on all four focus rows. I did not attribute that
+recovery between the two causes.
+
+Fix: `HitIndex::push_view` (`#[inline(never)]`) is the loop's one call for a View or
+Image with `Interest::recorded`. It pushes the region if `any()`, then the disabled box
+if `disabled()`, in TL-9's order, so the box still lies above the node's own region.
+The loop is back to v0's one mask test and one call. The shared bodies `push_region`
+and `push_disabled` are `#[inline(always)]`. Under plain `#[inline]`, LLVM kept
+`push_region` out of line, so `push_view` paid a second call and prologue per region.
+That variant measured 1.12–1.13 × v0 on focus frames. The date hooks
+(`arm_date_timer`, `press_date`, `navigation_key`'s date test) are not the cause.
+Neither benchmark path reaches `Surface`'s input hooks, and the profiles show no
+samples in them.
+
+Release A/B (M4 Pro, interleaved, medians, ratio to v0 = 035daf08; main = 2a9895dc):
+
+| Row                                | v0 ms  | main  | PF-1  |
+| ---------------------------------- | ------ | ----- | ----- |
+| focus 20000 `tab_frame`            | 0.341  | 1.062 | 0.985 |
+| focus 20000 `focus_visible_frame`  | 0.341  | 1.062 | 0.985 |
+| focus 5000 `tab_frame`             | 0.089  | 1.067 | 0.989 |
+| focus 5000 `focus_visible_frame`   | 0.088  | 1.080 | 0.989 |
+| `views_1000` quiet                 | 0.0483 | 1.104 | 1.005 |
+| siblings 20000 `no_change_frame`   | 0.229  | 1.022 | 1.022 |
+| siblings 20000 `paint_only_update` | 0.2405 | 1.023 | 1.023 |
+| siblings 5000 `no_change_frame`    | 0.059  | 1.025 | 1.017 |
+| siblings 5000 `paint_only_update`  | 0.061  | 1.025 | 1.016 |
+| `steppers_1000` quiet              | 0.414  | 0.996 | 1.002 |
+| held over siblings 5000, quiet     | 0.0595 | 1.020 | 1.026 |
+
+Six rounds over every `render_timing` default, `--focus-only`, `--stepper-only`,
+`--table-only`, `--list-only` and `--window-drag-only` row. Rows where PF-1 is more than
+2% above main fall into three groups:
+
+- **Twin rows level.** Default and `--list-only` both print list rows, and each of these
+  is level in the other mode (PF-1 / main there): `window_change_frame` 20000 (1.000),
+  `text_update_off_window` 5000 (0.960), list 20000 `hidden_toggle` (0.985) and
+  `first_mount` (1.002), and `scroll_list` 5000 `hidden_toggle` (1.005). The default
+  copies of the mount rows vary by 20–30% between rounds for all three binaries.
+- **Unexplained, at most 1 µs.** `scroll_list` 5000 `tab_frame` (default mode only) read
+  0.012 ms in four of six rounds against main's 0.011 in all six.
+- **Quiet frames.** App and reflow 20000 `no_change_frame` and `paint_only_update` are
+  +1.7–2.3% over main at the default 16 codegen units. At 8 and 32 units PF-1 is
+  0.3–1.4% faster than main on all four rows (6 rounds). Built from `/tmp` source paths,
+  as an archive build would be, PF-1 / main is 1.007–1.012 on them, and 0.996–1.008 on
+  every other default and `--stepper-only` row measured (`views_1000` 0.912). So this
+  is codegen layout as well.
+
+**Residue: siblings at about 1.02 is codegen layout.** Siblings frames are 97%
+`drain` on plain Views, a path PF-1 leaves unchanged in source. A 10-round bisect of
+the siblings `no_change_frame` row (ratio to v0, 20000 and 5000 siblings):
+
+| Siblings | TL-9  | DP-3  | DP-7  | DP-4  | 1f11f7ca | main  | PF-1  |
+| -------- | ----- | ----- | ----- | ----- | -------- | ----- | ----- |
+| 20000    | 1.009 | 0.983 | 0.983 | 1.017 | 1.022    | 1.020 | 1.015 |
+| 5000     | 1.000 | 0.983 | 0.983 | 1.017 | 1.017    | 1.034 | 1.017 |
+
+DP-4 changes no code on that path. With tansy-gpui at 8 / 16 / 32 codegen units, the
+same PF-1 source gives siblings 20000 `no_change_frame` 1.009 / 1.022 / 0.972. The
+same source swings 5% with unit grouping alone, so this row cannot meet the 1.01 gate
+by a source change that stays inside the paint loop's rules. The reflow 5000 rows
+behave the same way. PF-1 and main are within 0.6% of each other at 8 and 32 units
+and differ by 1.3% only at the default 16. At 32 codegen units every row measured here meets its gate, siblings
+included (0.972 and 0.966). That would be a workspace profile change, not part of PF-1.
+
+Across codegen units (8 interleaved rounds, ratio to v0):
+
+| Row                           | main 16 | PF-1 16 | main 8 | PF-1 8 | main 32 | PF-1 32 |
+| ----------------------------- | ------- | ------- | ------ | ------ | ------- | ------- |
+| focus 20000 tab_frame         | 1.078   | 0.985   | 1.013  | 0.963  | 1.043   | 0.940   |
+| focus 5000 tab_frame          | 1.062   | 0.989   | 1.023  | 0.972  | 1.045   | 0.943   |
+| `views_1000` quiet            | 1.104   | 1.009   | 1.007  | 1.005  | 1.100   | 1.001   |
+| held over siblings_5000 quiet | 1.015   | 1.025   | 1.011  | 1.002  | 0.979   | 0.970   |

@@ -49,7 +49,10 @@
 //!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
-use super::{nodes::Ticket, text::TextHit};
+use super::{
+    nodes::{Interest, Ticket},
+    text::TextHit,
+};
 use gpui::{Bounds, Pixels, Point, px};
 use std::rc::Rc;
 use tansy_core::NodeId;
@@ -303,12 +306,51 @@ impl HitIndex {
     }
 
     /// Records an interactive region; `clip` is the frame's effective clip at the node.
-    // One call per interactive node from the paint loop. Never inlined, so that loop
-    // compiles the same whichever codegen unit this module shares with paint.
+    // One call per interactive text or input node from the paint loop (Views and Images
+    // call `push_view`). Never inlined, so that loop compiles the same whichever codegen
+    // unit this module shares with paint.
     // `occlude` and `push_scroller` follow suit; none is `#[cold]` (see
     // `paint::record_node`).
     #[inline(never)]
     pub(super) fn push(
+        &mut self,
+        node: NodeId,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        kind: RegionKind,
+        press: bool,
+    ) {
+        self.push_region(node, bounds, clip, kind, press);
+    }
+
+    /// Records a View or Image node with `Interest::recorded`: its region if it takes
+    /// pointer input, then its box if it is disabled, so the box lies above its own
+    /// region and below its descendants'. `clip` is the frame's effective clip there.
+    // The paint loop's one call for both records, behind its one mask test, so the loop
+    // keeps the single test and single call it had before disabled boxes (PF-1).
+    #[inline(never)]
+    pub(super) fn push_view(
+        &mut self,
+        node: NodeId,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        interest: Interest,
+    ) {
+        if interest.any() {
+            self.push_region(node, bounds, clip, RegionKind::View, interest.press());
+        }
+        if interest.disabled() {
+            self.push_disabled(bounds, clip);
+        }
+    }
+
+    /// The body of `push`, shared with `push_view` without a second call.
+    // Forced: under plain `#[inline]` LLVM kept it out of line, so `push_view` paid a
+    // second call and prologue per region, about 14% of a focus frame over 20,000
+    // siblings.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_region(
         &mut self,
         node: NodeId,
         bounds: Bounds<Pixels>,
@@ -329,8 +371,10 @@ impl HitIndex {
 
     /// Records a disabled node's border box above the regions recorded so far, its
     /// own included; `clip` is the frame's effective clip at the node.
-    #[inline(never)]
-    pub(super) fn push_disabled(&mut self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+    // Only `push_view` calls it; forced for the same reason as `push_region`.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_disabled(&mut self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
         let above = u32::try_from(self.regions.len())
             .unwrap_or_else(|_| unreachable!("core caps nodes far below u32::MAX"));
         self.disabled.push(DisabledBox {

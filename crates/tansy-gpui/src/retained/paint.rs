@@ -122,6 +122,9 @@ struct ClippedQuad {
 
 impl ClippedQuad {
     /// The part of the quad its clip lets through, for layer bounds.
+    // Once per painted quad from `paint_quad_run`; inlined there so that no codegen-unit
+    // grouping turns it into a call per quad (PF-1).
+    #[inline]
     fn visible(&self, clips: &Clips) -> Bounds<Pixels> {
         clips
             .bounds(self.clip)
@@ -1778,26 +1781,18 @@ fn record_node(
     let state = traversal.nodes.get_mut(slot);
     match &state.content {
         Content::Root | Content::View | Content::Image(_) => {
-            // One mask test for both records, so nodes with neither pay what they did.
+            // One mask test and one call for the region and the disabled box, so nodes
+            // with neither pay one branch and nodes with either one call (PF-1). The box
+            // follows the node's own region; its descendants' regions lie above the box
+            // and their claim walk meets the disabled node itself
+            // (`window_drag::press_interactive`).
             if state.interest.recorded()
                 && matches!(state.content, Content::View | Content::Image(_))
             {
                 let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
-                if state.interest.any() {
-                    traversal.hits.push(
-                        state.id,
-                        bounds,
-                        clip,
-                        RegionKind::View,
-                        state.interest.press(),
-                    );
-                }
-                // After the node's own region, so the box lies above it; its
-                // descendants' regions lie above the box and their claim walk meets the
-                // disabled node itself (`window_drag::press_interactive`).
-                if state.interest.disabled() {
-                    traversal.hits.push_disabled(bounds, clip);
-                }
+                traversal
+                    .hits
+                    .push_view(state.id, bounds, clip, state.interest);
             }
             if state.clips {
                 visit_clipping(traversal, stack, scratch, &visited);
@@ -2801,16 +2796,68 @@ fn paint_date_row(
 
 /// A layer shares scene order only among consecutive primitives of the same kind.
 fn paint_quad_run(run: &[ClippedQuad], clips: &Clips, window: &mut Window) {
-    let union = run
+    let layer = run
         .iter()
         .map(|quad| quad.visible(clips))
-        .reduce(|union, bounds| union.union(&bounds))
+        .reduce(union)
         .unwrap_or_default();
-    window.paint_layer(union, |window| {
+    window.paint_layer(layer, |window| {
         for quad in run {
             quad.paint(clips, window);
         }
     });
+}
+
+/// `Bounds::union` for pixels, the same smallest box holding both. `Pixels` compares by
+/// `f32::total_cmp`, where equal means identical, so `Ord::min` and `Ord::max` pick
+/// exactly the corners GPUI's `<=` and `>` tests pick, NaN and empty boxes included.
+///
+/// Written here because GPUI's generic method has no `#[inline]`: its one instance sits
+/// in whichever codegen unit rustc chooses, and when that is not `emit`'s unit, every
+/// painted quad pays a call (PF-1: about 9% of a quiet frame of 1,000 rounded Views).
+#[inline]
+fn union(first: Bounds<Pixels>, second: Bounds<Pixels>) -> Bounds<Pixels> {
+    let left = first.origin.x.min(second.origin.x);
+    let top = first.origin.y.min(second.origin.y);
+    let right = (first.origin.x + first.size.width).max(second.origin.x + second.size.width);
+    let bottom = (first.origin.y + first.size.height).max(second.origin.y + second.size.height);
+    Bounds {
+        origin: gpui::point(left, top),
+        size: gpui::size(right - left, bottom - top),
+    }
+}
+
+/// The local `union` must give GPUI's corners bit for bit, signed zeros, NaN and
+/// negative sizes included, so replacing the call changes no painted layer.
+#[test]
+fn union_matches_gpui_bounds_union() {
+    let bounds = |x: f32, y: f32, width: f32, height: f32| Bounds {
+        origin: gpui::point(px(x), px(y)),
+        size: gpui::size(px(width), px(height)),
+    };
+    let boxes = [
+        bounds(0.0, 0.0, 10.0, 10.0),
+        bounds(-5.5, 3.25, 2.0, 40.0),
+        bounds(0.0, -0.0, 0.0, 0.0),
+        bounds(-0.0, 0.0, -0.0, 7.0),
+        bounds(f32::NAN, 1.0, 3.0, f32::NAN),
+        bounds(2.0, -f32::NAN, -1.0, 4.0),
+        bounds(100.0, 100.0, -20.0, -30.0),
+    ];
+    let bits = |value: Bounds<Pixels>| {
+        [
+            value.origin.x,
+            value.origin.y,
+            value.size.width,
+            value.size.height,
+        ]
+        .map(|pixels| f32::from(pixels).to_bits())
+    };
+    for first in boxes {
+        for second in boxes {
+            assert_eq!(bits(union(first, second)), bits(first.union(&second)));
+        }
+    }
 }
 
 #[cfg(test)]
