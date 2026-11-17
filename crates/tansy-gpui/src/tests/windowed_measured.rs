@@ -619,7 +619,7 @@ fn maximum_logical_content_keeps_the_end_indicator_in_its_track() -> TestResult 
                 window
                     .painted_quads()
                     .into_iter()
-                    .find(|quad| quad.bounds.size.width.0 == 3.0)
+                    .find(|quad| quad.bounds.size.width.0 == 6.0)
                     .map(|quad| quad.bounds)
             })
             .ok_or("indicator missing")?;

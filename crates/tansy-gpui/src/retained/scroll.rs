@@ -311,8 +311,9 @@ fn precise_bar(viewport: f64, max: f64, offset: f64) -> (f32, f32) {
     (crate::style::number(start), crate::style::number(length))
 }
 
-/// Indicator bar width across its axis, in logical points.
-pub(super) const INDICATOR_THICKNESS: f32 = 3.0;
+/// Indicator bar width across its axis, in logical points: `AppKit`'s overlay scroller
+/// knob at rest (6 pt, measured on screen in TB-0 and CUA-1).
+pub(super) const INDICATOR_THICKNESS: f32 = 6.0;
 
 /// Gap between a bar and the viewport edges it runs along and across.
 const INDICATOR_INSET: f32 = 2.0;
