@@ -4498,14 +4498,16 @@ that half's side of the split. Paint reads the live value each frame, so a point
 key, AT or held-repeat step and a JS value request all dim or restore the arrow in the
 frame they request. The face is then drawn as two non-overlapping halves, so inherited
 opacity never stacks one face colour on the other. While the window is inactive an
-enabled, available chevron takes `StepperColors::inactive_ink` (Light 118, Dark 223,
-DP-FIX-3 / CUA-3 C3-3; a disabled or unavailable chevron keeps the disabled ink, a
-combination no capture measured). The surface's activation observer already notifies,
+enabled, available chevron takes `StepperColors::inactive_ink` (Light 118, Dark 161;
+DP-FIX-3 / CUA-3 C3-3, DP-FIX-5 / CUA-4 C4-1; a disabled or unavailable chevron keeps the
+disabled ink, a combination no capture measured). The surface's activation observer already notifies,
 so the next frame repaints them with no JS batch. A windowless `AppKit` probe drew
 `NSStepper` and `NSDatePicker` arrows alike, 118 Light, in the one state it could
 render (its app is never active, so forcing `isKeyWindow` changed nothing); against
-ST-0's on-screen active 36 that is why the numeric Stepper greys too. Its Dark value
-was 162 against the on-screen inactive capture's 223; Tansy keeps 223. Both chevrons share one path when
+ST-0's on-screen active 36 that is why the numeric Stepper greys too. CUA-4 then
+captured it on screen: `NSStepper` at both sizes goes 36 → 118 in Light and 223 → 161 in
+Dark when its window resigns key, as the first-responder `NSDatePicker` does (the probe's
+Dark 162; CUA-3's 223 was the active ink). Both chevrons share one path when
 they share an ink, the common case; only a dimmed arrow splits them into two. A wrapping
 Stepper never dims an arrow. Pressing an unavailable half still shows the pressed fill:
 no native capture shows that state. Focus-visible draws a ring from 3 pt outside the frame
@@ -5255,8 +5257,9 @@ Trip capture's 77.5 pt frame becomes `AppKit`'s 79). With arrows it is the text 
 2 pt left inset and an arrow column of a gap, a face and a margin. There is no
 control-size prop, so the font size picks one of two measured columns and scales it by
 font size over the column's own size: below 12 pt the small one (11 pt: the regular
-gap × 11/13, 13 × 16 face, 2 pt margin, 22 pt tall; DP-FIX-3, C3-1), from 12 pt the regular one
-(13 pt: 6.75 pt gap, 13 × 20 face, 3.5 pt margin, 26 pt tall; DP-FIX-1). The step at
+gap × 11/13, 13 × 16 face, 2 pt margin, 22 pt tall, no bezel inset; DP-FIX-3, C3-1,
+DP-FIX-5, C4-3), from 12 pt the regular one (13 pt: 6.75 pt gap, 13 × 20 face, 3.5 pt
+margin, 26 pt tall, 1 pt bezel inset; DP-FIX-1). The step at
 12 pt mirrors `AppKit`'s control sizes. A patch of `date.arrows` restyles the leaf. The
 height is `ceil(1.2 × size) + 5` for the field alone, or the larger of that and the
 column's height with arrows. The default
@@ -5305,8 +5308,13 @@ quiet frame shapes nothing. GPUI's frame cache does not own the layout.
 Paint. The order is the bezel, the arrow face, the selected-segment fill, then the text.
 
 - **Bezel (N3).** A rounded rectangle with a 1 pt border behind the text area. With
-  arrows: the leaf less the arrow column, 1 pt (scaled) off the top and bottom, 24 pt
-  of the 26 pt frame, radius 4.5. Without arrows it is drawn 1 pt outside the leaf on
+  arrows: the leaf less the arrow column, and the column's inset (scaled) off the top
+  and bottom: 1 pt at the regular size, 24 pt of the 26 pt frame, and none at the small
+  size, the whole 22 pt frame, 3 pt above and below the 13 × 16 face (DP-FIX-5, CUA-4
+  C4-3: `AppKit`'s small border rows span its 22 pt frame, where Tansy's inset bezel was
+  20). The frame, the face and the centred text do not move. The outer radius is 6.5 at
+  both sizes (C4-2: one fit of the 2x corner reads `AppKit`'s 6.25 regular and 6.5 small,
+  and Tansy's known 4.5 and 6 pt corners 0.25 low). Without arrows it is drawn 1 pt outside the leaf on
   every side, as `AppKit` draws an 81 × 23 bezel for its 79 × 21 frame (DP-FIX-3, C3-2;
   TI-1 found the same for text fields), with a 6 pt outer radius fitted to an
   offscreen `NSDatePicker` probe. Layout, hit-testing and the intrinsic size keep the
@@ -5359,8 +5367,9 @@ DP-4 drives `set_date_cursor` and reads `date_segments`, the latest recorded seg
 rectangles in pattern order, for hit-testing. Tests drive both now.
 
 Measured by CUA-2 from captures; not yet checked on screen after DP-FIX-1: the slot
-widths and ink positions under the real font, the bezel's look in both appearances and
-its radius (fitted to about 4.5 from one Dark capture), and the smaller chevrons.
+widths and ink positions under the real font, the bezel's look in both appearances, and
+the smaller chevrons. Not yet checked on screen after DP-FIX-5: the 6.5 pt with-arrows
+corner, the small bezel's full 22 pt height, and the Dark inactive 161 chevrons.
 
 ### Grid focus groups
 

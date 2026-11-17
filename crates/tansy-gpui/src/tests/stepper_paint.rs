@@ -893,3 +893,27 @@ fn an_inactive_window_greys_enabled_chevrons_and_activation_restores_them() -> T
     assert_eq!(inks(&mut window), [LIGHT.ink, LIGHT.disabled_ink]);
     Ok(())
 }
+
+#[test]
+fn a_dark_inactive_window_greys_enabled_chevrons_to_161() -> TestResult {
+    let mut app = TestAppContext::single();
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| dark))));
+    let mut window = mounted(&mut app, bounded(0.0, false))?;
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [grey(223), dark.stepper.disabled_ink]);
+    // CUA-4 C4-1: on screen `NSStepper` at both sizes goes 223 → 161 in Dark when its
+    // window resigns key; the disabled ink stays.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [grey(161), dark.stepper.disabled_ink]);
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [grey(223), dark.stepper.disabled_ink]);
+    Ok(())
+}

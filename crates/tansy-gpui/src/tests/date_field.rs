@@ -653,6 +653,21 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
         window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
     let hit = bounds(f32::from(face.origin.x) - 2.0, 10.0, 17.0, 22.0);
     assert_eq!(geometry, Some((hit, face.center().y)));
+    // C4-3: the bezel runs the leaf's full 22 pt, 3 pt above and below the face, with
+    // the regular size's 6.5 pt corner; it still stops at the 20.71 pt arrow column,
+    // snapped to the 2x grid.
+    let quads = window.bezel_quads();
+    let [(bezel, _, _, radius)] = quads.as_slice() else {
+        return Err(format!("one bezel: {quads:?}").into());
+    };
+    let column_left = f32::from(leaf.right()) - (6.75 * 11.0 / 13.0 + 13.0 + 2.0);
+    assert_eq!(bezel.origin, leaf.origin);
+    assert_eq!(bezel.size.height, px(22.0));
+    assert!(
+        (f32::from(bezel.right()) - column_left).abs() <= 0.25,
+        "{bezel:?}"
+    );
+    assert_eq!(*radius, px(6.5));
     Ok(())
 }
 
@@ -710,11 +725,32 @@ fn chevrons_grey_while_the_window_is_inactive_and_return_on_activation() -> Test
     let work = window.counters() - before;
     assert_eq!(work.styled, 0);
     assert_eq!(work.shapes, 0);
-    // Dark keeps its 223 ink while inactive: the on-screen capture's value.
-    let dark = SelectionColors::FALLBACK
-        .with_appearance(gpui::WindowAppearance::Dark)
-        .stepper;
-    assert_eq!(dark.inactive_ink, dark.ink);
+    Ok(())
+}
+
+#[test]
+fn dark_chevrons_take_161_while_the_window_is_inactive() -> TestResult {
+    let mut app = TestAppContext::single();
+    let dark = palette().with_appearance(gpui::WindowAppearance::Dark);
+    let mut window = Window::with_palette(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+        &Rc::new(Cell::new(dark)),
+    )?;
+    let inks = |window: &mut Window| -> Vec<Hsla> {
+        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+    };
+    assert_eq!(inks(&mut window), [grey(223.0)]);
+    // CUA-4 C4-1: the first-responder `NSDatePicker` goes 224 → 161 on screen.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [grey(161.0)]);
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(inks(&mut window), [grey(223.0)]);
     Ok(())
 }
 
@@ -855,7 +891,8 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
         return Err("painted".into());
     };
     // With arrows: the leaf less the 23.25 pt arrow column, 1 pt off top and bottom,
-    // so the face stays outside it. Without: the field grown by 1 pt on every side,
+    // so the face stays outside it, with a 6.5 pt corner (CUA-4 C4-2: `AppKit`'s fit
+    // 6.25, which reads Tansy's corners 0.25 low). Without: the field grown by 1 pt on every side,
     // as `AppKit` draws an 81 × 23 bezel for a 79 × 21 frame (C3-2), with a 6 pt
     // corner; the leaf's own frame, which layout and hits use, is unchanged.
     // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 23.25
@@ -867,7 +904,7 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
     assert_eq!(
         window.bezel_quads(),
         [
-            (arrowed, Some(grey(255.0)), grey(243.0), px(4.5)),
+            (arrowed, Some(grey(255.0)), grey(243.0), px(6.5)),
             (drawn, Some(grey(255.0)), grey(243.0), px(6.0)),
         ]
     );

@@ -79,6 +79,8 @@ struct ArrowMetrics {
     reach: f32,
     /// Leaf height with arrows.
     height: f32,
+    /// The bezel's inset from the leaf's top and bottom.
+    bezel_inset: f32,
     /// The chevrons' width (about 0.6 of it tall); the Stepper's chevron shape is drawn
     /// at this width, which keeps its proportions.
     chevron_width: f32,
@@ -86,7 +88,8 @@ struct ArrowMetrics {
 
 /// The regular size at 13 pt (CUA-2 N4, A8, DP-FIX-1). The year's last digit inks about
 /// 0.75 pt inside its slot, which makes N1's 7.5 pt text-to-face gap; `NSStepper`'s 20 pt
-/// hit area starts 3.5 pt left of the face. Frame 99.3 × 26 (A8: 99 × 26).
+/// hit area starts 3.5 pt left of the face. Frame 99.3 × 26 (A8: 99 × 26), with 24 pt of
+/// bezel 1 pt off its top and bottom (N3).
 const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
     font_size: 13.0,
     gap: 6.75,
@@ -97,6 +100,7 @@ const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
     margin: 3.5,
     reach: 3.5,
     height: 26.0,
+    bezel_inset: 1.0,
     chevron_width: 7.5,
 };
 
@@ -106,7 +110,9 @@ const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
 /// where `AppKit`'s is (71 pt in, 6 pt after the year's ink, in the capture's shaped
 /// text); the wider face and narrower margin then make the frame `AppKit`'s 86 on screen
 /// (86.7 with `CoreText`'s advances, A8's 86 within a point). The 2 pt reach is derived
-/// from the small `NSStepper`'s 17 pt frame, not clicked.
+/// from the small `NSStepper`'s 17 pt frame, not clicked. The bezel fills the 22 pt
+/// frame (CUA-4 C4-3): `AppKit`'s border rows run the frame's full height, 3 pt above
+/// and below the face, where an inset bezel was 20 tall, 2 pt from the face.
 const SMALL_ARROWS: ArrowMetrics = ArrowMetrics {
     font_size: 11.0,
     gap: 6.75 * 11.0 / 13.0,
@@ -117,6 +123,7 @@ const SMALL_ARROWS: ArrowMetrics = ArrowMetrics {
     margin: 2.0,
     reach: 2.0,
     height: 22.0,
+    bezel_inset: 0.0,
     chevron_width: 7.5,
 };
 
@@ -141,6 +148,7 @@ impl ArrowMetrics {
             margin: anchor.margin * ratio,
             reach: anchor.reach * ratio,
             height: anchor.height * ratio,
+            bezel_inset: anchor.bezel_inset * ratio,
             chevron_width: anchor.chevron_width * ratio,
         }
     }
@@ -151,13 +159,11 @@ impl ArrowMetrics {
     }
 }
 
-/// The bezel's inset from the leaf's top and bottom with arrows at 13 pt, scaled:
-/// 24 pt of bezel in the 26 pt frame (N3).
-const BEZEL_INSET: f32 = 1.0;
-
-/// The with-arrows bezel's corner radius, measured from the CUA-2 Dark capture (about
-/// 4.5 pt).
-const BEZEL_RADIUS: Pixels = px(4.5);
+/// The with-arrows bezel's outer corner radius (CUA-4 C4-2). One fit of the 2x corner
+/// profile read `AppKit`'s regular and small bezels at 6.25 and 6.5, and Tansy's own
+/// 4.5 and 6 pt corners 0.25 low; the two sizes differ by less than a device pixel, so
+/// both take 6.5.
+const BEZEL_RADIUS: Pixels = px(6.5);
 
 /// The bezel's border width.
 pub(super) const BEZEL_BORDER: Pixels = px(1.0);
@@ -1534,14 +1540,15 @@ fn arrow_hit(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
 }
 
 /// The text area's bezel as drawn (N3): with arrows, the leaf less the arrow column on
-/// the right and `BEZEL_INSET` off the top and bottom; without, the leaf grown by
+/// the right and the column's `bezel_inset` off the top and bottom; without, the leaf grown by
 /// `FIELD_OUTSET` on every side, as `AppKit` draws it (C3-2).
 fn bezel(bounds: Bounds<Pixels>, look: &Look) -> Bounds<Pixels> {
     if !look.arrows {
         return bounds.dilate(px(FIELD_OUTSET));
     }
-    let column = px(look.arrow_metrics().column());
-    let inset = px(BEZEL_INSET * look.ratio()).min(bounds.size.height / 2.0);
+    let metrics = look.arrow_metrics();
+    let column = px(metrics.column());
+    let inset = px(metrics.bezel_inset).min(bounds.size.height / 2.0);
     Bounds::new(
         point(bounds.origin.x, bounds.origin.y + inset),
         size(
@@ -2086,6 +2093,10 @@ mod tests {
             bezel(frame, &regular),
             Bounds::new(point(px(0.0), px(1.0)), size(px(75.75), px(24.0)))
         );
+        // C4-2: `AppKit`'s regular corner fits 6.25, the small one 6.5, and the fit reads
+        // Tansy's known corners 0.25 low; both sizes take 6.5, the field-only form 6.
+        assert_eq!(regular.bezel_radius(), px(6.5));
+        assert_eq!(look(13.0, false).bezel_radius(), px(6.0));
         let chevrons = REGULAR_ARROWS.chevron_width;
         assert!((regular.arrow_metrics().chevron_width - chevrons).abs() < 1e-6);
     }
@@ -2093,7 +2104,9 @@ mod tests {
     /// C3-1: at 11 pt the face is `AppKit`'s 13 × 16, 2 pt from the right of the 86 pt
     /// frame and 71 pt in, with 7.5 pt chevrons; other sizes scale the nearer anchor.
     /// The CUA-3 small capture's 85 pt frame with the old 19.67 pt column puts GPUI's
-    /// shaped widest text at 63.33 pt (`CoreText`'s advances give 63.98).
+    /// shaped widest text at 63.33 pt (`CoreText`'s advances give 63.98). C4-3: the
+    /// bezel is the frame's full 22 pt (CUA-4: `AppKit`'s border rows 18 and 61 at 2x,
+    /// Tansy's were 19 and 58), so the 22 pt frame and the face keep their place.
     #[test]
     fn the_small_arrow_column_matches_the_cua3_capture() {
         let small = look(11.0, true);
@@ -2110,6 +2123,13 @@ mod tests {
         assert!((f32::from(face.left()) - 71.0).abs() < 0.1, "{face:?}");
         assert_eq!(face.size, size(px(13.0), px(16.0)));
         assert_eq!(face.top(), px(3.0));
+        let drawn = bezel(at_origin(frame), &small);
+        assert_eq!((drawn.top(), drawn.size.height), (px(0.0), px(22.0)));
+        assert!(
+            (f32::from(drawn.right()) - 71.0 + 5.71).abs() < 0.1,
+            "{drawn:?}"
+        );
+        assert_eq!(small.bezel_radius(), px(6.5));
         assert!((small.arrow_metrics().chevron_width - 7.5).abs() < 1e-6);
         assert_eq!(arrow_hit(at_origin(frame), &small).size.width, px(17.0));
         // Below 12 pt the small anchor scales, from 12 pt the regular one.
@@ -2118,6 +2138,9 @@ mod tests {
         assert!((ArrowMetrics::of(5.5).face.height - 8.0).abs() < 1e-6);
         assert!((ArrowMetrics::of(26.0).face.height - 40.0).abs() < 1e-6);
         assert!((ArrowMetrics::of(12.0).face.height - 20.0 * 12.0 / 13.0).abs() < 1e-5);
+        // The inset scales with its anchor: none below 12 pt, 1 pt × size/13 from it.
+        assert!(ArrowMetrics::of(5.5).bezel_inset.abs() < 1e-6);
+        assert!((ArrowMetrics::of(26.0).bezel_inset - 2.0).abs() < 1e-6);
     }
 
     /// `CoreText` advances of the 13 pt system font (`.SFNS-Regular`, macOS 26.5.1),
