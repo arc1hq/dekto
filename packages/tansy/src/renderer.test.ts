@@ -2926,6 +2926,71 @@ test("focusGroup emits canonical declarations, equal props send nothing, removal
   ]);
 });
 
+test("focusGroup columns is sent only when declared and compared with the rest", () => {
+  const runtime = realm(script);
+  const canonical = { orientation: "both", wrap: true, activation: "manual" };
+  runtime.api.accessible({ view: { focusGroup: { columns: 7 } } });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({
+    kind: { view: { focus_group: { ...canonical, columns: 7 } } },
+  });
+  runtime.api.accessible({
+    view: { focusGroup: { ...canonical, columns: 7 } },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.accessible({ view: { focusGroup: { columns: 6 } } });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { focus_group: { set: { ...canonical, columns: 6 } } },
+    },
+  ]);
+  runtime.api.accessible({ view: { focusGroup: {} } });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_group: { set: canonical } } },
+  ]);
+  runtime.api.accessible({
+    view: {},
+    pressable: { focusGroup: { columns: 1024 } },
+  });
+  runtime.drain();
+  expect(runtime.batches[3]?.ops).toContainEqual({
+    op: "patch",
+    id: 65536,
+    props: { focus_group: "reset" },
+  });
+  expect(
+    runtime.batches[3]?.ops.some(
+      (op) =>
+        op.op === "patch" &&
+        JSON.stringify(op.props.focus_group) ===
+          JSON.stringify({ set: { ...canonical, columns: 1024 } }),
+    ),
+  ).toBe(true);
+});
+
+test.each([
+  { columns: 0 },
+  { columns: 1025 },
+  { columns: 7.5 },
+  { columns: "7" },
+  { columns: null },
+  { orientation: "horizontal", columns: 7 },
+  { orientation: "vertical", columns: 7 },
+])("invalid grid focusGroup %j fails before a batch", (focusGroup) => {
+  const runtime = realm(script);
+  runtime.api.accessible({ view: { focusGroup } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(0);
+  expect(runtime.errors.flat().join(" ")).toContain(
+    "Invalid focusGroup declaration",
+  );
+});
+
 test("focusGroup rejects Text before a batch is submitted", () => {
   const runtime = realm(script);
   runtime.api.accessible({ text: { focusGroup: {} } });

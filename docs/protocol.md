@@ -3077,3 +3077,76 @@ leaves the stored value unchanged (A5). Commit sets a literal year (99 means
 0099), truncates the day after a year/month change, then clamps min/max (A4).
 Backspace removes a digit, including to an empty buffer. Timers and separators
 are renderer concerns (DP-4); core contains neither.
+
+## Version 47: focus group columns
+
+Host interface remains 3. Version 46 bundles and hosts are incompatible with version 47.
+This amends the Version 32 `focus_group` declaration.
+
+```json
+{
+  "focus_group": {
+    "orientation": "both",
+    "wrap": false,
+    "activation": "automatic",
+    "columns": 7
+  }
+}
+```
+
+- `columns` is an optional integer in 1..=1024 (`MAX_FOCUS_GROUP_COLUMNS`). Its presence
+  makes the group a grid, and the orientation must then be `both`. Absent orientation
+  defaults to `both`, so `{"columns":7}` is valid. `columns` with `horizontal` or `vertical`,
+  0, 1025 and larger, non-integers, null and wrong types fail decode in both languages,
+  through the existing `focus_group` decode path, with no new error code. This is the
+  declaration's only cross-field rule. Without `columns`, behaviour is exactly Version 32's.
+- **Patches and equality** are as in Version 32. A `set` replaces the whole declaration, so
+  `{"set":{}}` removes `columns`. Equal declarations set no flag. A real change, including
+  one to `columns` alone, sets `NodeChange::focus_group`. Atomic rollback restores the
+  previous declaration. Serialized declarations omit `columns` when absent.
+- **Storage.** `FocusGroup` is two bytes with alignment 1: a one-byte configuration with
+  spare discriminants (16 grid values carry wrap, activation and the high two bits of
+  `columns - 1`), plus the low byte. `Option<FocusGroup>` uses the byte of `Props` that was
+  padding, so `Props` stays 64 bytes. `PropsPatch` had no spare byte, so the `focus_group`
+  patch moved into the shared rare `ViewPatch` storage (the same place as `layer`), and
+  `PropsPatch` stays 120 bytes and `Op` 128. Reads through `PropsPatch` still compile by
+  `Deref`; Rust code that builds a patch names `view: ViewPatch { focus_group, .. }`.
+- **JS.** `View.focusGroup.columns` (also forwarded by Pressable) has the same rules. The
+  type allows `columns` only with orientation `both` or absent. The runtime check throws
+  `Invalid focusGroup declaration` before any batch. The emitter fills orientation, wrap
+  and activation as before. It never defaults `columns`: it sends `columns` only when
+  declared, and compares it with the other fields, so an equal canonical declaration sends
+  nothing.
+- **Native meaning (grid).** The cells are the group's direct children, in order. Hidden
+  cells and cells with no stop still count as positions. The current cell is the child of
+  the group on the focused target's ancestor path. Left/Right target the cell ±1 away;
+  Up/Down target the cell ±`columns` away. A cell is eligible when it yields a focus stop:
+  the cell itself, a nested group's entry, or the first stop in its subtree in forward
+  pre-order (that stop is focused).
+  - If the target cell exists and is eligible, it is focused.
+  - When the target is missing (past either end of the group), the key is consumed with
+    no move: the grid's outer edges never move sideways within a row.
+  - When the target exists but is ineligible, focus moves to the eligible cell nearest
+    the target among the cells strictly between the current cell and the target. If
+    there is no such cell, the key is consumed with no move.
+  - Up/Down never wrap. For Left/Right there are no cells between, so a missing or
+    ineligible neighbour means no move. **Wrap choice.** When `wrap` is true and the
+    current cell is the group's first cell (Left) or last cell (Right), the walk continues
+    cell by cell from the opposite end, stopping before the current cell. With at most one
+    stop per cell, this reaches the same stop as Version 32's wrapping pre-order walk.
+  - Home/End, entry and Tab are unchanged. A grid consumes all four arrows (orientation
+    `both`), and keys bubble to outer groups as in Version 32. With
+    `activation: "automatic"`, a key that moves focus presses the new stop. A key that does
+    not move focus presses nothing.
+  - **Cost.** Every step is a `next_sibling`/`previous_sibling` link: at most `columns`
+    steps toward the target and `columns` back. A key therefore costs O(`columns`) visits
+    plus the existing ancestor walk, and never scans the group. The exceptions are nested
+    stops inside a cell, which cost that cell's subtree, and the edge wrap, which is
+    bounded like Version 32's walk.
+  - It runs natively with no JS responder. Accessibility is unchanged: orientation `both`
+    is published as before.
+- **Shared fixture.** `fixtures/protocol/focus-group-columns.json` holds accept cases
+  (`{"columns":7}`, `{"orientation":"both","columns":1}`, 1024, 257) and reject cases (0,
+  1025, 65536, -1, 7.5, "7", null, true, and `columns` with `horizontal` or `vertical`).
+  Each reject case appears both in a create and in a patch `set`. Rust serde, QuickJS and
+  the TypeScript schema all run it.

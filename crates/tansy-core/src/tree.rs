@@ -2140,7 +2140,6 @@ impl Tree {
             Patch::Reset => current.list = None,
             Patch::Set(value) => current.list = Some(Box::new(value)),
         }
-        patch_optional(&mut current.focus_group, props.focus_group);
         apply_view_patch(current, props.view);
         match props.accessibility.map(|accessibility| *accessibility) {
             None | Some(Patch::Keep) => {}
@@ -3821,6 +3820,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.outline_row, update.outline_row);
     patch_optional(&mut current.table, update.table);
     patch_optional(&mut current.table_cell, update.table_cell);
+    patch_optional(&mut current.focus_group, update.focus_group);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}

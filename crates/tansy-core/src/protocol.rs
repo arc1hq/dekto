@@ -88,19 +88,42 @@ pub enum FocusGroupActivation {
     Automatic,
 }
 
+/// Largest `columns` a grid focus group may declare (protocol v47).
+pub const MAX_FOCUS_GROUP_COLUMNS: u16 = 1024;
+
+/// Why a grid focus-group declaration cannot be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FocusGroupError {
+    /// `columns` was outside `1..=MAX_FOCUS_GROUP_COLUMNS`.
+    #[error("focus_group columns must be an integer in 1..=1024")]
+    ColumnsRange,
+    /// `columns` was declared on a group whose orientation is not `both`.
+    #[error("focus_group columns requires orientation both")]
+    ColumnsOrientation,
+}
+
 /// View-only declaration of native group navigation; contains no live focus state.
-/// Packed into one byte with spare discriminants so an optional declaration fits existing node padding.
+///
+/// Two bytes with alignment one: the configuration byte keeps spare discriminants, so
+/// `Option` and `Patch` of a declaration also occupy two bytes and `Props` keeps its
+/// size. A grid declaration (`columns`) always has orientation `both`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "MapOnly<focus_group::Wire>", into = "focus_group::Wire")
+    serde(try_from = "MapOnly<focus_group::Wire>", into = "focus_group::Wire")
 )]
-pub struct FocusGroup(FocusGroupConfig);
+pub struct FocusGroup {
+    config: FocusGroupConfig,
+    /// Low eight bits of `columns - 1` in a grid declaration; always zero otherwise,
+    /// so derived equality compares declarations.
+    columns_low: u8,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Axis occupies bits 2–3, non-wrapping bit 1, automatic activation bit 0.
-// Unused discriminants let Option and Patch also occupy one byte.
+// Automatic activation is bit 0 and non-wrapping bit 1. Below 16, bits 2–3 hold the
+// axis. From 16 (bit 4, a grid of orientation both), bits 2–3 hold the high two bits
+// of `columns - 1`. Unused discriminants let Option and Patch occupy no extra byte.
 #[repr(u8)]
 enum FocusGroupConfig {
     BothWrapManual,
@@ -115,17 +138,36 @@ enum FocusGroupConfig {
     VerticalWrapAutomatic,
     VerticalStopManual,
     VerticalStopAutomatic,
+    // Grid0 holds columns 1..=256, Grid1 257..=512, Grid2 513..=768, Grid3 769..=1024.
+    Grid0WrapManual = 16,
+    Grid0WrapAutomatic,
+    Grid0StopManual,
+    Grid0StopAutomatic,
+    Grid1WrapManual,
+    Grid1WrapAutomatic,
+    Grid1StopManual,
+    Grid1StopAutomatic,
+    Grid2WrapManual,
+    Grid2WrapAutomatic,
+    Grid2StopManual,
+    Grid2StopAutomatic,
+    Grid3WrapManual,
+    Grid3WrapAutomatic,
+    Grid3StopManual,
+    Grid3StopAutomatic,
 }
 
+const GRID_BIT: u8 = 16;
+
 impl FocusGroup {
-    /// Constructs a complete declaration with no allocation.
+    /// Constructs a complete non-grid declaration with no allocation.
     #[must_use]
     pub const fn new(
         orientation: FocusGroupOrientation,
         wrap: bool,
         activation: FocusGroupActivation,
     ) -> Self {
-        Self(match (orientation, wrap, activation) {
+        let config = match (orientation, wrap, activation) {
             (FocusGroupOrientation::Both, true, FocusGroupActivation::Manual) => {
                 FocusGroupConfig::BothWrapManual
             }
@@ -162,13 +204,63 @@ impl FocusGroup {
             (FocusGroupOrientation::Vertical, false, FocusGroupActivation::Automatic) => {
                 FocusGroupConfig::VerticalStopAutomatic
             }
+        };
+        Self {
+            config,
+            columns_low: 0,
+        }
+    }
+
+    /// Returns this declaration as a grid of `columns` cells per row, keeping `wrap`
+    /// and `activation`. Fails unless the orientation is `both` and `columns` is in
+    /// `1..=MAX_FOCUS_GROUP_COLUMNS`.
+    ///
+    /// # Errors
+    ///
+    /// [`FocusGroupError::ColumnsOrientation`] for a horizontal or vertical group, and
+    /// [`FocusGroupError::ColumnsRange`] for zero or more than 1024 columns.
+    pub fn with_columns(self, columns: u16) -> Result<Self, FocusGroupError> {
+        if self.orientation() != FocusGroupOrientation::Both {
+            return Err(FocusGroupError::ColumnsOrientation);
+        }
+        if columns == 0 || columns > MAX_FOCUS_GROUP_COLUMNS {
+            return Err(FocusGroupError::ColumnsRange);
+        }
+        let [high, columns_low] = (columns - 1).to_be_bytes();
+        let config = match (high, self.wrap(), self.activation()) {
+            (0, true, FocusGroupActivation::Manual) => FocusGroupConfig::Grid0WrapManual,
+            (0, true, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid0WrapAutomatic,
+            (0, false, FocusGroupActivation::Manual) => FocusGroupConfig::Grid0StopManual,
+            (0, false, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid0StopAutomatic,
+            (1, true, FocusGroupActivation::Manual) => FocusGroupConfig::Grid1WrapManual,
+            (1, true, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid1WrapAutomatic,
+            (1, false, FocusGroupActivation::Manual) => FocusGroupConfig::Grid1StopManual,
+            (1, false, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid1StopAutomatic,
+            (2, true, FocusGroupActivation::Manual) => FocusGroupConfig::Grid2WrapManual,
+            (2, true, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid2WrapAutomatic,
+            (2, false, FocusGroupActivation::Manual) => FocusGroupConfig::Grid2StopManual,
+            (2, false, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid2StopAutomatic,
+            // The range check above bounds `columns - 1` by 1023, so `high` is 3 here.
+            (_, true, FocusGroupActivation::Manual) => FocusGroupConfig::Grid3WrapManual,
+            (_, true, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid3WrapAutomatic,
+            (_, false, FocusGroupActivation::Manual) => FocusGroupConfig::Grid3StopManual,
+            (_, false, FocusGroupActivation::Automatic) => FocusGroupConfig::Grid3StopAutomatic,
+        };
+        debug_assert!(high <= 3, "columns - 1 fits in ten bits");
+        Ok(Self {
+            config,
+            columns_low,
         })
     }
 
-    /// Returns the declared arrow-key axes.
+    /// Returns the declared arrow-key axes; every grid declaration is `both`.
     #[must_use]
     pub const fn orientation(self) -> FocusGroupOrientation {
-        match self.0 as u8 / 4 {
+        let code = self.config as u8;
+        if code & GRID_BIT != 0 {
+            return FocusGroupOrientation::Both;
+        }
+        match code / 4 {
             1 => FocusGroupOrientation::Horizontal,
             2 => FocusGroupOrientation::Vertical,
             _ => FocusGroupOrientation::Both,
@@ -178,17 +270,29 @@ impl FocusGroup {
     /// Returns whether navigation wraps at either end.
     #[must_use]
     pub const fn wrap(self) -> bool {
-        self.0 as u8 & 2 == 0
+        self.config as u8 & 2 == 0
     }
 
     /// Returns the declaration's activation policy.
     #[must_use]
     pub const fn activation(self) -> FocusGroupActivation {
-        if self.0 as u8 & 1 == 0 {
+        if self.config as u8 & 1 == 0 {
             FocusGroupActivation::Manual
         } else {
             FocusGroupActivation::Automatic
         }
+    }
+
+    /// Returns the grid row length, in `1..=MAX_FOCUS_GROUP_COLUMNS`, or `None` for a
+    /// group that is not a grid.
+    #[must_use]
+    pub fn columns(self) -> Option<std::num::NonZeroU16> {
+        let code = self.config as u8;
+        if code & GRID_BIT == 0 {
+            return None;
+        }
+        let high = (code >> 2) & 3;
+        std::num::NonZeroU16::new(u16::from_be_bytes([high, self.columns_low]) + 1)
     }
 }
 
@@ -204,7 +308,7 @@ impl Default for FocusGroup {
 
 #[cfg(feature = "serde")]
 mod focus_group {
-    use super::{FocusGroup, FocusGroupActivation, FocusGroupOrientation};
+    use super::{FocusGroup, FocusGroupActivation, FocusGroupError, FocusGroupOrientation};
 
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -215,15 +319,28 @@ mod focus_group {
         wrap: bool,
         #[serde(default)]
         activation: FocusGroupActivation,
+        // `present` makes an explicit null a decode error rather than absence.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::present"
+        )]
+        columns: Option<u16>,
     }
 
     const fn wrap_default() -> bool {
         true
     }
 
-    impl From<super::MapOnly<Wire>> for FocusGroup {
-        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
-            Self::new(wire.orientation, wire.wrap, wire.activation)
+    impl TryFrom<super::MapOnly<Wire>> for FocusGroup {
+        type Error = FocusGroupError;
+
+        fn try_from(super::MapOnly(wire): super::MapOnly<Wire>) -> Result<Self, Self::Error> {
+            let group = Self::new(wire.orientation, wire.wrap, wire.activation);
+            match wire.columns {
+                Some(columns) => group.with_columns(columns),
+                None => Ok(group),
+            }
         }
     }
 
@@ -233,6 +350,7 @@ mod focus_group {
                 orientation: group.orientation(),
                 wrap: group.wrap(),
                 activation: group.activation(),
+                columns: group.columns().map(std::num::NonZeroU16::get),
             }
         }
     }
@@ -542,6 +660,8 @@ pub struct ViewPatch {
     pub table: Patch<crate::Table>,
     /// Keep, remove or replace the View-only body cell declaration.
     pub table_cell: Patch<crate::TableCell>,
+    /// Keep, remove or replace the View-only native focus-group declaration.
+    pub focus_group: Patch<FocusGroup>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -800,10 +920,9 @@ pub struct PropsPatch {
     /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
     /// an empty declaration equals resetting it.
     pub accessibility: Option<Box<Patch<crate::Accessibility>>>,
-    /// Rare View patches, stored together to preserve the patch size budget.
+    /// Rare View patches, stored together to preserve the patch size budget. Since
+    /// protocol v47 this includes `focus_group`, which grew to two bytes.
     pub view: ViewPatchStorage,
-    /// Keep, remove or replace the View-only native focus-group declaration.
-    pub focus_group: Patch<FocusGroup>,
 }
 
 /// Leaf input declaration. Live text belongs to the node's `EditState`; `value` selects
@@ -3042,9 +3161,9 @@ mod props_patch {
                 },
                 accessibility: (wire.accessibility != Patch::Keep)
                     .then(|| Box::new(wire.accessibility)),
-                focus_group: wire.focus_group,
                 // Explicit keep normalises to absence, as `list` does.
                 view: super::ViewPatch {
+                    focus_group: wire.focus_group,
                     layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
                     drop: wire.drop,
                     window_drag: wire.window_drag,
@@ -3140,7 +3259,7 @@ mod props_patch {
                     .accessibility
                     .map(|accessibility| *accessibility)
                     .unwrap_or_default(),
-                focus_group: patch.focus_group,
+                focus_group: patch.view.focus_group.clone(),
                 layer: patch
                     .view
                     .layer

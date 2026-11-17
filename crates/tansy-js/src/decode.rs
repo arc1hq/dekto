@@ -58,6 +58,8 @@ pub(crate) enum Reason {
     Type(&'static str),
     #[error(transparent)]
     Multiline(#[from] tansy_core::MultilineError),
+    #[error(transparent)]
+    FocusGroup(#[from] tansy_core::FocusGroupError),
     #[error("expected nonnegative safe integer")]
     Integer,
     #[error(transparent)]
@@ -302,6 +304,7 @@ pub(crate) struct Keys {
     orientation: Persistent<Atom<'static>>,
     wrap: Persistent<Atom<'static>>,
     activation: Persistent<Atom<'static>>,
+    columns: Persistent<Atom<'static>>,
     layer: Persistent<Atom<'static>>,
     popover: Persistent<Atom<'static>>,
     point: Persistent<Atom<'static>>,
@@ -533,6 +536,7 @@ impl Keys {
             orientation: key("orientation")?,
             wrap: key("wrap")?,
             activation: key("activation")?,
+            columns: key("columns")?,
             layer: key("layer")?,
             popover: key("popover")?,
             point: key("point")?,
@@ -1840,6 +1844,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.orientation,
                 &self.keys.wrap,
                 &self.keys.activation,
+                &self.keys.columns,
             ],
         )?;
         let mut orientation = FocusGroupOrientation::default();
@@ -1866,7 +1871,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             })()
             .field("activation")?;
         }
-        Ok(FocusGroup::new(orientation, wrap, activation))
+        let group = FocusGroup::new(orientation, wrap, activation);
+        if present & 8 == 0 {
+            return Ok(group);
+        }
+        (|| {
+            // Out-of-range integers share the range error with 0 and 1025.
+            let columns = u16::try_from(integer(self.get(&object, &self.keys.columns)?)?)
+                .map_err(|_| fail(tansy_core::FocusGroupError::ColumnsRange.into()))?;
+            group
+                .with_columns(columns)
+                .map_err(|error| fail(error.into()))
+        })()
+        .field("columns")
     }
 
     /// Decodes the `accessibility` field at presence bit `bit` of a props shape into

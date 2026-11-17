@@ -334,13 +334,27 @@ export const styleSchema = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
+const focusGroupOptions = {
+  wrap: z.boolean(),
+  activation: z.enum(["manual", "automatic"]),
+};
 export const focusGroup = z
-  .strictObject({
-    orientation: z.enum(["horizontal", "vertical", "both"]),
-    wrap: z.boolean(),
-    activation: z.enum(["manual", "automatic"]),
-  })
-  .partial()
+  .union([
+    z
+      .strictObject({
+        orientation: z.enum(["horizontal", "vertical"]),
+        ...focusGroupOptions,
+      })
+      .partial(),
+    // A grid (v47) is two-dimensional; absent orientation defaults to `both`.
+    z
+      .strictObject({
+        orientation: z.literal("both"),
+        ...focusGroupOptions,
+        columns: z.number().int().min(1).max(1024),
+      })
+      .partial(),
+  ])
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );

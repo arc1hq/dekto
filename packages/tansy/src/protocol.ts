@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 46 as const;
+export const PROTOCOL_VERSION = 47 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -189,12 +189,24 @@ export interface Style {
   overflow?: Overflow;
   cursor?: Cursor;
 }
-/** View-only native focus navigation declaration; omitted fields use native defaults. */
-export interface FocusGroup {
-  orientation?: "horizontal" | "vertical" | "both";
-  wrap?: boolean;
-  activation?: "manual" | "automatic";
-}
+/**
+ * View-only native focus navigation declaration; omitted fields use native defaults.
+ * `columns` (v47) makes the group a grid and requires orientation `both`.
+ */
+export type FocusGroup =
+  | {
+      orientation?: "horizontal" | "vertical";
+      wrap?: boolean;
+      activation?: "manual" | "automatic";
+      columns?: never;
+    }
+  | {
+      orientation?: "both";
+      wrap?: boolean;
+      activation?: "manual" | "automatic";
+      /** Cells per row, an integer in 1..1024: Up/Down move this many cells. */
+      columns?: number;
+    };
 /**
  * View props. `scroll` is View-only. The effective style is `style`, then
  * `focus_style` while focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed, each field

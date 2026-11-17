@@ -51,7 +51,11 @@ fn all_configurations_round_trip_and_stay_compact() {
                     group
                 );
                 let patch = PropsPatch {
-                    focus_group: Patch::Set(group),
+                    view: tansy_core::ViewPatch {
+                        focus_group: Patch::Set(group),
+                        ..tansy_core::ViewPatch::default()
+                    }
+                    .into(),
                     ..PropsPatch::default()
                 };
                 assert_eq!(
@@ -61,8 +65,9 @@ fn all_configurations_round_trip_and_stay_compact() {
             }
         }
     }
-    assert_eq!(size_of::<Option<FocusGroup>>(), 1);
-    assert_eq!(size_of::<Patch<FocusGroup>>(), 1);
+    // v47 grew the declaration to two bytes for `columns`; Props kept its size.
+    assert_eq!(size_of::<Option<FocusGroup>>(), 2);
+    assert_eq!(size_of::<Patch<FocusGroup>>(), 2);
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);
     assert_eq!(size_of::<Op>(), 128);
@@ -71,9 +76,7 @@ fn all_configurations_round_trip_and_stay_compact() {
         serde_json::from_value::<FocusGroup>(json!({})).unwrap(),
         FocusGroup::default()
     );
-    println!(
-        "SEG-1 FocusGroup/Option/Patch 1/1/1; Props 64; PropsPatch 120; Op 128; NodeChange 32"
-    );
+    println!("DP-7 FocusGroup/Option/Patch 2/2/2; Props 64; PropsPatch 120; Op 128; NodeChange 32");
 }
 
 #[test]

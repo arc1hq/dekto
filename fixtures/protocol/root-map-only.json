@@ -4,7 +4,7 @@
   "acknowledgement_cases": [
     {
       "value": {
-        "version": 46
+        "version": 47
       },
       "valid": true
     },
@@ -20,7 +20,7 @@
   "startup_cases": [
     {
       "value": {
-        "version": 46,
+        "version": 47,
         "roots": [0],
         "environment": {
           "root": 0,
@@ -156,7 +156,7 @@
     },
     {
       "value": {
-        "version": 46,
+        "version": 47,
         "roots": [0],
         "environment": [
           0,

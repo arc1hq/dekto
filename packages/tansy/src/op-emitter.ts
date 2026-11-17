@@ -259,11 +259,29 @@ function warnNumeric(
   }
 }
 
+/** Every field but `columns` filled; `columns` stays absent unless declared. */
+export type CanonicalFocusGroup =
+  | {
+      orientation: "horizontal" | "vertical";
+      wrap: boolean;
+      activation: "manual" | "automatic";
+    }
+  | {
+      orientation: "both";
+      wrap: boolean;
+      activation: "manual" | "automatic";
+      columns?: number;
+    };
+
+function columnsOf(group: CanonicalFocusGroup | undefined): number | undefined {
+  return group?.orientation === "both" ? group.columns : undefined;
+}
+
 /** Canonical declaration used for equality and wire emission. */
 export function normalizeFocusGroup(
   type: string,
   group: FocusGroup | undefined,
-): Required<FocusGroup> | undefined {
+): CanonicalFocusGroup | undefined {
   if (group === undefined) return undefined;
   if (type !== "View")
     throw new TypeError(`${type} does not support focusGroup`);
@@ -272,20 +290,27 @@ export function normalizeFocusGroup(
     typeof group !== "object" ||
     Array.isArray(group) ||
     Object.keys(group).some(
-      (key) => !["orientation", "wrap", "activation"].includes(key),
+      (key) => !["orientation", "wrap", "activation", "columns"].includes(key),
     ) ||
     (group.orientation !== undefined &&
       !["horizontal", "vertical", "both"].includes(group.orientation)) ||
     (group.wrap !== undefined && typeof group.wrap !== "boolean") ||
     (group.activation !== undefined &&
-      !["manual", "automatic"].includes(group.activation))
+      !["manual", "automatic"].includes(group.activation)) ||
+    (group.columns !== undefined &&
+      (!Number.isInteger(group.columns) ||
+        group.columns < 1 ||
+        group.columns > 1024 ||
+        (group.orientation ?? "both") !== "both"))
   )
     throw new TypeError("Invalid focusGroup declaration");
-  return {
-    orientation: group.orientation ?? "both",
-    wrap: group.wrap ?? true,
-    activation: group.activation ?? "manual",
-  };
+  const wrap = group.wrap ?? true;
+  const activation = group.activation ?? "manual";
+  if (group.orientation === "horizontal" || group.orientation === "vertical")
+    return { orientation: group.orientation, wrap, activation };
+  return group.columns === undefined
+    ? { orientation: "both", wrap, activation }
+    : { orientation: "both", wrap, activation, columns: group.columns };
 }
 
 /** Only a View can be a split container or a pane. */
@@ -1037,7 +1062,8 @@ export function createEmitter(
     const focusGroupChanged =
       focusGroup?.orientation !== oldFocusGroup?.orientation ||
       focusGroup?.wrap !== oldFocusGroup?.wrap ||
-      focusGroup?.activation !== oldFocusGroup?.activation;
+      focusGroup?.activation !== oldFocusGroup?.activation ||
+      columnsOf(focusGroup) !== columnsOf(oldFocusGroup);
     const layerChanged = !equalLayer(props.layer, instance.props.layer);
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged

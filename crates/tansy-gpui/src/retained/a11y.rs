@@ -3439,13 +3439,17 @@ pub mod measurement {
                 let patch = batch(vec![Op::Patch {
                     id: id(65_536),
                     props: tansy_core::PropsPatch {
-                        focus_group: orientation.map_or(Patch::Reset, |orientation| {
-                            Patch::Set(FocusGroup::new(
-                                orientation,
-                                true,
-                                FocusGroupActivation::Manual,
-                            ))
-                        }),
+                        view: tansy_core::ViewPatch {
+                            focus_group: orientation.map_or(Patch::Reset, |orientation| {
+                                Patch::Set(FocusGroup::new(
+                                    orientation,
+                                    true,
+                                    FocusGroupActivation::Manual,
+                                ))
+                            }),
+                            ..tansy_core::ViewPatch::default()
+                        }
+                        .into(),
                         ..Default::default()
                     },
                 }]);

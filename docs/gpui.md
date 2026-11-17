@@ -5121,3 +5121,22 @@ rectangles in pattern order, for hit-testing. Tests drive both now.
 Not measured: the fill's padding and radius, and whether NSDatePicker draws a field
 bezel. Tansy draws none, beyond the leaf's own declared background and border. DP-0's
 captures were lost, and DP-9 compares both on screen.
+
+### Grid focus groups
+
+A `focus_group` with `columns` (protocol v47) is a grid. `group_key` already walks from
+the focused target up to the group, and it remembers the node it came from, which is the
+current cell. `grid_destination` handles the four arrows; Home/End fall through to
+`group_destination` unchanged. It makes up to `columns` sibling steps toward the target
+and probes that cell with `cell_stop`. A target past the grid's ends consumes the key
+without a move (DESIGN §3.3; the cells between would be a sideways move in the row). If
+the target exists but has no stop, it walks back toward the current cell with sibling
+links and takes the first cell that has a stop (AppKit's clamp, DP-0 A10). `cell_stop` returns the cell itself, a nested group's entry,
+or the first stop in the cell's subtree.
+
+Left/Right at the first or last cell with `wrap` restart from the opposite end
+(`grid_wrap`). Every sibling step and every probe is counted in `focus.visits`. The
+DP-7 tests bound a key at 4·(`columns` + depth) visits over 1,000 cells and 100 keys,
+including sparse grids where both walks run their full length. Calendar dates outside
+min/max are simply not focusable, so Up/Down onto one lands on the nearest in-range
+date between, and stays put when there is none.

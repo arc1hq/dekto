@@ -1,4 +1,5 @@
 import type {
+  FocusGroup,
   Kind,
   Length,
   Op,
@@ -18,6 +19,22 @@ export type ContractTypeChecks = [
   Reject<
     "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
   >,
+  // A grid (v47) is `both`-only at the wire and View prop types.
+  Reject<
+    { orientation: "horizontal"; columns: 7 } extends FocusGroup ? true : false
+  >,
+  Reject<
+    { orientation: "vertical"; columns: 7 } extends FocusGroup ? true : false
+  >,
+  Reject<
+    { orientation: "vertical"; columns: 7 } extends NonNullable<
+      import("./renderer.js").ViewProps["focusGroup"]
+    >
+      ? true
+      : false
+  >,
+  Assert<{ columns: 7 } extends FocusGroup ? true : false>,
+  Assert<{ orientation: "both"; columns: 7 } extends FocusGroup ? true : false>,
   Reject<{ op: "scroll_list"; id: number } extends Op ? true : false>,
   Reject<
     { op: "scroll_list"; id: number; end: false } extends Op ? true : false

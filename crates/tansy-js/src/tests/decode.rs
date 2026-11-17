@@ -386,6 +386,65 @@ fn magnitude_error_reports_path_value_and_bound() -> TestResult {
 }
 
 #[test]
+fn focus_group_columns_decode_errors_name_their_path() -> TestResult {
+    for (focus_group, message) in [
+        (
+            "{columns:0}",
+            "columns: focus_group columns must be an integer in 1..=1024",
+        ),
+        (
+            "{columns:1025}",
+            "columns: focus_group columns must be an integer in 1..=1024",
+        ),
+        (
+            "{columns:65536}",
+            "columns: focus_group columns must be an integer in 1..=1024",
+        ),
+        (
+            "{columns:7.5}",
+            "columns: expected nonnegative safe integer",
+        ),
+        ("{columns:'7'}", "columns: expected number"),
+        ("{columns:null}", "columns: expected number"),
+        (
+            "{orientation:'horizontal',columns:7}",
+            "columns: focus_group columns requires orientation both",
+        ),
+        (
+            "{orientation:'vertical',columns:7}",
+            "columns: focus_group columns requires orientation both",
+        ),
+    ] {
+        for (expression, path) in [
+            (
+                format!(
+                    "{{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{focus_group:{focus_group}}}}}}}]}}"
+                ),
+                "ops[0].kind.view.focus_group.",
+            ),
+            (
+                format!(
+                    "{{version:__tansy.startup.version,ops:[{{op:'patch',id:65536,props:{{focus_group:{{set:{focus_group}}}}}}}]}}"
+                ),
+                "ops[0].props.focus_group.set.",
+            ),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            ))?;
+            let expected = format!("{path}{message}");
+            assert!(
+                outputs.iter().any(
+                    |output| matches!(output, Output::Console { text, .. } if *text == expected)
+                ),
+                "{expression}: {outputs:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn focus_overlay_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
