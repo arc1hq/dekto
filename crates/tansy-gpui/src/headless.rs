@@ -70,6 +70,20 @@ pub struct StickyWork {
     pub admitted: usize,
 }
 
+/// Cumulative renderer work since the window was created, for benchmark gates.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderWork {
+    /// Nodes whose layout style was converted for Taffy.
+    pub styled: u64,
+    /// Taffy writes that dirty layout: changed styles, child lists and text leaves.
+    pub layout_writes: u64,
+    /// Taffy measure callbacks for text leaves.
+    pub measures: u64,
+    /// Calls into GPUI's text shaper, date-field lines included.
+    pub shapes: u64,
+}
+
 /// Per-decision placement work, separate from ordinary layout selections.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Default)]
@@ -561,6 +575,20 @@ impl Headless {
     pub fn sticky_work(&mut self) -> StickyWork {
         self.context
             .update(|_, cx| self.view.read(cx).renderer.sticky_benchmark_work())
+    }
+
+    /// Reads cumulative renderer work counters without changing renderer state.
+    #[cfg(feature = "test-support")]
+    pub fn render_work(&mut self) -> RenderWork {
+        let counters = self
+            .context
+            .update(|_, cx| self.view.read(cx).renderer.counters());
+        RenderWork {
+            styled: counters.styled,
+            layout_writes: counters.layout_writes,
+            measures: counters.measures,
+            shapes: counters.shapes,
+        }
     }
 
     /// Reads cumulative table counters without changing renderer state or walking cells.

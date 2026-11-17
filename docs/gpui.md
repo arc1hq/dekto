@@ -5364,3 +5364,50 @@ field". VO-Up and VO-Down step the selected segment, and VoiceOver reads the new
 date. It does not name the selected segment (R10, A12): the tree publishes the same
 value whether or not the field is focused and whichever segment is selected. DP-9
 probes the AX tree on screen. Nothing here has been heard through VoiceOver.
+
+### DatePicker costs
+
+DP-9a measures DESIGN §7 with `render_timing --date-keys-only` and
+`--calendar-keys-only` (release, headless, no JS responder, test shaper) and the
+`calendar_page` case of `scripts/benchmark.mjs`, on an Apple M4 Pro. Each cell is the
+lowest to highest of three runs, each `render_timing` run alternated with
+`--stepper-only`; 100 samples after 20 warm-ups. A key sample is GPUI key dispatch plus the one frame it draws.
+
+| Shape                                | Median         | p95            | p99            | §7 target           |
+| ------------------------------------ | -------------- | -------------- | -------------- | ------------------- |
+| `steppers_up` (numeric Up)           | 4.8–5.0 µs     | 5.0–5.8 µs     | 5.3–6.3 µs     | baseline            |
+| `date_up` (month segment)            | 5.3–5.8 µs     | 5.6–6.4 µs     | 5.8–7.5 µs     | p99 ≤ 1.2× baseline |
+| `steppers_up` dispatch only          | 1.00–1.04 µs   | 1.13–1.21 µs   | 1.25–1.29 µs   | baseline            |
+| `date_up` dispatch only              | 1.13–1.21 µs   | 1.25–1.38 µs   | 1.29–1.54 µs   | p99 ≤ 1.2× baseline |
+| `date_digit` (buffers)               | 6.5 µs         | 6.8–7.1 µs     | 7.1–8.5 µs     | O(1), one line      |
+| `date_digit_commit`                  | 6.2–6.5 µs     | 6.8–6.9 µs     | 6.8–8.6 µs     | O(1), one line      |
+| `steppers_1000` quiet (475 visible)  | 0.411–0.412 ms | 0.424–0.430 ms | 0.435–0.484 ms | none                |
+| `date_quiet_1000` (133 visible)      | 0.164–0.165 ms | 0.167–0.171 ms | 0.171–0.181 ms | reshapes nothing    |
+| `date_quiet_1000_wide` (475 visible) | 0.621–0.626 ms | 0.634–0.640 ms | 0.639–0.670 ms | reshapes nothing    |
+| `grid_42` Down/Right/Up/Left         | 5.2–5.8 µs     | 6.0–6.3 µs     | 6.0–7.1 µs     | O(columns)          |
+| `grid_1000_c7`, `grid_1000_c100`     | 22.0–22.8 µs   | 22.8–25.4 µs   | 23.1–37.1 µs   | O(columns)          |
+| `calendar_page` (Node, JS emit)      | 0.635–0.640 ms | 0.690–0.716 ms | —              | p50 ≤ 2 ms          |
+
+- **Field keys.** §7's p99 is key-to-frame-request, the `dispatch` row (about 1.1 µs);
+  `key_frame` adds the drawn frame. `date_up` / `steppers_up` in the three interleaved
+  runs: dispatch 1.08–1.16 at the median and 1.03, 1.07 and 1.19 at p99; key frame
+  1.12–1.15 at the median and 1.02, 0.97 and 1.42 at p99. A later pair of runs gave
+  dispatch p99 2.66 and then 1.07 (key frame 3.41 and 1.04): one run right after a
+  build had 19 µs outliers. A p99 of 100 samples is the second-slowest key, so at these
+  sizes one scheduler hiccup decides it. The target holds for dispatch at p99 in four
+  runs of five, and the median ratio stays at 1.04–1.24. Every date key converted no
+  style, wrote no layout, measured no text and shaped at most one line (the maximum seen
+  was one; a numeric Up shapes none). These are run gates. Five seconds of clock over
+  the focused, committed field drew no frame and ran no queued callback (A1).
+- **Quiet date frames** shape nothing and write no layout (gate). Per visible leaf a quiet
+  date frame costs about 1.3 µs against 0.87 µs for a numeric Stepper (`_wide` against
+  `steppers_1000`, 475 visible leaves each): the shaped line and its runs paint on top of
+  the unchanged arrow chrome. §7 sets no quiet-frame target.
+- **Grid keys** made at most 10 focus visits per key at 7 columns and 103 at 100 columns
+  (bounds 40 and 412; totals 700 and 5,350 over 100 keys), so a key is linear in
+  `columns`. The 1,000-cell key frame is the frame of 1,000 ringed cells, not the walk.
+- **Calendar paging** emits one batch per page. Paging Nov ↔ Dec 2026 emits 56 creates, 56
+  appends, 28 inserts, 28 removes, 28 destroys, 15 patches and 1 text. That is 28 cells
+  replaced, under §7's 42, but each cell is two nodes (Text and Raw), so 56 created nodes
+  exceed a reading of the target as nodes. Node's JIT, not QuickJS, ran it, so the
+  timing is a lower bound on the device.

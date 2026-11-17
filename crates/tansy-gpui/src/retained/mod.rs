@@ -2109,7 +2109,7 @@ impl Renderer {
         self.layout.margin_reads() + self.animation.margin_queries()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn counters(&self) -> Counters {
         self.counters
     }
