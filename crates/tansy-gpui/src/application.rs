@@ -694,8 +694,9 @@ impl Surface {
 
     /// Settles the date segment cursor with focus (a blur or deactivation commits the
     /// buffer, a controlled replacement drops it), then owns the one 500 ms wake of a
-    /// pending digit buffer (A1): armed for the buffer's generation, replaced when a
-    /// digit or Backspace moves it, cancelled when the buffer commits or is dropped.
+    /// pending digit buffer (A1): armed for an armed buffer's generation, replaced when
+    /// a digit (accepted or rejected, NP-1 R2) moves it, cancelled when a Backspace
+    /// leaves the buffer unarmed (R1) or the buffer commits or is dropped.
     /// An idle field arms nothing and requests no frame. The activation observer calls
     /// it after `window_active`, so deactivation commits; the frame its notify
     /// requests delivers the `value_change`.

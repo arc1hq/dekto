@@ -151,7 +151,10 @@ fn replace(mut date: CivilDate, segment: DateSegment, value: i32) -> i32 {
     epoch
 }
 
-/// Steps with year/month carry and day truncation, then clamps to the range.
+/// Steps one segment, then clamps to the range. A day step moves one epoch day, so
+/// it carries across months and years as `NSDatePicker` does (day 1 Down is the
+/// previous month's last day); a month step carries into the year; a month or year
+/// step truncates the day to the target month's length.
 /// Unsupported values are first clamped to the civil domain; reversed bounds
 /// collapse to their lower bound. No caller input can overflow or panic.
 #[must_use]
@@ -195,28 +198,45 @@ pub fn date_step(
     clamp(next, min, max)
 }
 
-/// Result of appending a digit. Rejection preserves the buffer and tells the
-/// renderer to commit it (A3); completion tells it to commit at once and keep the
-/// same segment selected (P2: typing never advances; a separator does).
+/// Result of appending a digit (NP-1 rule R2). Completeness is by value: a buffer is
+/// complete once no further digit could keep it in range. Typing never advances the
+/// segment (P2); a separator does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushOutcome {
-    /// More digits may be appended.
+    /// The digit was appended and more may follow: the renderer (re)arms its commit
+    /// timer. A zero buffer ("0") is pending too, and commits to nothing.
     Pending,
-    /// The segment is complete.
+    /// The digit was appended and the segment is complete: commit at once.
     Complete,
-    /// Invalid append; commit the preserved buffer.
+    /// The digit would leave the segment's range: it was dropped, the buffer is
+    /// unchanged and still open, and the renderer re-arms its timer from this key.
     Rejected,
 }
 
-/// One segment's pending digits, bound to the current other segments.
-/// Leading zero is allowed as a prefix; committing an all-zero buffer leaves the
-/// stored date unchanged. Separators and the 500 ms timer belong to the renderer.
+/// One segment's edit buffer (NP-1 rules R1 and R2), bound to the current other
+/// segments: empty, or a number shown as its unpadded decimal digits. Typed leading
+/// zeroes collapse into the value, so a zero buffer shows one "0". Committing an
+/// empty or zero buffer leaves the stored date unchanged. The commit timer belongs
+/// to the renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingDigits {
     context: CivilDate,
     segment: DateSegment,
     number: i32,
+    /// Digits shown: 0 for an empty buffer, else the decimal digit count of
+    /// `number` (1 for zero).
     length: u8,
+}
+
+/// Decimal digits of a buffer value in 0..=9999, counting zero as one digit.
+fn digit_count(number: i32) -> u8 {
+    debug_assert!((0..=9999).contains(&number));
+    match number {
+        ..=9 => 1,
+        10..=99 => 2,
+        100..=999 => 3,
+        _ => 4,
+    }
 }
 
 impl PendingDigits {
@@ -233,63 +253,107 @@ impl PendingDigits {
         })
     }
 
-    /// Number of digits, including leading zeroes.
+    /// The buffer a Backspace starts on a segment with no buffer (R1): the stored
+    /// field's displayed digits minus the last. `padded` says the field displays at
+    /// least two digits, so day 5 shows "05" and leaves a zero buffer ("0"), while an
+    /// unpadded "5" leaves an empty one. Day 17 leaves 1; year 2026 leaves 202.
+    ///
+    /// # Errors
+    /// Returns an error for an unsupported epoch day.
+    pub fn backspaced(
+        value: i32,
+        segment: DateSegment,
+        padded: bool,
+    ) -> Result<Self, DateRangeError> {
+        let mut buffer = Self::new(value, segment)?;
+        let stored = match segment {
+            DateSegment::Year => buffer.context.year,
+            DateSegment::Month => buffer.context.month,
+            DateSegment::Day => buffer.context.day,
+        };
+        let shown = if padded {
+            digit_count(stored).max(2)
+        } else {
+            digit_count(stored)
+        };
+        buffer.number = stored / 10;
+        buffer.length = if shown > 1 {
+            digit_count(buffer.number)
+        } else {
+            0
+        };
+        Ok(buffer)
+    }
+
+    /// Number of digits shown: 0 when empty, 1 for a zero buffer.
     #[must_use]
     pub const fn len(&self) -> u8 {
         self.length
     }
 
-    /// Whether committing must leave the stored date unchanged.
+    /// Whether the buffer holds no digit; it paints its segment's fill only.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.length == 0
     }
 
-    /// Pending numeric digits (use len to preserve leading zeroes when painting).
+    /// The buffer's value; 0 for an empty or zero buffer (see `len`).
     #[must_use]
     pub const fn number(&self) -> i32 {
         self.number
     }
 
-    /// Appends only valid prefixes, preserving existing digits on rejection.
-    pub fn push(&mut self, digit: u8) -> PushOutcome {
-        let limit = if self.segment == DateSegment::Year {
-            4
-        } else {
-            2
-        };
-        if digit > 9 || self.length >= limit {
-            return PushOutcome::Rejected;
-        }
-        let candidate = self.number * 10 + i32::from(digit);
-        let maximum = match self.segment {
+    /// Whether a commit stores this buffer (R1.5, R2.4): a value of at least 1. The
+    /// upper bound holds by construction, since `push` never admits an out-of-range
+    /// value and a Backspace remainder is below the stored field.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.number >= 1
+    }
+
+    /// The segment's largest value for the current other segments.
+    fn maximum(&self) -> i32 {
+        match self.segment {
             DateSegment::Year => 9999,
             DateSegment::Month => 12,
             DateSegment::Day => bounded_month_length(self.context.year, self.context.month),
-        };
-        if candidate > maximum || (candidate == 0 && self.length + 1 == limit) {
+        }
+    }
+
+    /// Appends `digit` by R2: `c = number·10 + digit` against the segment's real
+    /// range. Out of range drops the digit and keeps the buffer; otherwise the buffer
+    /// becomes `c`, complete when `c·10` exceeds the maximum (a year at four digits).
+    pub fn push(&mut self, digit: u8) -> PushOutcome {
+        if digit > 9 {
+            return PushOutcome::Rejected;
+        }
+        let maximum = self.maximum();
+        let candidate = self.number * 10 + i32::from(digit);
+        if candidate > maximum {
             return PushOutcome::Rejected;
         }
         self.number = candidate;
-        self.length += 1;
-        if self.length == limit || (self.segment != DateSegment::Year && candidate * 10 > maximum) {
+        self.length = digit_count(candidate);
+        if candidate * 10 > maximum {
             PushOutcome::Complete
         } else {
             PushOutcome::Pending
         }
     }
 
-    /// Removes the last digit; empty buffers stay empty.
+    /// Removes the last digit (R1.2): one digit becomes empty; empty stays empty.
     pub fn pop(&mut self) {
         self.number /= 10;
         self.length = self.length.saturating_sub(1);
+        debug_assert!(self.length == 0 || self.length == digit_count(self.number));
     }
 
-    /// Sets this buffer's segment on the current stored date, truncates its day
-    /// if needed, then clamps min/max. Empty or zero prefixes keep value unchanged.
+    /// Sets this buffer's segment on the current stored date literally (year 202 is
+    /// year 202), truncates its day if needed, then clamps min/max (A4). An empty or
+    /// zero buffer is discarded: the value comes back unchanged.
     #[must_use]
     pub fn commit(&self, value: i32, segment: DateSegment, min: i32, max: i32) -> i32 {
-        if self.is_empty() || self.number == 0 {
+        if !self.is_valid() {
             return value;
         }
         match civil_from_days(value) {

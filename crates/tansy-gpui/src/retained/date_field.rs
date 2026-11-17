@@ -334,8 +334,8 @@ impl Format {
     }
 
     /// The field text and each segment's byte range: `value`'s fields, except that a
-    /// nonempty `pending` buffer shows its raw digits in its segment, unpadded but with
-    /// the leading zeroes typed (A1).
+    /// nonempty `pending` buffer shows its digits in its segment unpadded, so a zero
+    /// buffer shows one "0" (R1, R2); the slot layout right-aligns them.
     fn display(&self, date: CivilDate, pending: Option<PendingShown>) -> (String, Ranges) {
         let mut text = String::with_capacity(self.locale.date_pattern.len() + 3 * MAX_FIELD_BYTES);
         let mut ranges = Ranges::default();
@@ -650,18 +650,29 @@ struct Leaf {
     /// The segment cursor: renderer state, meaningful only while the leaf has focus.
     /// `None` selects the pattern's first segment, as Tab entry does.
     cursor: Option<DateSegment>,
-    /// Digits typed into the cursor's segment and not yet committed (A1, A5).
-    pending: Option<PendingDigits>,
-    /// The value revision `pending` was started against: a different live revision
-    /// means JS (or another native edit) replaced the value, and the buffer is
-    /// dropped, never committed over it.
-    pending_revision: u64,
+    /// The cursor segment's edit buffer, not yet committed (NP-1 R1, R2).
+    pending: Option<Buffer>,
     shaped: Option<Shaped>,
     /// Segment rectangles from the latest recording, in window points.
     segments: Option<PerSegment<Bounds<Pixels>>>,
     /// The accessibility value for one (value, locale revision). Interior, because
     /// snapshot builds read the renderer; taken and put back, never borrowed across.
     spoken: Cell<Option<Spoken>>,
+}
+
+/// A date leaf's edit buffer and what the renderer keeps beside it. One value, so a
+/// clear can never leave a stale revision or timer flag behind.
+#[derive(Debug, Clone, Copy)]
+struct Buffer {
+    digits: PendingDigits,
+    /// The value revision the buffer was started against: a different live revision
+    /// means JS (or another native edit) replaced the value, and the buffer is
+    /// dropped, never committed over it.
+    revision: u64,
+    /// Whether the 500 ms commit timer runs for it. Every typed digit arms it, a
+    /// rejected one included (R2); a Backspace never does and cancels it (R1.3), so a
+    /// Backspace remainder waits for the next key or blur.
+    armed: bool,
 }
 
 /// One date leaf's formatted long date and what it was formatted from.
@@ -1010,14 +1021,15 @@ impl DateFields {
             .unwrap_or(self.format.order[0])
     }
 
-    /// The pending-digit deadline's tag while the focused leaf holds a buffer
-    /// (nonempty or empty), `None` otherwise: an idle field has no deadline.
+    /// The pending-digit deadline's tag while the focused leaf holds an armed buffer
+    /// (one a digit last edited), `None` otherwise: an idle field and a Backspace
+    /// remainder have no deadline.
     pub(super) fn deadline(&self) -> Option<u64> {
         let id = self.focused?;
         self.leaves
             .get(&id)?
             .pending
-            .is_some()
+            .is_some_and(|buffer| buffer.armed)
             .then_some(self.generation)
     }
 
@@ -1046,12 +1058,18 @@ impl DateFields {
             .unwrap_or_else(|| unreachable!("callers name a restyled date leaf"))
     }
 
-    /// Replaces `id`'s buffer, moving the timer tag.
-    fn set_pending(&mut self, id: NodeId, pending: Option<PendingDigits>, revision: u64) {
+    /// Replaces `id`'s buffer, moving the timer tag: an armed buffer's timer restarts
+    /// from now, and any other change cancels it.
+    fn set_pending(&mut self, id: NodeId, pending: Option<Buffer>) {
         self.generation = self.generation.wrapping_add(1);
-        let leaf = self.leaf_mut(id);
-        leaf.pending = pending;
-        leaf.pending_revision = revision;
+        self.leaf_mut(id).pending = pending;
+    }
+
+    /// Whether `segment` displays at least two digits in the locale's pattern.
+    fn padded(&self, segment: DateSegment) -> bool {
+        self.format.parts.iter().any(|part| {
+            matches!(part, Part::Field { segment: field, padded: true } if *field == segment)
+        })
     }
 
     /// Whether `node` is a date leaf whose declared `arrows` differs from the one its
@@ -1167,11 +1185,12 @@ impl DateFields {
         let segment = leaf.cursor.unwrap_or(format.order[0]);
         let pending = leaf
             .pending
-            .filter(|pending| !pending.is_empty())
-            .map(|pending| PendingShown {
+            .map(|buffer| buffer.digits)
+            .filter(|digits| !digits.is_empty())
+            .map(|digits| PendingShown {
                 segment,
-                number: pending.number(),
-                len: pending.len(),
+                number: digits.number(),
+                len: digits.len(),
             });
         let key = ShapeKey {
             value,
@@ -1202,8 +1221,8 @@ impl DateFields {
         let colors = frame.colors;
         let opacity = frame.opacity;
         let ink = look.ink(colors, stepper.disabled).opacity(opacity);
-        // An empty buffer blanks its segment (A5) whether or not the fill shows.
-        let blank = leaf.pending.is_some_and(|pending| pending.is_empty());
+        // An empty buffer blanks its segment (R1) whether or not the fill shows.
+        let blank = leaf.pending.is_some_and(|buffer| buffer.digits.is_empty());
         let highlighted = frame.emphasized && !stepper.disabled;
         let selected_ink = if blank {
             Some(Hsla::transparent_black())
@@ -1218,13 +1237,15 @@ impl DateFields {
             ink,
             selected_ink,
         );
-        let bezel_colors = bezel_colors(&colors.stepper);
+        // The appearance lane picks the bezel pair with the rest of the Stepper
+        // chrome. A disabled field keeps its bezel; its ink and arrows dim instead.
+        let stepper_colors = &colors.stepper;
         Recorded {
             bezel: Bezel {
                 bounds: snapped(bezel(bounds, &look), snap),
                 colors: BezelColors {
-                    fill: bezel_colors.fill.opacity(opacity),
-                    border: bezel_colors.border.opacity(opacity),
+                    fill: stepper_colors.bezel.opacity(opacity),
+                    border: stepper_colors.bezel_border.opacity(opacity),
                 },
             },
             arrows: look.arrows.then(|| Arrows {
@@ -1387,31 +1408,6 @@ fn snapped(bounds: Bounds<Pixels>, snap: impl Fn(Pixels) -> Pixels) -> Bounds<Pi
     )
 }
 
-/// The bezel's fill and border for the appearance (CUA-2 captures: Light fill 255 and
-/// border 243 over white; Dark fill 30 and border 40). The renderer's only appearance
-/// signal is the Stepper chrome the appearance lane picked, whose face is light in
-/// Light and dark in Dark. The bezel is the same for a disabled field, whose ink and
-/// arrows dim instead, as a disabled Stepper's do.
-fn bezel_colors(stepper: &crate::selection_colors::StepperColors) -> BezelColors {
-    let grey = |level: f32| Hsla {
-        h: 0.0,
-        s: 0.0,
-        l: level / 255.0,
-        a: 1.0,
-    };
-    if stepper.face.l < 0.5 {
-        BezelColors {
-            fill: grey(30.0),
-            border: grey(40.0),
-        }
-    } else {
-        BezelColors {
-            fill: grey(255.0),
-            border: grey(243.0),
-        }
-    }
-}
-
 /// The intrinsic size of a field whose widest text is `width` wide.
 fn intrinsic(width: Pixels, look: &Look) -> gpui::Size<Pixels> {
     let field = size(
@@ -1475,7 +1471,11 @@ impl Renderer {
             return false;
         };
         leaf.cursor = segment;
-        leaf.pending = pending;
+        leaf.pending = pending.map(|digits| Buffer {
+            digits,
+            revision: 0,
+            armed: false,
+        });
         true
     }
 
@@ -1494,7 +1494,7 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn date_cursor(&self, id: NodeId) -> Option<(DateSegment, Option<PendingDigits>)> {
         let leaf = self.date_fields.leaves.get(&id)?;
-        Some((leaf.cursor?, leaf.pending))
+        Some((leaf.cursor?, leaf.pending.map(|buffer| buffer.digits)))
     }
 
     /// Date-field recordings since this renderer began.
@@ -1539,12 +1539,6 @@ fn is_step_chord(name: &str, modifiers: Modifiers) -> bool {
         && !modifiers.control
         && !modifiers.function
         && !modifiers.shift
-}
-
-/// A new buffer for `segment` of the live `value`, which core keeps in the civil range.
-fn empty_buffer(value: i32, segment: DateSegment) -> PendingDigits {
-    PendingDigits::new(value, segment)
-        .unwrap_or_else(|_| unreachable!("core keeps a date value in range"))
 }
 
 /// A date Stepper's value or bound as an epoch day: core validates each as an integer
@@ -1641,20 +1635,24 @@ impl Renderer {
         if self.focus.inactive {
             return self.commit_date(tree, id) || repaint;
         }
-        let stale = self.date_fields.leaves.get(&id).is_some_and(|leaf| {
-            leaf.pending.is_some()
-                && date_declaration(tree, id).is_none_or(|props| {
-                    props.disabled || props.state.revision() != leaf.pending_revision
-                })
-        });
+        let stale = self
+            .date_fields
+            .leaves
+            .get(&id)
+            .and_then(|leaf| leaf.pending)
+            .is_some_and(|buffer| {
+                date_declaration(tree, id)
+                    .is_none_or(|props| props.disabled || props.state.revision() != buffer.revision)
+            });
         if stale {
-            self.date_fields.set_pending(id, None, 0);
+            self.date_fields.set_pending(id, None);
         }
         repaint || stale
     }
 
-    /// Commits date leaf `id`'s buffer (A4: the whole date then clamps to
-    /// `[min, max]`), storing and posting `value_change` when the value changes. A
+    /// Commits date leaf `id`'s buffer if it is valid, else discards it and the
+    /// stored value shows again (R1.5, R2.4); a commit then clamps the whole date to
+    /// `[min, max]` (A4), storing and posting `value_change` when the value changes. A
     /// buffer whose value was replaced since it began, or on a disabled leaf, is
     /// dropped instead. True when there was a buffer, so the segment repaints.
     pub(super) fn commit_date(&mut self, tree: &mut Tree, id: NodeId) -> bool {
@@ -1662,19 +1660,20 @@ impl Renderer {
         let Some(leaf) = self.date_fields.leaves.get(&id) else {
             return false;
         };
-        let Some(pending) = leaf.pending else {
+        let Some(buffer) = leaf.pending else {
             return false;
         };
-        let since = leaf.pending_revision;
         let segment = self.date_fields.selected(id);
-        self.date_fields.set_pending(id, None, 0);
+        self.date_fields.set_pending(id, None);
         let Some(props) = date_declaration(tree, id)
-            .filter(|props| !props.disabled && props.state.revision() == since)
+            .filter(|props| !props.disabled && props.state.revision() == buffer.revision)
         else {
             return true;
         };
         let value = epoch_day(props);
-        let next = pending.commit(value, segment, bound(props.min), bound(props.max));
+        let next = buffer
+            .digits
+            .commit(value, segment, bound(props.min), bound(props.max));
         if next != value {
             match tree.set_stepper_date(id, next) {
                 Ok(true) => self.stepper_value_changed(tree, id),
@@ -1685,13 +1684,14 @@ impl Renderer {
         true
     }
 
-    /// The pending-digit deadline's tag, `None` while no buffer is pending (A1).
+    /// The pending-digit deadline's tag, `None` while no armed buffer is pending (A1,
+    /// R1.3).
     pub(crate) fn date_deadline(&self) -> Option<u64> {
         self.date_fields.deadline()
     }
 
-    /// The 500 ms pending-digit timer fired: commits the buffer it was armed for.
-    /// True when a frame must redraw.
+    /// The 500 ms pending-digit timer fired: commits the buffer it was armed for if
+    /// it is at least 1, else discards it (R2.4). True when a frame must redraw.
     pub(crate) fn expire_date(&mut self, tree: &mut Tree, generation: u64) -> bool {
         if self.date_fields.deadline() != Some(generation) {
             return false;
@@ -1788,16 +1788,24 @@ impl Renderer {
                 true
             }
             "backspace" | "delete" => {
-                // A5: remove the last pending digit, or start an empty (blank) buffer.
+                // R1: drop the buffer's last digit, or start one from the displayed
+                // digits minus the last. Never arms the timer, and cancels one.
+                let padded = self.date_fields.padded(segment);
                 let leaf = self.date_fields.leaf_mut(id);
-                let (pending, since) = match leaf.pending {
-                    Some(mut pending) => {
-                        pending.pop();
-                        (pending, leaf.pending_revision)
+                let buffer = match leaf.pending {
+                    Some(mut buffer) => {
+                        buffer.digits.pop();
+                        buffer.armed = false;
+                        buffer
                     }
-                    None => (empty_buffer(value, segment), revision),
+                    None => Buffer {
+                        digits: PendingDigits::backspaced(value, segment, padded)
+                            .unwrap_or_else(|_| unreachable!("core keeps a date value in range")),
+                        revision,
+                        armed: false,
+                    },
                 };
-                self.date_fields.set_pending(id, Some(pending), since);
+                self.date_fields.set_pending(id, Some(buffer));
                 true
             }
             _ => {
@@ -1819,8 +1827,9 @@ impl Renderer {
         }
     }
 
-    /// Appends a typed digit (A3): a complete or rejected append commits at once and
-    /// keeps the segment selected; a pending one waits for more digits or the timer.
+    /// Appends a typed digit (R2): a complete append commits at once and keeps the
+    /// segment selected; a pending one, and a rejected digit (dropped, buffer kept),
+    /// (re)arm the 500 ms timer from this key.
     fn date_digit(
         &mut self,
         tree: &mut Tree,
@@ -1831,13 +1840,16 @@ impl Renderer {
         revision: u64,
     ) {
         let leaf = self.date_fields.leaf_mut(id);
-        let (mut pending, since) = match leaf.pending {
-            Some(pending) => (pending, leaf.pending_revision),
-            None => (empty_buffer(value, segment), revision),
-        };
-        let outcome = pending.push(digit);
-        self.date_fields.set_pending(id, Some(pending), since);
-        if outcome != PushOutcome::Pending {
+        let mut buffer = leaf.pending.unwrap_or_else(|| Buffer {
+            digits: PendingDigits::new(value, segment)
+                .unwrap_or_else(|_| unreachable!("core keeps a date value in range")),
+            revision,
+            armed: true,
+        });
+        buffer.armed = true;
+        let outcome = buffer.digits.push(digit);
+        self.date_fields.set_pending(id, Some(buffer));
+        if outcome == PushOutcome::Complete {
             self.commit_date(tree, id);
         }
     }

@@ -5206,9 +5206,9 @@ Paint. The order is the bezel, the arrow face, the selected-segment fill, then t
   the leaf less the arrow column, and with arrows 1 pt (scaled) off the top and bottom,
   24 pt of the 26 pt frame; without arrows the whole field. Its edges snap to device
   pixels. Light: fill 255, border 243; Dark: fill 30, border 40 (the CUA-2 captures), so
-  the Dark label ink (223) never sits on a white card. The renderer reaches the
-  appearance only through `SelectionColors`, whose Stepper face is light in Light and
-  dark in Dark; `bezel_colors` reads that. A disabled field keeps its bezel and dims its
+  the Dark label ink (223) never sits on a white card. The pair is
+  `StepperColors::bezel` and `bezel_border`, which `SelectionColors::with_appearance`
+  picks with the rest of the Stepper chrome (DP-FIX-1b). A disabled field keeps its bezel and dims its
   ink and arrows, as a disabled Stepper dims its face; TextInput has no native disabled
   look to match. The bezel paints over the leaf's own declared background and border.
 - **Arrows (N4).** The face is the Stepper chrome (`record_chrome`) on a 13 × 20 pt
@@ -5238,10 +5238,11 @@ The selected segment is the renderer's cursor, by default the pattern's first se
   (18.6 × 16 pt for a two-digit slot at 13 pt; CUA-2: 18.5 × 16), 16 pt scaled with the
   font and centred on the line box, with a 4 pt radius, its edges snapped to device
   pixels. In an inactive window there is no fill and no grey.
-- **Pending digits.** A pending buffer paints its typed digits unpadded, keeping typed
-  leading zeroes (A1), right-aligned in the full slot under the full fill.
+- **Pending digits.** A buffer paints its digits unpadded (typed leading zeroes
+  collapse into the value, so a zero buffer paints one `0`; NP-1 R2), right-aligned in
+  the full slot under the full fill.
 - **Empty buffer.** It keeps the committed text's glyphs and space but paints them
-  transparent, still selected, under the full slot's fill (A5).
+  transparent, still selected, under the full slot's fill (NP-1 R1).
 
 DP-4 drives `set_date_cursor` and reads `date_segments`, the latest recorded segment
 rectangles in pattern order, for hit-testing. Tests drive both now.
@@ -5276,9 +5277,10 @@ native and runs with JS blocked: typing, stepping, the timer commit and held arr
 store the value in core, post `value_change` and repaint without a JS round trip.
 
 **Segment cursor.** `DateFields` keeps it for the one focused date leaf: the leaf
-(`focused`), its selected segment and its pending `PendingDigits` (in the leaf entry
-DP-3 paints from), the value revision the buffer started against, and a generation
-that moves on every buffer edit and clear. `Renderer::settle_date` keeps it in line
+(`focused`), its selected segment and its edit buffer (in the leaf entry DP-3 paints
+from), and a generation that moves on every buffer edit and clear. The buffer is one
+private `Buffer`: the `PendingDigits`, the value revision it started against and
+whether the timer runs for it (`armed`), so clearing it clears all three. `Renderer::settle_date` keeps it in line
 with Tansy focus. A blurred leaf commits its buffer and loses its cursor, so its next
 focus starts fresh. A newly focused leaf enters at the pattern's first segment, or its
 last when the key was Shift-Tab. On window deactivation the focused leaf commits. A
@@ -5299,30 +5301,64 @@ Shift) step exactly as Up/Down do, as `NSDatePicker` does (A9); they never open 
 Control, Alt, Cmd or Fn has no field meaning. Key events still reach JS for every key,
 consumed or not.
 
-| Key                                                                    | Behaviour                                                                                                                                                   | Consumed           |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| Right / Left                                                           | Commit, then the next or previous segment, wrapping.                                                                                                        | yes                |
-| Tab / Shift-Tab                                                        | Commit. Inner: the next or previous segment. At the last (first) segment, ordinary traversal leaves the field (R3).                                         | inner yes, edge no |
-| Up / Down, OS repeats included; also with Alt alone or Cmd alone (A9)  | `adjust_stepper`: commit, then `Tree::step_stepper_date` on the same segment. An unchanged value posts nothing. On an empty buffer, steps the stored value. | yes                |
-| Digit (`key_char` `0`–`9` or one of the locale's digits)               | `PendingDigits::push`. `Pending` buffers and re-arms the timer. `Complete` and `Rejected` (A3, the digit dropped) commit at once and keep the segment.      | yes                |
-| A pattern literal's character (no whitespace, no bidi or format marks) | Commit, then the next segment. At the last segment it only commits.                                                                                         | yes                |
-| Backspace / Delete                                                     | Pop the buffer's last digit, or start an empty buffer (A5).                                                                                                 | yes                |
-| Escape, Home, End, PageUp, PageDown, Enter, Space, letters             | No field meaning; routing is unchanged and a buffer stays pending.                                                                                          | no                 |
+| Key                                                                    | Behaviour                                                                                                                                                                                | Consumed           |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Right / Left                                                           | Commit or discard, then the next or previous segment, wrapping.                                                                                                                          | yes                |
+| Tab / Shift-Tab                                                        | Commit or discard. Inner: the next or previous segment. At the last (first) segment, ordinary traversal leaves the field (R3).                                                           | inner yes, edge no |
+| Up / Down, OS repeats included; also with Alt alone or Cmd alone (A9)  | `adjust_stepper`: commit or discard, then `Tree::step_stepper_date` on the same segment (NP-1 R1.6). An unchanged value posts nothing.                                                   | yes                |
+| Digit (`key_char` `0`–`9` or one of the locale's digits)               | `PendingDigits::push` (NP-1 R2). `Pending` and `Rejected` (the digit dropped, the buffer kept open) arm the timer again from this key; `Complete` commits at once and keeps the segment. | yes                |
+| A pattern literal's character (no whitespace, no bidi or format marks) | Commit or discard, then the next segment. At the last segment it only commits.                                                                                                           | yes                |
+| Backspace / Delete                                                     | NP-1 R1: drop the buffer's last digit, or start a buffer of the displayed digits minus the last. Cancels the timer and never arms it.                                                    | yes                |
+| Escape, Home, End, PageUp, PageDown, Enter, Space, letters             | No field meaning; routing is unchanged and a buffer stays pending.                                                                                                                       | no                 |
 
-A commit is `PendingDigits::commit` against the live value, min and max (A4), stored
-through `Tree::set_stepper_date` when the value changes. Commit points: `Complete`,
-`Rejected`, the timer, a segment move, Tab, a separator, Up/Down, blur, window
-deactivation and any primary press (`press_date`, at the press's start, beside the
-composition commit). An empty or all-zero buffer commits to the stored value.
+**Digits (NP-1 R2, replacing A3).** For digit d on buffer b (no buffer counts as
+b = 0), c = b·10 + d is checked against the segment's real range for the current other
+segments: day 1 to the month's length, month 1–12, year 1–9999.
+
+- **c in range:** the buffer becomes c, complete when c·10 exceeds the maximum, so by
+  value, not digit count. Day `4` and day `0`,`5` commit at once; day `3` in November,
+  day `0`,`2`, month `1` and month `0`,`1` wait. The same rule completes a year at four
+  value digits, so typed leading zeroes do not count (`0`,`0`,`2`,`0` waits as year
+  20; NP-1 did not measure this).
+- **c = 0:** the buffer is a zero buffer, shown as one `0`, with the timer armed. It
+  never stores: a commit discards it.
+- **c out of range:** the digit is dropped and nothing of it paints. The buffer stays
+  open and unchanged, and the timer restarts from this key, so November `3`,`1`,`0` is
+  the 30th, and `3`,`1`,`2` commits the 3rd 500 ms after the `2`.
+
+**Backspace (NP-1 R1, replacing A5).** With no buffer, Backspace starts one from the
+stored field's displayed digits minus the last (`PendingDigits::backspaced`, given
+whether the pattern pads the segment): `17` leaves 1, a padded `05` leaves a zero
+buffer, an unpadded `5` leaves an empty buffer and year `2026` leaves 202. With a
+buffer, it drops the last digit, and one digit becomes empty. Backspace never arms
+the timer and cancels a pending one, so its remainder waits for the next key or a
+blur: typed `1`, Backspace never commits, and `1`,`2`, Backspace leaves 1 until blur.
+A digit after it appends under R2 (`17`, Backspace, `2` is the 12th at once; padded
+`05`, Backspace, `2` waits as `2`).
+
+**Commit or discard.** A commit is `PendingDigits::commit` against the live value,
+min and max, stored through `Tree::set_stepper_date` when the value changes. A buffer
+of at least 1 stores literally: Backspace on year 2026 and a blur store year 202. The
+whole date then clamps to `[min, max]` (A4). An empty or zero buffer is discarded and
+the stored value shows again. Commit points: `Complete`, the timer, a segment move,
+Tab, a separator, Up/Down, blur, window deactivation and any primary press
+(`press_date`, at the press's start, beside the composition commit). A day step moves
+one epoch day (`civil::date_step`), so it carries across months as `NSDatePicker`'s
+does: `17`, Backspace, Down commits the 1st, then steps to October 31.
+
+**Paint.** A nonempty buffer paints its digits unpadded, right-aligned in the
+segment's full-slot fill (a zero buffer paints `0`); an empty buffer paints the fill
+only. A rejected digit changes nothing on screen.
 
 Decisions:
 
 - **Controlled replacement.** A value request from JS while digits are pending drops
   the buffer: the digits were typed against a value the user no longer sees. Core's
   reply is the only event.
-- **Empty buffer and the timer.** An empty buffer counts as pending: Backspace arms
-  (and re-arms) the 500 ms wake, whose commit redisplays the stored value (A5 lists the
-  timer among an empty buffer's commit points). Only a cursor with no buffer is idle.
+- **Backspace and the timer.** Only a buffer a digit last edited is armed. A buffer
+  Backspace left, empty or not, has no deadline and requests no frame until the next
+  key or blur (NP-1: a Backspace remainder survived 1.7 s and committed only at blur).
+- **Delete.** Forward Delete does what Backspace does. NP-1 did not measure it.
 - **A separator at the last segment** commits and stays, as Tab does not wrap.
 - **Shift-Tab entry.** The key sets an entry flag. The surface's settle after the key
   consumes it when it focuses a date leaf, and otherwise clears it, unless a list
@@ -5335,10 +5371,11 @@ Decisions:
   settle, so its `value_change` follows the `blur` event.
 
 **Timer (A1).** `Surface::date_timer` owns at most one task. `arm_date_timer` compares
-the renderer's `date_deadline()` (the buffer generation while a buffer exists, else
-`None`) with the generation it armed. A different one drops the task, which cancels it,
+the renderer's `date_deadline()` (the buffer generation while an armed buffer exists,
+else `None`) with the generation it armed. A different one drops the task, which cancels it,
 and spawns one `background_executor().timer(500 ms)`. The wake checks its generation
-again, commits through `expire_date`, re-arms (to nothing) and notifies for a frame. An
+again, commits through `expire_date` (a zero buffer is discarded), re-arms (to nothing)
+and notifies for a frame. An
 idle field arms nothing and requests no frame. A fatal apply, window close and app quit
 cancel it with the Stepper timer. Tests drive it with `advance_clock`.
 

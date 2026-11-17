@@ -3059,8 +3059,9 @@ Host interface remains 3. Version 45 bundles and hosts are incompatible with ver
   pays one pointer. The renderer-local segment cursor and digit buffer live on the focused
   Stepper's state in the renderer (§3), not in core.
 - **Shared fixture.** `fixtures/protocol/stepper-date.json` holds the civil-date arithmetic
-  (§3.2): days↔civil conversion at the range ends, leap years, carry and clamp. Rust and TS
-  (the JS ISO helpers) both run it.
+  (§3.2): days↔civil conversion at the range ends, leap years, carry and clamp, plus
+  digit-typing rows (pending, complete, rejected outcomes) that only Rust checks. Rust and TS
+  (the JS ISO helpers) both run the arithmetic.
 
 The existing `stepper_mode` error also covers creation-fixed date mode. Date
 mode integrality/range validation follows numeric bounds and precedes conflicting

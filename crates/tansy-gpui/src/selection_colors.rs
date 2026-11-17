@@ -97,6 +97,11 @@ pub(crate) struct StepperColors {
     pub(crate) disabled_ink: Hsla,
     /// `NSColor.keyboardFocusIndicatorColor`, alpha kept.
     pub(crate) ring: Hsla,
+    /// A date field's text-area bezel fill (CUA-2 captures, DP-FIX-1): Light 255 over
+    /// a white window, Dark 30.
+    pub(crate) bezel: Hsla,
+    /// The date bezel's 1 pt border: Light 243, Dark 40.
+    pub(crate) bezel_border: Hsla,
 }
 
 /// An opaque grey of `lightness`, which for a grey equals each sRGB channel.
@@ -125,6 +130,8 @@ impl StepperColors {
             l: 0.54902,
             a: 0.5,
         },
+        bezel: grey(1.0),
+        bezel_border: grey(243.0 / 255.0),
     };
 
     /// Dark chrome; `with_appearance` keeps the ring the platform resolved.
@@ -135,6 +142,8 @@ impl StepperColors {
         disabled_face: grey(38.0 / 255.0),
         disabled_divider: grey(59.0 / 255.0),
         disabled_ink: grey(92.0 / 255.0),
+        bezel: grey(30.0 / 255.0),
+        bezel_border: grey(40.0 / 255.0),
         ..Self::LIGHT
     };
 }
@@ -374,7 +383,7 @@ impl Surface {
     /// appearance change of `window`, independently of environment delivery.
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
-        self.renderer.set_selection_colors(read(window));
+        self.renderer.set_selection_colors(&read(window));
         let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
             surface.refresh_selection_colors(window, cx);
         });
@@ -400,7 +409,7 @@ impl Surface {
         };
         if self
             .renderer
-            .set_selection_colors((controller.reader)(window))
+            .set_selection_colors(&(controller.reader)(window))
         {
             cx.notify();
         }

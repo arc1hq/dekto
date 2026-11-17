@@ -124,3 +124,42 @@ fn every_new_member_falls_back_independently() {
         assert_eq!(resolved.inactive, color);
     }
 }
+
+/// The date bezel pair is picked by the appearance with the rest of the Stepper
+/// chrome (DP-FIX-1 measurements), never guessed from another member's lightness.
+#[test]
+fn the_date_bezel_pair_follows_the_appearance() {
+    let grey = |level: f32| Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: level / 255.0,
+        a: 1.0,
+    };
+    for appearance in [
+        gpui::WindowAppearance::Dark,
+        gpui::WindowAppearance::VibrantDark,
+    ] {
+        let dark = SelectionColors::FALLBACK
+            .with_appearance(appearance)
+            .stepper;
+        assert_eq!((dark.bezel, dark.bezel_border), (grey(30.0), grey(40.0)));
+    }
+    for appearance in [
+        gpui::WindowAppearance::Light,
+        gpui::WindowAppearance::VibrantLight,
+    ] {
+        let light = SelectionColors::FALLBACK
+            .with_appearance(appearance)
+            .stepper;
+        assert_eq!(
+            (light.bezel, light.bezel_border),
+            (grey(255.0), grey(243.0))
+        );
+    }
+    // Switching back from Dark restores the Light pair: nothing is left behind.
+    let back = SelectionColors::FALLBACK
+        .with_appearance(gpui::WindowAppearance::Dark)
+        .with_appearance(gpui::WindowAppearance::Light)
+        .stepper;
+    assert_eq!((back.bezel, back.bezel_border), (grey(255.0), grey(243.0)));
+}

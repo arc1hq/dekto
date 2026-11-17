@@ -599,10 +599,10 @@ impl Renderer {
     /// layout and shaping are unaffected.
     pub(crate) fn set_selection_colors(
         &mut self,
-        colors: crate::selection_colors::SelectionColors,
+        colors: &crate::selection_colors::SelectionColors,
     ) -> bool {
-        let changed = self.selection_look.colors != colors;
-        self.selection_look.colors = colors;
+        let changed = self.selection_look.colors != *colors;
+        self.selection_look.colors = *colors;
         changed
     }
 

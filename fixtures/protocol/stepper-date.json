@@ -949,7 +949,7 @@
       "value": 20468,
       "segment": "day",
       "digits": [0, 1],
-      "outcomes": ["pending", "complete"],
+      "outcomes": ["pending", "pending"],
       "result": 20454,
       "min": -719162,
       "max": 2932896
@@ -958,7 +958,7 @@
       "value": 20468,
       "segment": "day",
       "digits": [0, 0],
-      "outcomes": ["pending", "rejected"],
+      "outcomes": ["pending", "pending"],
       "result": 20468,
       "min": -719162,
       "max": 2932896
