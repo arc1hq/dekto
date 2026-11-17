@@ -5000,3 +5000,38 @@ The highlight is native list selection paint (system accent) with white
 `selectedStyle` text; its radius is the native 6, not CB-0's ≈ 9, and it spans the
 row inset by the popup's 5 pt padding. At 50 items or more the list is windowed.
 Visual parity is CB-7's on-screen check.
+
+### Disabled controls and window drag (TL-9)
+
+A press on a disabled control takes the press and moves nothing, as AppKit's
+disabled controls do. A View or Image whose `accessibility.state.disabled` is true
+carries the `Interest::DISABLED` flag. Paint records its clipped border box with
+`HitIndex::push_disabled`, right after the node's own region if it has one. The box
+goes into a list beside the hit regions, not into them, and stores how many regions
+were recorded before it: it lies above those and below every later region. Only
+`HitIndex::drag_hit` reads the list. When a disabled box contains the press above the
+topmost region (below the popover's full-window region when the press has just
+light-dismissed one), the claim returns `Taken`. A box under a modal or sheet barrier
+lies below it, so the barrier's strip rule stays as before. A region painted inside a
+disabled node lies above its box; that region's claim walk meets the disabled node,
+and `press_interactive` also counts a live disabled state as taking the press.
+
+Hover, pressed state, focus, cursors, context-menu presses and press delivery never
+see the list, so they stay byte-identical. A disabled child of a hoverable or
+pressable ancestor still hovers, shows the cursor of, and delivers its press to that
+ancestor. JS sends a disabled control no press, focus, overlay or cursor (the
+disabled `ToolbarItem` among them), so the box is its only record.
+
+The flag comes from `Interest::new` on every props refresh. An accessibility-only
+commit skips that refresh, so every live change with `accessibility` set re-reads
+the flag alone (`Renderer::refresh_disabled`, one slot lookup). Every commit draws a
+frame, so the next frame applies the rule. Cost for a tree without disabled nodes:
+paint tests one mask, `POINTER | DISABLED` in place of `POINTER`, so each node still
+pays one branch; `Region` stays 56 bytes and `NodeState` 200; the list stays empty
+and is cleared with the frame. A press-down adds one empty-list test. With disabled
+boxes, a press-down costs O(painted disabled boxes), as `scroll_chain` costs
+O(painted scroll containers). The claim walk stays O(depth).
+
+Not covered: disabled Text and TextInput nodes record no box; only View and Image
+content does. A disabled TextInput is still a TextInput, which the walk treats as
+taking the press whenever a region of it is hit. `Interest`'s byte is now full.

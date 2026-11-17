@@ -886,3 +886,353 @@ fn ten_thousand_toolbar_items_do_not_slow_the_claim() -> TestResult {
     assert_eq!(visits(10_000)?, alone);
     Ok(())
 }
+
+/// An accessibility declaration of a button whose state is `disabled` or not.
+fn button_state(disabled: bool) -> tansy_core::Accessibility {
+    tansy_core::Accessibility {
+        role: Some(tansy_core::AccessibilityRole::Button),
+        state: tansy_core::AccessibilityState {
+            disabled,
+            ..tansy_core::AccessibilityState::default()
+        },
+        ..tansy_core::Accessibility::default()
+    }
+}
+
+/// `props` declaring a disabled button, as a disabled `ToolbarItem` sends: no press,
+/// no focus, no overlay and no cursor.
+fn disabled(props: Props) -> Props {
+    Props {
+        accessibility: Some(Box::new(button_state(true))),
+        ..props
+    }
+}
+
+/// A patch of `node`'s accessibility declaration alone.
+fn accessibility_patch(node: u64, update: Patch<tansy_core::Accessibility>) -> Op {
+    Op::Patch {
+        id: id(node),
+        props: PropsPatch {
+            accessibility: Some(Box::new(update)),
+            ..PropsPatch::default()
+        },
+    }
+}
+
+fn hover_tint() -> Overlay {
+    Overlay::new(Style {
+        background: Some(tansy_core::Color::from([1, 2, 3, 255])),
+        ..Style::default()
+    })
+}
+
+/// A disabled `ITEM` and the static text `OTHER` beside it in the toolbar row.
+fn disabled_item_beside_a_label() -> Vec<Op> {
+    toolbar(vec![
+        view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+        append(TOOLBAR, ITEM),
+        raw(RAW, "Drag the window"),
+        text(OTHER, Props::default()),
+        append(OTHER, RAW),
+        append(TOOLBAR, OTHER),
+    ])
+}
+
+/// The measured CUA-1 bug: a disabled toolbar item dragged the window. It takes the
+/// press and does nothing; an enabled static label beside it still drags.
+#[test]
+fn a_disabled_control_in_a_region_takes_the_press_and_moves_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(&mut app, disabled_item_beside_a_label())?;
+    harness.press((10.0, 10.0));
+    assert!(!harness.armed(), "the disabled item claimed");
+    harness.drag((20.0, 70.0));
+    harness.release((20.0, 70.0));
+    assert_eq!(harness.moves(), 0);
+    assert_eq!(harness.posted(), Vec::<String>::new());
+    assert_eq!(harness.focus(), None);
+    // A second click on it is no titlebar double-click either.
+    harness.down((10.0, 10.0), 2);
+    harness.release((10.0, 10.0));
+    assert_eq!(harness.double_clicks(), 0);
+    harness.drag_from((45.0, 5.0));
+    assert_eq!(harness.moves(), 1, "the label beside it");
+    harness.drag_from((300.0, 10.0));
+    assert_eq!(harness.moves(), 2, "the toolbar background");
+    Ok(())
+}
+
+#[test]
+fn a_disabled_control_in_the_transparent_strip_moves_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            append(0, ITEM),
+        ],
+    )?;
+    assert_eq!(
+        harness.read(|surface| surface.renderer.hit_regions()),
+        0,
+        "no region: the walk would start at the root"
+    );
+    harness.drag_from((10.0, 10.0));
+    assert_eq!(harness.moves(), 0);
+    assert_eq!(harness.posted(), Vec::<String>::new());
+    harness.drag_from((300.0, 10.0));
+    assert_eq!(harness.moves(), 1, "the strip beside it");
+    Ok(())
+}
+
+/// Accessibility-only patches skip the props refresh; the flag still follows them
+/// on the next frame, through set, clear and reset.
+#[test]
+fn toggling_disabled_through_accessibility_patches_updates_the_rule() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(&mut app, disabled_item_beside_a_label())?;
+    let steps = [
+        ("disabled", None, 0),
+        ("enabled", Some(Patch::Set(button_state(false))), 1),
+        ("disabled again", Some(Patch::Set(button_state(true))), 1),
+        ("reset", Some(Patch::Reset), 2),
+        (
+            "disabled once more",
+            Some(Patch::Set(button_state(true))),
+            2,
+        ),
+    ];
+    for (name, update, moves) in steps {
+        if let Some(update) = update {
+            harness.commit(vec![accessibility_patch(ITEM, update)])?;
+        }
+        harness.drag_from((10.0, 10.0));
+        assert_eq!(harness.moves(), moves, "{name}");
+        assert_eq!(harness.posted(), Vec::<String>::new(), "{name}");
+    }
+    Ok(())
+}
+
+/// The disabled box is not a hit region: hover, the overlay and the cursor still
+/// resolve to an enabled hoverable ancestor over the disabled child.
+#[test]
+fn hover_resolves_to_an_enabled_ancestor_over_a_disabled_child() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        toolbar(vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            view(
+                OTHER,
+                Props {
+                    hover_style: hover_tint(),
+                    style: Style {
+                        cursor: Some(tansy_core::Cursor::Pointer),
+                        ..sized(100.0, 40.0)
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(TOOLBAR, OTHER),
+            append(OTHER, ITEM),
+        ]),
+    )?;
+    harness.hover((10.0, 10.0));
+    let hovered = harness.read(|surface| surface.renderer.hovered());
+    assert_eq!(hovered.last(), Some(&id(OTHER)), "{hovered:?}");
+    assert!(
+        harness.read(|surface| surface.renderer.cursor()) == tansy_core::Cursor::Pointer,
+        "the ancestor's cursor"
+    );
+    harness.drag_from((10.0, 10.0));
+    assert_eq!(
+        harness.moves(),
+        0,
+        "the disabled child still takes the press"
+    );
+    harness.drag_from((60.0, 10.0));
+    assert_eq!(harness.moves(), 1, "the hoverable ancestor beside it drags");
+    Ok(())
+}
+
+/// Press delivery is unchanged: a disabled child of a pressable sends no press of
+/// its own, and the pressable ancestor receives the press as before.
+#[test]
+fn a_disabled_child_receives_no_press_and_its_pressable_ancestor_still_does() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        toolbar(vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            view(OTHER, pressable(sized(100.0, 40.0))),
+            append(TOOLBAR, OTHER),
+            append(OTHER, ITEM),
+        ]),
+    )?;
+    harness.press((10.0, 10.0));
+    assert!(!harness.armed());
+    harness.release((10.0, 10.0));
+    assert_eq!(harness.posted(), ["press:65539"]);
+    assert_eq!(harness.moves(), 0);
+    Ok(())
+}
+
+/// A descendant region lies above the disabled box, so its claim walk meets the
+/// disabled node itself, which takes the press.
+#[test]
+fn a_hoverable_child_of_a_disabled_control_moves_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        toolbar(vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            append(TOOLBAR, ITEM),
+            view(
+                OTHER,
+                Props {
+                    hover_style: hover_tint(),
+                    ..styled(sized(20.0, 20.0))
+                },
+            ),
+            append(ITEM, OTHER),
+        ]),
+    )?;
+    harness.drag_from((5.0, 5.0));
+    assert_eq!(harness.moves(), 0, "the hoverable child");
+    harness.drag_from((30.0, 25.0));
+    assert_eq!(harness.moves(), 0, "the disabled item beside its child");
+    Ok(())
+}
+
+/// The box keeps its place in paint order: a modal painted above it still drags
+/// from its backdrop in the strip, and a press that light-dismisses a popover above
+/// it still moves nothing.
+#[test]
+fn a_disabled_box_lies_in_paint_order_under_layers() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut modal = harness(
+        &mut app,
+        vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            append(0, ITEM),
+            view(
+                LAYER,
+                layer(Layer::Modal(ModalLayer::default()), Style::default()),
+            ),
+            append(0, LAYER),
+        ],
+    )?;
+    modal.drag_from((10.0, 10.0));
+    assert_eq!(
+        modal.moves(),
+        1,
+        "the modal's backdrop above the disabled item"
+    );
+
+    let mut app = TestAppContext::single();
+    let mut popover = harness(
+        &mut app,
+        toolbar(vec![
+            view(ITEM, disabled(styled(sized(40.0, 30.0)))),
+            append(TOOLBAR, ITEM),
+            view(LAYER, popover_at(300.0, 200.0)?),
+            append(0, LAYER),
+        ]),
+    )?;
+    popover.press((10.0, 10.0));
+    assert_eq!(popover.posted(), ["close:65540"]);
+    popover.drag((10.0, 20.0));
+    popover.release((10.0, 20.0));
+    assert_eq!(
+        popover.moves(),
+        0,
+        "the disabled item under the dismissed popover"
+    );
+    popover.drag_from((300.0, 10.0));
+    assert_eq!(
+        popover.moves(),
+        1,
+        "the toolbar beside it, under the same popover"
+    );
+    Ok(())
+}
+
+/// Cost: a tree without disabled nodes records no disabled box and the same regions
+/// as before; a disabled node adds one box and no region.
+#[test]
+fn only_disabled_nodes_record_a_box_and_none_records_a_region() -> TestResult {
+    let counts = |item: Props| -> Result<(usize, usize), Box<dyn Error>> {
+        let mut ops = vec![
+            view(
+                ITEM,
+                Props {
+                    style: sized(40.0, 30.0).into(),
+                    ..item
+                },
+            ),
+            append(TOOLBAR, ITEM),
+        ];
+        for index in 0..3 {
+            let tinted = Props {
+                hover_style: hover_tint(),
+                ..styled(sized(4.0, 4.0))
+            };
+            ops.push(view(FIRST_ROW + index, tinted));
+            ops.push(append(TOOLBAR, FIRST_ROW + index));
+        }
+        let mut app = TestAppContext::single();
+        let mut harness = harness(&mut app, toolbar(ops))?;
+        Ok(harness.read(|surface| {
+            (
+                surface.renderer.hit_regions(),
+                surface.renderer.disabled_boxes(),
+            )
+        }))
+    };
+    assert_eq!(
+        counts(Props::default())?,
+        (4, 0),
+        "the toolbar and three tints"
+    );
+    assert_eq!(counts(disabled(Props::default()))?, (4, 1));
+    Ok(())
+}
+
+/// A disabled child overflowing an open popover's box lies above the popover's
+/// full-window region; a press there light-dismisses the popover and claims beneath,
+/// as a press outside any of the popover's content does.
+#[test]
+fn a_disabled_box_above_a_dismissed_popover_does_not_block_its_strip() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        vec![
+            view(ITEM, disabled(styled(sized(200.0, 200.0)))),
+            view(LAYER, popover_at(300.0, 0.0)?),
+            append(LAYER, ITEM),
+            append(0, LAYER),
+        ],
+    )?;
+    let panel = harness
+        .read(|surface| surface.renderer.painted_bounds(id(LAYER)))
+        .ok_or("the popover painted")?;
+    let child = harness
+        .read(|surface| surface.renderer.painted_bounds(id(ITEM)))
+        .ok_or("the disabled child painted")?;
+    let outside = (
+        f32::from(panel.right()) + 20.0,
+        f32::from(panel.origin.y) + 10.0,
+    );
+    assert!(
+        child.contains(&point(px(outside.0), px(outside.1))) && outside.1 < 52.0,
+        "the child overflows the box into the strip: {panel:?} {child:?}"
+    );
+    assert_eq!(harness.read(|surface| surface.renderer.disabled_boxes()), 1);
+    harness.press(outside);
+    assert_eq!(harness.posted(), ["close:65540"]);
+    harness.drag((outside.0, outside.1 + 10.0));
+    harness.release((outside.0, outside.1 + 10.0));
+    assert_eq!(harness.moves(), 1);
+    Ok(())
+}

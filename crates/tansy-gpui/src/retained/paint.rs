@@ -1743,15 +1743,26 @@ fn record_node(
     let state = traversal.nodes.get_mut(slot);
     match &state.content {
         Content::Root | Content::View | Content::Image(_) => {
-            if state.interest.any() && matches!(state.content, Content::View | Content::Image(_)) {
+            // One mask test for both records, so nodes with neither pay what they did.
+            if state.interest.recorded()
+                && matches!(state.content, Content::View | Content::Image(_))
+            {
                 let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
-                traversal.hits.push(
-                    state.id,
-                    bounds,
-                    clip,
-                    RegionKind::View,
-                    state.interest.press(),
-                );
+                if state.interest.any() {
+                    traversal.hits.push(
+                        state.id,
+                        bounds,
+                        clip,
+                        RegionKind::View,
+                        state.interest.press(),
+                    );
+                }
+                // After the node's own region, so the box lies above it; its
+                // descendants' regions lie above the box and their claim walk meets the
+                // disabled node itself (`window_drag::press_interactive`).
+                if state.interest.disabled() {
+                    traversal.hits.push_disabled(bounds, clip);
+                }
             }
             if state.clips {
                 visit_clipping(traversal, stack, scratch, &visited);

@@ -4,12 +4,12 @@
 //! event, so a window moves while the JS thread is blocked or before its first commit.
 //!
 //! A primary press-down without Control claims a move when nothing on its hit path
-//! takes the press (`press_interactive`). The claim arms only: it focuses,
-//! presses, selects and starts nothing. The move starts on the first pointer move of
-//! `WINDOW_DRAG_THRESHOLD` with the button held, through GPUI's
-//! `Window::start_window_move`, whose `AppKit` drag loop swallows the release (so no
-//! state here ever waits for one). A release with no move after a second click asks
-//! GPUI for the system's titlebar double-click action.
+//! takes the press (`press_interactive`) and no disabled node's box lies above it.
+//! The claim arms only: it focuses, presses, selects and starts nothing. The move
+//! starts on the first pointer move of `WINDOW_DRAG_THRESHOLD` with the button held,
+//! through GPUI's `Window::start_window_move`, whose `AppKit` drag loop swallows the
+//! release (so no state here ever waits for one). A release with no move after a
+//! second click asks GPUI for the system's titlebar double-click action.
 //!
 //! The platform calls go through [`WindowControl`], made after the surface lease ends:
 //! `AppKit`'s drag loop and a zoom can call back into the window.
@@ -167,11 +167,13 @@ thread_local! {
 }
 
 /// Whether a primary press on `node`, or on a descendant whose walk reaches it,
-/// is taken by an ordinary press step: the press, focus, input, slider, stepper,
-/// text-selection and context-menu triggers, each the predicate that step itself
-/// tests. Divider and disclosure bands are regions, not nodes, and
-/// `HitIndex::drag_hit` reports them; list gestures resolve through scroll
-/// containers too, so `list_takes_press` asks their own resolver.
+/// is taken from the window: by an ordinary press step (the press, focus, input,
+/// slider, stepper, text-selection and context-menu triggers, each the predicate
+/// that step itself tests), or by a node whose accessibility state is `disabled`,
+/// which takes it and does nothing, as `AppKit`'s disabled controls do. Divider and
+/// disclosure bands, and disabled boxes above the topmost region, are not nodes on
+/// the walk, so `HitIndex::drag_hit` reports them; list gestures resolve through
+/// scroll containers too, so `list_takes_press` asks their own resolver.
 fn press_interactive(node: NodeRef<'_>) -> bool {
     if matches!(
         node.kind(),
@@ -186,6 +188,7 @@ fn press_interactive(node: NodeRef<'_>) -> bool {
         || declared.context_menu
         || super::focus::can_focus(node)
         || (declared.selectable && matches!(node.kind(), NodeKind::Element(Kind::Text(_))))
+        || super::nodes::declares_disabled(declared)
 }
 
 impl Renderer {
@@ -353,5 +356,11 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn window_drag_armed(&self) -> bool {
         self.window_drag.is_some()
+    }
+
+    /// How many disabled boxes the latest frame recorded.
+    #[cfg(test)]
+    pub(crate) fn disabled_boxes(&self) -> usize {
+        self.hits.disabled_count()
     }
 }

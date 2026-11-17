@@ -98,8 +98,16 @@ impl Interest {
     /// Its hit region comes from the common hover interest.
     const STEPPER: u8 = 1 << 6;
 
+    /// Not pointer input: the node's accessibility state is `disabled`, so paint
+    /// records its box as a window-drag blocker (`HitIndex::push_disabled`), which
+    /// no hover, press, cursor or context-menu query sees.
+    const DISABLED: u8 = 1 << 7;
+
     /// Interests that take a hit region.
     const POINTER: u8 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
+
+    /// Interests paint records anything in the hit index for, tested with one mask.
+    const RECORDED: u8 = Self::POINTER | Self::DISABLED;
 
     /// Interests whose node paint records native content for.
     const NATIVE: u8 = Self::SLIDER | Self::SPLIT | Self::OUTLINE | Self::STEPPER;
@@ -126,6 +134,7 @@ impl Interest {
                         .is_some_and(|declaration| declaration.tooltip.is_some()),
                     Self::TOOLTIP,
                 )
+                | flag(declares_disabled(props), Self::DISABLED)
                 | flag(props.split.is_some(), Self::SPLIT)
                 | flag(
                     props
@@ -182,10 +191,37 @@ impl Interest {
         self.flags & Self::STEPPER != 0
     }
 
+    /// Whether the node's accessibility state is `disabled`. Takes no hit region.
+    #[inline]
+    pub(super) fn disabled(self) -> bool {
+        self.flags & Self::DISABLED != 0
+    }
+
+    /// The same interest with the disabled flag read from `props`, for a commit that
+    /// changed the accessibility declaration without refreshing the rest.
+    #[must_use]
+    pub(super) fn with_disabled_from(self, props: &tansy_core::Props) -> Self {
+        let flags = self.flags & !Self::DISABLED;
+        Self {
+            flags: if declares_disabled(props) {
+                flags | Self::DISABLED
+            } else {
+                flags
+            },
+        }
+    }
+
     /// Tooltip and context-menu interest take hover without taking presses.
     #[inline]
     pub(super) fn any(self) -> bool {
         self.flags & Self::POINTER != 0
+    }
+
+    /// Whether paint records the node in the hit index at all: a hit region or a
+    /// window-drag blocker. One mask test, so nodes with neither pay one branch.
+    #[inline]
+    pub(super) fn recorded(self) -> bool {
+        self.flags & Self::RECORDED != 0
     }
 
     /// Whether paint records native content for the node: a slider, a split, an
@@ -194,6 +230,14 @@ impl Interest {
     pub(super) fn native(self) -> bool {
         self.flags & Self::NATIVE != 0
     }
+}
+
+/// Whether `props` declare the accessibility state `disabled`.
+pub(super) fn declares_disabled(props: &tansy_core::Props) -> bool {
+    props
+        .accessibility
+        .as_ref()
+        .is_some_and(|declaration| declaration.state.disabled)
 }
 
 /// Bounds a node was painted with, stamped with the frame that painted it.
@@ -547,6 +591,36 @@ mod tests {
         let stepper = Interest::new(&focusable, false).with_stepper();
         assert!(stepper.stepper() && stepper.hover() && stepper.any());
         assert!(!Interest::new(&focusable, false).stepper());
+    }
+
+    #[test]
+    fn a_disabled_state_is_recorded_but_takes_no_hit_region() {
+        let disabled = tansy_core::Props {
+            accessibility: Some(Box::new(tansy_core::Accessibility {
+                state: tansy_core::AccessibilityState {
+                    disabled: true,
+                    ..tansy_core::AccessibilityState::default()
+                },
+                ..tansy_core::Accessibility::default()
+            })),
+            ..tansy_core::Props::default()
+        };
+        let interest = Interest::new(&disabled, false);
+        assert!(interest.disabled() && interest.recorded());
+        assert!(!interest.any() && !interest.press() && !interest.hover());
+        assert!(!interest.native() && !interest.tooltip());
+
+        let plain = tansy_core::Props::default();
+        assert!(!Interest::new(&plain, false).recorded());
+        // The accessibility-only refresh sets and clears the flag alone.
+        let pressable = tansy_core::Props {
+            press: true,
+            ..tansy_core::Props::default()
+        };
+        let enabled = Interest::new(&pressable, false);
+        let flipped = enabled.with_disabled_from(&disabled);
+        assert!(flipped.disabled() && flipped.press());
+        assert_eq!(flipped.with_disabled_from(&plain), enabled);
     }
 }
 

@@ -92,7 +92,7 @@ use text::{ParagraphState, Rebuild};
 /// The declaration affects neither layout nor paint, and the accessibility snapshot is
 /// invalidated by the commit while an adapter is active, so such a change
 /// needs no derived-state work, not even the paragraph re-read an inline span's
-/// changes otherwise cause.
+/// changes otherwise cause, beyond the disabled interest flag (`refresh_disabled`).
 fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
     let tansy_core::NodeChange {
         id: _,
@@ -897,6 +897,9 @@ impl Renderer {
         self.derive(&live_changes, &mut pending);
         self.refresh_fresh(tree, &mut pending);
         for &(change, node) in &live_changes {
+            if change.accessibility && !change.created {
+                self.refresh_disabled(node);
+            }
             // Fresh paragraphs read the final core subtree in `finish`; existing
             // parents' child changes cover newly created inline content too.
             if change.created || accessibility_only(change) {
@@ -1156,6 +1159,21 @@ impl Renderer {
         } else {
             Activity::IDLE
         }
+    }
+
+    /// Re-reads the disabled interest of `node` after a commit changed its
+    /// accessibility declaration, which skips `refresh_props` unless something else
+    /// changed too. One slot lookup per such change. Inline text has no derived state
+    /// and is never recorded in the hit index, so it has nothing to refresh.
+    fn refresh_disabled(&mut self, node: NodeRef<'_>) {
+        let Some(slot) = self.nodes.slot(node.id()) else {
+            return;
+        };
+        let Some(props) = props(node) else {
+            unreachable!("only nodes with props carry an accessibility declaration");
+        };
+        let state = self.nodes.get_mut(slot);
+        state.interest = state.interest.with_disabled_from(props);
     }
 
     /// Copies paint style and clipping of the effective style, press interest,

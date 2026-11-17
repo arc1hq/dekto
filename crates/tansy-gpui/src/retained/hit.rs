@@ -40,6 +40,13 @@
 //! any region, and it takes no press. A primary press-down asks `drag_hit` where a
 //! window-drag claim starts before any press step runs (`Renderer::claim_window_drag`).
 //!
+//! A View or Image whose accessibility state is `disabled` records its clipped border
+//! box in a list beside the regions, with its place in their paint order. Only
+//! `drag_hit` reads the list: a disabled box above the topmost region at a press takes
+//! the press from the window-drag claim, as `AppKit`'s disabled controls do. Hover,
+//! presses, cursors and context-menu presses never see it, so it occludes nothing and
+//! a disabled node without pointer interest stays transparent to them.
+//!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
 use super::{nodes::Ticket, text::TextHit};
@@ -66,8 +73,9 @@ pub(super) enum RegionKind {
 pub(super) enum DragHit {
     /// No region: the walk starts at the root.
     Nothing,
-    /// A divider or disclosure band, which its own press step takes, or a popover's
-    /// own box or full-window region.
+    /// A divider or disclosure band, which its own press step takes, a popover's
+    /// own box or full-window region, or a disabled node's box, which takes the press
+    /// and does nothing.
     Taken,
     /// The full-window barrier of sheet `.0`, outside any region inside the sheet.
     Backdrop(NodeId),
@@ -122,6 +130,15 @@ pub(super) struct Region {
     press: bool,
     occludes: bool,
     role: Role,
+}
+
+/// A disabled node's painted box, which blocks only a window-drag claim beneath it.
+struct DisabledBox {
+    /// Border box clipped like a region.
+    bounds: Bounds<Pixels>,
+    /// How many regions were recorded before it: it lies above regions with a lower
+    /// index and below the rest.
+    above: u32,
 }
 
 /// Cells of this size cover the viewport; most regions touch only a few of them.
@@ -243,12 +260,20 @@ pub(super) struct HitIndex {
     scroll_floor: usize,
     /// Disclosure slots painted this frame, in paint order; empty without outlines.
     disclosures: Vec<PaintedDisclosure>,
+    /// Disabled boxes painted this frame, in paint order; empty without disabled nodes.
+    disabled: Vec<DisabledBox>,
 }
 
 impl HitIndex {
     #[cfg(test)]
     pub(super) fn region_count(&self) -> usize {
         self.regions.len()
+    }
+
+    /// How many disabled boxes the latest frame recorded.
+    #[cfg(test)]
+    pub(super) fn disabled_count(&self) -> usize {
+        self.disabled.len()
     }
 
     /// The disclosure slots the latest frame recorded, in paint order.
@@ -269,6 +294,7 @@ impl HitIndex {
         self.scroll_floor = 0;
         self.grid = None;
         self.disclosures.clear();
+        self.disabled.clear();
     }
 
     /// The window's content mask for this frame, the outermost clip.
@@ -299,6 +325,35 @@ impl HitIndex {
             occludes: false,
             role: Role::Plain,
         });
+    }
+
+    /// Records a disabled node's border box above the regions recorded so far, its
+    /// own included; `clip` is the frame's effective clip at the node.
+    #[inline(never)]
+    pub(super) fn push_disabled(&mut self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        let above = u32::try_from(self.regions.len())
+            .unwrap_or_else(|_| unreachable!("core caps nodes far below u32::MAX"));
+        self.disabled.push(DisabledBox {
+            bounds: bounds.intersect(&clip),
+            above,
+        });
+    }
+
+    /// Whether a disabled box contains `position` above region `floor` (or above
+    /// every region without one) and at or below `ceiling`'s place in paint order.
+    /// O(painted disabled boxes), once per primary press-down; free without them.
+    fn disabled_between(
+        &self,
+        position: Point<Pixels>,
+        floor: Option<RegionIndex>,
+        ceiling: Option<RegionIndex>,
+    ) -> bool {
+        self.viewport.contains(&position)
+            && self.disabled.iter().any(|blocker| {
+                floor.is_none_or(|floor| blocker.above > floor.0)
+                    && ceiling.is_none_or(|ceiling| blocker.above <= ceiling.0)
+                    && blocker.bounds.contains(&position)
+            })
     }
 
     /// The topmost modal blocks pointer regions and wheel containers below it.
@@ -535,11 +590,13 @@ impl HitIndex {
 
     /// What a window-drag claim at `position` starts from: the topmost region, or with
     /// `beneath_dismiss` the topmost one under the popover's full-window region the
-    /// press just light-dismissed. Its role decides as the divider, disclosure and
-    /// popover queries do; a plain region resolves to its hover node. O(regions
-    /// sharing the cell + large regions), as `hover_target`.
+    /// press just light-dismissed. A disabled box above that region (and below the
+    /// popover's) takes the press. Otherwise its role decides as the divider,
+    /// disclosure and popover queries do; a plain region resolves to its hover node.
+    /// O(regions sharing the cell + large regions), as `hover_target`, plus
+    /// O(painted disabled boxes).
     pub(super) fn drag_hit(&mut self, position: Point<Pixels>, beneath_dismiss: bool) -> DragHit {
-        let topmost = if beneath_dismiss {
+        let (topmost, ceiling) = if beneath_dismiss {
             let found = self.candidates(position);
             let Some(dismiss) = found
                 .iter()
@@ -547,10 +604,13 @@ impl HitIndex {
             else {
                 return DragHit::Taken;
             };
-            found.get(dismiss + 1).copied()
+            (found.get(dismiss + 1).copied(), found.get(dismiss).copied())
         } else {
-            self.under(position).first().copied()
+            (self.under(position).first().copied(), None)
         };
+        if self.disabled_between(position, topmost, ceiling) {
+            return DragHit::Taken;
+        }
         let Some(index) = topmost else {
             return DragHit::Nothing;
         };
