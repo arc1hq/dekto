@@ -32,6 +32,8 @@ export {
   Switch,
   type SwitchProps,
 } from "./controls.js";
+export { dateToISO, isoToDate } from "./date-iso.js";
+export { DatePicker, type DatePickerProps } from "./date-picker.js";
 export {
   Dimensions,
   type DimensionsChange,

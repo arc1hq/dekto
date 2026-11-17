@@ -73,6 +73,15 @@ test("runtime scanner follows validation module into zod", () => {
   ).toEqual(new Set(["zod"]));
 });
 
+test("DatePicker reaches only React at runtime and its helpers nothing", () => {
+  expect(
+    runtimeDependencies(new URL("./date-picker.ts", import.meta.url)),
+  ).toEqual(new Set(["react"]));
+  expect(
+    runtimeDependencies(new URL("./date-iso.ts", import.meta.url)),
+  ).toEqual(new Set());
+});
+
 test("Picker reaches only React and the reconciler at runtime", () => {
   expect(runtimeDependencies(new URL("./picker.ts", import.meta.url))).toEqual(
     new Set(["react", "react-reconciler"]),

@@ -1,0 +1,593 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { createContext, runInContext, runInNewContext } from "node:vm";
+import { gzipSync } from "node:zlib";
+import { build, type Plugin } from "esbuild";
+import { expect, test } from "vitest";
+import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
+import type { Host } from "./host.js";
+import { enUSLocale } from "./locale.test-helper.js";
+import {
+  type Batch,
+  type Event,
+  type Op,
+  PROTOCOL_VERSION,
+} from "./protocol.js";
+import { batchSchema } from "./protocol.schema.js";
+
+// The real reconciler and emitter run in a bare realm, as in stepper.test.ts, so
+// these tests see exactly the batches native would receive.
+const source = `import React, {useState} from 'react';
+import {createRoot, DatePicker, Text, View} from './src/index.ts';
+const root = createRoot(0);
+const h = React.createElement;
+function Readout({record, initial, ...rest}) {
+  const [value, setValue] = useState(initial);
+  return h(View, null,
+    h(Text, null, value),
+    h(DatePicker, {...rest, value, accessibilityLabel: 'Due',
+      onChange: next => {record(next); setValue(next)}}));
+}
+globalThis.api = {
+  picker(props, mode) {
+    root.render(mode === 'unmount' ? null : h(View, null, h(DatePicker, props)));
+  },
+  readout(props) { root.render(h(Readout, props)) },
+};`;
+
+const bundle = await (async () => {
+  const result = await build({
+    stdin: {
+      contents: source,
+      resolveDir: new URL("..", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "neutral",
+    target: "es2023",
+    define: hostDefines(false),
+    plugins: hostPlugins(),
+  });
+  const code = result.outputFiles[0]?.text;
+  if (!code) throw new Error("Missing test bundle");
+  return code;
+})();
+
+type Props = Record<string, unknown>;
+interface Api {
+  picker(props: Props, mode?: string): void;
+  readout(props: Props): void;
+}
+
+/** The realm's clock reads 2026-11-17 09:30 local for `new Date()`. */
+const TODAY = "2026-11-17";
+
+function realm() {
+  const batches: Batch[] = [];
+  const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
+  const tasks = new Map<number, () => void>();
+  let timer = 0;
+  let receivers: Parameters<Host["listen"]>[0] | undefined;
+  const host: Host = {
+    startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        titlebar: { style: "standard" as const, height: 0, leading: 0 },
+        locale: enUSLocale,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
+      version: PROTOCOL_VERSION,
+      roots: [0],
+    },
+    acknowledge() {},
+    caught(error) {
+      errors.push([error]);
+    },
+    commit(batch) {
+      batchSchema.parse(batch);
+      batches.push(JSON.parse(JSON.stringify(batch)));
+    },
+    listen(handlers) {
+      receivers = handlers;
+    },
+  };
+  const schedule = (callback: () => void) => {
+    tasks.set(++timer, callback);
+    return timer;
+  };
+  const cancel = (id: number) => tasks.delete(id);
+  const globals: Record<string, unknown> = {
+    ...runInNewContext(
+      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
+    ),
+    // A fixed "now", so the uncontrolled default is deterministic.
+    Date: runInNewContext(
+      "(class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(2026, 10, 17, 9, 30); } })",
+    ),
+    __tansy: {
+      ...host,
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment() {},
+    },
+    console: {
+      log() {},
+      info() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
+      debug() {},
+      error(...args: unknown[]) {
+        errors.push(args);
+      },
+    },
+    performance: { now: () => 0 },
+    setTimeout: schedule,
+    clearTimeout: cancel,
+    setInterval: schedule,
+    clearInterval: cancel,
+    setImmediate: schedule,
+    clearImmediate: cancel,
+    queueMicrotask: schedule,
+  };
+  globals.globalThis = globals;
+  runInContext(bundle, createContext(globals));
+  const api = globals.api as Api;
+  /** Runs every queued task: one render becomes at most one committed batch. */
+  function drain() {
+    for (let count = 0; tasks.size; count++) {
+      if (count > 1000) throw new Error("Task queue failed to settle");
+      const entry = tasks.entries().next().value;
+      if (!entry) throw new Error("Missing task");
+      tasks.delete(entry[0]);
+      entry[1]();
+    }
+  }
+  drain();
+  const creates = () =>
+    batches
+      .flatMap((batch) => batch.ops)
+      .filter(
+        (op): op is Extract<Op, { op: "create" }> =>
+          op.op === "create" && "stepper" in op.kind,
+      );
+  const runtime = {
+    batches,
+    errors,
+    warnings,
+    render(kind: keyof Api, props: Props, mode?: string) {
+      api[kind](props, mode);
+      drain();
+    },
+    event(event: Event) {
+      receivers?.event(event);
+      drain();
+    },
+    /** The latest date field created. */
+    id(): number {
+      const op = creates().at(-1);
+      if (!op) throw new Error("Missing date field");
+      return op.id;
+    },
+    created(): Props {
+      const op = creates().at(-1);
+      if (!op?.kind.stepper) throw new Error("Missing date field");
+      return { ...op.kind.stepper };
+    },
+    /** A native snapshot on the field's value channel. */
+    value(iso: string, revision: number, sync = false) {
+      runtime.event({
+        node: runtime.id(),
+        kind: "value_change",
+        value: days(iso),
+        revision,
+        sync,
+        priority: "discrete",
+      });
+    },
+    requests(): Extract<Op, { op: "set_stepper_value" }>[] {
+      return batches
+        .flatMap((batch) => batch.ops)
+        .filter(
+          (op): op is Extract<Op, { op: "set_stepper_value" }> =>
+            op.op === "set_stepper_value",
+        );
+    },
+  };
+  return runtime;
+}
+
+const days = (iso: string) => isoToDays(iso, "Test");
+const LABEL = { accessibilityLabel: "Due" };
+
+test("DatePicker mounts one date-mode Stepper with epoch-day bounds and value", () => {
+  const runtime = realm();
+  runtime.render("picker", {
+    ...LABEL,
+    value: "2026-11-17",
+    minimumDate: "2026-01-01",
+    maximumDate: "2026-12-31",
+    onChange() {},
+  });
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.created()).toEqual({
+    date: { arrows: true },
+    min: days("2026-01-01"),
+    max: days("2026-12-31"),
+    value: 20774,
+    disabled: false,
+    value_change: true,
+    focusable: true,
+    accessibility: { label: "Due" },
+  });
+  expect(days("2026-11-17")).toBe(20774);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
+});
+
+test("display field drops the arrows; no bounds means the whole range", () => {
+  const runtime = realm();
+  runtime.render("picker", {
+    ...LABEL,
+    display: "field",
+    defaultValue: "0001-01-01",
+  });
+  expect(runtime.created()).toEqual({
+    date: { arrows: false },
+    min: FIRST_DAY,
+    max: LAST_DAY,
+    default_value: FIRST_DAY,
+    disabled: false,
+    value_change: false,
+    focusable: true,
+    accessibility: { label: "Due" },
+  });
+  const stepper = realm();
+  stepper.render("picker", { ...LABEL, display: "stepper" });
+  expect(stepper.created()).toMatchObject({ date: { arrows: true } });
+});
+
+test("disabled, accessibility, focus and text style props reach the native leaf", () => {
+  const runtime = realm();
+  runtime.render("picker", {
+    "aria-label": "Start",
+    accessibilityHint: "First day of the trip",
+    defaultValue: "2026-05-01",
+    disabled: true,
+    style: { fontSize: 11, width: 90 },
+    hidden: false,
+  });
+  expect(runtime.created()).toMatchObject({
+    disabled: true,
+    focusable: false,
+    accessibility: { label: "Start", hint: "First day of the trip" },
+    style: { font_size: 11, width: { points: 90 } },
+  });
+  // DP-5 publishes DateInput natively; JS declares no role.
+  expect(JSON.stringify(runtime.created())).not.toContain("role");
+  expect(runtime.errors).toEqual([]);
+});
+
+test("uncontrolled without defaultValue starts today, fixed at mount", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  const props = { ...LABEL, onChange: (iso: string) => calls.push(iso) };
+  runtime.render("picker", props);
+  expect(runtime.created()).toMatchObject({ default_value: days(TODAY) });
+  expect(runtime.created()).not.toHaveProperty("value");
+  // Today is read once: a later render declares the same default and sends nothing.
+  runtime.render("picker", props);
+  expect(runtime.batches).toHaveLength(1);
+  // Out of range, today clamps natively as any default does.
+  const ranged = realm();
+  ranged.render("picker", { ...LABEL, maximumDate: "2020-01-01" });
+  expect(ranged.created()).toMatchObject({
+    max: days("2020-01-01"),
+    default_value: days(TODAY),
+  });
+});
+
+test("uncontrolled DatePicker reports native changes as ISO and never requests", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  const props = {
+    ...LABEL,
+    defaultValue: "2026-11-17",
+    onChange: (iso: string) => calls.push(iso),
+  };
+  runtime.render("picker", props);
+  expect(runtime.created()).toMatchObject({ default_value: 20774 });
+  runtime.value("2026-12-01", 1);
+  runtime.value("0099-01-31", 2);
+  runtime.value("2026-11-18", 3, true);
+  expect(calls).toEqual(["2026-12-01", "0099-01-31"]);
+  expect(runtime.requests()).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("controlled DatePicker reasserts a rejected edit and calls onChange only for native changes", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  // No state update: the app rejects every native edit.
+  const props = {
+    ...LABEL,
+    value: "2026-11-17",
+    onChange: (iso: string) => calls.push(iso),
+  };
+  runtime.render("picker", props);
+  runtime.value("2026-11-18", 1);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "set_stepper_value",
+      id: runtime.id(),
+      expected_revision: 1,
+      value: 20774,
+    },
+  ]);
+  // The ack restores the app's value: an echo calls nothing and sends nothing.
+  runtime.value("2026-11-17", 2, true);
+  runtime.render("picker", props);
+  expect(runtime.batches).toHaveLength(2);
+  // The app's own change is a request; its reply is sync and calls nothing.
+  runtime.render("picker", { ...props, value: "2027-01-05" });
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "set_stepper_value",
+      id: runtime.id(),
+      expected_revision: 2,
+      value: days("2027-01-05"),
+    },
+  ]);
+  runtime.value("2027-01-05", 3, true);
+  expect(calls).toEqual(["2026-11-18"]);
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("an accepted edit commits the readout in one batch with no request", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("readout", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-02-28",
+  });
+  const text = runtime.batches[0]?.ops.find(
+    (op) => op.op === "create" && op.kind.raw === "2026-02-28",
+  );
+  if (text?.op !== "create") throw new Error("Missing readout text");
+  runtime.value("2026-03-01", 1);
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "text", id: text.id, text: "2026-03-01" },
+  ]);
+  expect(runtime.batches).toHaveLength(2);
+  expect(calls).toEqual(["2026-03-01"]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a range and value change share one batch: patch first, request after", () => {
+  const runtime = realm();
+  const props = { ...LABEL, value: "2026-06-15", maximumDate: "2026-12-31" };
+  runtime.render("picker", props);
+  runtime.render("picker", {
+    ...props,
+    value: "2027-06-15",
+    maximumDate: "2027-12-31",
+  });
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: runtime.id(),
+      props: { max: { set: days("2027-12-31") } },
+    },
+    {
+      op: "set_stepper_value",
+      id: runtime.id(),
+      expected_revision: 0,
+      value: days("2027-06-15"),
+    },
+  ]);
+});
+
+test("a controlled date outside the range clamps natively and its echo sends nothing", () => {
+  const runtime = realm();
+  const range = { minimumDate: "2026-01-01", maximumDate: "2026-12-31" };
+  runtime.render("picker", { ...LABEL, ...range, value: "2030-01-01" });
+  expect(runtime.created()).toMatchObject({ value: days("2030-01-01") });
+  // Native holds the clamped day; JS clamps the same way, so nothing is owed.
+  runtime.render("picker", { ...LABEL, ...range, value: "2026-12-31" });
+  runtime.render("picker", { ...LABEL, ...range, value: "2031-05-05" });
+  expect(runtime.batches).toHaveLength(1);
+  // Below the range clamps to another day: the request carries the app's date.
+  runtime.render("picker", { ...LABEL, ...range, value: "1999-01-01" });
+  expect(runtime.requests()).toEqual([
+    {
+      op: "set_stepper_value",
+      id: runtime.id(),
+      expected_revision: 0,
+      value: days("1999-01-01"),
+    },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("display is fixed at mount: a change throws instead of being dropped", () => {
+  const runtime = realm();
+  runtime.render("picker", { ...LABEL, defaultValue: "2026-01-01" });
+  runtime.render("picker", {
+    ...LABEL,
+    defaultValue: "2026-01-01",
+    display: "field",
+  });
+  expect(String(runtime.errors.flat())).toContain(
+    'a fixed display "stepper" or "field"',
+  );
+  for (const op of runtime.batches.flatMap((batch) => batch.ops))
+    expect(JSON.stringify(op)).not.toContain('"arrows":false');
+});
+
+test("invalid dates, ranges, modes, displays and flags throw TypeError before any batch", () => {
+  const dates = "DatePicker dates must be real YYYY-MM-DD days in 0001..9999";
+  const other = "DatePicker needs minimumDate <= maximumDate";
+  for (const [props, message] of [
+    [{ value: "2026-02-30" }, dates],
+    [{ value: "2026-2-03" }, dates],
+    [{ value: "0000-01-01" }, dates],
+    [{ value: "10000-01-01" }, dates],
+    [{ value: 20774 }, dates],
+    [{ value: null }, dates],
+    [{ defaultValue: "2026-13-01" }, dates],
+    [{ defaultValue: new Date() }, dates],
+    [{ defaultValue: null }, dates],
+    [{ minimumDate: null }, dates],
+    [{ value: "2026-01-01", defaultValue: "soon" }, dates],
+    [{ minimumDate: "2026-01-32" }, dates],
+    [{ maximumDate: "" }, dates],
+    [{ minimumDate: "2026-02-02", maximumDate: "2026-02-01" }, other],
+    [{ mode: "time" }, other],
+    [{ mode: "datetime" }, other],
+    [{ display: "calendar" }, other],
+    [{ display: null }, other],
+    [{ disabled: "yes" }, other],
+    [{ disabled: null }, other],
+  ] as const) {
+    const runtime = realm();
+    runtime.render("picker", { ...LABEL, ...props });
+    expect(runtime.batches).toEqual([]);
+    // The realm's own TypeError, named in its string form.
+    expect(String(runtime.errors.flat())).toContain(`TypeError: ${message}`);
+  }
+  // Equal bounds and the range ends are valid.
+  const runtime = realm();
+  runtime.render("picker", {
+    ...LABEL,
+    minimumDate: "9999-12-31",
+    maximumDate: "9999-12-31",
+    value: "9999-12-31",
+  });
+  expect(runtime.created()).toMatchObject({
+    min: LAST_DAY,
+    max: LAST_DAY,
+    value: LAST_DAY,
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("golden date-picker", () => {
+  const runtime = realm();
+  const props = {
+    ...LABEL,
+    value: "2026-11-17",
+    minimumDate: "2026-01-01",
+    maximumDate: "2026-12-31",
+    onChange() {},
+  };
+  runtime.render("picker", props);
+  runtime.render("picker", props);
+  runtime.render("picker", { ...props, value: "2026-12-25" });
+  // The ack the core would post for that request (not stored in the file).
+  runtime.value("2026-12-25", 1, true);
+  runtime.render("picker", {
+    ...props,
+    value: "2027-01-05",
+    maximumDate: "2027-12-31",
+  });
+  runtime.render("picker", {}, "unmount");
+  expect(runtime.batches).toHaveLength(4);
+  const golden = {
+    scenario: "date-picker",
+    roots: [0],
+    batches: runtime.batches,
+  };
+  const path = new URL(
+    "../../../fixtures/reconciler/date-picker.json",
+    import.meta.url,
+  );
+  if (process.env.TANSY_UPDATE_GOLDENS === "1")
+    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
+  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expect(runtime.errors).toEqual([]);
+});
+
+const EXPORTS = [
+  'export { dateToISO, isoToDate } from "./date-iso.js";\n',
+  'export { DatePicker, type DatePickerProps } from "./date-picker.js";\n',
+];
+
+/**
+ * Bundles the public entry, optionally without the date exports. `names: false`
+ * keeps identifiers: esbuild picks minified names from character frequencies of the
+ * barrel's whole text, so deleting any export line renames symbols elsewhere.
+ */
+async function publicBundle(contents: string, strip: boolean, names = true) {
+  const omit: Plugin = {
+    name: "omit-date-picker",
+    setup(builder) {
+      if (!strip) return;
+      builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
+        let text = readFileSync(args.path, "utf8");
+        for (const line of EXPORTS) {
+          if (!text.includes(line)) throw new Error(`Missing ${line}`);
+          text = text.replace(line, "");
+        }
+        return { contents: text, loader: "ts" };
+      });
+    },
+  };
+  const result = await build({
+    stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "neutral",
+    minifyWhitespace: true,
+    minifySyntax: true,
+    minifyIdentifiers: names,
+    metafile: true,
+    define: hostDefines(true),
+    plugins: [...hostPlugins(), omit],
+  });
+  const code = result.outputFiles[0]?.text;
+  if (!code) throw new Error("Missing production bundle");
+  const inputs = Object.values(result.metafile.outputs)[0]?.inputs ?? {};
+  const own = Object.entries(inputs)
+    .filter(
+      ([path]) =>
+        path.endsWith("src/date-picker.ts") || path.endsWith("src/date-iso.ts"),
+    )
+    .reduce((total, [, input]) => total + input.bytesInOutput, 0);
+  return { code, own };
+}
+
+test("DatePicker adds at most 900 B gzip and nothing when unused", async () => {
+  const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
+  // As Picker and ComboBox were measured: a minimal app, then the same entry with
+  // the component forced in. Its helpers count, since DatePicker reaches them.
+  const parts = "createRoot, View, Text";
+  const without = await publicBundle(
+    `export { ${parts} } from './index.ts'`,
+    false,
+  );
+  const full = await publicBundle(
+    `export { ${parts}, DatePicker } from './index.ts'`,
+    false,
+  );
+  const added = gzip(full.code) - gzip(without.code);
+  console.log(
+    `DatePicker gzip (level 9): parts=${gzip(without.code)}, with DatePicker=${gzip(full.code)}, added=${added}`,
+  );
+  expect(added).toBeGreaterThan(0);
+  expect(added).toBeLessThanOrEqual(900);
+  expect(full.own).toBeGreaterThan(0);
+  expect(without.own).toBe(0);
+  // Unused, the package carries none of it: no byte from either module, and the
+  // bundle equals one built from a barrel without the exports, names aside.
+  const unusedEntry = "export { View, render } from './index.ts'";
+  const unused = await publicBundle(unusedEntry, false, false);
+  expect(unused.own).toBe(0);
+  expect(unused.code).toBe((await publicBundle(unusedEntry, true, false)).code);
+});

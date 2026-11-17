@@ -92,7 +92,14 @@ for (const [name, entry] of [
     expect(present.filter((path) => !needed.has(path))).toEqual([]);
     // The entry still parses the whole package, so the check above covers
     // modules esbuild saw and dropped, not modules it never loaded.
-    for (const unused of ["toolbar.ts", "titlebar.ts", "table.ts", "menu.ts"]) {
+    for (const unused of [
+      "toolbar.ts",
+      "titlebar.ts",
+      "table.ts",
+      "menu.ts",
+      "date-picker.ts",
+      "date-iso.ts",
+    ]) {
       expect(meta.inputs).toHaveProperty([`${SOURCE}${unused}`]);
       expect(present).not.toContain(`${SOURCE}${unused}`);
     }

@@ -5,6 +5,7 @@ import {
   Checkbox,
   Clipboard,
   ComboBox,
+  DatePicker,
   DisclosureGroup,
   SearchField,
   type FileDropEvent,
@@ -3487,6 +3488,47 @@ function ComboBoxSection(): ReactNode {
   );
 }
 
+function DatePickerSection(): ReactNode {
+  const [due, setDue] = useState("2026-11-17");
+  const [trip, setTrip] = useState("2026-07-01");
+  return (
+    <Card number={42} title="DatePicker" accent={accents.controls}>
+      <Text style={styles.caption}>
+        A native date field: click or Tab to a segment, type digits or press Up
+        and Down. Each value below is the ISO date JS last received.
+      </Text>
+      <View style={styles.row}>
+        <DatePicker
+          value={due}
+          onChange={setDue}
+          accessibilityLabel="Due date"
+        />
+        <Text style={styles.stepperReadout}>{`Due: ${due}`}</Text>
+      </View>
+      <View style={styles.row}>
+        <DatePicker
+          display="field"
+          defaultValue="2026-07-01"
+          minimumDate="2026-06-01"
+          maximumDate="2026-08-31"
+          onChange={setTrip}
+          accessibilityLabel="Trip start"
+        />
+        <Text style={styles.stepperReadout}>{`Trip: ${trip}`}</Text>
+      </View>
+      <Text style={styles.caption}>No arrows; June to August only.</Text>
+      <View style={styles.row}>
+        <DatePicker
+          defaultValue="2026-01-01"
+          disabled
+          accessibilityLabel="Locked date"
+        />
+        <Text style={styles.caption}>Disabled</Text>
+      </View>
+    </Card>
+  );
+}
+
 const mailFolders: readonly Section<string>[] = [
   { key: "Mailboxes", data: ["Inbox", "Sent", "Drafts"] },
   { key: "Saved", data: ["Archive", "Flagged"] },
@@ -4071,6 +4113,7 @@ function GalleryPage(): ReactNode {
           <ReorderSection />
           <StepperSection />
           <ComboBoxSection />
+          <DatePickerSection />
         </View>
         <View style={styles.column}>
           <PressSection />

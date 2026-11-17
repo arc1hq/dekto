@@ -1,0 +1,93 @@
+{
+  "scenario": "date-picker",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 47,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "focusable": true,
+              "accessibility": {
+                "label": "Due"
+              },
+              "date": {
+                "arrows": true
+              },
+              "min": 20454,
+              "max": 20818,
+              "value": 20774,
+              "disabled": false,
+              "value_change": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 47,
+      "ops": [
+        {
+          "op": "set_stepper_value",
+          "id": 65537,
+          "expected_revision": 0,
+          "value": 20812
+        }
+      ]
+    },
+    {
+      "version": 47,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "max": {
+              "set": 21183
+            }
+          }
+        },
+        {
+          "op": "set_stepper_value",
+          "id": 65537,
+          "expected_revision": 1,
+          "value": 20823
+        }
+      ]
+    },
+    {
+      "version": 47,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}
