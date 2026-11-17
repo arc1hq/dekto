@@ -5087,15 +5087,98 @@ Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`. In Dark it i
 65,65,68. AppKit's Dark button is 47 on a field of 30, a lift of 17, and Tansy keeps
 that lift over its own Dark field fill of 48. The glyph is still the "⌄" text
 character, not AppKit's drawn chevron.
-Focus ring: a ComboBox shows none after a pointer focus, and neither does a plain
-single-line TextInput. `pointer_focus` always focuses without focus-visible, and
-TextInput declares no default `focusStyle`. AppKit rings both, so this is an open
-TextInput finding (CB-FIX-1), not a ComboBox one. The ComboBox stays consistent with
-TextInput.
+Focus ring: the field View (input and chevron), not the borderless input, carries
+the native text-field ring after a click, a chevron press or Tab, as NSComboBox
+does. CB-FIX-1 found no ring at all; TI-1 (Text-field focus ring, below) closed it.
 The highlight is native list selection paint (system accent) with white
 `selectedStyle` text; its radius is the native 6, not CB-0's ≈ 9, and it spans the
 row inset by the popup's 5 pt padding. At 50 items or more the list is windowed.
 Visual parity is CB-7's on-screen check.
+
+### Text-field focus ring (TI-1)
+
+AppKit rings an editable NSTextField, NSSearchField or NSComboBox while it is the
+first responder of the key window. A click shows the ring as well as Tab does, and
+an inactive window hides it. Before TI-1, Tansy drew nothing for any of the three,
+not even after Tab: TextInput declares no default `focusStyle`, and Tansy had no
+native ring for inputs. A click also left focus-visible off, so a declared
+`focusStyle`, such as the gallery fields' `fieldFocus`, showed only after Tab or a
+key.
+
+**Rule.** `focus::is_text_field` is an editable single-line TextInput whose
+accessibility state does not declare it disabled. `Focus::text_field` caches that
+answer for the focus target: `change_focus` sets it, and `refresh_text_field` re-reads
+it after every commit (one tree read), so an `editable` or accessibility patch takes
+effect in that commit. `Focus::shows_ring_on` is true for the focus
+target of an active window while it is keyboard-visible or a text field. It is the
+single predicate behind `focus_style`, overlay cursors, paragraph activity and the
+slider and stepper rings, so all of them agree. `window_active` restyles a text field
+too, so its overlay leaves and returns with activation. `Focus::visible`, the
+keyboard modality, is unchanged: a click never sets it, so a modal or menu opened
+after a click in a field still focuses its first control without focus-visible.
+Buttons, sliders, steppers and lists keep the keyboard-only rule. So do read-only and
+multiline inputs: AppKit's read-only fields refuse first responder, and a text view
+has no ring. So does a TextInput that declares `accessibilityState.disabled`:
+`TextInput()` keeps it focusable, unlike the controls TL-9 strips, and AppKit's
+disabled fields refuse first responder. The date field is a Stepper and keeps its rule (no whole-field ring,
+A7).
+
+**Protocol.** A declared `focus_style` on an editable single-line TextInput now applies
+after pointer focus, as Chromium's `:focus-visible` matches text inputs after a mouse
+focus. The Focus-visible bullet in `docs/protocol.md` ("Pointer focus alone does
+not") does not say this yet. No wire field changed, and no protocol version change
+was made.
+
+**Ring.** While the focused text field shows its focus style and declares no
+`focus_style` of its own, paint rings one box. A declared overlay is the field's
+indicator, as for Slider and Stepper.
+
+- **Box.** The input's own box is used when it paints a border or a fill. Otherwise
+  the parent's box is used when the parent paints a border, which is the bezel View a
+  SearchField and a ComboBox draw around their borderless input. Otherwise the
+  input's own box is used. The rule reads retained `Decoration`, so no wire field
+  names the box.
+- **Geometry.** The ring is one border-only quad from 2 pt outside the box's border box
+  to 1.5 pt inside it, 3.5 pt wide. Its outer corners are concentric: the box radius
+  plus 2.
+- **Colour.** `keyboardFocusIndicatorColor` at its own alpha, which is
+  `SelectionColors::stepper.ring`, multiplied by the box's inherited opacity.
+- **Order.** `record_node` defers it before the box's border, so it pops after the
+  box's children and border, under the ancestors' clip. AppKit's ring tints the bezel
+  line rather than sitting under it, and the ring stays below later siblings and
+  layers.
+- **Cost.** `field_ring` runs once per frame: nothing without a focused text field,
+  otherwise one focus-style check and at most two slot reads. The paint loop adds one
+  slot comparison per painted node and calls the out-of-line `record_field_ring` for
+  the one ringed box. The per-node comparison was not benchmarked, because this task
+  ran no release builds. A live focus target can lack derived state (observed for the
+  outline headless fixture's row input; the cause was not traced). Nothing paints
+  such a node, so nothing is ringed.
+
+**Probe** (`/tmp/tansy-ti1/probe/`, macOS 26). These are windowless 2× and 8× bitmaps:
+`displayIgnoringOpacity` draws the bezel and `NSFocusRingPlacement.only` with the
+cell's `drawFocusRingMask` draws the ring. That forced path measures geometry and
+colour only. `cacheDisplay` draws no ring, and no probe saw AppKit decide when to
+draw one.
+
+- **Bezel line.** For NSTextField, NSSearchField and NSComboBox alike, the line runs
+  from 1 pt outside the control frame to the frame. Its outer radius is about 6.5.
+- **Ring extent.** It runs from 3 pt outside the frame to 0.5 pt inside it, which is
+  2 pt outside the bezel line's outer edge and 1.5 pt inside it. It is the same for
+  all three controls and for both appearances.
+- **Ring radius.** The outer radius is 9 (fit from rows and the 45° diagonal); the
+  inner radius is about 4.7. Tansy uses the box radius + 2, about 8.5 for that bezel,
+  so its corner is about 0.5 pt tighter than AppKit's.
+- **Colour.** `keyboardFocusIndicatorColor` is sRGB (0, 103, 244) at alpha 0.498 in
+  Light and (26, 169, 255) at 0.498 in Dark. The ring composites exactly at that
+  alpha: 119, 170, 241 over a 237 window and 108, 159, 230 over the 215 bezel line.
+- **Read-only and disabled.** NSTextField reports `acceptsFirstResponder` false when
+  read-only or disabled, and NSSearchField and NSComboBox when read-only (disabled was
+  probed on NSTextField only). That is the basis for leaving them unringed.
+
+On-screen only: the ring's look beside a real NSTextField at 1× and 2×, Dark's
+resolved colour, the ring after a click and after Tab in each of the three components,
+and the ring hiding when the window deactivates.
 
 ### Disabled controls and window drag (TL-9)
 

@@ -28,6 +28,20 @@ fn is_editing_control(node: NodeRef<'_>) -> bool {
     )
 }
 
+/// Whether `node` is an editable single-line `TextInput` that does not declare itself
+/// disabled. `AppKit` rings such a field while it is first responder of the key window,
+/// after a click as well as after Tab; a read-only or disabled field never becomes
+/// first responder, and a text view has no ring.
+pub(super) fn is_text_field(node: NodeRef<'_>) -> bool {
+    matches!(
+        node.kind(),
+        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))
+            if input.editable
+                && input.multiline.is_none()
+                && !super::nodes::declares_disabled(&input.props)
+    )
+}
+
 /// One Tab waiting for JS to mount a logical row; never a queue of keystrokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingTraversal {
@@ -102,6 +116,8 @@ pub(super) enum LastInput {
     Keyboard,
 }
 
+// Modality, activation and two target-kind caches vary independently; none is a state.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) last_input: LastInput,
@@ -109,7 +125,12 @@ pub(super) struct Focus {
     pub(super) target: Option<NodeId>,
     /// Cached only on focus/declaration changes, so ordinary keys pay one flag check.
     pub(super) selectable_list: bool,
+    /// Keyboard modality of the focus target. Modal and menu initial focus inherit it,
+    /// so a pointer focus never sets it, a text field's included.
     pub(super) visible: bool,
+    /// The focus target is a text field (`is_text_field`), which shows its focus style
+    /// and ring without `visible`. Cached on focus and declaration changes.
+    pub(super) text_field: bool,
     pub(super) inactive: bool,
     /// The node the next layout scrolls into view: the Tab or assistive-technology
     /// focus target, or a `ScrollIntoView` target that focus does not follow. It stays
@@ -237,9 +258,10 @@ impl Focus {
         self.scroll_holds.clear();
     }
 
-    /// True only for the keyboard-visible target in an active window.
+    /// True only for the focus target of an active window, and only while it is
+    /// keyboard-visible or a text field.
     pub(super) fn shows_ring_on(&self, id: NodeId) -> bool {
-        self.target == Some(id) && self.visible && !self.inactive
+        self.target == Some(id) && (self.visible || self.text_field) && !self.inactive
     }
 }
 
@@ -266,7 +288,11 @@ impl Renderer {
                 kind: EventKind::RequestClose,
             });
         }
-        if let Some(id) = self.focus.target.filter(|_| self.focus.visible) {
+        if let Some(id) = self
+            .focus
+            .target
+            .filter(|_| self.focus.visible || self.focus.text_field)
+        {
             let mut pending = Pending::default();
             let mut effect = Effect::default();
             self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
@@ -807,6 +833,7 @@ impl Renderer {
         if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
             self.change_focus(tree, None, false);
         }
+        self.refresh_text_field(tree);
         // A reveal target that is not the focus target is checked here, because layout
         // needs a live, shown node with derived state.
         if self
@@ -827,6 +854,30 @@ impl Renderer {
             self.finish_reorder_reveal(tree, changes);
         }
         self.finish_traversal(tree);
+    }
+
+    /// Re-reads `Focus::text_field` after every commit, which may have patched the
+    /// focused input's `editable` or accessibility declaration or re-created it under
+    /// the same identity, and restyles the target when the answer changed. One tree
+    /// read per commit; no change list is scanned.
+    fn refresh_text_field(&mut self, tree: &Tree) {
+        let Some(target) = self.focus.target else {
+            return;
+        };
+        let Some(node) = tree.get(target) else {
+            unreachable!("validation cleared a focus target that is not live");
+        };
+        let text_field = is_text_field(node);
+        if text_field == self.focus.text_field {
+            return;
+        }
+        self.focus.text_field = text_field;
+        let mut pending = Pending::default();
+        let mut effect = Effect::default();
+        self.recompute_cursors(tree);
+        self.update_cursor();
+        self.restyle_state(tree, target, State::Focused, &mut pending, &mut effect);
+        self.settle(tree, &pending, &mut effect);
     }
 
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
@@ -887,6 +938,9 @@ impl Renderer {
         let mut effect = Effect::default();
         if previous != target {
             self.focus.selectable_list = target.is_some_and(|id| tree.list_selection(id).is_some());
+            self.focus.text_field = target
+                .and_then(|id| tree.get(id))
+                .is_some_and(is_text_field);
             self.focus.traversal = None;
             self.focus.cancel_reveal();
             self.focus.space = None;

@@ -163,6 +163,8 @@ mod stepper;
 
 mod stepper_paint;
 
+mod field_ring;
+
 mod date_field;
 
 mod date_keys;

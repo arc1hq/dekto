@@ -1,0 +1,599 @@
+//! The text-field focus ring (TI-1) through the production element in GPUI's scale-2
+//! test window: an editable single-line input rings its visible field box after a click
+//! as well as after Tab, as `NSTextField`, `NSSearchField` and `NSComboBox` do, while
+//! a button, a read-only input and a multiline input keep the keyboard-only rule.
+use super::{fixtures::*, *};
+use crate::selection_colors::SelectionColors;
+use gpui::{Hsla, Pixels, VisualTestContext};
+use tansy_core::{
+    Align, Color, Combobox, Direction, Edges, Layer, ModalLayer, Overlay, Patch, PropsPatch,
+    TextInputPatch, TextInputProps,
+};
+
+/// A padded column holding every control, so no ring reaches the window edge.
+const PARENT: u64 = 65_536;
+
+/// A ComboBox-shaped field box: a bordered row holding `INPUT` and `CHEVRON`.
+const FIELD: u64 = 65_537;
+
+/// The borderless, transparent input inside `FIELD`, linked to `CHEVRON`.
+const INPUT: u64 = 65_538;
+
+/// `FIELD`'s chevron button, outside Tab order.
+const CHEVRON: u64 = 65_539;
+
+/// A bordered input that is its own field box.
+const PLAIN: u64 = 65_540;
+
+/// A focusable button.
+const BUTTON: u64 = 65_541;
+
+const GREY: Color = Color {
+    r: 198,
+    g: 198,
+    b: 200,
+    a: 255,
+};
+
+const WHITE: Color = Color {
+    r: 255,
+    g: 255,
+    b: 255,
+    a: 255,
+};
+
+/// What JS sends for `backgroundColor: "transparent"`, as `SearchField` and `ComboBox`
+/// style their input.
+const TRANSPARENT: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0,
+};
+
+const RED: Color = Color {
+    r: 255,
+    g: 0,
+    b: 0,
+    a: 255,
+};
+
+/// The ring colour of the test window, which has no `AppKit` view to resolve one.
+const RING: Hsla = SelectionColors::FALLBACK.stepper.ring;
+
+fn number(value: f64) -> NonNegative {
+    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+}
+
+/// A `width` × `height` box with a 1-point grey border, `radius` corners and a white
+/// fill: the look of a native bezel.
+fn bezel(width: f64, height: f64, radius: f64) -> Style {
+    Style {
+        border_width: Some(number(1.0)),
+        border_color: Some(GREY),
+        border_radius: Some(number(radius)),
+        background: Some(WHITE),
+        ..sized(width, height)
+    }
+}
+
+fn input(node: u64, style: Style, combobox: Option<Combobox>) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::TextInput(Box::new(TextInputProps {
+            props: Props {
+                focusable: true,
+                style: style.into(),
+                ..Props::default()
+            },
+            combobox: combobox.map(Box::new),
+            ..TextInputProps::default()
+        })),
+    }
+}
+
+/// The scene every test starts from: `FIELD` at (10, 10), 200 × 22 with radius 6;
+/// `PLAIN` at (10, 42), 200 × 22 with radius 5; `BUTTON` at (10, 74), 80 × 22.
+fn scene(plain: Style) -> Vec<Op> {
+    vec![
+        view(
+            PARENT,
+            styled(Style {
+                direction: Some(Direction::Column),
+                align: Some(Align::Start),
+                gap: Some(number(10.0)),
+                padding: Some(Edges {
+                    top: number(10.0),
+                    right: number(10.0),
+                    bottom: number(10.0),
+                    left: number(10.0),
+                }),
+                ..Style::default()
+            }),
+        ),
+        append(0, PARENT),
+        view(
+            FIELD,
+            styled(Style {
+                direction: Some(Direction::Row),
+                align: Some(Align::Center),
+                ..bezel(200.0, 22.0, 6.0)
+            }),
+        ),
+        append(PARENT, FIELD),
+        input(
+            INPUT,
+            Style {
+                grow: Some(number(1.0)),
+                height: Some(points(20.0)),
+                border_width: Some(number(0.0)),
+                background: Some(TRANSPARENT),
+                ..Style::default()
+            },
+            Some(Combobox {
+                list: None,
+                button: Some(id(CHEVRON)),
+            }),
+        ),
+        append(FIELD, INPUT),
+        view(
+            CHEVRON,
+            Props {
+                press: true,
+                style: sized(20.0, 18.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(FIELD, CHEVRON),
+        input(PLAIN, plain, None),
+        append(PARENT, PLAIN),
+        view(
+            BUTTON,
+            Props {
+                focusable: true,
+                press: true,
+                style: sized(80.0, 22.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(PARENT, BUTTON),
+    ]
+}
+
+/// An accessibility declaration whose only content is the disabled state.
+fn disabled_state(disabled: bool) -> tansy_core::Accessibility {
+    tansy_core::Accessibility {
+        state: tansy_core::AccessibilityState {
+            disabled,
+            ..tansy_core::AccessibilityState::default()
+        },
+        ..tansy_core::Accessibility::default()
+    }
+}
+
+fn patch_input(node: u64, input: TextInputPatch) -> Op {
+    Op::Patch {
+        id: id(node),
+        props: PropsPatch {
+            input: Some(Box::new(input)),
+            ..PropsPatch::default()
+        },
+    }
+}
+
+/// The ring around a box at (`x`, `y`), `width` × `height` with corner `radius`: 2
+/// points outside it to 1.5 inside, the outer corners concentric.
+fn ring_around(x: f32, y: f32, width: f32, height: f32, radius: f32) -> (Bounds<Pixels>, f32, f32) {
+    (
+        bounds(x - 2.0, y - 2.0, width + 4.0, height + 4.0),
+        3.5,
+        radius + 2.0,
+    )
+}
+
+fn field_ring() -> (Bounds<Pixels>, f32, f32) {
+    ring_around(10.0, 10.0, 200.0, 22.0, 6.0)
+}
+
+fn plain_ring() -> (Bounds<Pixels>, f32, f32) {
+    ring_around(10.0, 42.0, 200.0, 22.0, 5.0)
+}
+
+struct Window {
+    entity: gpui::Entity<Surface>,
+    cx: VisualTestContext,
+    events: Rc<RefCell<Vec<Event>>>,
+}
+
+impl Window {
+    /// An active window holding `ops`. The test platform starts with no active window.
+    fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
+        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
+        let emitted = events.clone();
+        let (entity, cx) = app.add_window_view(move |window, cx| {
+            surface(
+                Rc::new(move |event| emitted.borrow_mut().push(event)),
+                window,
+                cx,
+            )
+        });
+        let mut cx = cx.clone();
+        commit(&mut cx, &entity, ops)?;
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        Ok(Self { entity, cx, events })
+    }
+
+    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
+        let result = commit(&mut self.cx, &self.entity, ops);
+        self.cx.run_until_parked();
+        result
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let at = point(px(x), px(y));
+        self.cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        self.cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn key(&mut self, name: &str) {
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            ..Default::default()
+        };
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        self.cx.run_until_parked();
+    }
+
+    /// Focus and blur events delivered since the last call, labelled.
+    fn focus_events(&mut self) -> Vec<String> {
+        self.events
+            .take()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::Focus => Some(format!("focus:{}", event.node.get())),
+                EventKind::Blur => Some(format!("blur:{}", event.node.get())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn focus_ring_on(&mut self, node: u64) -> bool {
+        self.cx
+            .update(|_, cx| self.entity.read(cx).renderer.focus_ring_on(id(node)))
+    }
+
+    /// Focus rings of the latest frame: a clear fill and a border in `RING`, with the
+    /// border width and corner radius, in logical points. GPUI emits a border-only quad
+    /// as several strips that keep its bounds; each ring is listed once.
+    fn rings(&mut self) -> Vec<(Bounds<Pixels>, f32, f32)> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.border_color == RING
+                        && quad
+                            .background
+                            .as_solid()
+                            .is_some_and(|solid| solid.a == 0.0)
+                })
+                .map(|quad| {
+                    (
+                        logical(quad.bounds, scale),
+                        quad.border_widths.top.0 / scale,
+                        quad.corner_radii.top_left.0 / scale,
+                    )
+                })
+                .fold(Vec::new(), |mut rings, ring| {
+                    if !rings.contains(&ring) {
+                        rings.push(ring);
+                    }
+                    rings
+                })
+        })
+    }
+
+    /// Bounds of the latest frame's quads bordered in `color`, in logical points.
+    fn bordered(&mut self, color: Color) -> Vec<Bounds<Pixels>> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| rgba8(quad.border_color) == color)
+                .map(|quad| logical(quad.bounds, scale))
+                .fold(Vec::new(), |mut found, bounds| {
+                    if !found.contains(&bounds) {
+                        found.push(bounds);
+                    }
+                    found
+                })
+        })
+    }
+
+    /// Paint order of the latest frame: the index of the first quad bordered in
+    /// `color`, and of the first ring quad.
+    fn first_border_and_ring(&mut self, color: Color) -> (Option<usize>, Option<usize>) {
+        self.cx.update(|window, _| {
+            let quads = window.painted_quads();
+            (
+                quads
+                    .iter()
+                    .position(|quad| rgba8(quad.border_color) == color),
+                quads.iter().position(|quad| quad.border_color == RING),
+            )
+        })
+    }
+}
+
+/// `color` with its channels rounded to bytes.
+fn rgba8(color: Hsla) -> Color {
+    let rgba = gpui::Rgba::from(color);
+    // Channels are in 0..=1, so the rounded products fit in u8.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let channel = |value: f32| (value * 255.0).round() as u8;
+    Color::from([
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b),
+        channel(rgba.a),
+    ])
+}
+
+/// Scene `bounds` drawn at `scale`, in logical points.
+fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+        size(
+            px(bounds.size.width.0 / scale),
+            px(bounds.size.height.0 / scale),
+        ),
+    )
+}
+
+fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+#[test]
+fn a_click_rings_a_text_field_but_not_a_button() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    assert_eq!(window.rings(), []);
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert!(window.focus_ring_on(PLAIN));
+    assert_eq!(window.rings(), [plain_ring()]);
+    // AppKit draws the ring over the bezel line, so it paints after the border.
+    let (border, ring) = window.first_border_and_ring(GREY);
+    assert!(border.is_some() && ring.is_some() && border < ring);
+    window.click(50.0, 85.0);
+    assert_eq!(window.focus_events(), ["blur:65540", "focus:65541"]);
+    assert!(!window.focus_ring_on(BUTTON));
+    assert_eq!(window.rings(), []);
+    Ok(())
+}
+
+#[test]
+fn the_combobox_ring_surrounds_the_field_box_and_the_chevron_rings_it_too() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    window.click(50.0, 21.0);
+    assert_eq!(window.focus_events(), ["focus:65538"]);
+    // The field box, not the borderless input inside it nor the chevron.
+    assert_eq!(window.rings(), [field_ring()]);
+    window.click(50.0, 53.0);
+    assert_eq!(window.rings(), [plain_ring()]);
+    window.focus_events();
+    // A press on the chevron focuses its input, and the field box rings again.
+    window.click(200.0, 21.0);
+    assert_eq!(window.focus_events(), ["blur:65540", "focus:65538"]);
+    assert_eq!(window.rings(), [field_ring()]);
+    Ok(())
+}
+
+#[test]
+fn tab_rings_the_field_box_too() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    window.key("tab");
+    assert_eq!(window.focus_events(), ["focus:65538"]);
+    assert_eq!(window.rings(), [field_ring()]);
+    window.key("tab");
+    assert_eq!(window.rings(), [plain_ring()]);
+    // A button stays unringed after Tab here only because it declares no focus style.
+    window.key("tab");
+    assert_eq!(window.rings(), []);
+    Ok(())
+}
+
+#[test]
+fn an_inactive_window_hides_the_ring_and_activation_restores_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    window.click(50.0, 21.0);
+    window.focus_events();
+    assert_eq!(window.rings(), [field_ring()]);
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert!(!window.focus_ring_on(INPUT));
+    assert_eq!(window.rings(), []);
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(), [field_ring()]);
+    assert!(window.focus_events().is_empty(), "no events for activation");
+    Ok(())
+}
+
+#[test]
+fn read_only_and_multiline_inputs_take_no_ring_from_a_click() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    window.commit(vec![patch_input(
+        PLAIN,
+        TextInputPatch {
+            editable: Patch::Set(false),
+            ..TextInputPatch::default()
+        },
+    )])?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert!(!window.focus_ring_on(PLAIN));
+    assert_eq!(window.rings(), []);
+    // Making the focused input editable rings it in that commit, and back again.
+    window.commit(vec![patch_input(
+        PLAIN,
+        TextInputPatch {
+            editable: Patch::Set(true),
+            ..TextInputPatch::default()
+        },
+    )])?;
+    assert_eq!(window.rings(), [plain_ring()]);
+    window.commit(vec![patch_input(
+        PLAIN,
+        TextInputPatch {
+            editable: Patch::Set(false),
+            ..TextInputPatch::default()
+        },
+    )])?;
+    assert_eq!(window.rings(), []);
+    assert!(window.focus_events().is_empty());
+
+    let mut app = TestAppContext::single();
+    let mut ops = scene(bezel(200.0, 22.0, 5.0));
+    let Some(Op::Create {
+        kind: Kind::TextInput(plain),
+        ..
+    }) = ops
+        .iter_mut()
+        .find(|op| matches!(op, Op::Create { id: created, .. } if *created == id(PLAIN)))
+    else {
+        unreachable!("the scene creates PLAIN as a TextInput");
+    };
+    plain.multiline = Some(
+        tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None)
+            .unwrap_or_else(|error| unreachable!("test config: {error}")),
+    );
+    let mut window = Window::new(&mut app, ops)?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert!(!window.focus_ring_on(PLAIN));
+    assert_eq!(window.rings(), []);
+    Ok(())
+}
+
+#[test]
+fn a_declared_disabled_input_takes_no_ring_until_it_is_enabled() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    let accessibility = |disabled: bool| Op::Patch {
+        id: id(PLAIN),
+        props: PropsPatch {
+            accessibility: Some(Box::new(Patch::Set(disabled_state(disabled)))),
+            ..PropsPatch::default()
+        },
+    };
+    window.commit(vec![accessibility(true)])?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert!(!window.focus_ring_on(PLAIN));
+    assert_eq!(window.rings(), []);
+    // An accessibility patch alone re-reads the field, in that commit.
+    window.commit(vec![accessibility(false)])?;
+    assert_eq!(window.rings(), [plain_ring()]);
+    window.commit(vec![accessibility(true)])?;
+    assert_eq!(window.rings(), []);
+    assert!(window.focus_events().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_declared_focus_style_applies_after_a_click_instead_of_the_ring() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = scene(bezel(200.0, 22.0, 5.0));
+    let Some(Op::Create {
+        kind: Kind::TextInput(plain),
+        ..
+    }) = ops
+        .iter_mut()
+        .find(|op| matches!(op, Op::Create { id: created, .. } if *created == id(PLAIN)))
+    else {
+        unreachable!("the scene creates PLAIN as a TextInput");
+    };
+    plain.props.focus_style = Overlay::new(Style {
+        border_color: Some(RED),
+        ..Style::default()
+    });
+    let mut window = Window::new(&mut app, ops)?;
+    assert_eq!(window.bordered(RED), []);
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert_eq!(window.bordered(RED), [bounds(10.0, 42.0, 200.0, 22.0)]);
+    assert_eq!(window.rings(), []);
+    // Like the ring, the overlay leaves with the window's activation and comes back.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(window.bordered(RED), []);
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.bordered(RED), [bounds(10.0, 42.0, 200.0, 22.0)]);
+    window.click(50.0, 85.0);
+    assert_eq!(window.bordered(RED), []);
+    Ok(())
+}
+
+#[test]
+fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestResult {
+    const MODAL: u64 = 65_542;
+    const ACTION: u64 = 65_543;
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    window.click(50.0, 21.0);
+    window.focus_events();
+    assert_eq!(window.rings(), [field_ring()]);
+    window.commit(vec![
+        view(
+            MODAL,
+            Props {
+                view: Layer::Modal(ModalLayer {
+                    open: true,
+                    ..ModalLayer::default()
+                })
+                .into(),
+                ..Props::default()
+            },
+        ),
+        append(0, MODAL),
+        view(
+            ACTION,
+            Props {
+                focusable: true,
+                press: true,
+                focus_style: Overlay::new(Style {
+                    border_color: Some(RED),
+                    border_width: Some(number(2.0)),
+                    ..Style::default()
+                }),
+                style: sized(80.0, 22.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(MODAL, ACTION),
+    ])?;
+    assert_eq!(window.focus_events(), ["blur:65538", "focus:65543"]);
+    // Modal initial focus inherits keyboard modality, which a click never set.
+    assert!(!window.focus_ring_on(ACTION));
+    assert_eq!(window.bordered(RED), []);
+    assert_eq!(window.rings(), []);
+    Ok(())
+}

@@ -1064,7 +1064,12 @@ Native focus and keyboard behavior follows these rules.
   submits and Space types a space, with no press and no pressed state. A pointer
   press on a TextInput with `press` is delivered as for any node.
 - **Focus-visible:** keyboard focus applies `focus_style`; any key press on a node
-  with pointer focus also makes it focus-visible. Pointer focus alone does not.
+  with pointer focus also makes it focus-visible. Pointer focus alone does not, except
+  that an editable, single-line, not disabled TextInput shows its `focus_style` (or,
+  without one, the native text-field ring) whenever it holds focus in an active window,
+  as AppKit rings a text field after a click (TI-1; no wire change). That exception is
+  not keyboard modality: a modal or menu opened afterwards still takes its initial
+  focus without focus-visible.
 - **Focus loss:** hiding the node or an ancestor, detachment, destruction, or loss
   of `focusable` clears focus. The target receives blur if it still lives.
 - **Events:** focus and blur fire for every change. Key events go only to the

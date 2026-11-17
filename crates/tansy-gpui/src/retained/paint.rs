@@ -52,6 +52,16 @@ use gpui::{
 use std::{num::NonZeroU32, ops::Range};
 use tansy_core::Tree;
 
+/// How far the text-field focus ring reaches outside the field box's border box (TI-1).
+/// `AppKit` draws the ring from 3 pt outside a field's frame to 0.5 pt inside it, and its
+/// bezel line from 1 pt outside the frame to the frame; a Tansy field box's border box
+/// is that bezel line's outer edge, so the ring starts 2 pt outside it.
+const FIELD_RING_OUTSET: f32 = 2.0;
+
+/// How far the text-field focus ring reaches inside the field box's border box: over
+/// the 1 pt bezel line and 0.5 pt beyond it, as the `AppKit` ring tints its bezel line.
+const FIELD_RING_INSET: f32 = 1.5;
+
 /// Rounded ends of table stripes: the LS-5 selection fill's radius, as TB-0 measured
 /// the inset stripe and selection corners identical on screen.
 const ROW_FILL_RADIUS: Pixels = px(6.0);
@@ -231,7 +241,7 @@ impl Scratch {
     fn defer(&mut self, quad: ClippedQuad) -> Visit {
         let id = DeferredId(
             u32::try_from(self.deferred.len())
-                .unwrap_or_else(|_| unreachable!("at most three quads per node, far below u32")),
+                .unwrap_or_else(|_| unreachable!("at most four quads per node, far below u32")),
         );
         self.deferred.push(quad);
         Visit::Quad(id)
@@ -618,6 +628,7 @@ impl Renderer {
             .as_ref()
             .and_then(|reorder| reorder.source)
             .map(|slot| dim_source(nodes, animation, slot));
+        let field_ring = field_ring(nodes, tree, focus);
         record(
             &mut Traversal {
                 nodes,
@@ -644,6 +655,7 @@ impl Renderer {
                 focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
+                field_ring,
                 stepper_pressed,
                 emphasized,
                 selection_colors: selection_look.colors,
@@ -793,6 +805,7 @@ impl Renderer {
                     focus_target: None,
                     focused: None,
                     ring: None,
+                    field_ring: None,
                     stepper_pressed: None,
                     emphasized: None,
                     selection_colors: selection_look.colors,
@@ -973,9 +986,12 @@ struct Traversal<'a> {
     focus_target: Option<tansy_core::NodeId>,
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<tansy_core::NodeId>,
-    /// The node that shows its focus style: the keyboard-visible focus target of an
-    /// active window. A slider draws its native focus ring only then.
+    /// The node that shows its focus style: the focus target of an active window while
+    /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws
+    /// its native focus ring only then.
     ring: Option<tansy_core::NodeId>,
+    /// The box the text-field focus ring surrounds (`field_ring`), if any this frame.
+    field_ring: Option<Slot>,
     /// The held Stepper and the half it shows pressed.
     stepper_pressed: Option<(tansy_core::NodeId, tansy_core::StepperDirection)>,
     /// The input whose selection shows the active colour; every other input's shows
@@ -1769,6 +1785,18 @@ fn record_node(
             scratch.clips.bounds(context.clip).unwrap_or(viewport),
         );
     }
+    // Pushed before the border, so it pops after the node's content and its border.
+    if traversal.field_ring == Some(slot) {
+        record_field_ring(
+            traversal,
+            scratch,
+            stack,
+            &decoration,
+            bounds,
+            opacity,
+            context.clip,
+        );
+    }
     record_decoration(scratch, stack, &decoration, bounds, opacity, context.clip);
     let visited = Visited {
         slot,
@@ -1838,6 +1866,80 @@ fn stamp(painted: &mut Option<Painted>, frame: u64, bounds: Bounds<Pixels>) {
         bounds,
         shown_before,
     });
+}
+
+/// The box whose border box the text-field focus ring surrounds this frame: `None`
+/// unless the focus target is a text field (`focus::is_text_field`) showing its focus
+/// style, and declares no focus style of its own, which is then its indicator, as for
+/// Slider and Stepper. The box is the field's own when it paints a border or a fill;
+/// otherwise its parent's when that paints a border, the bezel a `SearchField` or a
+/// `ComboBox` draws around a borderless input and its glyphs or chevron; otherwise its
+/// own again. Two slot reads a frame, and nothing at all without a focused field.
+fn field_ring(nodes: &Nodes, tree: &Tree, focus: &super::focus::Focus) -> Option<Slot> {
+    let id = focus
+        .target
+        .filter(|&id| focus.text_field && focus.shows_ring_on(id))?;
+    let Some(props) = tree.get(id).and_then(super::props) else {
+        unreachable!("a focus target is a live element");
+    };
+    if !props.focus_style.is_empty() {
+        return None;
+    }
+    // A live focus target can lack derived state: the outline headless fixture's row
+    // input has none when it paints. Nothing paints such a node, so there is no box.
+    let slot = nodes.slot(id)?;
+    let field = nodes.get(slot);
+    let paints_border = |decoration: &Decoration| {
+        decoration.border_width > Pixels::ZERO
+            && decoration
+                .border_color
+                .is_some_and(|color| !color.is_transparent())
+    };
+    let paints_fill = |decoration: &Decoration| {
+        decoration
+            .background
+            .is_some_and(|color| !color.is_transparent())
+    };
+    if paints_border(&field.decoration) || paints_fill(&field.decoration) {
+        return Some(slot);
+    }
+    Some(
+        field
+            .parent
+            .filter(|&parent| paints_border(&nodes.get(parent).decoration))
+            .unwrap_or(slot),
+    )
+}
+
+/// Defers the text-field focus ring around a box painted at `bounds` with
+/// `decoration`, to pop after the box's content and border: from `FIELD_RING_OUTSET`
+/// outside its border box to `FIELD_RING_INSET` inside, its outer corners concentric
+/// with the box's, in the platform's keyboard focus colour. Out of line, as only the
+/// one ringed box per frame reaches it.
+#[cold]
+#[inline(never)]
+fn record_field_ring(
+    traversal: &Traversal<'_>,
+    scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
+    decoration: &Decoration,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let color = traversal.selection_colors.stepper.ring.opacity(opacity);
+    let mut clear = color;
+    clear.a = 0.0;
+    let outset = px(FIELD_RING_OUTSET);
+    let ring = quad(
+        bounds.dilate(outset),
+        Corners::all(radii(decoration, bounds).top_left + outset),
+        clear,
+        Edges::all(px(FIELD_RING_OUTSET + FIELD_RING_INSET)),
+        color,
+        BorderStyle::default(),
+    );
+    stack.push(scratch.defer(ClippedQuad { quad: ring, clip }));
 }
 
 /// Queues a node's background now and its border after its content, so an image or
