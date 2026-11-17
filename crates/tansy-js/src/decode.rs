@@ -3995,6 +3995,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "alertdialog" => Ok(AccessibilityRole::AlertDialog),
         "combobox" => Ok(AccessibilityRole::ComboBox),
         "progressbar" => Ok(AccessibilityRole::ProgressBar),
+        "grid" => Ok(AccessibilityRole::Grid),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

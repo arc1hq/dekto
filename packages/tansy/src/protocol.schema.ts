@@ -231,6 +231,7 @@ export const accessibilityRole = z.enum([
   "alertdialog",
   "combobox",
   "progressbar",
+  "grid",
 ]);
 const accessibilityText = z
   .string()

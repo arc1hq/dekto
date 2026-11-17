@@ -64,6 +64,9 @@ pub enum AccessibilityRole {
     ComboBox,
     /// Read-only progress with an optional declared numeric range (v26).
     ProgressBar,
+    /// Two-dimensional container of cells, such as a calendar's month grid (v48).
+    /// Wire `grid`; it adds no navigation of its own.
+    Grid,
 }
 
 /// Native announcement urgency; absence means announcements are off.

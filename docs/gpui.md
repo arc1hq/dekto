@@ -5236,3 +5236,76 @@ exhausted value revision, leaving the tree unchanged.
 Not verified: every pointer rule (DP-0's pointer calibration was blocked, so they are
 the design defaults), and the look of a pending or blank segment on screen. DP-9
 checks both.
+
+### Date calendar
+
+DP-8 adds no native code beyond the `grid` role mapping. `DateCalendar`
+(`packages/tansy/src/date-calendar.ts`) is a JS composition: a header row (the
+standalone month name and the year in locale digits, then Previous month, Today and Next
+month, which are pressable, unfocusable Text), a weekday row from `weekdays_very_short`
+rotated by `first_weekday`, and a grid View that declares role `grid` and
+`focus_group: {orientation: "both", columns: 7, wrap: false, activation: "automatic"}`.
+The grid always holds 42 cells (six rows) starting on the first weekday on or before the
+1st, grey days of the adjacent months included. Each cell is one pressable, focusable
+paragraph, absolutely placed on an 18 × 18 pitch, so a cell costs two nodes (Text and
+Raw); `role()` gives a paragraph under a View a focus stop that `activates`. A cell's
+label is the long date formatted in JS from `long_date_pattern`, `months`, `weekdays`
+and `digits` with the v45 grammar (native's DP-5 formatter is not reachable from JS). The
+cell for the value declares `selected`; cells outside [min, max], and every cell of a
+disabled calendar, declare `disabled` and have neither focus nor press. The calendar box
+is 138.5 × 148 (A8): 22 pt header, 18 pt weekday row and a 126 × 108 grid inside 5.25 pt
+side padding and a 1 pt border.
+
+Colours per appearance (`useColorScheme`): the selected fill is A7's rendered accent
+(41,98,217 Light, 36,88,202 Dark) with white ink; the box and its border are ComboBox's
+measured bezel (CB-0: #ffffff / #c6c6c8, #303033 / #555558) and the ink its text (#222222,
+#e6e6e6). Grey days, out-of-range days, weekday letters and the Today dot use a tertiary
+grey (#a6a6a6, #6e6e6e). Today's number is bold and accent-coloured. The ring is a
+reserved transparent 1 pt cell border that becomes Button's pale focus blue (#99caff)
+through `focusStyle`, so the inline calendar shows a native ring on the focused day (A7)
+with no JS. That ring is drawn around the day, not around the whole calendar as AppKit
+draws it, because Tansy focus sits on the cell.
+
+Keys and paging. Arrows are native (protocol v47) and press the new cell, which sets
+the value; the grid always shows the value's month, so landing on a grey day pages in
+the same commit. Cells are keyed by ISO date, so the focused grey cell keeps its node
+across that page. A target past the grid's edge is consumed natively with no move; the
+focused cell still receives its key-down, and JS pages there (Up on the first row a week
+back, Down on the last row a week ahead, Left on cell 0 and Right on cell 41 a day),
+clamped to [min, max], in one commit. JS cannot move native focus, so a JS-initiated
+day (edge paging, the header buttons while a cell is focused) gives the new day to the
+focused node: one swapped pair of React keys (the focused key and the new date's key)
+moves that node to the new day's slot. Keys stay unique and the visible grid never
+depends on the swap; the node move is a remove and an insert in the same batch, which
+core applies (golden `date-calendar-edge-page`) and after which the node is still an
+eligible stop, as List keyboard reorder relies on. PageUp/PageDown and their Shift
+forms are inert (A11). Space presses the focused cell, which is the value, so nothing
+changes. Native presses the focused cell on Return too; the cell records a non-repeated
+Return key-down and ignores the press it causes, so Return does nothing.
+
+"Today" is read from `new Date()` with the local getters. One `setTimeout` per mounted
+calendar fires at the next local midnight; a new day rerenders and re-arms. The calendar
+also subscribes to the environment revision through its own `createEnvironmentStore`:
+DP-1 republishes on activation after a time-zone change with an equal locale, which
+`useLocale` deliberately ignores, so the revision is the only signal. Each delivery
+rereads the day (a same-day read renders nothing) and re-arms the timer, whose midnight
+may have moved. Bounds samples cost one `Date` read each. Unmount clears the timer and the
+subscription, and a closed overlay mounts no calendar, so it arms nothing.
+
+`DatePicker` with `calendarOverlay` (fixed at mount, default false) wraps the field in
+an anchor View with `onPress` and role `none` (a Stepper posts no press) and, while open,
+portals a passive popover (`navigation: "none"`, side bottom, align start, offset 2) that
+holds a non-focusable calendar. The native field is then always controlled with
+`value_change` on, so typed edits move the calendar and a day click can request the
+value; an uncontrolled picker keeps its date in JS state. It opens on a non-repeated,
+unmodified Return and on a press anywhere on the field, arrows included; Alt+Down and
+Cmd+Down only step. It closes on Escape (no rollback), on blur, on a day click (one batch:
+`set_stepper_value` and the layer's `remove`; a click on the selected day removes the
+layer only), and on native `request_close` from an outside press or window
+deactivation. Header buttons in the overlay change the date and keep it open. Each close
+counts a serial that keys the layer, because native never shows a dismissed popover
+again. **DEVIATIONS** from AppKit, which keeps its overlay open: Tansy closes it on blur
+and on window deactivation (as ComboBox does). Escape inside a modal also reaches the
+modal's `request_close`, because no native link ties the field to its overlay.
+Layout props in the picker's `style` apply to the field inside the anchor View.
+Visual parity with NSDatePicker's calendar is DP-9's on-screen check.

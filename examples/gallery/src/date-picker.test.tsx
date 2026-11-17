@@ -29,7 +29,7 @@ const compiled = await build({
 const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing gallery bundle");
 
-/** The production gallery in a bare realm with queued timers. */
+/** The production gallery in a bare realm with queued timers; now is 2026-11-17. */
 function realm() {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
@@ -69,6 +69,10 @@ function realm() {
   const globals: Record<string, unknown> = {
     ...runInNewContext(
       "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
+    ),
+    // A fixed "now", so the calendars' today marker is deterministic.
+    Date: runInNewContext(
+      "(class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(2026, 10, 17, 9, 30); } })",
     ),
     __tansy: {
       ...host,
@@ -213,5 +217,130 @@ test("a native date edit updates its ISO echo in one batch with no request", () 
     },
   ]);
   expect(runtime.batches).toHaveLength(before + 2);
+  expect(runtime.errors).toEqual([]);
+});
+
+const NONE = {
+  control: false,
+  alt: false,
+  shift: false,
+  platform: false,
+  function: false,
+};
+
+/** The created node whose accessible label is `label`; the last one when repeated. */
+function labelled(runtime: Runtime, label: string): number {
+  const op = creates(runtime)
+    .filter((create) => {
+      const [declaration] = Object.values(create.kind);
+      return (
+        typeof declaration === "object" &&
+        declaration !== null &&
+        "accessibility" in declaration &&
+        declaration.accessibility?.label === label
+      );
+    })
+    .at(-1);
+  if (!op) throw new Error(`Missing node: ${label}`);
+  return op.id;
+}
+
+/** Presses card 42's "Show calendar" button, which mounts the inline calendar. */
+function showCalendar(runtime: Runtime) {
+  const appends = runtime.batches.flatMap((batch) =>
+    batch.ops.filter((op) => op.op === "append"),
+  );
+  const parent = (child: number) =>
+    appends.find((op) => op.child === child)?.parent ?? 0;
+  // The raw label sits in a Text inside the pressable View.
+  const button = parent(parent(raw(runtime, "Show calendar")));
+  runtime.event({ node: button, kind: "press", priority: "discrete" });
+}
+
+test("card 42 adds an overlay field and, on demand, an inline calendar with a role grid", () => {
+  const runtime = realm();
+  expect(
+    creates(runtime).some((op) => op.kind.view?.accessibility?.role === "grid"),
+  ).toBe(false);
+  showCalendar(runtime);
+  expect(field(runtime, "Meeting").props).toMatchObject({
+    value: days("2026-11-20"),
+    value_change: true,
+  });
+  const grid = creates(runtime).find(
+    (op) => op.kind.view?.accessibility?.label === "Day",
+  );
+  expect(grid?.kind.view).toMatchObject({
+    accessibility: { role: "grid" },
+    focus_group: { columns: 7, activation: "automatic", wrap: false },
+  });
+  const cells = runtime.batches
+    .flatMap((batch) => batch.ops)
+    .filter((op) => op.op === "append" && op.parent === grid?.id);
+  expect(cells).toHaveLength(42);
+  expect(
+    creates(runtime).find(
+      (op) =>
+        op.kind.text?.accessibility?.label === "Tuesday, November 17, 2026" &&
+        op.kind.text.accessibility.state?.selected,
+    ),
+  ).toBeDefined();
+  raw(runtime, "Meeting: 2026-11-20");
+  raw(runtime, "Day: 2026-11-17");
+  expect(runtime.errors).toEqual([]);
+});
+
+test("Return opens the meeting calendar and a day click updates the field and closes it in one batch", () => {
+  const runtime = realm();
+  const meeting = field(runtime, "Meeting").id;
+  runtime.event({ node: meeting, kind: "focus", priority: "discrete" });
+  runtime.event({
+    node: meeting,
+    kind: "key_down",
+    key: "enter",
+    modifiers: NONE,
+    repeat: false,
+    priority: "discrete",
+  });
+  const layer = creates(runtime).find((op) => op.kind.view?.layer);
+  expect(layer).toBeDefined();
+  const before = runtime.batches.length;
+  runtime.event({
+    node: labelled(runtime, "Friday, November 27, 2026"),
+    kind: "press",
+    priority: "discrete",
+  });
+  expect(runtime.batches).toHaveLength(before + 1);
+  const ops = runtime.batches.at(-1)?.ops ?? [];
+  expect(ops).toContainEqual({
+    op: "text",
+    id: raw(runtime, "Meeting: 2026-11-20"),
+    text: "Meeting: 2026-11-27",
+  });
+  expect(ops).toContainEqual({
+    op: "set_stepper_value",
+    id: meeting,
+    expected_revision: 0,
+    value: days("2026-11-27"),
+  });
+  expect(ops).toContainEqual({ op: "remove", parent: 0, child: layer?.id });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("an arrow in the inline calendar picks the day natively pressed", () => {
+  const runtime = realm();
+  showCalendar(runtime);
+  const before = runtime.batches.length;
+  runtime.event({
+    node: labelled(runtime, "Tuesday, November 24, 2026"),
+    kind: "press",
+    priority: "discrete",
+  });
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(runtime.batches.at(-1)?.ops).toContainEqual({
+    op: "text",
+    id: raw(runtime, "Day: 2026-11-17"),
+    text: "Day: 2026-11-24",
+  });
   expect(runtime.errors).toEqual([]);
 });

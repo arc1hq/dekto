@@ -78,6 +78,9 @@ test("DatePicker reaches only React at runtime and its helpers nothing", () => {
     runtimeDependencies(new URL("./date-picker.ts", import.meta.url)),
   ).toEqual(new Set(["react"]));
   expect(
+    runtimeDependencies(new URL("./date-calendar.ts", import.meta.url)),
+  ).toEqual(new Set(["react"]));
+  expect(
     runtimeDependencies(new URL("./date-iso.ts", import.meta.url)),
   ).toEqual(new Set());
 });

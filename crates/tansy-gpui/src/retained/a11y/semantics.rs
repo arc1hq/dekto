@@ -123,6 +123,7 @@ fn every_declared_role_publishes_its_catalogue_role() {
         (Declared::Dialog, Some(Role::Dialog)),
         (Declared::AlertDialog, Some(Role::AlertDialog)),
         (Declared::ComboBox, Some(Role::ComboBox)),
+        (Declared::Grid, Some(Role::Grid)),
     ];
     let mut ops = Vec::new();
     for (offset, (role, _)) in (0..).zip(table) {
@@ -155,6 +156,71 @@ fn every_declared_role_publishes_its_catalogue_role() {
             );
         }
     }
+}
+
+// accesskit_macos 0.26.3 src/node.rs:122 maps Grid to AXTable; :349-350 and
+// :434-447, :1079-1108 advertise AXRows, AXSelectedRows and AXSelectedChildren from
+// `items`, which keeps only item-like children (accesskit_consumer node.rs:903-915,
+// :1036-1044). Button cells are not item-like, so those lists are empty.
+#[test]
+fn a_calendar_grid_publishes_grid_with_button_cells_through_the_consumer() -> TestResult {
+    use tansy_core::{FocusGroup, FocusGroupActivation, FocusGroupOrientation};
+
+    let mut grid = with(declared(
+        Some(AccessibilityRole::Grid),
+        Some("November 2026"),
+    ));
+    grid.focus_group = Some(
+        FocusGroup::new(
+            FocusGroupOrientation::Both,
+            false,
+            FocusGroupActivation::Automatic,
+        )
+        .with_columns(7)?,
+    );
+    let mut ops = create(65_536, view(grid), 0);
+    for (offset, selected) in [(1, false), (2, true), (3, false)] {
+        let mut cell = with(declared(
+            Some(AccessibilityRole::Button),
+            Some("Tuesday, November 17, 2026"),
+        ));
+        cell.press = true;
+        cell.focusable = true;
+        cell.accessibility
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("cell has a declaration"))
+            .state
+            .selected = selected.then_some(true);
+        // DateCalendar's cells are pressable, focusable paragraphs of the day number.
+        // IDs are allocated in order: the cell, then its raw text.
+        ops.extend(paragraph(
+            65_535 + 2 * offset,
+            65_536 + 2 * offset,
+            cell,
+            "17",
+            65_536,
+        ));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    let group = node(&consumer, 65_536);
+    assert_eq!(group.role(), Role::Grid);
+    assert_eq!(group.label().as_deref(), Some("November 2026"));
+    assert!(group.is_container_with_selectable_children());
+    assert_eq!(
+        group
+            .items(|_| accesskit_consumer::FilterResult::Include)
+            .count(),
+        0
+    );
+    assert_eq!(children(&consumer, 65_536), vec![65_537, 65_539, 65_541]);
+    for (offset, selected) in [(1, None), (2, Some(true)), (3, None)] {
+        let cell = node(&consumer, 65_535 + 2 * offset);
+        assert_eq!(cell.role(), Role::Button);
+        assert_eq!(cell.label().as_deref(), Some("Tuesday, November 17, 2026"));
+        assert_eq!(cell.is_selected(), selected);
+    }
+    Ok(())
 }
 
 #[test]

@@ -1,5 +1,6 @@
 import { createElement, type ReactNode, useReducer, useState } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { CalendarField } from "./date-calendar.js";
 import {
   dateToISO,
   daysToISO,
@@ -8,6 +9,7 @@ import {
   LAST_DAY,
 } from "./date-iso.js";
 import type { FocusProps } from "./focus-props.js";
+import type { HostProps } from "./shadow-tree.js";
 import type { StyleInput, TextStyle } from "./style.js";
 
 /** Options of the native date field. */
@@ -23,6 +25,13 @@ interface DatePickerOptions extends FocusProps<TextStyle>, AccessibilityProps {
    * textFieldAndStepper; `"field"` draws the field alone. Fixed at mount.
    */
   display?: "stepper" | "field";
+  /**
+   * Shows a month calendar under the field while it is open, as AppKit's
+   * `presentsCalendarOverlay`. Return or a click on the field opens it; Escape, focus
+   * loss, a day click, a click outside and window deactivation close it. Keys keep
+   * their field meaning while it is open. Fixed at mount; default false.
+   */
+  calendarOverlay?: boolean;
   /** Only `"date"`: a calendar day with no time. */
   mode?: "date";
   /** Refuses native input and focus, and declares the disabled state. */
@@ -69,6 +78,7 @@ export function DatePicker(props: DatePickerProps): ReactNode {
     minimumDate,
     maximumDate,
     display = "stepper",
+    calendarOverlay = false,
     mode = "date",
     disabled = false,
     ...common
@@ -76,6 +86,7 @@ export function DatePicker(props: DatePickerProps): ReactNode {
   // An uncontrolled picker without defaultValue opens on the local day it mounts.
   const [mounted] = useState(() => ({
     display,
+    calendarOverlay,
     today: dateToISO(new Date()),
   }));
   const min =
@@ -94,12 +105,14 @@ export function DatePicker(props: DatePickerProps): ReactNode {
     mode !== "date" ||
     (display !== "stepper" && display !== "field") ||
     display !== mounted.display ||
-    typeof disabled !== "boolean"
+    typeof disabled !== "boolean" ||
+    // Also rejects a non-boolean at mount: it never equals `mounted === true`.
+    calendarOverlay !== (mounted.calendarOverlay === true)
   )
     throw new TypeError(
-      'DatePicker needs minimumDate <= maximumDate, mode "date", boolean disabled and a fixed display "stepper" or "field"',
+      'DatePicker needs minimumDate <= maximumDate, mode "date", boolean disabled and calendarOverlay, and a fixed display "stepper" or "field"',
     );
-  return createElement("Stepper", {
+  const host: HostProps = {
     ...common,
     reconcileInput,
     focusable: !disabled && (props.focusable ?? true),
@@ -115,5 +128,8 @@ export function DatePicker(props: DatePickerProps): ReactNode {
       disabled,
       value_change: Boolean(onChange),
     },
-  });
+  };
+  return calendarOverlay
+    ? createElement(CalendarField, { host, days, onChange })
+    : createElement("Stepper", host);
 }

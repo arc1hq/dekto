@@ -1159,6 +1159,7 @@ fn declared_role(role: AccessibilityRole) -> Option<Role> {
         AccessibilityRole::AlertDialog => Role::AlertDialog,
         AccessibilityRole::ComboBox => Role::ComboBox,
         AccessibilityRole::ProgressBar => Role::ProgressIndicator,
+        AccessibilityRole::Grid => Role::Grid,
     })
 }
 

@@ -1,0 +1,349 @@
+{
+  "description": "v48 accessibility role grid: accepted on create and patch, other casings and neighbouring role names fail decode. Rust serde, QuickJS and TypeScript run it.",
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_group": {
+                  "orientation": "both",
+                  "wrap": false,
+                  "activation": "automatic",
+                  "columns": 7
+                },
+                "accessibility": {
+                  "role": "grid",
+                  "label": "November 2026"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "focus_group": {
+                "orientation": "both",
+                "wrap": false,
+                "activation": "automatic",
+                "columns": 7
+              },
+              "accessibility": {
+                "role": "grid",
+                "label": "November 2026"
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "Grid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "Grid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "GRID"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "GRID"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "gridcell"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "gridcell"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "grid "
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "grid "
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "treegrid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "treegrid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "grid"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "focus_group": {
+                "orientation": "both",
+                "wrap": false,
+                "activation": "automatic",
+                "columns": 7
+              },
+              "accessibility": {
+                "role": "grid"
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 48,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": "reset"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "focus_group": {
+                "orientation": "both",
+                "wrap": false,
+                "activation": "automatic",
+                "columns": 7
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

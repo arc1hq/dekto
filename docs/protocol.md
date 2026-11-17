@@ -111,7 +111,7 @@ may parent it.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
   `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
-  `alertdialog`, `combobox`, `progressbar`, `searchbox` (`searchbox` from v35; `dialog` and `alertdialog` from v20, the two menu-item
+  `alertdialog`, `combobox`, `progressbar`, `searchbox`, `grid` (`grid` from v48, `searchbox` from v35; `dialog` and `alertdialog` from v20, the two menu-item
   roles from v24, `combobox` from v25, `progressbar` from v26). Unknown values (including other casings) fail
   decode. `combobox` is a closed select control that shows its chosen item as its
   `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field.
@@ -3150,3 +3150,27 @@ This amends the Version 32 `focus_group` declaration.
   1025, 65536, -1, 7.5, "7", null, true, and `columns` with `horizontal` or `vertical`).
   Each reject case appears both in a create and in a patch `set`. Rust serde, QuickJS and
   the TypeScript schema all run it.
+
+## Version 48: grid role
+
+Host interface remains 3. Version 47 bundles and hosts are incompatible with version 48.
+The closed accessibility `role` catalogue gains `grid`: a two-dimensional container of
+cells, such as `DateCalendar`'s month grid. It is valid on every node kind that takes an
+`accessibility` declaration, in create props and in patch `set`, like `list` or
+`tablist`. Other casings (`Grid`, `GRID`), neighbouring names (`gridcell`, `treegrid`)
+and a trailing space fail decode in both languages. There is no new op, event, error
+code or host channel, and the role adds no native navigation: arrows come from the
+node's own `focus_group` (a Version 47 grid when it declares `columns`).
+
+- **Native.** `grid` publishes AccessKit `Role::Grid`, which accesskit_macos 0.26.3 maps
+  to `AXTable` (`src/node.rs:122`). AccessKit treats a Grid as a container with
+  selectable children, so macOS advertises `AXRows`, `AXSelectedRows` and
+  `AXSelectedChildren`. They list only item-like children (list items, tabs, menu items
+  and the like), so a grid of button cells, as the calendar's are, publishes empty row
+  lists; each cell is still a child with its own role, label and `selected` state.
+  VoiceOver behaviour is not verified.
+- **JS.** `accessibilityRole: "grid"` is in the `AccessibilityRole` union and the schema.
+- **Shared fixture.** `fixtures/protocol/accessibility-grid.json` holds the accept cases
+  (create with a seven-column grid group, patch `set`, `reset`) and the reject cases,
+  each in a create and in a patch. Rust serde, QuickJS and the TypeScript schema all
+  run it.

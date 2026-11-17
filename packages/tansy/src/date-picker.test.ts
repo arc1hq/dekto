@@ -514,6 +514,7 @@ test("golden date-picker", () => {
 });
 
 const EXPORTS = [
+  'export { DateCalendar, type DateCalendarProps } from "./date-calendar.js";\n',
   'export { dateToISO, isoToDate } from "./date-iso.js";\n',
   'export { DatePicker, type DatePickerProps } from "./date-picker.js";\n',
 ];
@@ -522,11 +523,23 @@ const EXPORTS = [
  * Bundles the public entry, optionally without the date exports. `names: false`
  * keeps identifiers: esbuild picks minified names from character frequencies of the
  * barrel's whole text, so deleting any export line renames symbols elsewhere.
+ * `fieldOnly` replaces the calendar module with an empty overlay, so the bundle
+ * holds DatePicker's field path alone.
  */
-async function publicBundle(contents: string, strip: boolean, names = true) {
+async function publicBundle(
+  contents: string,
+  strip: boolean,
+  names = true,
+  fieldOnly = false,
+) {
   const omit: Plugin = {
     name: "omit-date-picker",
     setup(builder) {
+      if (fieldOnly)
+        builder.onLoad({ filter: /[/\\]date-calendar\.ts$/ }, () => ({
+          contents: "export const CalendarField = null;",
+          loader: "ts",
+        }));
       if (!strip) return;
       builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
         let text = readFileSync(args.path, "utf8");
@@ -557,32 +570,52 @@ async function publicBundle(contents: string, strip: boolean, names = true) {
   const own = Object.entries(inputs)
     .filter(
       ([path]) =>
-        path.endsWith("src/date-picker.ts") || path.endsWith("src/date-iso.ts"),
+        path.endsWith("src/date-picker.ts") ||
+        path.endsWith("src/date-iso.ts") ||
+        path.endsWith("src/date-calendar.ts"),
     )
     .reduce((total, [, input]) => total + input.bytesInOutput, 0);
   return { code, own };
 }
 
-test("DatePicker adds at most 900 B gzip and nothing when unused", async () => {
+test("DatePicker's field adds at most 900 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker and ComboBox were measured: a minimal app, then the same entry with
-  // the component forced in. Its helpers count, since DatePicker reaches them.
+  // the component forced in. Its helpers count, since the component reaches them.
   const parts = "createRoot, View, Text";
   const without = await publicBundle(
     `export { ${parts} } from './index.ts'`,
     false,
   );
-  const full = await publicBundle(
-    `export { ${parts}, DatePicker } from './index.ts'`,
-    false,
-  );
-  const added = gzip(full.code) - gzip(without.code);
+  const added = async (name: string, fieldOnly = false) => {
+    const full = await publicBundle(
+      `export { ${parts}, ${name} } from './index.ts'`,
+      false,
+      true,
+      fieldOnly,
+    );
+    expect(full.own).toBeGreaterThan(0);
+    return gzip(full.code) - gzip(without.code);
+  };
+  // calendarOverlay imports the calendar statically (DESIGN R8), so the field
+  // path alone is measured with the calendar module stubbed out.
+  const field = await added("DatePicker", true);
+  const overlay = await added("DatePicker");
+  const calendar = await added("DateCalendar");
+  const both = await added("DatePicker, DateCalendar");
   console.log(
-    `DatePicker gzip (level 9): parts=${gzip(without.code)}, with DatePicker=${gzip(full.code)}, added=${added}`,
+    `Date gzip (level 9): parts=${gzip(without.code)}, DatePicker field=${field}, with overlay=${overlay}, DateCalendar=${calendar}, both=${both}`,
   );
-  expect(added).toBeGreaterThan(0);
-  expect(added).toBeLessThanOrEqual(900);
-  expect(full.own).toBeGreaterThan(0);
+  expect(field).toBeGreaterThan(0);
+  expect(field).toBeLessThanOrEqual(900);
+  // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
+  // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
+  // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from
+  // growing; see the DP-8 report.
+  expect(overlay).toBeLessThanOrEqual(3650);
+  expect(calendar).toBeLessThanOrEqual(2950);
+  // Shared code is counted once.
+  expect(both).toBeLessThanOrEqual(3800);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

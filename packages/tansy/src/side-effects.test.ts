@@ -98,6 +98,7 @@ for (const [name, entry] of [
       "table.ts",
       "menu.ts",
       "date-picker.ts",
+      "date-calendar.ts",
       "date-iso.ts",
     ]) {
       expect(meta.inputs).toHaveProperty([`${SOURCE}${unused}`]);

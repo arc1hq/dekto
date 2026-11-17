@@ -207,14 +207,23 @@ test("locale hooks add at most 250 B gzip and nothing when unused", async () => 
         {
           name: "omit-locale",
           setup(builder) {
-            if (!strip) return;
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, (args) => ({
-              contents: readFileSync(args.path, "utf8").replace(
-                /export \{ getLocale, useLocale \} from "\.\/locale\.js";\n/g,
+            // DateCalendar, and DatePicker through its overlay, read the locale;
+            // omit them on each side so `added` measures the hooks alone.
+            builder.onLoad({ filter: /[/\\]index\.ts$/ }, (args) => {
+              const text = readFileSync(args.path, "utf8").replace(
+                /export \{[^}]*\} from "\.\/(date-calendar|date-picker)\.js";\n/g,
                 "",
-              ),
-              loader: "ts",
-            }));
+              );
+              return {
+                contents: strip
+                  ? text.replace(
+                      /export \{ getLocale, useLocale \} from "\.\/locale\.js";\n/g,
+                      "",
+                    )
+                  : text,
+                loader: "ts",
+              };
+            });
           },
         },
       ],
