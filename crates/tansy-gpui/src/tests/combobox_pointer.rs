@@ -466,8 +466,36 @@ fn scroll_rehover_does_not_track_until_a_real_move_and_hover_never_reveals() -> 
     Ok(())
 }
 
-/// The `ComboBox`'s JS boxes (`combo-box.ts`) in a 390 pt column that stretches its
-/// children, with the popup anchored on the anchor box, at `top` in the window.
+/// The `ComboBox`'s 20 pt input (`combo-box.ts`), 0.5 pt below centre by a relative
+/// `top` inset.
+fn combo_box_input(node: u64) -> Result<Op, Box<dyn std::error::Error>> {
+    Ok(Op::Create {
+        id: id(node),
+        kind: Kind::TextInput(Box::new(TextInputProps {
+            props: Props {
+                focusable: true,
+                style: Style {
+                    grow: Some(NonNegative::new(1.0)?),
+                    height: Some(Length::Points(NonNegative::new(20.0)?)),
+                    inset: Some(Edges {
+                        top: SignedLength::Points(Finite::new(0.5)?),
+                        right: SignedLength::Auto,
+                        bottom: SignedLength::Auto,
+                        left: SignedLength::Auto,
+                    }),
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+            ..TextInputProps::default()
+        })),
+    })
+}
+
+/// The `ComboBox`'s JS boxes (`combo-box.ts`: frame, anchor, drawn bezel and input)
+/// in a 390 pt column that stretches its children, with the popup anchored on the
+/// anchor box, at `top` in the window.
 fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
     let points = |value: f64| -> Result<Length, Box<dyn std::error::Error>> {
         Ok(Length::Points(NonNegative::new(value)?))
@@ -532,12 +560,12 @@ fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
         styled(
             70002,
             Style {
-                margin: Some(edges(2.0, 2.0, 1.0, -10.0)?),
+                margin: Some(edges(1.0, 2.0, 1.0, -10.0)?),
                 padding: Some(Edges {
                     top: NonNegative::ZERO,
                     right: NonNegative::ZERO,
                     bottom: NonNegative::ZERO,
-                    left: NonNegative::new(10.0)?,
+                    left: NonNegative::new(9.0)?,
                 }),
                 ..Style::default()
             },
@@ -546,20 +574,27 @@ fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
         styled(
             70003,
             Style {
-                height: Some(points(22.0)?),
-                margin: Some(edges(-2.0, -2.0, -1.0, 0.0)?),
+                direction: Some(Direction::Row),
+                align: Some(Align::Center),
+                height: Some(points(26.0)?),
+                margin: Some(edges(-2.0, -3.0, -2.0, 0.0)?),
                 border_width: Some(NonNegative::new(1.0)?),
                 ..Style::default()
             },
         ),
         append(70002, 70003),
-        view(70004, popover),
-        append(0, 70004),
+        combo_box_input(70004)?,
+        append(70003, 70004),
+        view(70005, popover),
+        append(0, 70005),
     ])
 }
 
 #[test]
-fn the_popup_is_the_field_width_plus_8_and_overlaps_1_below_or_2_above() -> TestResult {
+fn the_popup_is_the_frame_width_plus_8_and_overlaps_the_drawn_bezel_by_2() -> TestResult {
+    // NSComboBox (CUA-3, CUA-4): a 200 x 24 frame drawn as a 202 x 26 bezel, 1 pt
+    // outside it on every side; its popup sits 10 pt left of the frame, 8 pt wider, and
+    // overlaps the drawn bezel by 2 pt below it or, flipped, above it.
     for flipped in [false, true] {
         let mut native = crate::headless::Headless::new()?;
         native.resize(800.0, 600.0);
@@ -569,23 +604,41 @@ fn the_popup_is_the_field_width_plus_8_and_overlaps_1_below_or_2_above() -> Test
         native.apply_next()?;
         // Width matching reads the anchor's last painted width, so a frame follows.
         native.next_frame();
-        let field = native.painted_bounds(id(70003)).ok_or("field")?;
-        let popup = native.painted_bounds(id(70004)).ok_or("popup")?;
-        // The stretching column is 390 pt wide; the popup follows the 200 pt field.
+        let frame = native.painted_bounds(id(70001)).ok_or("frame")?;
+        let bezel = native.painted_bounds(id(70003)).ok_or("bezel")?;
+        let text = native.painted_bounds(id(70004)).ok_or("text")?;
+        let popup = native.painted_bounds(id(70005)).ok_or("popup")?;
+        // The stretching column is 390 pt wide; the popup follows the 200 pt frame.
         let near = |actual: f32, expected: f32| (actual - expected).abs() < 0.01;
-        assert!(near(field.x, 20.0) && near(field.width, 200.0), "{field:?}");
         assert!(
-            near(popup.x, field.x - 10.0) && near(popup.width, field.width + 8.0),
-            "{popup:?} against {field:?}"
+            near(frame.x, 20.0) && near(frame.width, 200.0) && near(frame.height, 24.0),
+            "{frame:?}"
+        );
+        assert!(
+            near(bezel.x, frame.x - 1.0)
+                && near(bezel.y, frame.y - 1.0)
+                && near(bezel.width, frame.width + 2.0)
+                && near(bezel.height, frame.height + 2.0),
+            "{bezel:?} against {frame:?}"
+        );
+        // The 20 pt input centred inside the 1 pt line, then 0.5 pt lower by its
+        // relative `top` inset, where AppKit's text sits (CUA-4).
+        assert!(
+            near(text.y, bezel.y + 1.0 + 2.0 + 0.5) && near(text.height, 20.0),
+            "{text:?} against {bezel:?}"
+        );
+        assert!(
+            near(popup.x, frame.x - 10.0) && near(popup.width, frame.width + 8.0),
+            "{popup:?} against {frame:?}"
         );
         let overlap = if flipped {
-            popup.y + popup.height - field.y
+            popup.y + popup.height - bezel.y
         } else {
-            field.y + field.height - popup.y
+            bezel.y + bezel.height - popup.y
         };
         assert!(
-            near(overlap, if flipped { 2.0 } else { 1.0 }),
-            "flipped {flipped}: {popup:?} against {field:?}"
+            near(overlap, 2.0),
+            "flipped {flipped}: {popup:?} against {bezel:?}"
         );
     }
     Ok(())

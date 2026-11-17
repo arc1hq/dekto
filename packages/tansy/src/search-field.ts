@@ -77,7 +77,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
           alignItems: "center",
           gap: 6,
           height: 28,
-          borderRadius: 7,
+          // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
+          borderRadius: 6.375,
           borderWidth: 1,
           borderColor: dark ? "#555558" : "#c6c6c8",
           backgroundColor: dark ? "#303033" : "#ffffff",

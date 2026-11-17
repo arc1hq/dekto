@@ -82,8 +82,10 @@ export interface ComboBoxProps<Item>
   /**
    * The ComboBox's box. The keys that place it among its siblings (`width`,
    * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins,
-   * `position` and offsets) size an outer box the field fills; every other key styles
-   * the field itself. The popup is the field's width + 8 whatever the parent's layout.
+   * `position` and offsets) size an outer box, the layout frame; every other key
+   * styles the field, whose bezel draws 1 pt outside the frame on every side, as
+   * NSComboBox's does, so its `height` (26 by default) is the frame's + 2. The popup
+   * is the frame's width + 8 whatever the parent's layout.
    */
   style?: StyleInput<ViewStyle>;
   /** The TextInput, after the borderless defaults. */
@@ -122,25 +124,29 @@ function split(
       (PLACEMENT.test(key) ? outer : field)[key] = Reflect.get(style, key);
 }
 
-// Measured on NSComboBox (CB-0, CUA-2, CUA-3): the popup's fill, text, border and
-// 5 pt row inset, the field's bezel and chevron button. The highlight is the native
-// selection fill (system accent).
+// Measured on NSComboBox (CB-0, CUA-2, CUA-3, CUA-4): the popup's fill, text, border
+// and 5 pt row inset, the field's bezel and chevron button. The highlight is the
+// native selection fill (system accent).
 const styles = StyleSheet.create({
-  // The anchor box is the measured popup frame: 10 pt left of the field, 8 pt
-  // wider, 1 pt above its bottom and 2 pt below its top, so a flipped popup overlaps
-  // the field by 2 pt. The field overflows it through negative margins.
+  // The outer box is AppKit's 24 pt layout frame and the field the bezel it draws 1 pt
+  // outside it on every side (CUA-4 C4-8: frame 200 x 24, bezel 202 x 26). The anchor
+  // box is the measured popup frame: 10 pt left of the frame and 8 pt wider, 1 pt
+  // inside its top and bottom, so the popup overlaps the drawn bezel by 2 pt below
+  // it or, flipped, above it (CUA-3). The field overflows the anchor through negative
+  // margins and the 9 pt padding that puts it 1 pt left of the frame.
   anchor: {
     marginLeft: -10,
-    paddingLeft: 10,
+    paddingLeft: 9,
     marginRight: 2,
-    marginTop: 2,
-    marginBottom: 1,
+    marginVertical: 1,
   },
   field: {
     flexDirection: "row",
     alignItems: "center",
-    height: 22,
-    borderRadius: 6,
+    height: 26,
+    // AppKit's text-field bezel corner (CUA-4, all three text controls alike): its
+    // rows match a 6.375 pt circle, which CUA-4's fit reads as 6.25 on both sides.
+    borderRadius: 6.375,
     borderWidth: 1,
     // AppKit's bezel line (CUA-3); Dark is the date field's bezel pair.
     borderColor: "#f3f3f3",
@@ -148,11 +154,13 @@ const styles = StyleSheet.create({
     paddingLeft: 6,
   },
   darkField: { borderColor: "#282828", backgroundColor: "#1e1e1e" },
-  overflow: { marginRight: -2, marginTop: -2, marginBottom: -1 },
+  overflow: { marginRight: -3, marginVertical: -2 },
   input: {
     flex: 1,
     minWidth: 0,
     height: 20,
+    // Half a point below centre, where AppKit's text sits in its bezel (CUA-4).
+    top: 0.5,
     borderWidth: 0,
     backgroundColor: "transparent",
     color: "#222222",
@@ -161,12 +169,14 @@ const styles = StyleSheet.create({
   ink: { color: "#222222", fontSize: 13 },
   darkInk: { color: "#e6e6e6" },
   white: { color: "#ffffff" },
-  // NSComboBox's chevron sits in a grey 23.5 x 17.5 pt rounded button, 3 pt inside
-  // the field's right edge (CUA-2); Dark is AppKit's 47, 17 over the field's 30.
+  // NSComboBox's chevron sits in a grey 23.5 x 17.5 pt rounded button 4 pt inside the
+  // bezel line on the right, 3 pt below it at the top and 3.5 pt above it at the
+  // bottom (CUA-4); Dark is AppKit's 47, 17 over the field's 30.
   button: {
     width: 23.5,
     height: 17.5,
-    marginRight: 2,
+    marginRight: 4,
+    marginBottom: 0.5,
     borderRadius: 5,
     backgroundColor: "#ececec",
     alignItems: "center",

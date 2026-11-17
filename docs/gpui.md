@@ -5008,7 +5008,10 @@ exact-match open about 60 B, and the chevron button, popup border and flip overl
 the rest. CB-FIX-2 measured 2,092 B and raised the budget from 2,000 B: AppKit's
 Return selection (the Enter marker, the selection map and its surrogate guard)
 costs about 150 B. CB-FIX-3 measured 2,100 B: the chevron's glyph style cost 8 B
-more than the Enter marker's dropped clear points saved.
+more than the Enter marker's dropped clear points saved. CB-FIX-4 measured 2,099 B:
+the bezel's new numbers fit because the anchor and the overflow now use
+`marginVertical`, and the text's half-point offset is a `top` inset rather than a
+margin (a margin measured 2,101 B).
 
 JS opens the popup on plain Down (no modifier, not Up or Alt+Down), on a chevron
 press (a second press closes it), and on a text edit only with `openOnType`
@@ -5073,8 +5076,11 @@ controlled selection, which outlives native's clear-on-type, and revealed with a
 `inputSelection` host prop: a controlled input owes a request while native's
 selection differs from it, and ComboBox drops it at the next user edit.
 
-Geometry follows CB-0 and CUA-2. Three Views nest: an outer box, the anchor and the
-field. `style` is split by key. The placement keys (`width`, `minWidth`, `maxWidth`,
+Geometry follows CB-0, CUA-2 and CB-FIX-4 (CUA-4 C4-8). Three Views nest: an outer
+box, the anchor and the field. The outer box is the layout frame and the field the
+bezel drawn 1 pt outside it on every side, as NSComboBox draws a 202 × 26 pt bezel
+for its 200 × 24 pt frame (the C3-2 frame-versus-drawn rule, which DP-FIX-3 applied
+natively to the date field; here it is JS layout). `style` is split by key. The placement keys (`width`, `minWidth`, `maxWidth`,
 `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins, `position` and the offsets)
 go on the outer box, and every other key (height, border, fill, padding and the
 rest) goes on the field. `hidden` goes on the outer box too. Tansy has no
@@ -5082,13 +5088,27 @@ rest) goes on the field. `hidden` goes on the outer box too. Tansy has no
 own, so the outer box, not the parent's alignment, sets the field's width: a
 stretching parent can no longer widen the popup (CUA-2 B4: 398 pt for a 200 pt
 field in a 390 pt card). The anchor's box is the popup frame: margin-left −10 with
-padding-left 10, margin-right 2, margin-top 2 and margin-bottom 1. The field
-overflows it by margin-right −2, margin-top −2 and margin-bottom −1. With
+padding-left 9, margin-right 2, and margin-top and margin-bottom 1. The field
+overflows it by margin-right −3 and margin-top and margin-bottom −2, so it starts
+1 pt left of the frame (−10 + 9), ends 1 pt right of it (2 − 3) and reaches 1 pt
+above and below it; its default height, 26, is the drawn bezel's, so the frame is
+24. A `height` in `style` is the bezel's too, and the frame is that minus 2. With
 `side: bottom`, `align: start`, `offset: 0` and `match_width`, the popup sits at
-field x − 10, is field width + 8 wide and overlaps the field bottom by 1 pt. The
-existing flip places it above, overlapping the field top by 2 pt (CUA-2: ≈2).
-`the_popup_is_the_field_width_plus_8_and_overlaps_1_below_or_2_above` lays out
-these boxes natively in a stretching 390 pt column.
+frame x − 10 (drawn x − 9), is frame width + 8 (drawn + 6) wide and overlaps the
+drawn bezel's bottom by 2 pt. The existing flip places it above, overlapping the
+drawn top by 2 pt. These are AppKit's numbers as CUA-3 recorded them (`cb/open-geom.txt`,
+`cb/flip.txt`): NSComboBox's AX frame, which is its drawn bezel, at x 1249, 202 × 26,
+its popup window at x 1240, 208 wide, its top 2 pt above the drawn bottom, and,
+flipped, its bottom 2 pt below the drawn top. Before CB-FIX-4 the 22 pt field was
+both frame and bezel, with the popup at its x − 10, overlapping it 1 pt below and
+2 pt flipped. The x, the width and the 1 pt below keep their relation to the frame,
+and the flipped 2 pt keeps its relation to the drawn top, so the overlap below the
+drawn bezel grows from 1 pt to 2 pt, as AppKit's.
+`the_popup_is_the_frame_width_plus_8_and_overlaps_the_drawn_bezel_by_2` lays out
+these boxes natively in a stretching 390 pt column, and
+`the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it` checks
+that the next sibling follows the 24 pt frame and that the TI-1 ring surrounds the
+drawn bezel.
 Height is `min(item count, visibleItems (5)) × itemHeight (18) + 10`. The popup
 has a 1 pt border and 4 pt padding, so rows stay 5 pt inside its edge. The border
 is RGB 168 in Light (CUA-2) and 107 in Dark. The Dark value is the ≈1 pt rim
@@ -5097,8 +5117,17 @@ outside that rim, which Tansy does not. Radius 13, fill RGB 230,231,230 (Light) 
 85 (Dark), and text 34 or 230.
 The field's bezel line is RGB 243 on a fill of 255 in Light, and 40 on a fill of 30
 in Dark, the date field's bezel pair (CUA-3 C3-12, replacing CB-0's 198 and 48).
+Its corner radius is 6.375, AppKit's text-field bezel corner (CUA-4 C4-7; see
+"Ring radius" under the text-field focus ring). The text input is 20 pt tall,
+centred in the bezel and moved 0.5 pt down by a `top` inset: CUA-4's captures put
+AppKit's cap-height centre 0.25 pt below the bezel's centre and Tansy's 0.25 pt
+above it. The headless layout test checks the input lands 3.5 pt below the drawn top.
 The chevron sits in a rounded button 23.5 × 17.5 pt, radius 5, whose right edge is
-3 pt inside the field's outer edge (1 pt border + 2 pt margin), centred vertically.
+5 pt inside the drawn bezel's outer edge (1 pt line + 4 pt margin), 4 pt below its
+top and 4.5 pt above its bottom (centred with a 0.5 pt bottom margin), as CUA-4
+measured NSComboBox (`cb/light-n-plain-closed.png`: button columns 365–411 against
+the line at 420–421, rows 26–60 against the lines at 18–19 and 68–69, at 2×). CUA-2's
+"3 pt inside the field's edge" held for the old 22 pt field and is replaced.
 Its fill is RGB 236 in Light, measured in `cb-native-typed-Ap.png`, and 47 in Dark,
 AppKit's value: a lift of 17 over the field's 30.
 AppKit draws a 7.5 × 4.5 pt chevron centred in the button (CUA-3 C3-11); the
@@ -5155,8 +5184,11 @@ indicator, as for Slider and Stepper.
   input's own box is used. The rule reads retained `Decoration`, so no wire field
   names the box.
 - **Geometry.** The ring is one border-only quad from 2 pt outside the box's border box
-  to 1.5 pt inside it, 3.5 pt wide. Its outer corners are concentric: the box radius
-  plus 2.
+  to 1.5 pt inside it, 3.5 pt wide. Its outer corner radius is the box's plus 2.75
+  (`FIELD_RING_RADIUS_OUTSET`, CB-FIX-4), clamped to half the ring's shorter side as
+  the box's own radius is: a pill-shaped box would otherwise ask for more than half
+  the ring's height, and `Window::paint_quad` passes radii on unclamped. Concentric corners
+  (plus 2, TI-1's rule) were 0.75 pt tighter than AppKit's; see "Ring radius" below.
 - **Colour.** `keyboardFocusIndicatorColor` at its own alpha, which is
   `SelectionColors::stepper.ring`, multiplied by the box's inherited opacity.
 - **Order.** `record_node` defers it before the box's border, so it pops after the
@@ -5183,14 +5215,33 @@ draw one.
   2 pt outside the bezel line's outer edge and 1.5 pt inside it. It is the same for
   all three controls and for both appearances.
 - **Ring radius.** The outer radius is 9 (fit from rows and the 45° diagonal); the
-  inner radius is about 4.7. Tansy uses the box radius + 2, about 8.5 for that bezel,
-  so its corner is about 0.5 pt tighter than AppKit's.
+  inner radius is about 4.7. TI-1 used the box radius + 2. CB-FIX-4 replaced that
+  with the measured offset below.
 - **Colour.** `keyboardFocusIndicatorColor` is sRGB (0, 103, 244) at alpha 0.498 in
   Light and (26, 169, 255) at 0.498 in Dark. The ring composites exactly at that
   alpha: 119, 170, 241 over a 237 window and 108, 159, 230 over the 215 bezel line.
 - **Read-only and disabled.** NSTextField reports `acceptsFirstResponder` false when
   read-only or disabled, and NSSearchField and NSComboBox when read-only (disabled was
   probed on NSTextField only). That is the basis for leaving them unringed.
+
+**Ring radius (CB-FIX-4, from CUA-4's on-screen captures).** CUA-4's row fits
+(`radius.py` for a bezel line, `ringr.py` for a ring, 0.25 pt steps) read AppKit's
+bezel as 6.25 and its ring as 9.0 on NSTextField, NSSearchField and NSComboBox
+alike, and Tansy's ComboBox as 5.75 and 7.75 (radius 6, ring 6 + 2). Those fits
+read GPUI's quads low: an emulation of the pinned `quad_fragment` (SDF anti-aliasing
+at 0.5 device px, `gpui_apple/src/shaders.metal`) reproduces CUA-4's Tansy captures
+row for row (bezel 6 at RGB 243, SearchField bezel 7 at 198, rings 8 and 9) and
+reads a declared 9.0 ring as 8.75. Matched against the same emulation over the rows
+a circle can fit (bezel rows 1–8, ring rows 1–11, squared error 0.005 and 0.003),
+AppKit's bezel is a 6.375 pt corner and its ring a 9.125 pt one, which the fits read
+as 6.25 and 9.0, AppKit's own readings. AppKit's first row (and the bezel's tenth)
+sits further in than any circle allows, which looks like a continuous corner a quad
+cannot draw. So SearchField and ComboBox declare 6.375 and the ring adds 2.75. That
+offset is empirical: AppKit has the one text-field bezel radius, so nothing measured
+separates "bezel + 2.75" from a fixed 9.125 or another rule, and a box of another
+radius gets the offset untested. With the extent fixed at 3.5 pt, GPUI's inner
+corner is 9.125 − 3.5 = 5.625, against the ≈4.7 TI-1's probe fitted; a uniform
+border quad cannot draw both. Scripts and emulation: `/tmp/tansy-cbfix4/probe/`.
 
 On-screen only: the ring's look beside a real NSTextField at 1× and 2×, Dark's
 resolved colour, the ring after a click and after Tab in each of the three components,

@@ -403,6 +403,26 @@ test("light and dark appearances declare matching text and field colours", () =>
     expect(runtime.errors).toEqual([]);
   }
 });
+test("the bezel takes AppKit's text-field corner, 6.375 pt (CUA-4 C4-7)", () => {
+  const runtime = realm();
+  runtime.page({});
+  const bezels = runtime.batches
+    .flatMap((batch) => batch.ops)
+    .filter(
+      (op) =>
+        op.op === "create" &&
+        "view" in op.kind &&
+        op.kind.view.style?.border_width === 1,
+    );
+  // The one bordered View is the box the native TI-1 ring surrounds; the ring's
+  // outer corner is then 6.375 + 2.75 = 9.125, AppKit's.
+  expect(bezels).toHaveLength(1);
+  expect(bezels[0]).toMatchObject({
+    kind: { view: { style: { border_radius: 6.375, height: { points: 28 } } } },
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
 test("Escape during IME composition keeps the query; after commit it clears", () => {
   const runtime = realm();
   const changes: string[] = [];

@@ -6,8 +6,8 @@ use super::{fixtures::*, *};
 use crate::selection_colors::SelectionColors;
 use gpui::{Hsla, Pixels, VisualTestContext};
 use tansy_core::{
-    Align, Color, Combobox, Direction, Edges, Layer, ModalLayer, Overlay, Patch, PropsPatch,
-    TextInputPatch, TextInputProps,
+    Align, Color, Combobox, Direction, Edges, Finite, Layer, ModalLayer, Overlay, Patch,
+    PropsPatch, TextInputPatch, TextInputProps,
 };
 
 /// A padded column holding every control, so no ring reaches the window edge.
@@ -182,12 +182,13 @@ fn patch_input(node: u64, input: TextInputPatch) -> Op {
 }
 
 /// The ring around a box at (`x`, `y`), `width` × `height` with corner `radius`: 2
-/// points outside it to 1.5 inside, the outer corners concentric.
+/// points outside it to 1.5 inside, its outer corners 2.75 rounder than the box's, as
+/// `AppKit`'s (CB-FIX-4). The scene's radii leave the ring's own clamp untouched.
 fn ring_around(x: f32, y: f32, width: f32, height: f32, radius: f32) -> (Bounds<Pixels>, f32, f32) {
     (
         bounds(x - 2.0, y - 2.0, width + 4.0, height + 4.0),
         3.5,
-        radius + 2.0,
+        radius + 2.75,
     )
 }
 
@@ -624,5 +625,145 @@ fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestRe
     assert!(!window.focus_ring_on(ACTION));
     assert_eq!(window.bordered(RED), []);
     assert_eq!(window.rings(), []);
+    Ok(())
+}
+
+#[test]
+fn an_appkit_bezel_radius_gives_appkits_ring_radius() -> TestResult {
+    // CUA-4's captures fit AppKit's text-field bezel as a 6.375 pt corner and its ring
+    // as a 9.125 pt one, the radii SearchField and ComboBox now declare and draw.
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 6.375)))?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert_eq!(
+        window.rings(),
+        [(bounds(8.0, 40.0, 204.0, 26.0), 3.5, 9.125)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pill_field_clamps_the_ring_radius_to_half_its_height() -> TestResult {
+    // An 11 pt radius on a 22 pt box is a pill; 11 + 2.75 would exceed half the
+    // 26 pt ring, and `Window::paint_quad` passes radii to the shader unclamped.
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 11.0)))?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.focus_events(), ["focus:65540"]);
+    assert_eq!(
+        window.rings(),
+        [(bounds(8.0, 40.0, 204.0, 26.0), 3.5, 13.0)]
+    );
+    Ok(())
+}
+
+/// Clockwise logical-point margins, negative ones included.
+fn margin(top: f64, right: f64, bottom: f64, left: f64) -> Result<Edges, Box<dyn Error>> {
+    Ok(Edges {
+        top: Finite::new(top)?,
+        right: Finite::new(right)?,
+        bottom: Finite::new(bottom)?,
+        left: Finite::new(left)?,
+    })
+}
+
+#[test]
+fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() -> TestResult {
+    // `combo-box.ts`'s three boxes (CB-FIX-4): the outer box is AppKit's 200 x 24 frame,
+    // the anchor the popup frame, and the field the 202 x 26 bezel drawn 1 pt outside the
+    // frame on every side, as NSComboBox draws it. `NEXT` follows the frame, not the
+    // bezel, so the next sibling sits 24 pt (plus the gap) below.
+    const COLUMN: u64 = 65_550;
+    const OUTER: u64 = 65_551;
+    const ANCHOR: u64 = 65_552;
+    const BEZEL: u64 = 65_553;
+    const TEXT: u64 = 65_554;
+    const NEXT: u64 = 65_555;
+    let mut app = TestAppContext::single();
+    let ops = vec![
+        view(
+            COLUMN,
+            styled(Style {
+                direction: Some(Direction::Column),
+                align: Some(Align::Start),
+                gap: Some(number(10.0)),
+                padding: Some(Edges {
+                    top: number(10.0),
+                    right: number(10.0),
+                    bottom: number(10.0),
+                    left: number(10.0),
+                }),
+                ..Style::default()
+            }),
+        ),
+        append(0, COLUMN),
+        view(
+            OUTER,
+            styled(Style {
+                width: Some(points(200.0)),
+                ..Style::default()
+            }),
+        ),
+        append(COLUMN, OUTER),
+        view(
+            ANCHOR,
+            styled(Style {
+                margin: Some(margin(1.0, 2.0, 1.0, -10.0)?),
+                padding: Some(Edges {
+                    top: number(0.0),
+                    right: number(0.0),
+                    bottom: number(0.0),
+                    left: number(9.0),
+                }),
+                ..Style::default()
+            }),
+        ),
+        append(OUTER, ANCHOR),
+        view(
+            BEZEL,
+            styled(Style {
+                direction: Some(Direction::Row),
+                align: Some(Align::Center),
+                height: Some(points(26.0)),
+                margin: Some(margin(-2.0, -3.0, -2.0, 0.0)?),
+                border_width: Some(number(1.0)),
+                border_color: Some(GREY),
+                border_radius: Some(number(6.375)),
+                background: Some(WHITE),
+                ..Style::default()
+            }),
+        ),
+        append(ANCHOR, BEZEL),
+        input(
+            TEXT,
+            Style {
+                grow: Some(number(1.0)),
+                height: Some(points(20.0)),
+                border_width: Some(number(0.0)),
+                background: Some(TRANSPARENT),
+                ..Style::default()
+            },
+            None,
+        ),
+        append(BEZEL, TEXT),
+        input(NEXT, bezel(200.0, 22.0, 5.0), None),
+        append(COLUMN, NEXT),
+    ];
+    let mut window = Window::new(&mut app, ops)?;
+    assert_eq!(
+        window.bordered(GREY),
+        [
+            bounds(9.0, 9.0, 202.0, 26.0),
+            bounds(10.0, 44.0, 200.0, 22.0)
+        ]
+    );
+    window.click(50.0, 22.0);
+    assert_eq!(window.focus_events(), ["focus:65554"]);
+    // TI-1's extent around the drawn bezel, with AppKit's 9.125 pt outer corner.
+    assert_eq!(
+        window.rings(),
+        [(bounds(7.0, 7.0, 206.0, 30.0), 3.5, 9.125)]
+    );
     Ok(())
 }

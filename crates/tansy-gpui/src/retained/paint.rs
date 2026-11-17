@@ -62,6 +62,15 @@ const FIELD_RING_OUTSET: f32 = 2.0;
 /// the 1 pt bezel line and 0.5 pt beyond it, as the `AppKit` ring tints its bezel line.
 const FIELD_RING_INSET: f32 = 1.5;
 
+/// How much larger the text-field focus ring's outer corner radius is than the field
+/// box's (CB-FIX-4). Measured, not derived: `AppKit`'s text-field bezel matches a
+/// 6.375 pt circular corner and its ring's outer edge a 9.125 pt one (CUA-4 captures
+/// of `NSTextField`, `NSSearchField` and `NSComboBox`, all three alike), so the ring is
+/// 0.75 pt rounder than a concentric corner 2 pt out would be. `AppKit` has one
+/// text-field bezel radius, so whether its ring keeps this offset at other radii is
+/// unknown; the offset is the simplest rule that reproduces the one measured pair.
+const FIELD_RING_RADIUS_OUTSET: f32 = 2.75;
+
 /// Rounded ends of table stripes: the LS-5 selection fill's radius, as TB-0 measured
 /// the inset stripe and selection corners identical on screen.
 const ROW_FILL_RADIUS: Pixels = px(6.0);
@@ -1935,9 +1944,10 @@ fn field_ring(nodes: &Nodes, tree: &Tree, focus: &super::focus::Focus) -> Option
 
 /// Defers the text-field focus ring around a box painted at `bounds` with
 /// `decoration`, to pop after the box's content and border: from `FIELD_RING_OUTSET`
-/// outside its border box to `FIELD_RING_INSET` inside, its outer corners concentric
-/// with the box's, in the platform's keyboard focus colour. Out of line, as only the
-/// one ringed box per frame reaches it.
+/// outside its border box to `FIELD_RING_INSET` inside, its outer corners the box's
+/// radius plus `FIELD_RING_RADIUS_OUTSET`, clamped to half the ring's shorter side as
+/// the box's own are, in the platform's keyboard focus colour. Out of line, as only
+/// the one ringed box per frame reaches it.
 #[cold]
 #[inline(never)]
 fn record_field_ring(
@@ -1952,10 +1962,13 @@ fn record_field_ring(
     let color = traversal.selection_colors.stepper.ring.opacity(opacity);
     let mut clear = color;
     clear.a = 0.0;
-    let outset = px(FIELD_RING_OUTSET);
+    let ring_bounds = bounds.dilate(px(FIELD_RING_OUTSET));
+    // A pill-shaped box would otherwise ask for more than half the ring's height;
+    // `Window::paint_quad` hands radii to the shader unclamped.
+    let radius = radii(decoration, bounds).top_left + px(FIELD_RING_RADIUS_OUTSET);
     let ring = quad(
-        bounds.dilate(outset),
-        Corners::all(radii(decoration, bounds).top_left + outset),
+        ring_bounds,
+        Corners::all(radius).clamp_radii_for_quad_size(ring_bounds.size),
         clear,
         Edges::all(px(FIELD_RING_OUTSET + FIELD_RING_INSET)),
         color,

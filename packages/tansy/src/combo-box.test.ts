@@ -369,8 +369,8 @@ test("plain Down opens one passive popup batch whose list the input links", () =
     match_width: true,
     navigation: "none",
   });
-  // The anchor is the field wrapper: the measured popup frame (x − 10, width + 8,
-  // 1 pt overlap) as margins around the field.
+  // The anchor is the field wrapper: the measured popup frame (frame x − 10, width
+  // + 8, 1 pt inside the frame's top and bottom) as margins around the field.
   const anchor = creates(runtime).find(
     (op) =>
       "node" in popover.popover.anchor && op.id === popover.popover.anchor.node,
@@ -378,8 +378,8 @@ test("plain Down opens one passive popup batch whose list the input links", () =
   expect(
     anchor && "view" in anchor.kind && anchor.kind.view.style,
   ).toMatchObject({
-    margin: [2, 2, 1, -10],
-    padding: [0, 0, 0, 10],
+    margin: [1, 2, 1, -10],
+    padding: [0, 0, 0, 9],
   });
   expect(layer.kind.view.focusable).toBeUndefined();
   // Selectable but no Tab stop: focus stays in the input.
@@ -1224,16 +1224,17 @@ test("placement keys size an outer box the anchor fills, so a stretching parent 
     grow: 1,
   });
   // The anchor has no size of its own: it fills the outer box, 8 pt wider than the
-  // field through its margins, so the matched popup is the field's width + 8.
+  // frame through its margins, so the matched popup is the frame's width + 8.
   expect(created(runtime, anchor).style).toEqual({
-    margin: [2, 2, 1, -10],
-    padding: [0, 0, 0, 10],
+    margin: [1, 2, 1, -10],
+    padding: [0, 0, 0, 9],
   });
   const own = created(runtime, field).style;
+  // The field's own height is the drawn bezel's, which overflows the frame by 1 pt.
   expect(own).toMatchObject({
     height: { points: 30 },
     background: [255, 0, 0, 255],
-    margin: [-2, -2, -1, 0],
+    margin: [-2, -3, -2, 0],
   });
   expect(own).not.toHaveProperty("width");
   expect(own).not.toHaveProperty("grow");
@@ -1278,10 +1279,7 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
     // paints a border while the input paints none.
     const box = latest(
       runtime,
-      (op) =>
-        "view" in op.kind &&
-        op.kind.view.style?.border_radius === 6 &&
-        op.kind.view.style.direction === "row",
+      (op) => "view" in op.kind && op.kind.view.style?.direction === "row",
     );
     expect(box.kind).toMatchObject({
       view: {
@@ -1310,7 +1308,9 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
         style: {
           width: { points: 23.5 },
           height: { points: 17.5 },
-          margin: [0, 2, 0, 0],
+          // 4 pt inside the bezel line on the right; centred with 0.5 pt below, it
+          // sits 3 pt under the line and 3.5 pt over it, as NSComboBox's (CUA-4).
+          margin: [0, 4, 0.5, 0],
           border_radius: 5,
           background: button,
         },
@@ -1331,6 +1331,46 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
       },
     });
   }
+});
+
+test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.375 (C4-7, C4-8)", () => {
+  const { runtime, input } = mounted("plain", { style: { width: 200 } });
+  const field = parentOf(runtime, input);
+  const anchor = parentOf(runtime, field);
+  const outer = parentOf(runtime, anchor);
+  const box = created(runtime, field).style;
+  expect(box).toMatchObject({
+    direction: "row",
+    align: "center",
+    height: { points: 26 },
+    border_width: 1,
+    border_radius: 6.375,
+    margin: [-2, -3, -2, 0],
+  });
+  // Frame arithmetic, as Taffy lays the boxes out: the anchor's content box starts
+  // 1 pt left of the frame and is 1 pt narrower, and the field overflows it by 2 pt
+  // above, 2 pt below and 3 pt right, so the drawn bezel is the 200 x 24 frame
+  // dilated by 1 on every side (the Rust field_ring and combobox tests lay it out).
+  const anchorStyle = created(runtime, anchor).style;
+  if (!anchorStyle?.margin || !anchorStyle.padding || !box?.margin)
+    throw new Error("margins");
+  const [top, right, bottom, left] = anchorStyle.margin;
+  const [fieldTop, fieldRight, fieldBottom] = box.margin;
+  expect(left + anchorStyle.padding[3]).toBe(-1);
+  expect(200 - left - right - anchorStyle.padding[3] - fieldRight).toBe(202);
+  expect(26 + fieldTop + fieldBottom + top + bottom).toBe(24);
+  expect(top + fieldTop).toBe(-1);
+  expect(created(runtime, outer).style).toEqual({ width: { points: 200 } });
+  // The text sits 0.5 pt below centre, as AppKit's.
+  expect(inputOf(runtime).kind).toMatchObject({
+    text_input: {
+      style: {
+        height: { points: 20 },
+        inset: [{ points: 0.5 }, "auto", "auto", "auto"],
+      },
+    },
+  });
+  expect(runtime.errors).toEqual([]);
 });
 
 test("opening on an exact item highlights and reveals it in the opening batch (N11)", () => {
