@@ -628,14 +628,37 @@ mod tests {
 /// ancestor paths are rebuilt on commits touching the row, never during paint.
 #[derive(Default)]
 pub(super) struct SelectionStyles {
+    /// Keyed by the row: a list row, or a cell (direct child) of a focus group.
     pub(super) rows: HashMap<NodeId, SelectionRow>,
     pub(super) active: std::collections::HashSet<NodeId>,
-    pub(super) observed: HashMap<NodeId, SelectionStamp>,
-    pub(super) lists: std::collections::BTreeSet<NodeId>,
+    pub(super) observed: HashMap<RowOwner, SelectionStamp>,
+    pub(super) owners: std::collections::BTreeSet<RowOwner>,
+    /// Some commit has declared `selected_style`. Until then commits skip ownership
+    /// entirely, so a tree that never declares it pays one flag test per change.
+    pub(super) declared: bool,
+}
+
+/// What decides whether a row's `selected_style` overlays apply (protocol v49).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum RowOwner {
+    /// The row is a row of this selectable list: it applies while the list's selection
+    /// holds the row and the list is emphasized.
+    List(NodeId),
+    /// The row is a cell of this focus group: it applies while the cell declares
+    /// accessibility `selected` and the group holds focus in the key window.
+    Group(NodeId),
+}
+
+impl RowOwner {
+    pub(super) const fn id(self) -> NodeId {
+        match self {
+            Self::List(id) | Self::Group(id) => id,
+        }
+    }
 }
 
 pub(super) struct SelectionRow {
-    pub(super) list: NodeId,
+    pub(super) owner: RowOwner,
     pub(super) nodes: Vec<SelectedNode>,
     pub(super) selected: bool,
 }

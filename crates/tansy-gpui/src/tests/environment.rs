@@ -566,8 +566,10 @@ fn raw_en_us() -> crate::locale::Raw {
         digits: owned(&locale.digits),
         months: owned(&locale.months),
         months_standalone: owned(&locale.months_standalone),
+        months_standalone_abbreviated: owned(&locale.months_standalone_abbreviated),
         weekdays: owned(&locale.weekdays),
         weekdays_very_short: owned(&locale.weekdays_very_short),
+        weekdays_standalone_short: owned(&locale.weekdays_standalone_short),
     }
 }
 
@@ -647,15 +649,22 @@ fn admitted_capture_falls_back_per_field_and_names_every_field() {
     for names in [
         &mut raw.months,
         &mut raw.months_standalone,
+        &mut raw.months_standalone_abbreviated,
         &mut raw.weekdays,
         &mut raw.weekdays_very_short,
+        &mut raw.weekdays_standalone_short,
     ] {
         names.fill(quotes.clone());
     }
     let captured = admit(raw);
     assert_eq!(
         captured.fallback.map(|fallback| fallback.errors),
-        Some(vec![LocaleError::Size, LocaleError::Size])
+        Some(vec![
+            LocaleError::Size,
+            LocaleError::Size,
+            LocaleError::Size,
+            LocaleError::Size
+        ])
     );
     assert_eq!(&*captured.locale.months[0], quotes.as_str());
     assert_eq!(&*captured.locale.months_standalone[11], quotes.as_str());
@@ -671,13 +680,21 @@ fn admitted_capture_falls_back_per_field_and_names_every_field() {
     let mut raw = raw_en_us();
     raw.digits.push("10".into());
     raw.months_standalone.truncate(11);
-    let errors = admit(raw).fallback.map(|fallback| fallback.errors);
+    raw.months_standalone_abbreviated.push("Und".into());
+    *raw.weekdays_standalone_short.get_mut(5).unwrap() = String::new();
+    let captured = admit(raw);
     assert_eq!(
-        errors,
+        captured.fallback.map(|fallback| fallback.errors),
         Some(vec![
             LocaleError::Digits,
-            LocaleError::Names(NameList::MonthsStandalone)
+            LocaleError::Names(NameList::MonthsStandalone),
+            LocaleError::Names(NameList::MonthsStandaloneAbbreviated),
+            LocaleError::Names(NameList::WeekdaysStandaloneShort),
         ])
+    );
+    assert_eq!(
+        captured.locale.weekdays_standalone_short,
+        tansy_core::Locale::en_us().weekdays_standalone_short
     );
     let mut raw = raw_en_us();
     *raw.digits.get_mut(4).unwrap() = "123456789".into();
@@ -883,6 +900,12 @@ fn fixed_locales_capture_through_foundation() {
     };
     let english = capture("en_US");
     assert_eq!(&*english.tag, "en-US");
+    // What NSDatePicker's calendar shows for en: "Nov 2026" and "Su Mo … Sa".
+    assert_eq!(&*english.months_standalone_abbreviated[10], "Nov");
+    assert_eq!(
+        english.weekdays_standalone_short.join(" "),
+        "Su Mo Tu We Th Fr Sa"
+    );
     assert_eq!(&*english.date_pattern, "M/d/y");
     assert_eq!(&*english.long_date_pattern, "EEEE, MMMM d, y");
     assert_eq!(english.first_weekday, 1);
@@ -892,6 +915,9 @@ fn fixed_locales_capture_through_foundation() {
     assert_eq!(&*german.date_pattern, "d.M.y");
     assert_eq!(german.first_weekday, 2);
     assert_eq!(&*german.months[2], "März");
+    assert_eq!(&*german.months_standalone_abbreviated[2], "Mär");
+    // Sunday first in Foundation order, whatever the first weekday.
+    assert_eq!(&*german.weekdays_standalone_short[0], "So.");
     assert_eq!(&*german.digits.join(""), "0123456789");
     let arabic = capture("ar_EG");
     assert_eq!(&*arabic.tag, "ar-EG");

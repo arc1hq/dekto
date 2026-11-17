@@ -639,11 +639,15 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
   // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
   // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
   // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from
-  // growing; see the DP-8 report.
-  expect(overlay).toBeLessThanOrEqual(3650);
-  expect(calendar).toBeLessThanOrEqual(2950);
+  // growing; see the DP-8 report. DP-FIX-2a (v49) measured 3,658 B, 2,972 B and
+  // 3,817 B against 3,591 B, 2,904 B and 3,761 B on its base: the two v49 name arrays
+  // in useLocale's comparison (about 8 B), the selected cell's grey base plus its
+  // native selectedStyle (about 16 B), the header's full-name spoken label (about
+  // 8 B), and the split abbreviated and spoken titles with the grey palette entry.
+  expect(overlay).toBeLessThanOrEqual(3700);
+  expect(calendar).toBeLessThanOrEqual(3000);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(3800);
+  expect(both).toBeLessThanOrEqual(3850);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

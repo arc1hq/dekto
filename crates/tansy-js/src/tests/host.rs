@@ -402,8 +402,9 @@ fn startup_environment_is_exact_and_deeply_frozen() -> TestResult {
       console.log(Object.keys(environment.window).sort().join(','));
       const locale = environment.locale;
       console.log(Object.keys(locale).join(','));
-      console.log(Object.isFrozen(locale), ['digits', 'months', 'months_standalone', 'weekdays', 'weekdays_very_short'].every((key) => Array.isArray(locale[key]) && Object.isFrozen(locale[key])));
-      console.log(locale.months.length, locale.months_standalone.length, locale.weekdays.length, locale.weekdays_very_short.length, locale.digits.join(''));
+      console.log(Object.isFrozen(locale), ['digits', 'months', 'months_standalone', 'months_standalone_abbreviated', 'weekdays', 'weekdays_very_short', 'weekdays_standalone_short'].every((key) => Array.isArray(locale[key]) && Object.isFrozen(locale[key])));
+      console.log(locale.months.length, locale.months_standalone.length, locale.months_standalone_abbreviated.length, locale.weekdays.length, locale.weekdays_very_short.length, locale.weekdays_standalone_short.length, locale.digits.join(''));
+      console.log(locale.months_standalone_abbreviated[10], locale.weekdays_standalone_short.join(' '));
     ",
     )?;
     assert_eq!(
@@ -413,9 +414,10 @@ fn startup_environment_is_exact_and_deeply_frozen() -> TestResult {
             "0 0 null",
             "true true",
             "font_scale,height,scale,width",
-            "tag,date_pattern,long_date_pattern,first_weekday,digits,months,months_standalone,weekdays,weekdays_very_short",
+            "tag,date_pattern,long_date_pattern,first_weekday,digits,months,months_standalone,months_standalone_abbreviated,weekdays,weekdays_very_short,weekdays_standalone_short",
             "true true",
-            "12 12 7 7 0123456789",
+            "12 12 12 7 7 7 0123456789",
+            "Nov Su Mo Tu We Th Fr Sa",
         ]
     );
     let mut config = options("");

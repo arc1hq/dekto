@@ -283,7 +283,8 @@ pub(super) fn environment<'js>(
     Ok(object.into_value())
 }
 
-/// The v45 `locale` object, in wire key order; `host.js` freezes it and its arrays.
+/// The v45 `locale` object (v49 arrays included), in wire key order; `host.js` freezes
+/// it and its arrays.
 fn locale<'js>(ctx: &Ctx<'js>, locale: &tansy_core::Locale) -> rquickjs::Result<Object<'js>> {
     fn strings<'js>(ctx: &Ctx<'js>, values: &[Box<str>]) -> rquickjs::Result<rquickjs::Array<'js>> {
         let array = rquickjs::Array::new(ctx.clone())?;
@@ -306,11 +307,21 @@ fn locale<'js>(ctx: &Ctx<'js>, locale: &tansy_core::Locale) -> rquickjs::Result<
         "months_standalone",
         strings(ctx, &locale.months_standalone)?,
     )?;
+    define_own(
+        &object,
+        "months_standalone_abbreviated",
+        strings(ctx, &locale.months_standalone_abbreviated)?,
+    )?;
     define_own(&object, "weekdays", strings(ctx, &locale.weekdays)?)?;
     define_own(
         &object,
         "weekdays_very_short",
         strings(ctx, &locale.weekdays_very_short)?,
+    )?;
+    define_own(
+        &object,
+        "weekdays_standalone_short",
+        strings(ctx, &locale.weekdays_standalone_short)?,
     )?;
     Ok(object)
 }

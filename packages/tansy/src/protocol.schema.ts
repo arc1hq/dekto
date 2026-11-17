@@ -1090,7 +1090,7 @@ const localeText = (maximum: number) =>
   z.string().refine((text) => isLocaleText(text, maximum));
 const localeNames = (count: number) =>
   z.array(localeText(128)).length(count).readonly();
-/** v45 locale: per-field bounds, the pattern grammar, then the 8 KiB rule. */
+/** v45 locale (v49 arrays included): per-field bounds, the grammar, then the 8 KiB rule. */
 export const localeSchema = exactHostObject({
   tag: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
   date_pattern: z
@@ -1105,8 +1105,10 @@ export const localeSchema = exactHostObject({
   digits: z.array(localeText(8)).length(10).readonly(),
   months: localeNames(12),
   months_standalone: localeNames(12),
+  months_standalone_abbreviated: localeNames(12),
   weekdays: localeNames(7),
   weekdays_very_short: localeNames(7),
+  weekdays_standalone_short: localeNames(7),
 }).refine((locale) => localeWireBytes(locale) <= 8192);
 
 export const environmentSchema = exactHostObject({

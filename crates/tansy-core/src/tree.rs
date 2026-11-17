@@ -531,7 +531,9 @@ pub struct NodeChange {
     pub indicator: bool,
     /// Slider or Stepper declaration or live value changed.
     pub slider: bool,
-    /// The accessibility declaration changed. It affects neither layout nor paint.
+    /// The accessibility declaration changed. It affects layout never and paint only
+    /// through a focus group cell's `selected` state, which decides whether the cell's
+    /// `selected_style` overlays apply (v49).
     pub accessibility: bool,
     /// The declared tooltip text changed, net over the commit. Always reported with
     /// `accessibility`; unlike the rest of the declaration it decides whether the node

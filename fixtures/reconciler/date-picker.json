@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "create",
@@ -45,7 +45,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "set_stepper_value",
@@ -56,7 +56,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "patch",
@@ -76,7 +76,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "remove",

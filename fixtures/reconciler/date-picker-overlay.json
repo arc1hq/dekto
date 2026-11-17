@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "create",
@@ -86,7 +86,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "create",
@@ -160,7 +160,8 @@
                 }
               },
               "accessibility": {
-                "role": "header"
+                "role": "header",
+                "label": "November 2026"
               }
             }
           }
@@ -169,7 +170,7 @@
           "op": "create",
           "id": 65545,
           "kind": {
-            "raw": "November 2026"
+            "raw": "Nov 2026"
           }
         },
         {
@@ -336,7 +337,7 @@
           "op": "create",
           "id": 65554,
           "kind": {
-            "raw": "S"
+            "raw": "Su"
           }
         },
         {
@@ -369,7 +370,7 @@
           "op": "create",
           "id": 65556,
           "kind": {
-            "raw": "M"
+            "raw": "Mo"
           }
         },
         {
@@ -402,7 +403,7 @@
           "op": "create",
           "id": 65558,
           "kind": {
-            "raw": "T"
+            "raw": "Tu"
           }
         },
         {
@@ -435,7 +436,7 @@
           "op": "create",
           "id": 65560,
           "kind": {
-            "raw": "W"
+            "raw": "We"
           }
         },
         {
@@ -468,7 +469,7 @@
           "op": "create",
           "id": 65562,
           "kind": {
-            "raw": "T"
+            "raw": "Th"
           }
         },
         {
@@ -501,7 +502,7 @@
           "op": "create",
           "id": 65564,
           "kind": {
-            "raw": "F"
+            "raw": "Fr"
           }
         },
         {
@@ -534,7 +535,7 @@
           "op": "create",
           "id": 65566,
           "kind": {
-            "raw": "S"
+            "raw": "Sa"
           }
         },
         {
@@ -1538,9 +1539,9 @@
                 "font_size": 11,
                 "line_height": 16,
                 "text_align": "center",
-                "color": [255, 255, 255, 255],
+                "color": [41, 98, 217, 255],
                 "font_weight": "bold",
-                "background": [41, 98, 217, 255],
+                "background": [220, 220, 220, 255],
                 "inset": [
                   {
                     "points": 36
@@ -1554,6 +1555,10 @@
               },
               "focus_style": {
                 "border_color": [153, 202, 255, 255]
+              },
+              "selected_style": {
+                "background": [41, 98, 217, 255],
+                "color": [255, 255, 255, 255]
               },
               "accessibility": {
                 "role": "button",
@@ -3076,7 +3081,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "text",
@@ -3101,7 +3106,7 @@
       ]
     },
     {
-      "version": 48,
+      "version": 49,
       "ops": [
         {
           "op": "remove",

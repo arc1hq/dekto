@@ -261,8 +261,9 @@ impl AccessibilityState {
 /// One node's declared accessibility semantics: the whole-object `accessibility` prop
 /// of View, Text, `TextInput` and Image. Every field is optional. An empty declaration
 /// (`Accessibility::default()`) is the same value as no declaration; the tree stores
-/// both as `None`. It affects neither layout nor paint; a `tooltip` change only
-/// changes which nodes take hover (`NodeChange::tooltip`).
+/// both as `None`. It never affects layout. A `tooltip` change only changes which
+/// nodes take hover (`NodeChange::tooltip`), and `state.selected` on a focus group's
+/// cell decides whether `selected_style` applies there (v49).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(

@@ -2392,7 +2392,8 @@ fields, wrong types and contradictory priority fail decode.
 View and Text (inline spans included) accept optional `selected_style`, a Style overlay
 with the same decoding, validation, edge completion and empty-equals-absence rule as
 `hover_style`. Keep, reset and set patches. It applies while the node's nearest
-enclosing list row is selected and that list is emphasized (native emphasis semantics). Other kinds
+enclosing list row is selected and that list is emphasized (native emphasis semantics).
+From v49 a focus group's cell can be the nearest row too; see Version 49. Other kinds
 reject it at decode; non-keep patches on them, on Raw or on a root fail with `kind`. A
 real change sets a new `NodeChange::selected_style` flag (plus `layout_style` when
 layout fields change), stored out of line so `Props` stays 64 bytes.
@@ -2946,7 +2947,8 @@ only:
 }
 ```
 
-All nine keys are required. Missing keys, null, unknown keys, arrays in place of the
+All nine keys are required (eleven from v49, which adds two name arrays; see Version 49).
+Missing keys, null, unknown keys, arrays in place of the
 object and wrong types fail validation in both languages.
 
 | Field                 | Bound                                                                    |
@@ -3174,3 +3176,67 @@ node's own `focus_group` (a Version 47 grid when it declares `columns`).
   (create with a seven-column grid group, patch `set`, `reset`) and the reject cases,
   each in a create and in a patch. Rust serde, QuickJS and the TypeScript schema all
   run it.
+
+## Version 49: calendar names and focus-group selection emphasis
+
+Host interface remains 3. Version 48 bundles and hosts are incompatible with version 49.
+There is no new op, event, error code or host channel, and `Props` stays 64 bytes.
+
+### Locale: two name arrays
+
+The environment `locale` object gains two required keys, so it has eleven. Wire order:
+`months_standalone_abbreviated` follows `months_standalone`, and
+`weekdays_standalone_short` follows `weekdays_very_short`.
+
+| Field                           | Bound                           | en-US                    |
+| ------------------------------- | ------------------------------- | ------------------------ |
+| `months_standalone_abbreviated` | exactly 12 names, January first | `"Jan"` … `"Dec"`        |
+| `weekdays_standalone_short`     | exactly 7 names, Sunday first   | `"Su"`, `"Mo"`, … `"Sa"` |
+
+Each name follows the v45 name rules (1..=128 UTF-8 bytes, no `Cc` character, no lone
+surrogate), and the whole object keeps the 8192-byte limit, which still holds every
+field at its plain-character bound (7,983 bytes).
+Validation errors name the list (`names:months_standalone_abbreviated`,
+`names:weekdays_standalone_short`). The existing arrays keep their meaning:
+`months_standalone` stays the full name, `weekdays_very_short` the narrow one ("S").
+They are AppKit's calendar header ("Nov 2026") and weekday row ("Su Mo Tu We Th Fr Sa"),
+measured on screen in CUA-2.
+
+**Native capture (macOS).** `months_standalone_abbreviated` is the Gregorian
+formatter's `shortStandaloneMonthSymbols` (CLDR width "abbreviated"). Foundation has
+no symbol list for CLDR's "short" weekday width: `shortWeekdaySymbols` are the
+abbreviated "Sun" and `veryShortWeekdaySymbols` the narrow "S". So
+`weekdays_standalone_short` is a second Gregorian formatter of the same locale, pinned
+to UTC with the format `cccccc`, formatting noon UTC of Sunday 1970-01-04 and the six
+days after it. A field outside its bounds falls back to its en-US value and is
+reported like the other name arrays.
+
+### `selected_style` on a focus group's selected cell
+
+`selected_style` keeps its wire shape. What changes is which nodes it applies to. A
+node's nearest row is the nearest node at or above it whose parent is a list (a list
+row) or declares `focus_group` (a cell), whichever is nearer. Ownership stops at nested
+lists and nested focus groups. A cell-owned overlay applies while:
+
+- the cell declares accessibility `state.selected: true`, and
+- retained focus is on the focus group or a descendant, the window is active, and the
+  surface holds GPUI focus.
+
+List-owned rows keep the v34 rule. Native applies and removes the overlay on focus
+moves, window activation and surface focus changes without any batch. This is AppKit's
+emphasized versus unemphasized selection, as a calendar's selected day shows it (CUA-2
+N9). A grid that focus never enters, such as a `focusable: false` overlay calendar,
+always shows the unemphasized base style.
+
+**Cost.** Native keeps nodes that declare the overlay in a side table, as for list
+rows. Before any commit has declared `selected_style`, each commit costs one flag test
+per change, plus one props lookup per created node, and no table exists. A commit rebuilds ownership only for rows it touched:
+a change of the cell's `accessibility` (where `selected` lives), its parent, `hidden`
+or the overlay, or of the group's `focus_group`, which re-owns the group's children.
+A rebuilt row invalidates only its owner's stamp. Per frame, each owning group costs
+one walk up from the focus target. The walk compares a stamp, so a frame whose stamps are unchanged visits no row. A stamp change
+restyles only the rows of that group whose state flipped, which is O(cells of that
+group) at most.
+
+**Nesting.** The nearer owner wins. A `selected_style` node inside a focus group's cell
+inside a list row follows the cell, not the row. No shipped component nests these.

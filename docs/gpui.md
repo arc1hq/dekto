@@ -4009,6 +4009,29 @@ style conversion and invalidate that row's measurement, like other overlays.
 Inline Text uses its paragraph's rebuild path. Cursor declarations gain hover
 interest and refresh on selection and declaration removal.
 
+**Focus-group cells (protocol v49, DP-FIX-2a).** The side table's rows have an owner,
+`RowOwner::List` or `RowOwner::Group` (`retained/nodes.rs`). `selected_row` and
+`owned_row` (`retained/list_selection.rs`) take the nearer of a list row and a focus
+group's direct child. The ownership walk stops at nested lists and nested groups.
+A group row is selected when the cell declares accessibility `selected: true` and
+`owner_emphasized` holds: `focus.target` is the group or inside it, the window is
+active and the surface holds GPUI focus. That is the list rule without the ComboBox
+popup term. Emphasis uses the focus target, not `shows_ring_on`, so a day focused by
+a click still goes accent. A group's stamp is its emphasis alone. Its selection
+changes only through commits: an `accessibility` change on a group's child, or a
+`focus_group` change, which touches the group's children and counts as structural for
+stored ancestor paths. A rebuilt row invalidates only its own owner's stamp (before
+v49 any touched row cleared every stamp), so a touched group cell never makes a list
+re-check its rows.
+
+Two gates keep trees that never declare the overlay at zero cost.
+`SelectionStyles::declared` stays false until a commit creates or patches a
+`selected_style`. Until then `commit_selection_styles` returns after one flag test
+per change. `layout` calls `sync_selection_styles` only while the table has rows;
+before v49 it called it only while a selectable list existed. Window activation
+already notifies the surface, so deactivation repaints without a list present.
+Windowed tests: `tests/group_selected_style.rs`.
+
 Paint preparation runs once per list. The existing out-of-line `queue_sticky` list
 hook records the prepared fills; the per-node `drain` loop gains no new call or
 branch. New paint helpers use `#[inline(never)]`, without `#[cold]`.
@@ -5284,8 +5307,11 @@ checks both.
 
 DP-8 adds no native code beyond the `grid` role mapping. `DateCalendar`
 (`packages/tansy/src/date-calendar.ts`) is a JS composition: a header row (the
-standalone month name and the year in locale digits, then Previous month, Today and Next
-month, which are pressable, unfocusable Text), a weekday row from `weekdays_very_short`
+abbreviated standalone month name, `months_standalone_abbreviated` from v49, and the
+year in locale digits, "Nov 2026" as AppKit shows it; its spoken label, and the grid's
+default label, keep the full `months_standalone` name; then Previous month, Today and Next
+month, which are pressable, unfocusable Text), a weekday row from
+`weekdays_standalone_short` (v49: "Su Mo Tu We Th Fr Sa", AppKit's two-letter row)
 rotated by `first_weekday`, and a grid View that declares role `grid` and
 `focus_group: {orientation: "both", columns: 7, wrap: false, activation: "automatic"}`.
 The grid always holds 42 cells (six rows) starting on the first weekday on or before the
@@ -5299,8 +5325,13 @@ disabled calendar, declare `disabled` and have neither focus nor press. The cale
 is 138.5 × 148 (A8): 22 pt header, 18 pt weekday row and a 126 × 108 grid inside 5.25 pt
 side padding and a 1 pt border.
 
-Colours per appearance (`useColorScheme`): the selected fill is A7's rendered accent
-(41,98,217 Light, 36,88,202 Dark) with white ink; the box and its border are ComboBox's
+Colours per appearance (`useColorScheme`): the selected day's base look is AppKit's
+unemphasized selection (CUA-2 N9), a grey fill (220 Light, 70 Dark) keeping the ink it
+would otherwise have, so today stays accent-coloured. It declares `selectedStyle`
+with A7's rendered accent (41,98,217 Light, 36,88,202 Dark) and white ink. Protocol
+v49 applies that natively only while the grid holds focus in the active window, so
+the overlay calendar, which focus never enters, always shows the grey form. Only the
+selected cell declares the overlay. The box and its border are ComboBox's
 measured bezel (CB-0: #ffffff / #c6c6c8, #303033 / #555558) and the ink its text (#222222,
 #e6e6e6). Grey days, out-of-range days, weekday letters and the Today dot use a tertiary
 grey (#a6a6a6, #6e6e6e). Today's number is bold and accent-coloured. The ring is a

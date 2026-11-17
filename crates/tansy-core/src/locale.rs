@@ -1,4 +1,5 @@
-//! Environment `locale` (v45): bounded locale data and the date-pattern grammar.
+//! Environment `locale` (v45, two abbreviated name arrays from v49): bounded locale
+//! data and the date-pattern grammar.
 //!
 //! Native capture builds a [`Locale`], [`Locale::validate`] admits it into a snapshot,
 //! and [`parse_pattern`] turns either of its patterns into the tokens a date field
@@ -39,12 +40,19 @@ pub struct Locale {
     pub digits: [Box<str>; 10],
     /// Format-context month names.
     pub months: [Box<str>; 12],
-    /// Standalone month names, as a calendar header shows them.
+    /// Full standalone month names ("November"), as spoken labels use them.
     pub months_standalone: [Box<str>; 12],
+    /// Abbreviated standalone month names ("Nov"), as the macOS calendar header shows
+    /// them (v49; CLDR width "abbreviated", Foundation `shortStandaloneMonthSymbols`).
+    pub months_standalone_abbreviated: [Box<str>; 12],
     /// Full weekday names.
     pub weekdays: [Box<str>; 7],
-    /// One- or two-character weekday names, as a calendar's weekday row shows them.
+    /// Narrow weekday names ("S"; Foundation `veryShortWeekdaySymbols`).
     pub weekdays_very_short: [Box<str>; 7],
+    /// Short standalone weekday names ("Su"), as the macOS calendar weekday row shows
+    /// them (v49; CLDR width "short", the `cccccc` pattern; not Foundation's
+    /// `shortWeekdaySymbols`, which are the abbreviated "Sun").
+    pub weekdays_standalone_short: [Box<str>; 7],
 }
 
 /// Which of the two locale patterns a parse admits.
@@ -131,10 +139,14 @@ pub enum NameList {
     Months,
     /// `months_standalone`.
     MonthsStandalone,
+    /// `months_standalone_abbreviated`.
+    MonthsStandaloneAbbreviated,
     /// `weekdays`.
     Weekdays,
     /// `weekdays_very_short`.
     WeekdaysVeryShort,
+    /// `weekdays_standalone_short`.
+    WeekdaysStandaloneShort,
 }
 
 /// Why a [`Locale`] is invalid. Never contains locale text.
@@ -195,6 +207,9 @@ impl Locale {
             digits: names(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]),
             months_standalone: months.clone(),
             months,
+            months_standalone_abbreviated: names([
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ]),
             weekdays: names([
                 "Sunday",
                 "Monday",
@@ -205,6 +220,7 @@ impl Locale {
                 "Saturday",
             ]),
             weekdays_very_short: names(["S", "M", "T", "W", "T", "F", "S"]),
+            weekdays_standalone_short: names(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]),
         }
     }
 
@@ -248,14 +264,22 @@ impl Locale {
         Ok(())
     }
 
-    /// The four name arrays with their identities, in wire order.
+    /// The six name arrays with their identities, in wire order.
     #[must_use]
-    pub fn name_lists(&self) -> [(NameList, &[Box<str>]); 4] {
+    pub fn name_lists(&self) -> [(NameList, &[Box<str>]); 6] {
         [
             (NameList::Months, &self.months),
             (NameList::MonthsStandalone, &self.months_standalone),
+            (
+                NameList::MonthsStandaloneAbbreviated,
+                &self.months_standalone_abbreviated,
+            ),
             (NameList::Weekdays, &self.weekdays),
             (NameList::WeekdaysVeryShort, &self.weekdays_very_short),
+            (
+                NameList::WeekdaysStandaloneShort,
+                &self.weekdays_standalone_short,
+            ),
         ]
     }
 
@@ -285,8 +309,16 @@ impl Locale {
             ("digits", list(&self.digits)),
             ("months", list(&self.months)),
             ("months_standalone", list(&self.months_standalone)),
+            (
+                "months_standalone_abbreviated",
+                list(&self.months_standalone_abbreviated),
+            ),
             ("weekdays", list(&self.weekdays)),
             ("weekdays_very_short", list(&self.weekdays_very_short)),
+            (
+                "weekdays_standalone_short",
+                list(&self.weekdays_standalone_short),
+            ),
         ];
         // Braces, separating commas, and per member a quoted key and a colon.
         2 + (members.len() - 1)
@@ -735,6 +767,22 @@ mod tests {
             Ok(()),
         );
         check(
+            &|locale| locale.months_standalone_abbreviated[11] = "".into(),
+            Err(LocaleError::Names(NameList::MonthsStandaloneAbbreviated)),
+        );
+        check(
+            &|locale| locale.months_standalone_abbreviated[0] = "a".repeat(128).into(),
+            Ok(()),
+        );
+        check(
+            &|locale| locale.weekdays_standalone_short[3] = "We\u{85}".into(),
+            Err(LocaleError::Names(NameList::WeekdaysStandaloneShort)),
+        );
+        check(
+            &|locale| locale.weekdays_standalone_short[6] = "a".repeat(129).into(),
+            Err(LocaleError::Names(NameList::WeekdaysStandaloneShort)),
+        );
+        check(
             &|locale| locale.long_date_pattern = "G y".into(),
             Err(LocaleError::Pattern {
                 kind: PatternKind::LongDate,
@@ -748,20 +796,50 @@ mod tests {
         let mut locale = Locale::en_us();
         // Each quote encodes as two bytes, so maximal quote names exceed 8 KiB.
         let quotes: Box<str> = "\"".repeat(MAX_LOCALE_NAME_BYTES).into();
-        for names in [&mut locale.months, &mut locale.months_standalone] {
+        for names in [
+            &mut locale.months,
+            &mut locale.months_standalone,
+            &mut locale.months_standalone_abbreviated,
+        ] {
             names.fill(quotes.clone());
         }
-        locale.weekdays.fill(quotes.clone());
-        locale.weekdays_very_short.fill(quotes.clone());
+        for names in [
+            &mut locale.weekdays,
+            &mut locale.weekdays_very_short,
+            &mut locale.weekdays_standalone_short,
+        ] {
+            names.fill(quotes.clone());
+        }
         assert!(locale.wire_bytes() > MAX_LOCALE_WIRE_BYTES);
         assert_eq!(locale.validate(), Err(LocaleError::Size));
         // Plain maximal names stay under the limit.
         let plain: Box<str> = "a".repeat(MAX_LOCALE_NAME_BYTES).into();
-        for names in [&mut locale.months, &mut locale.months_standalone] {
+        for names in [
+            &mut locale.months,
+            &mut locale.months_standalone,
+            &mut locale.months_standalone_abbreviated,
+        ] {
             names.fill(plain.clone());
         }
-        locale.weekdays.fill(plain.clone());
-        locale.weekdays_very_short.fill(plain);
+        for names in [
+            &mut locale.weekdays,
+            &mut locale.weekdays_very_short,
+            &mut locale.weekdays_standalone_short,
+        ] {
+            names.fill(plain.clone());
+        }
+        // Every field at its bound, with plain characters, still fits.
+        locale.tag = "a".repeat(MAX_LOCALE_TAG_BYTES).into();
+        locale
+            .digits
+            .fill("a".repeat(MAX_LOCALE_DIGIT_BYTES).into());
+        locale.date_pattern = format!("y'{}'Md", "a".repeat(MAX_LOCALE_PATTERN_BYTES - 5)).into();
+        locale.long_date_pattern = "y".repeat(MAX_LOCALE_PATTERN_BYTES).into();
+        assert!(
+            locale.wire_bytes() <= MAX_LOCALE_WIRE_BYTES,
+            "{}",
+            locale.wire_bytes()
+        );
         assert_eq!(locale.validate(), Ok(()));
     }
 
@@ -803,8 +881,10 @@ mod tests {
                 match list {
                     NameList::Months => "months",
                     NameList::MonthsStandalone => "months_standalone",
+                    NameList::MonthsStandaloneAbbreviated => "months_standalone_abbreviated",
                     NameList::Weekdays => "weekdays",
                     NameList::WeekdaysVeryShort => "weekdays_very_short",
+                    NameList::WeekdaysStandaloneShort => "weekdays_standalone_short",
                 }
             ),
             LocaleError::Size => "size".into(),
@@ -887,7 +967,7 @@ mod tests {
             assert_eq!(result, expected, "{entry}");
             checked += 1;
         }
-        assert_eq!(checked, 120);
+        assert_eq!(checked, 135);
         Ok(())
     }
 }

@@ -12,8 +12,10 @@ const lists = [
   "digits",
   "months",
   "months_standalone",
+  "months_standalone_abbreviated",
   "weekdays",
   "weekdays_very_short",
+  "weekdays_standalone_short",
 ] as const;
 
 function sameLocale(previous: Locale, next: Locale): boolean {

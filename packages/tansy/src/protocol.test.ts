@@ -1177,16 +1177,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(48);
+    expect(PROTOCOL_VERSION).toBe(49);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 47 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 48 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 48, ops: [] })).toBe(true);
+    expect(isBatch({ version: 49, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1488,7 +1488,7 @@ describe("environment locale v45", () => {
     expect(isEnvironmentSnapshot(environment(enUSLocale), 0)).toBe(true);
   });
   test("per-field accept and reject cases match Rust", () => {
-    expect(fixture.field_cases.length).toBe(72);
+    expect(fixture.field_cases.length).toBe(87);
     for (const entry of fixture.field_cases) {
       const locale = copy();
       if (entry.index === undefined) locale[entry.field] = entry.value;

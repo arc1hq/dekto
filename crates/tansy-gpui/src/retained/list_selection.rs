@@ -1,6 +1,6 @@
 //! Native pointer and keyboard policy; snapshots never wait for a JavaScript response.
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
-use super::{Renderer, props};
+use super::{Renderer, nodes::RowOwner, props};
 use gpui::{Pixels, Point};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tansy_core::{
@@ -1200,33 +1200,53 @@ impl Renderer {
             && (self
                 .combobox_shown()
                 .is_some_and(|popup| popup.list == list)
-                || self
-                    .focus
-                    .target
-                    .and_then(|target| tree.get(target))
-                    .is_some_and(|node| {
-                        std::iter::successors(Some(node), |node| node.parent())
-                            .any(|ancestor| ancestor.id() == list)
-                    }))
+                || self.focus_within(tree, list))
+    }
+
+    /// Retained focus is on `owner` or a descendant. O(depth of the focus target).
+    fn focus_within(&self, tree: &Tree, owner: NodeId) -> bool {
+        self.focus
+            .target
+            .and_then(|target| tree.get(target))
+            .is_some_and(|node| {
+                std::iter::successors(Some(node), |node| node.parent())
+                    .any(|ancestor| ancestor.id() == owner)
+            })
+    }
+
+    /// Whether `owner`'s selected rows show their `selected_style`, before the per-row
+    /// selection test: an emphasized list, or a focus group that holds retained focus
+    /// in the active window while the surface holds GPUI focus.
+    fn owner_emphasized(&self, tree: &Tree, owner: RowOwner) -> bool {
+        match owner {
+            RowOwner::List(list) => self.list_emphasized(tree, list),
+            RowOwner::Group(group) => {
+                !self.focus.inactive
+                    && self.selection_look.surface_focused
+                    && self.focus_within(tree, group)
+            }
+        }
     }
 
     /// Rebuilds overlay ownership only for rows touched by a commit. Stored ancestor
     /// paths find the old row when a subtree moved or was destroyed.
     pub(super) fn commit_selection_styles(&mut self, tree: &Tree, changes: &ChangeSet) {
         use std::collections::HashSet;
-        if self
-            .pointer_selection
-            .as_ref()
-            .is_none_or(|state| state.lists.is_empty())
-            && self.interaction.selection_styles.rows.is_empty()
-        {
-            return;
+        if !self.interaction.selection_styles.declared {
+            // Until some node declares the overlay no row can exist, so nothing else
+            // here has work to do.
+            if !changes.live.iter().any(|change| {
+                change.selected_style() || (change.created && declares(tree, change.id))
+            }) {
+                return;
+            }
+            self.interaction.selection_styles.declared = true;
         }
         let mut touched = HashSet::new();
         let structural: HashSet<_> = changes
             .live
             .iter()
-            .filter(|change| change.parent || change.hidden || change.list)
+            .filter(|change| change.parent || change.hidden || change.list || change.focus_group())
             .map(|change| change.id)
             .chain(changes.destroyed.iter().copied())
             .collect();
@@ -1238,7 +1258,7 @@ impl Renderer {
             .collect();
         for (&row, entry) in &self.interaction.selection_styles.rows {
             if modified_ids.contains(&row)
-                || structural.contains(&entry.list)
+                || structural.contains(&entry.owner.id())
                 || entry.nodes.iter().any(|node| {
                     modified_ids.contains(&node.id)
                         || node
@@ -1252,15 +1272,21 @@ impl Renderer {
         }
         for change in &changes.live {
             if (change.selected_style()
-                || (change.created
-                    && tree
-                        .get(change.id)
-                        .and_then(props)
-                        .is_some_and(|props| !props.selected_style.is_empty()))
+                || (change.created && declares(tree, change.id))
                 || (!change.created && (change.parent || change.hidden)))
-                && let Some(row) = tree.get(change.id).and_then(selected_row)
+                && let Some((row, _)) = tree.get(change.id).and_then(selected_row)
             {
                 touched.insert(row.id());
+            }
+            // A cell's own accessibility `selected` state decides its group row.
+            if change.accessibility
+                && let Some(cell) = tree.get(change.id)
+                && cell
+                    .parent()
+                    .and_then(props)
+                    .is_some_and(|props| props.focus_group.is_some())
+            {
+                touched.insert(cell.id());
             }
             if change.list
                 && let Some(list) = tree.get(change.id)
@@ -1270,14 +1296,25 @@ impl Renderer {
             {
                 touched.extend(list.children().map(NodeRef::id));
             }
-        }
-        if !touched.is_empty() {
-            self.interaction.selection_styles.observed.clear();
+            // A new group owns its children, a former one releases them. Rare: the
+            // declaration is fixed in practice, so O(children) here is bounded by it.
+            if change.focus_group()
+                && let Some(group) = tree.get(change.id)
+            {
+                touched.extend(group.children().map(NodeRef::id));
+            }
         }
         let mut pending = super::Pending::default();
         let mut effect = super::interaction::Effect::default();
         for row in touched {
+            // A rebuilt row starts unselected, so its owner's next sync must revisit it.
+            // Other owners keep their stamps: a touched cell of one focus group never
+            // makes a list re-check its rows.
             if let Some(old) = self.interaction.selection_styles.rows.remove(&row) {
+                self.interaction
+                    .selection_styles
+                    .observed
+                    .remove(&old.owner);
                 for entry in old.nodes {
                     if self.interaction.selection_styles.active.remove(&entry.id)
                         && let Some(node) = tree.get(entry.id)
@@ -1287,29 +1324,34 @@ impl Renderer {
                 }
             }
             if let Some(entry) = self.selection_style_row(tree, row) {
+                self.interaction
+                    .selection_styles
+                    .observed
+                    .remove(&entry.owner);
                 self.interaction.selection_styles.rows.insert(row, entry);
             }
         }
-        self.interaction.selection_styles.lists = self
+        self.interaction.selection_styles.owners = self
             .interaction
             .selection_styles
             .rows
             .values()
-            .map(|row| row.list)
+            .map(|row| row.owner)
             .collect();
         self.settle(tree, &pending, &mut effect);
     }
 
     fn selection_style_row(&self, tree: &Tree, row: NodeId) -> Option<super::nodes::SelectionRow> {
-        let node = tree.get(row)?;
-        let list = node.parent().filter(|list| {
-            config(tree, list.id()).is_some_and(|config| config.selection.is_some())
-        })?;
-        self.list_row_index(list.id(), row)?;
+        let (node, owner) = tree.get(row).and_then(owned_row)?;
+        if let RowOwner::List(list) = owner {
+            config(tree, list)?.selection.as_ref()?;
+            self.list_row_index(list, row)?;
+        }
         let mut nodes = Vec::new();
         let mut stack = vec![node];
         while let Some(descendant) = stack.pop() {
-            if let Some(style) = props(descendant).and_then(|props| props.selected_style.style()) {
+            let declared = props(descendant);
+            if let Some(style) = declared.and_then(|props| props.selected_style.style()) {
                 nodes.push(super::nodes::SelectedNode {
                     id: descendant.id(),
                     ancestors: std::iter::successors(Some(descendant), |node| node.parent())
@@ -1318,19 +1360,37 @@ impl Renderer {
                     style: style.clone(),
                 });
             }
-            // Descendants of a nested list have their own nearest row.
-            if props(descendant).is_none_or(|props| props.list.is_none()) {
+            // Descendants of a nested list or focus group have their own nearest row.
+            if declared.is_none_or(|props| props.list.is_none() && props.focus_group.is_none()) {
                 stack.extend(descendant.children());
             }
         }
         (!nodes.is_empty()).then_some(super::nodes::SelectionRow {
-            list: list.id(),
+            owner,
             nodes,
             selected: false,
         })
     }
 
-    /// Quiet frames compare row state only; only nodes whose row changed are restyled.
+    /// Whether `row`'s overlays apply now: emphasis already checked by the caller.
+    fn row_selected(&self, tree: &Tree, row: NodeId, owner: RowOwner) -> bool {
+        match owner {
+            RowOwner::List(list) => {
+                self.selection_item(tree, list, row).is_some()
+                    && self.list_row_index(list, row).is_some_and(|index| {
+                        tree.list_selection(list)
+                            .is_some_and(|selection| selection.contains(index))
+                    })
+            }
+            RowOwner::Group(_) => tree
+                .get(row)
+                .and_then(props)
+                .and_then(|props| props.accessibility.as_deref())
+                .is_some_and(|accessibility| accessibility.state.selected == Some(true)),
+        }
+    }
+
+    /// Quiet frames compare owner state only; only nodes whose row changed are restyled.
     /// No node without an overlay occupies the table or incurs an activity lookup.
     #[inline(never)]
     pub(super) fn sync_selection_styles(&mut self, tree: &Tree) {
@@ -1338,41 +1398,46 @@ impl Renderer {
             return;
         }
         let mut stamps = Vec::new();
-        for &list in &self.interaction.selection_styles.lists {
-            let stamp = super::nodes::SelectionStamp {
-                revision: tree
-                    .list_selection(list)
-                    .map_or(0, tansy_core::ListSelection::revision),
-                rows_revision: tree
-                    .list_rows(list)
-                    .map_or(0, tansy_core::ListRowsState::revision),
-                emphasized: self.list_emphasized(tree, list),
+        for &owner in &self.interaction.selection_styles.owners {
+            // A group's selection changes only through commits, which clear the stamps.
+            let stamp = match owner {
+                RowOwner::List(list) => super::nodes::SelectionStamp {
+                    revision: tree
+                        .list_selection(list)
+                        .map_or(0, tansy_core::ListSelection::revision),
+                    rows_revision: tree
+                        .list_rows(list)
+                        .map_or(0, tansy_core::ListRowsState::revision),
+                    emphasized: self.owner_emphasized(tree, owner),
+                },
+                RowOwner::Group(_) => super::nodes::SelectionStamp {
+                    revision: 0,
+                    rows_revision: 0,
+                    emphasized: self.owner_emphasized(tree, owner),
+                },
             };
-            if self.interaction.selection_styles.observed.get(&list) != Some(&stamp) {
-                stamps.push((list, stamp));
+            if self.interaction.selection_styles.observed.get(&owner) != Some(&stamp) {
+                stamps.push((owner, stamp));
             }
         }
         if stamps.is_empty() {
             return;
         }
-        let changed_lists: BTreeSet<_> = stamps.iter().map(|(list, _)| *list).collect();
-        self.interaction.selection_styles.observed.extend(stamps);
+        let emphasis: BTreeMap<_, _> = stamps
+            .iter()
+            .map(|(owner, stamp)| (*owner, stamp.emphasized))
+            .collect();
         let mut changed = Vec::new();
         for (&row, entry) in &self.interaction.selection_styles.rows {
-            if !changed_lists.contains(&entry.list) {
+            let Some(&emphasized) = emphasis.get(&entry.owner) else {
                 continue;
-            }
-            let index = self.list_row_index(entry.list, row);
-            let selected = self.list_emphasized(tree, entry.list)
-                && self.selection_item(tree, entry.list, row).is_some()
-                && index.is_some_and(|index| {
-                    tree.list_selection(entry.list)
-                        .is_some_and(|selection| selection.contains(index))
-                });
+            };
+            let selected = emphasized && self.row_selected(tree, row, entry.owner);
             if selected != entry.selected {
                 changed.push((row, selected));
             }
         }
+        self.interaction.selection_styles.observed.extend(stamps);
         let mut pending = super::Pending::default();
         let mut effect = super::interaction::Effect::default();
         for (row, selected) in changed {
@@ -1405,12 +1470,37 @@ impl Renderer {
     }
 }
 
-fn selected_row(mut node: NodeRef<'_>) -> Option<NodeRef<'_>> {
-    while let Some(parent) = node.parent() {
-        if props(parent).is_some_and(|props| props.list.is_some()) {
-            return Some(node);
-        }
-        node = parent;
-    }
-    None
+/// `id` exists and declares a `selected_style`.
+fn declares(tree: &Tree, id: NodeId) -> bool {
+    tree.get(id)
+        .and_then(props)
+        .is_some_and(|props| !props.selected_style.is_empty())
 }
+
+/// The nearest row at or above `node` and its owner: a child of a list, or a child
+/// (cell) of a focus group, whichever is nearer.
+fn selected_row(mut node: NodeRef<'_>) -> Option<(NodeRef<'_>, RowOwner)> {
+    loop {
+        if let Some(found) = owned_row(node) {
+            return Some(found);
+        }
+        node = node.parent()?;
+    }
+}
+
+/// `node` and its owner when its parent is a list or a focus group.
+fn owned_row(node: NodeRef<'_>) -> Option<(NodeRef<'_>, RowOwner)> {
+    let parent = node.parent()?;
+    let declared = props(parent)?;
+    if declared.list.is_some() {
+        Some((node, RowOwner::List(parent.id())))
+    } else if declared.focus_group.is_some() {
+        Some((node, RowOwner::Group(parent.id())))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/group_selected_style.rs"]
+mod group_selected_style_tests;

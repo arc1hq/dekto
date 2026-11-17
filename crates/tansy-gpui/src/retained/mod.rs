@@ -1632,7 +1632,8 @@ impl Renderer {
     /// Converts queued styles at the frame's scale and lays out the visible tree.
     /// Visits: queued nodes, then Taffy's dirtied paths and their direct children.
     pub(crate) fn layout(&mut self, tree: &mut Tree, bounds: Bounds<Pixels>, window: &Window) {
-        if self.pointer_selection.is_some() {
+        // List rows and focus-group cells (v49) both live in the overlay table.
+        if !self.interaction.selection_styles.rows.is_empty() {
             self.sync_selection_styles(tree);
         }
         let retry = self.measurement_retry.take();

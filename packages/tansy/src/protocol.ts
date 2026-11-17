@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 48 as const;
+export const PROTOCOL_VERSION = 49 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -1017,10 +1017,20 @@ export interface Locale {
   readonly digits: readonly string[];
   /** Format-context month names, January first. */
   readonly months: readonly string[];
-  /** Standalone month names, as a calendar header shows them. */
+  /** Full standalone month names ("November"), January first. */
   readonly months_standalone: readonly string[];
+  /**
+   * Abbreviated standalone month names ("Nov"), January first, as a calendar
+   * header shows them (v49).
+   */
+  readonly months_standalone_abbreviated: readonly string[];
   /** Full weekday names, Sunday first. */
   readonly weekdays: readonly string[];
-  /** Narrow weekday names, Sunday first, as a calendar's weekday row shows them. */
+  /** Narrow weekday names ("S"), Sunday first. */
   readonly weekdays_very_short: readonly string[];
+  /**
+   * Short standalone weekday names ("Su"), Sunday first, as a calendar's weekday
+   * row shows them (v49).
+   */
+  readonly weekdays_standalone_short: readonly string[];
 }

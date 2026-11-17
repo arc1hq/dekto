@@ -418,7 +418,7 @@ test("the month grid has 42 cells from the first weekday's start, for every firs
         entry.children.length === 7,
     );
     const labels = runtime.node(row[0] ?? 0).children.map(runtime.text);
-    expect(labels[0]).toBe(enUSLocale.weekdays_very_short[first - 1]);
+    expect(labels[0]).toBe(enUSLocale.weekdays_standalone_short[first - 1]);
     expect(labels).toHaveLength(7);
     expectClean(runtime);
   }
@@ -449,9 +449,14 @@ test("the grid declares role grid and an automatic seven-column focus group; the
   expect(runtime.node(selected).kind).toBe("text");
   // Unselected in-range cells declare no state at all.
   expect(runtime.state(runtime.cell(spoken("2026-11-18")))).toBeUndefined();
-  expect(
-    runtime.find((entry) => entry.props.raw === "November 2026"),
-  ).toHaveLength(1);
+  // AppKit's header is the abbreviated standalone month; the spoken label is full.
+  const header = runtime.find((entry) => entry.props.raw === "Nov 2026");
+  expect(header).toHaveLength(1);
+  const title = runtime.node(header[0] ?? 0).parent ?? 0;
+  expect(accessibility(runtime.node(title))).toMatchObject({
+    role: "header",
+    label: "November 2026",
+  });
   const buttons = runtime.find(
     (entry) =>
       accessibility(entry).role === "button" && entry.props.focusable !== true,
@@ -494,9 +499,9 @@ test("an arrow onto an adjacent month's cell pages in one commit and the focused
   // December 2026 starts on a Tuesday: the grid opens on Sunday, November 29.
   expect(runtime.label(runtime.cells()[0] ?? 0)).toBe(spoken("2026-11-29"));
   expect(runtime.cells().indexOf(grey)).toBe(4);
-  expect(
-    runtime.find((entry) => entry.props.raw === "December 2026"),
-  ).toHaveLength(1);
+  expect(runtime.find((entry) => entry.props.raw === "Dec 2026")).toHaveLength(
+    1,
+  );
   expectClean(runtime);
 });
 
@@ -730,9 +735,9 @@ test("header buttons page by a month with the day clamped and jump to today", ()
     "2025-12-28",
     "2026-11-17",
   ]);
-  expect(
-    runtime.find((entry) => entry.props.raw === "November 2026"),
-  ).toHaveLength(1);
+  expect(runtime.find((entry) => entry.props.raw === "Nov 2026")).toHaveLength(
+    1,
+  );
   // While a cell has focus, the focused node takes the new day.
   const focused = runtime.cell(spoken("2026-11-17"));
   runtime.focus(focused);
@@ -750,15 +755,92 @@ test("names and digits come from the locale", () => {
     digits: arabic,
     long_date_pattern: "EEEE d MMMM y 'at' dd/MM ''",
     months_standalone: enUSLocale.months.map((name) => `${name}!`),
+    months_standalone_abbreviated: enUSLocale.months.map(
+      (name) => `${name.slice(0, 3)}.`,
+    ),
+    weekdays_standalone_short: ["Do", "Lu", "Ma", "Mi", "Jo", "Vi", "Sâ"],
   });
   runtime.render("calendar", { value: "2026-11-17" });
   const cell = runtime.cell("Tuesday ١٧ November ٢٠٢٦ at ١٧/١١ '");
   expect(runtime.text(cell)).toBe("١٧");
-  expect(
-    runtime.find((entry) => entry.props.raw === "November! ٢٠٢٦"),
-  ).toHaveLength(1);
+  expect(runtime.find((entry) => entry.props.raw === "Nov. ٢٠٢٦")).toHaveLength(
+    1,
+  );
+  // The grid's default label and the header's spoken label keep the full name.
+  expect(accessibility(runtime.node(runtime.grid())).label).toBe(
+    "November! ٢٠٢٦",
+  );
+  // Saturday first: the weekday row starts with the locale's Saturday.
+  const row = runtime.find(
+    (entry) =>
+      entry.kind === "view" &&
+      accessibility(entry).label === undefined &&
+      entry.children.length === 7,
+  );
+  expect(runtime.node(row[0] ?? 0).children.map(runtime.text)).toEqual([
+    "Sâ",
+    "Do",
+    "Lu",
+    "Ma",
+    "Mi",
+    "Jo",
+    "Vi",
+  ]);
   // first_weekday 7 is Saturday: the grid opens on Saturday, October 31.
   expect(runtime.text(runtime.cells()[0] ?? 0)).toBe("٣١");
+  expectClean(runtime);
+});
+
+test("the selected day is grey with its own ink, and declares accent and white for native emphasis", () => {
+  const runtime = realm();
+  type Look = { background?: number[]; color?: number[] };
+  const look = (iso: string) => {
+    const props = runtime.node(runtime.cell(spoken(iso))).props;
+    return {
+      style: props.style as Look | undefined,
+      selected: props.selected_style as Look | undefined,
+    };
+  };
+  // Light, a selected day that is not today: grey fill, the ordinary ink.
+  runtime.render("calendar", { value: "2026-11-10" });
+  expect(look("2026-11-10").style).toMatchObject({
+    background: [220, 220, 220, 255],
+    color: [34, 34, 34, 255],
+  });
+  expect(look("2026-11-10").selected).toEqual({
+    background: [41, 98, 217, 255],
+    color: [255, 255, 255, 255],
+  });
+  // Unselected days declare neither the grey nor the overlay; today keeps accent ink.
+  expect(look("2026-11-17").style?.background).toBeUndefined();
+  expect(look("2026-11-17").style?.color).toEqual([41, 98, 217, 255]);
+  expect(look("2026-11-17").selected).toBeUndefined();
+  // Moving the value moves both declarations in one batch.
+  const before = runtime.batches.length;
+  runtime.render("calendar", { value: "2026-11-17" });
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(look("2026-11-10").style?.background).toBeUndefined();
+  expect(look("2026-11-10").selected).toBeUndefined();
+  // Today selected: grey fill with accent ink (AppKit's unemphasized today).
+  expect(look("2026-11-17").style).toMatchObject({
+    background: [220, 220, 220, 255],
+    color: [41, 98, 217, 255],
+  });
+  expect(look("2026-11-17").selected).toEqual({
+    background: [41, 98, 217, 255],
+    color: [255, 255, 255, 255],
+  });
+  // Dark: grey 70 with light ink, and the dark accent for emphasis.
+  runtime.publish({ color_scheme: "dark" });
+  runtime.render("calendar", { value: "2026-11-10" });
+  expect(look("2026-11-10").style).toMatchObject({
+    background: [70, 70, 70, 255],
+    color: [230, 230, 230, 255],
+  });
+  expect(look("2026-11-10").selected).toEqual({
+    background: [36, 88, 202, 255],
+    color: [255, 255, 255, 255],
+  });
   expectClean(runtime);
 });
 
@@ -886,6 +968,17 @@ test("the overlay opens on Return and on a press on the field, never on Alt or C
   ).toBe(true);
   expect(runtime.state(runtime.cell(spoken("2026-11-17")))).toEqual({
     selected: true,
+  });
+  // Focus never enters the overlay's grid, so native never emphasizes it: the
+  // selected day shows the grey form, with today's accent ink.
+  const selected = runtime.node(runtime.cell(spoken("2026-11-17"))).props;
+  expect(selected.style).toMatchObject({
+    background: [220, 220, 220, 255],
+    color: [41, 98, 217, 255],
+  });
+  expect(selected.selected_style).toEqual({
+    background: [41, 98, 217, 255],
+    color: [255, 255, 255, 255],
   });
   // Return while open, and a second press, keep it open.
   runtime.key(stepper, "enter");

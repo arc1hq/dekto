@@ -1,4 +1,4 @@
-//! Native capture of the environment `locale` (v45).
+//! Native capture of the environment `locale` (v45; two abbreviated name arrays from v49).
 //!
 //! Capture has two halves (compiled on macOS and in tests). [`read`] is a thin macOS layer that copies raw strings out of
 //! Foundation and judges nothing. [`admit`] is pure: it turns those strings into a valid
@@ -30,8 +30,10 @@ pub(crate) struct Raw {
     pub(crate) digits: Vec<String>,
     pub(crate) months: Vec<String>,
     pub(crate) months_standalone: Vec<String>,
+    pub(crate) months_standalone_abbreviated: Vec<String>,
     pub(crate) weekdays: Vec<String>,
     pub(crate) weekdays_very_short: Vec<String>,
+    pub(crate) weekdays_standalone_short: Vec<String>,
 }
 
 /// The fields replaced by a fallback in one capture, in wire order; never empty.
@@ -118,6 +120,13 @@ pub(crate) fn admit(raw: Raw) -> Captured {
     names(
         &mut locale,
         &mut errors,
+        NameList::MonthsStandaloneAbbreviated,
+        raw.months_standalone_abbreviated,
+        |candidate, names| candidate.months_standalone_abbreviated = names,
+    );
+    names(
+        &mut locale,
+        &mut errors,
         NameList::Weekdays,
         raw.weekdays,
         |candidate, names| {
@@ -130,6 +139,13 @@ pub(crate) fn admit(raw: Raw) -> Captured {
         NameList::WeekdaysVeryShort,
         raw.weekdays_very_short,
         |candidate, names| candidate.weekdays_very_short = names,
+    );
+    names(
+        &mut locale,
+        &mut errors,
+        NameList::WeekdaysStandaloneShort,
+        raw.weekdays_standalone_short,
+        |candidate, names| candidate.weekdays_standalone_short = names,
     );
     debug_assert_eq!(locale.validate(), Ok(()));
     Captured {
@@ -237,8 +253,8 @@ pub(crate) fn current() -> Captured {
 #[cfg(target_os = "macos")]
 pub(crate) fn read(locale: &objc2_foundation::NSLocale) -> Raw {
     use objc2_foundation::{
-        NSArray, NSCalendar, NSDateFormatter, NSLocale, NSNumber, NSNumberFormatter, NSString,
-        ns_string,
+        NSArray, NSCalendar, NSDate, NSDateFormatter, NSLocale, NSNumber, NSNumberFormatter,
+        NSString, NSTimeZone, ns_string,
     };
     fn strings(array: &NSArray<NSString>) -> Vec<String> {
         array.to_vec().iter().map(ToString::to_string).collect()
@@ -262,6 +278,24 @@ pub(crate) fn read(locale: &objc2_foundation::NSLocale) -> Raw {
     };
     // Formatting 0..=9 follows the locale's numbering system, including `@numbers=`
     // overrides, without a table of numbering-system names to keep in sync.
+    // Foundation has no symbol list for CLDR's short weekday width ("Su"), so format
+    // noon UTC of Sunday 1970-01-04 and the six days after it with the standalone
+    // pattern, in UTC so the local zone cannot shift the day.
+    let weekday = NSDateFormatter::new();
+    weekday.setLocale(Some(&gregorian_locale));
+    if let Some(calendar) = &calendar {
+        weekday.setCalendar(Some(calendar));
+    }
+    weekday.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+    weekday.setDateFormat(Some(ns_string!("cccccc")));
+    let weekdays_standalone_short = (0..7_u32)
+        .map(|offset| {
+            let seconds = f64::from((3 + offset) * 86_400 + 43_200);
+            weekday
+                .stringFromDate(&NSDate::dateWithTimeIntervalSince1970(seconds))
+                .to_string()
+        })
+        .collect();
     let numbers = NSNumberFormatter::new();
     numbers.setLocale(Some(locale));
     numbers.setUsesGroupingSeparator(false);
@@ -282,8 +316,10 @@ pub(crate) fn read(locale: &objc2_foundation::NSLocale) -> Raw {
             .collect(),
         months: strings(&formatter.monthSymbols()),
         months_standalone: strings(&formatter.standaloneMonthSymbols()),
+        months_standalone_abbreviated: strings(&formatter.shortStandaloneMonthSymbols()),
         weekdays: strings(&formatter.weekdaySymbols()),
         weekdays_very_short: strings(&formatter.veryShortWeekdaySymbols()),
+        weekdays_standalone_short,
     }
 }
 

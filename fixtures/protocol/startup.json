@@ -1,6 +1,6 @@
 {
   "startup": {
-    "version": 48,
+    "version": 49,
     "roots": [0],
     "environment": {
       "root": 0,
@@ -41,6 +41,20 @@
           "November",
           "December"
         ],
+        "months_standalone_abbreviated": [
+          "Jan",
+          "Feb",
+          "Mar",
+          "Apr",
+          "May",
+          "Jun",
+          "Jul",
+          "Aug",
+          "Sep",
+          "Oct",
+          "Nov",
+          "Dec"
+        ],
         "weekdays": [
           "Sunday",
           "Monday",
@@ -50,7 +64,8 @@
           "Friday",
           "Saturday"
         ],
-        "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+        "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"],
+        "weekdays_standalone_short": ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
       },
       "window": {
         "width": 1000,
@@ -61,7 +76,7 @@
     }
   },
   "acknowledgement": {
-    "version": 48
+    "version": 49
   },
   "roots": [],
   "steps": []

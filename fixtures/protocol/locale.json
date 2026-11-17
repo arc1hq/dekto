@@ -35,6 +35,20 @@
       "November",
       "December"
     ],
+    "months_standalone_abbreviated": [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec"
+    ],
     "weekdays": [
       "Sunday",
       "Monday",
@@ -44,7 +58,8 @@
       "Friday",
       "Saturday"
     ],
-    "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
+    "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"],
+    "weekdays_standalone_short": ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
   },
   "field_cases": [
     {
@@ -456,6 +471,67 @@
       "valid": false
     },
     {
+      "field": "months_standalone_abbreviated",
+      "index": 10,
+      "value": "nov.",
+      "valid": true
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "index": 0,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "index": 0,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "error": "names:months_standalone_abbreviated"
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "index": 11,
+      "value": "",
+      "valid": false,
+      "error": "names:months_standalone_abbreviated"
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "index": 4,
+      "value": "Ma\u0085y",
+      "valid": false,
+      "error": "names:months_standalone_abbreviated"
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "value": [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov"
+      ],
+      "valid": false
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "index": 2,
+      "value": null,
+      "valid": false
+    },
+    {
+      "field": "months_standalone_abbreviated",
+      "value": null,
+      "valid": false
+    },
+    {
       "field": "weekdays",
       "index": 0,
       "value": "Sonntag",
@@ -511,6 +587,49 @@
       "field": "weekdays_very_short",
       "value": ["S", "M", "T", "W", "T", "F", "S", "S"],
       "valid": false
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "index": 0,
+      "value": "So.",
+      "valid": true
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "index": 3,
+      "value": "\u00a0We\u200f",
+      "valid": true
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "index": 6,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "error": "names:weekdays_standalone_short"
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "index": 0,
+      "value": "",
+      "valid": false,
+      "error": "names:weekdays_standalone_short"
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "index": 1,
+      "value": "M\u0000o",
+      "valid": false,
+      "error": "names:weekdays_standalone_short"
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "value": ["Su", "Mo", "Tu", "We", "Th", "Fr"],
+      "valid": false
+    },
+    {
+      "field": "weekdays_standalone_short",
+      "value": null,
+      "valid": false
     }
   ],
   "fill_cases": [
@@ -518,8 +637,10 @@
       "fields": [
         "months",
         "months_standalone",
+        "months_standalone_abbreviated",
         "weekdays",
-        "weekdays_very_short"
+        "weekdays_very_short",
+        "weekdays_standalone_short"
       ],
       "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "valid": true
@@ -528,8 +649,10 @@
       "fields": [
         "months",
         "months_standalone",
+        "months_standalone_abbreviated",
         "weekdays",
-        "weekdays_very_short"
+        "weekdays_very_short",
+        "weekdays_standalone_short"
       ],
       "value": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
       "valid": false,
@@ -539,8 +662,10 @@
       "fields": [
         "months",
         "months_standalone",
+        "months_standalone_abbreviated",
         "weekdays",
-        "weekdays_very_short"
+        "weekdays_very_short",
+        "weekdays_standalone_short"
       ],
       "value": "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",
       "valid": false,

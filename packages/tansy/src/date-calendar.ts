@@ -80,13 +80,28 @@ interface Swap {
   date: string;
 }
 
-/** Box fill, box border, ink, dim ink and accent of one appearance. */
-type Palette = readonly [string, string, string, string, string];
+/** Box fill, box border, ink, dim ink, accent and unemphasized selection fill. */
+type Palette = readonly [string, string, string, string, string, string];
 
 // The accent is A7's rendered system accent; the box, its border and the ink are
 // ComboBox's measured field bezel and text (CB-0); the dim ink is a tertiary grey.
-const LIGHT: Palette = ["#ffffff", "#c6c6c8", "#222222", "#a6a6a6", "#2962d9"];
-const DARK: Palette = ["#303033", "#555558", "#e6e6e6", "#6e6e6e", "#2458ca"];
+// The grey selection fill is AppKit's unemphasized selected day (CUA-2 N9).
+const LIGHT: Palette = [
+  "#ffffff",
+  "#c6c6c8",
+  "#222222",
+  "#a6a6a6",
+  "#2962d9",
+  "#dcdcdc",
+];
+const DARK: Palette = [
+  "#303033",
+  "#555558",
+  "#e6e6e6",
+  "#6e6e6e",
+  "#2458ca",
+  "#464646",
+];
 
 const styles = StyleSheet.create({
   box: {
@@ -207,7 +222,7 @@ const EDGE: Record<string, number> = { up: -7, down: 7, left: -1, right: 1 };
 function Calendar(spec: CalendarSpec): ReactNode {
   const { days, min, max, disabled, focusable, pick } = spec;
   const locale = useLocale();
-  const [box, border, ink, dim, accent] =
+  const [box, border, ink, dim, accent, grey] =
     useColorScheme() === "dark" ? DARK : LIGHT;
   const today = useToday();
   const [swap, setSwap] = useState<Swap | null>(null);
@@ -231,7 +246,10 @@ function Calendar(spec: CalendarSpec): ReactNode {
   const { year, month, day: date } = civilFromDays(days);
   const first = daysFromCivil(year, month, 1);
   const start = first - ((weekday(first) - locale.first_weekday + 8) % 7);
-  const title = `${locale.months_standalone[month - 1] ?? ""} ${digits(locale, year)}`;
+  // AppKit shows "Nov 2026"; spoken labels keep the full month name.
+  const yearText = digits(locale, year);
+  const title = `${locale.months_standalone_abbreviated[month - 1] ?? ""} ${yearText}`;
+  const spoken = `${locale.months_standalone[month - 1] ?? ""} ${yearText}`;
   /** A header button: a month back or ahead (the day clamped), or today for 0. */
   const header = (label: string, delta: number, glyph: string) =>
     createElement(
@@ -291,9 +309,14 @@ function Calendar(spec: CalendarSpec): ReactNode {
                 : ink,
         },
         day === today && styles.today,
-        selected && { backgroundColor: accent, color: "#ffffff" },
+        // Unemphasized: AppKit's grey with the ink it would have anyway.
+        selected && { backgroundColor: grey },
       ],
     };
+    // Accent and white only while the grid holds focus in the key window; native
+    // applies it on focus and activation changes with no JS (protocol v49).
+    if (selected)
+      props.selectedStyle = { backgroundColor: accent, color: "#ffffff" };
     if (enabled) {
       props.onPress = () => {
         // Native presses the focused cell on Return; A11 gives Return no meaning.
@@ -344,7 +367,11 @@ function Calendar(spec: CalendarSpec): ReactNode {
       { style: styles.row },
       createElement(
         "Text",
-        { accessibilityRole: "header", style: [styles.title, { color: ink }] },
+        {
+          accessibilityRole: "header",
+          accessibilityLabel: spoken,
+          style: [styles.title, { color: ink }],
+        },
         title,
       ),
       header("Previous month", -1, "‹"),
@@ -361,7 +388,9 @@ function Calendar(spec: CalendarSpec): ReactNode {
         createElement(
           "Text",
           { key: column, style: [styles.label, { color: dim }] },
-          locale.weekdays_very_short[(locale.first_weekday - 1 + column) % 7],
+          locale.weekdays_standalone_short[
+            (locale.first_weekday - 1 + column) % 7
+          ],
         ),
       ),
     ),
@@ -375,7 +404,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
           activation: "automatic",
         },
         accessibilityRole: "grid",
-        accessibilityLabel: spec.label ?? title,
+        accessibilityLabel: spec.label ?? spoken,
         style: styles.grid,
       },
       cells,

@@ -21,8 +21,10 @@
     freeze(locale.digits);
     freeze(locale.months);
     freeze(locale.months_standalone);
+    freeze(locale.months_standalone_abbreviated);
     freeze(locale.weekdays);
     freeze(locale.weekdays_very_short);
+    freeze(locale.weekdays_standalone_short);
     freeze(locale);
   };
   let eventHandler, fatalHandler, environmentHandler;
