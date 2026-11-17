@@ -34,7 +34,10 @@ interface DateCalendarOptions
   maximumDate?: string;
   /** Refuses picks and focus, and dims the calendar. */
   disabled?: boolean;
-  /** The calendar box, after its 138.5 × 148 default. */
+  /**
+   * The calendar box, after its default: AppKit's 138.5 × 148 frame, which it draws
+   * 0.5 pt inside on the left, top and right (a 137.5 × 147.5 box with those margins).
+   */
   style?: StyleInput<ViewStyle>;
 }
 
@@ -125,20 +128,23 @@ const DARK: Palette = [
   "#3d3d3d",
 ];
 
-// Positions are NSDatePicker's (CUA-2 captures, in points from the box's outer
-// edge): a 0.5 pt border with a heavier bottom edge, title ink at x 4, arrows and dot
-// 14.5 pt apart centred at x 100.5, 115 and 129.5 and y 10, weekday ink centred at
-// y 28.75, the hairline at y 36.5, the first row of digits at y 43. Columns are
-// 18.5 pt apart and rows 18; a selected day's fill is 19 × 16 with radius 3, at
-// x 3.5 and y 38.5 for the first cell. Digits and weekday names end 2.25 pt left of
-// the fill's right edge: their ink ends 3 pt inside it, less SF's 0.75 pt side
-// bearing.
+// Positions are NSDatePicker's (CUA-2 and CUA-3 captures, in points from its
+// 138.5 × 148 frame): a 0.5 pt border drawn 0.5 pt inside the frame on the left, top
+// and right and flush with its bottom, where the edge is heavier; title ink at x 4,
+// arrows and dot 14.5 pt apart centred at x 100.5, 115 and 129.5 and y 10, weekday
+// ink centred at y 28.75, the hairline at y 37, the first row of digits at y 43.5.
+// Columns are 18.5 pt apart and rows 18; a selected day's fill is 19 × 16 with
+// radius 3, at x 3.5 and y 38.5 for the first cell. Digits and weekday names end
+// 2.25 pt left of the fill's right edge: their ink ends 3 pt inside it, less SF's
+// 0.75 pt side bearing.
 const styles = StyleSheet.create({
+  // The margins are the frame's undrawn 0.5 pt; content stays where it was.
   box: {
-    width: 138.5,
-    height: 148,
-    paddingTop: 0.5,
-    paddingHorizontal: 2.5,
+    width: 137.5,
+    height: 147.5,
+    marginTop: 0.5,
+    marginHorizontal: 0.5,
+    paddingHorizontal: 2,
     borderWidth: 0.5,
   },
   // Inside the bottom border, which paints over children: AppKit's 1 pt bottom.
@@ -171,11 +177,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: "end",
   },
-  hairline: { height: 1, marginBottom: 1 },
+  hairline: { height: 1, marginVertical: 0.5 },
   grid: { height: 108 },
-  // A reserved transparent border becomes Button's pale blue focus ring (A7). The
-  // 16 pt line overflows the 14 pt content box unclipped, which keeps the digits
-  // where the 18 pt cell drew them.
+  // A cell is the selected fill. A reserved transparent border becomes Button's
+  // pale blue focus ring (A7).
   cell: {
     position: "absolute",
     width: 19,
@@ -183,7 +188,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "transparent",
     borderRadius: 3,
-    paddingRight: 1.25,
+  },
+  // The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
+  // left edge and 1 pt above it, so the tiles cover the 2 pt between rows (C3-9),
+  // each row taking the half nearer to it. Placed inside the cell's 1 pt border;
+  // the padding keeps the 16 pt line and the digits' end where the fill had them.
+  digits: {
+    position: "absolute",
+    left: -1,
+    top: -2,
+    width: 18.5,
+    height: 18,
+    paddingTop: 2,
+    paddingRight: 1.75,
     fontSize: 11,
     lineHeight: 16,
     textAlign: "end",
@@ -316,19 +333,23 @@ function Calendar(spec: CalendarSpec): ReactNode {
     setSwap(pending.key === pending.date ? null : pending);
     setPending(null);
   }
-  // Read only in handlers: the focused cell's key and whether its last key was Enter.
-  const [focus] = useState(() => ({ key: "", enter: false }));
+  // Read only in handlers: the focused cell's key, whether its last key was Enter,
+  // and the arrow whose native press JS turns into a move from the value.
+  const [focus] = useState(() => ({ key: "", enter: false, delta: 0 }));
   const pick = (next: number) => {
     setView(null);
     spec.pick(next);
   };
-  /** A day JS moves to while native focus stays put: that cell takes the new day. */
+  /**
+   * A day JS picks while native focus is on the cell keyed `key`: that node takes the
+   * day once the value is that day. A paged month stays until then, so an app that
+   * rejects the day never strands the focused node.
+   */
   const move = (key: string, next: number) => {
     next = clamp(next, min, max);
     if (next === days) return;
-    const date = daysToISO(next);
-    if (key) setPending({ key, date });
-    pick(next);
+    setPending({ key, date: daysToISO(next) });
+    spec.pick(next);
   };
   const shown = view && view.days === days ? view.month : monthOf(days);
   const first = dayIn(shown, 1);
@@ -396,9 +417,16 @@ function Calendar(spec: CalendarSpec): ReactNode {
       focusStyle: styles.ring,
       style: [
         styles.cell,
+        { left: 0.5 + (index % 7) * 18.5, top: Math.floor(index / 7) * 18 },
+        // Unemphasized: AppKit's grey with the ink it would have anyway.
+        selected && { backgroundColor: grey },
+      ],
+    };
+    const text: HostProps = {
+      accessibilityElementsHidden: true,
+      style: [
+        styles.digits,
         {
-          left: 0.5 + (index % 7) * 18.5,
-          top: Math.floor(index / 7) * 18,
           color:
             !enabled || civil.month !== month
               ? dim
@@ -406,19 +434,23 @@ function Calendar(spec: CalendarSpec): ReactNode {
                 ? accent
                 : ink,
         },
-        // Unemphasized: AppKit's grey with the ink it would have anyway.
-        selected && { backgroundColor: grey },
       ],
     };
     // Accent and white only while the grid holds focus in the key window; native
-    // applies it on focus and activation changes with no JS (protocol v49).
-    if (selected)
-      props.selectedStyle = { backgroundColor: accent, color: "#ffffff" };
+    // applies both on focus and activation changes with no JS (protocol v49): the
+    // cell owns its digits' overlay too.
+    if (selected) {
+      props.selectedStyle = { backgroundColor: accent };
+      text.selectedStyle = { color: "#ffffff" };
+    }
     if (enabled) {
-      props.onPress = () => {
+      // Native presses the cell for keys, a click presses either node.
+      props.onPress = text.onPress = () => {
+        if (focus.delta) move(key, days + focus.delta);
         // Native presses the focused cell on Return; A11 gives Return no meaning.
-        if (focus.enter && focus.key === key) focus.enter = false;
+        else if (focus.enter && focus.key === key) focus.enter = false;
         else pick(day);
+        focus.delta = 0;
       };
       props.onFocus = () => {
         focus.key = key;
@@ -428,25 +460,35 @@ function Calendar(spec: CalendarSpec): ReactNode {
       };
       props.onKeyDown = ({ key: name, modifiers, repeat }: KeyEvent) => {
         focus.enter = name === "enter" && !repeat;
-        const delta = EDGE[name] ?? 0;
+        // Native ignores modified arrows in a grid, and so does JS.
+        const delta =
+          modifiers.control ||
+          modifiers.alt ||
+          modifiers.platform ||
+          modifiers.function
+            ? 0
+            : (EDGE[name] ?? 0);
         const target = index + delta;
-        // Native consumes an arrow past the grid's edge without a move; AppKit
-        // pages there, so JS does, clamped to the range like A10.
-        if (
-          delta &&
-          (target < 0 || target > 41) &&
-          !(
-            modifiers.control ||
-            modifiers.alt ||
-            modifiers.platform ||
-            modifiers.function
-          )
-        )
-          move(key, day + delta);
+        const inside = target >= 0 && target < 42;
+        // After header paging the first arrow acts from the value, as AppKit's
+        // does (C3-8). Native has already moved focus and will press the new cell
+        // whenever the next day that way is in range (its clamp walks the days in
+        // between); that press moves from the value instead, so the node native
+        // focused takes the value's new day. Otherwise native stays put, as it
+        // does for a target past the grid's edge, where AppKit pages (A10), so JS
+        // moves now.
+        focus.delta =
+          view && inside && clamp(day + delta, min, max) !== day ? delta : 0;
+        if (delta && !focus.delta && (view || !inside))
+          move(key, (view ? days : day) + delta);
       };
     }
     cells.push(
-      createElement("Text", { ...props, key }, digits(locale, civil.day)),
+      createElement(
+        "View",
+        { ...props, key },
+        createElement("Text", text, digits(locale, civil.day)),
+      ),
     );
   }
   return createElement(
@@ -583,8 +625,8 @@ const newToken = (): AnchorToken => ({ target: null });
  * Internal: DatePicker's field with `calendarOverlay`. Native holds a controlled
  * Stepper so a day click can request its value; an uncontrolled picker keeps the
  * date in state. The anchor View takes the field's primary press, since a Stepper
- * posts none. Opening is Return or a press; a day click keeps it open; Escape, blur
- * and native light dismiss close it. Each close counts a serial that keys the layer,
+ * posts none. Return toggles it and a press opens it; a day click keeps it open;
+ * Escape, blur and native light dismiss close it. Each close counts a serial that keys the layer,
  * because native never shows a dismissed popover again.
  */
 export function CalendarField(spec: CalendarFieldSpec): ReactNode {
@@ -620,7 +662,8 @@ export function CalendarField(spec: CalendarFieldSpec): ReactNode {
     onKeyDown(event) {
       const { key, modifiers, repeat } = event;
       if (!repeat && !Object.values(modifiers).includes(true)) {
-        if (key === "enter") setOpen(true);
+        // Return toggles, as AppKit's does, after a day click too (C3-6).
+        if (key === "enter") setOpen(!popup.open);
         if (key === "escape") setOpen(false);
       }
       host.onKeyDown?.(event);

@@ -294,10 +294,20 @@ function realm(locale: Locale = enUSLocale, now = local("2026-11-17")) {
       if (found === undefined) throw new Error(`Missing cell ${label}`);
       return found;
     },
-    /** The cell's visible text, read from its raw child. */
+    /** A node's visible text, read from the raw node down its first children. */
     text(id: number): string {
-      const child = node(id).children[0];
-      return String(child === undefined ? "" : node(child).props.raw);
+      let entry = node(id);
+      for (let child = entry.children[0]; child !== undefined; ) {
+        entry = node(child);
+        child = entry.children[0];
+      }
+      return String(entry.props.raw ?? "");
+    },
+    /** A cell's digits: the Text inside it. */
+    digits(id: number): number {
+      const [child] = node(id).children;
+      if (child === undefined) throw new Error(`Missing digits of ${id}`);
+      return child;
     },
     label: (id: number) => accessibility(node(id)).label,
     state: (id: number) => accessibility(node(id)).state,
@@ -446,7 +456,16 @@ test("the grid declares role grid and an automatic seven-column focus group; the
     press: true,
     accessibility: { role: "button", state: { selected: true } },
   });
-  expect(runtime.node(selected).kind).toBe("text");
+  expect(runtime.node(selected).kind).toBe("view");
+  // Its digits are one Text that takes presses too and publishes nothing.
+  const digits = runtime.digits(selected);
+  expect(runtime.node(selected).children).toEqual([digits]);
+  expect(runtime.node(digits)).toMatchObject({
+    kind: "text",
+    props: { press: true, accessibility: { hidden: true } },
+  });
+  expect(runtime.node(digits).props).not.toHaveProperty("focusable");
+  expect(runtime.text(selected)).toBe("17");
   // Unselected in-range cells declare no state at all.
   expect(runtime.state(runtime.cell(spoken("2026-11-18")))).toBeUndefined();
   // AppKit's header is the abbreviated standalone month; the spoken label is full.
@@ -841,19 +860,187 @@ test("while paged, the focused node takes the shown month's day with the value's
   press("Previous month");
   expect(runtime.label(focused)).toBe(spoken("2026-01-31"));
   expect(runtime.state(focused)).toEqual({ selected: true });
-  // Keys act from the focused cell of the shown month: Right from February 28
-  // picks March 1, a grey day, which pages to March.
+  // The first arrow acts from the value, not from February 28 (C3-8): Right picks
+  // February 1, and the node native moved to (March 1's) takes it.
   press("Next month");
-  runtime.arrow(focused, "right", runtime.cell(spoken("2026-03-01")));
-  expect(calls).toEqual(["2026-03-01"]);
-  expect(title(runtime)).toBe("Mar 2026");
-  // Edge paging keeps DP-8's swap: Up on March 1 pages a week back from it.
-  const first = runtime.cell(spoken("2026-03-01"));
-  runtime.key(first, "up");
-  expect(calls).toEqual(["2026-03-01", "2026-02-22"]);
-  expect(runtime.label(first)).toBe(spoken("2026-02-22"));
-  expect(runtime.state(first)).toEqual({ selected: true });
+  const right = runtime.cell(spoken("2026-03-01"));
+  runtime.arrow(focused, "right", right);
+  expect(calls).toEqual(["2026-02-01"]);
+  expect(title(runtime)).toBe("Feb 2026");
+  expect(runtime.label(right)).toBe(spoken("2026-02-01"));
+  expect(runtime.state(right)).toEqual({ selected: true });
+  // Edge paging keeps DP-8's swap: Up on February 1 pages a week back from it.
+  runtime.key(right, "up");
+  expect(calls).toEqual(["2026-02-01", "2026-01-25"]);
+  expect(runtime.label(right)).toBe(spoken("2026-01-25"));
+  expect(runtime.state(right)).toEqual({ selected: true });
   expectClean(runtime);
+});
+
+test("after header paging the first arrow moves from the value and shows its month (C3-8)", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-10",
+  });
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  const focused = runtime.cell(spoken("2026-11-10"));
+  runtime.focus(focused);
+  press("Next month");
+  expect(runtime.label(focused)).toBe(spoken("2026-12-10"));
+  // CUA-3's sequence: native moves focus to December 11 and presses it; the key
+  // alone sends nothing, and the press sends one batch that picks November 11.
+  const right = runtime.cell(spoken("2026-12-11"));
+  const before = runtime.batches.length;
+  runtime.key(focused, "right");
+  expect(runtime.batches).toHaveLength(before);
+  runtime.blur(focused);
+  runtime.focus(right);
+  runtime.press(right);
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(calls).toEqual(["2026-11-11"]);
+  expect(title(runtime)).toBe("Nov 2026");
+  // The node native focused is never destroyed: it is the new value.
+  expect(runtime.live(right)).toBe(true);
+  expect(runtime.cells()).toContain(right);
+  expect(runtime.label(right)).toBe(spoken("2026-11-11"));
+  expect(runtime.state(right)).toEqual({ selected: true });
+  expect(runtime.node(right).props.focusable).toBe(true);
+  // The next arrow is ordinary again: native's press picks the day it moved to.
+  const after = runtime.cell(spoken("2026-11-12"));
+  runtime.arrow(right, "right", after);
+  expect(calls).toEqual(["2026-11-11", "2026-11-12"]);
+  // Down, Left and, after Previous, Up act from the value too, a week or a day.
+  let node = after;
+  for (const [label, key, from, to, expected] of [
+    ["Next month", "down", "2026-12-12", "2026-12-19", "2026-11-19"],
+    ["Next month", "left", "2026-12-19", "2026-12-18", "2026-11-18"],
+    ["Previous month", "up", "2026-10-18", "2026-10-11", "2026-11-11"],
+  ] as const) {
+    press(label);
+    expect(runtime.label(node)).toBe(spoken(from));
+    const target = runtime.cell(spoken(to));
+    runtime.arrow(node, key, target);
+    expect(calls.at(-1)).toBe(expected);
+    expect(title(runtime)).toBe("Nov 2026");
+    expect(runtime.label(target)).toBe(spoken(expected));
+    node = target;
+  }
+  expectClean(runtime);
+});
+
+test("after header paging, a key native consumes moves from the value at once, and a later click picks the clicked day", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-25",
+    maximumDate: "2026-12-20",
+  });
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  const focused = runtime.cell(spoken("2026-11-25"));
+  runtime.focus(focused);
+  press("Next month");
+  // The stand-in is December 20, the maximum: native has no day to move Right to,
+  // so it consumes the key and posts no press. JS moves from the value now.
+  expect(runtime.label(focused)).toBe(spoken("2026-12-20"));
+  runtime.key(focused, "right", { alt: true });
+  expect(calls).toEqual([]);
+  const before = runtime.batches.length;
+  runtime.key(focused, "right");
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(calls).toEqual(["2026-11-26"]);
+  expect(title(runtime)).toBe("Nov 2026");
+  expect(runtime.label(focused)).toBe(spoken("2026-11-26"));
+  // Nothing waits for a press: a click picks the day clicked.
+  runtime.press(runtime.cell(spoken("2026-11-03")));
+  expect(calls).toEqual(["2026-11-26", "2026-11-03"]);
+  // Past the grid's edge native consumes the key too: Up on October's first row
+  // pages a week back from the value, November 3, to October 27.
+  press("Previous month");
+  const first = runtime.cell(spoken("2026-10-03"));
+  expect(runtime.cells().indexOf(first)).toBe(6);
+  runtime.key(first, "up");
+  expect(calls.at(-1)).toBe("2026-10-27");
+  expect(title(runtime)).toBe("Oct 2026");
+  expect(runtime.label(first)).toBe(spoken("2026-10-27"));
+  expectClean(runtime);
+});
+
+test("after header paging, an app that rejects the day keeps the paged month and the focused node (C3-8)", () => {
+  const runtime = realm();
+  const asked: string[] = [];
+  runtime.render("calendar", {
+    value: "2026-11-10",
+    onChange: (iso: string) => asked.push(iso),
+  });
+  const press = (label: string) => runtime.press(headerButton(runtime, label));
+  const focused = runtime.cell(spoken("2026-11-10"));
+  runtime.focus(focused);
+  press("Next month");
+  press("Next month");
+  expect(title(runtime)).toBe("Jan 2027");
+  // January 11 is in no grid that shows November: had the grid gone back, the
+  // node native focused would have been destroyed.
+  const right = runtime.cell(spoken("2027-01-11"));
+  const settled = runtime.batches.length;
+  runtime.arrow(focused, "right", right);
+  expect(asked).toEqual(["2026-11-11"]);
+  expect(runtime.batches).toHaveLength(settled);
+  expect(runtime.live(right)).toBe(true);
+  expect(runtime.label(right)).toBe(spoken("2027-01-11"));
+  // Paged with the value at the minimum, Left can move nothing: native's press
+  // sends nothing and the month stays. The next arrow still acts from the value.
+  const bounded = realm();
+  const asks: string[] = [];
+  bounded.render("calendar", {
+    value: "2026-11-10",
+    minimumDate: "2026-11-10",
+    onChange: (iso: string) => asks.push(iso),
+  });
+  const held = bounded.cell(spoken("2026-11-10"));
+  bounded.focus(held);
+  bounded.press(headerButton(bounded, "Next month"));
+  const left = bounded.cell(spoken("2026-12-09"));
+  const quiet = bounded.batches.length;
+  bounded.arrow(held, "left", left);
+  expect(asks).toEqual([]);
+  expect(bounded.batches).toHaveLength(quiet);
+  expect(title(bounded)).toBe("Dec 2026");
+  expect(bounded.label(left)).toBe(spoken("2026-12-09"));
+  bounded.arrow(left, "right", held);
+  expect(asks).toEqual(["2026-11-11"]);
+  expectClean(runtime);
+  expectClean(bounded);
+});
+
+test("a click anywhere on a day's 18.5 × 18 tile picks it, the band between rows included (C3-9)", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-10",
+  });
+  // A click in the band hits the digits' tile, which presses like the cell, and
+  // native focuses the cell, its nearest focusable ancestor.
+  const cell = runtime.cell(spoken("2026-11-18"));
+  const tile = runtime.digits(cell);
+  runtime.focus(cell);
+  runtime.press(tile);
+  expect(calls).toEqual(["2026-11-18"]);
+  expect(runtime.state(cell)).toEqual({ selected: true });
+  // Out-of-range days take no press on either node.
+  const limited = realm();
+  limited.render("calendar", {
+    value: "2026-11-10",
+    minimumDate: "2026-11-05",
+  });
+  const early = limited.cell(spoken("2026-11-04"));
+  expect(limited.node(limited.digits(early)).props).not.toHaveProperty("press");
+  expect(limited.node(early).props).not.toHaveProperty("press");
+  expectClean(runtime);
+  expectClean(limited);
 });
 
 test("header paging stops at months with no day in range, and the focused day clamps into it", () => {
@@ -944,13 +1131,15 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   const grid = runtime.grid();
   const box = runtime.node(grid).parent ?? 0;
   const [header, weekdays, hairline, , bottom] = runtime.node(box).children;
-  // Square 0.5 pt border ≈232 on white (N8); 0.5 pt of padding keeps the rows where
-  // a 1 pt border put them.
+  // Square 0.5 pt border ≈232 on white (N8), drawn as AppKit draws it inside its
+  // 138.5 × 148 frame (C3-10): 0.5 pt in on the left, top and right, flush at the
+  // bottom. The margins are the frame's rest, so the content stays at x 3 and y 1.
   expect(style(box)).toMatchObject({
-    width: { points: 138.5 },
-    height: { points: 148 },
+    width: { points: 137.5 },
+    height: { points: 147.5 },
+    margin: [0.5, 0.5, 0, 0.5],
     border_width: 0.5,
-    padding: [0.5, 2.5, 0, 2.5],
+    padding: [0, 2, 0, 2],
     border_color: [232, 232, 232, 255],
     background: [255, 255, 255, 255],
   });
@@ -965,8 +1154,9 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     background: [189, 189, 189, 255],
   });
   expect(runtime.node(bottom ?? 0).children).toEqual([]);
-  // Header 21 pt over a 14.5 pt weekday row and a 1 pt hairline ≈230 (N6): the
-  // grid starts at 38.5 pt and its six rows end at 146.5, inside the 147 pt border.
+  // Header 21 pt over a 14.5 pt weekday row and a 1 pt hairline ≈230 at y 37 (N6,
+  // CUA-3): the grid starts at 38.5 pt and its six rows end at 146.5, inside the
+  // bottom border at 147.5.
   expect(style(header ?? 0)).toMatchObject({ height: { points: 21 } });
   expect(style(weekdays ?? 0)).toMatchObject({ height: { points: 14.5 } });
   expect(style(hairline ?? 0)).toMatchObject({
@@ -992,7 +1182,7 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   expect(runtime.node(title ?? 0).props.number_of_lines).toBe(1);
   // The header spans x 3 to 136.75 and the hairline 3 to 135.5, as before.
   expect(style(header ?? 0)).toMatchObject({ margin: [0, -1.25, 0, 0] });
-  expect(style(hairline ?? 0)).toMatchObject({ margin: [0, 0, 1, 0] });
+  expect(style(hairline ?? 0)).toMatchObject({ margin: [0.5, 0, 0.5, 0] });
   // Weekday names and day digits share right edges 18.5 pt apart (N7): a name's
   // box ends at 20.25 + 18.5 × column, as a digit's text does.
   for (const id of runtime.node(weekdays ?? 0).children) {
@@ -1008,8 +1198,12 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     });
   }
   // A cell is AppKit's 19 × 16 selected fill with radius 3, at x 3.5 + 18.5 ×
-  // column and y 38.5 + 18 × row from the box's edge; the text keeps its 16 pt line.
-  for (const [index, id] of runtime.cells().entries())
+  // column and y 38.5 + 18 × row from the frame's edge. Its digits sit inside its
+  // 1 pt border on an 18.5 × 18 tile from x 3.5 + 18.5 × column and y 37.5 + 18 ×
+  // row: the tiles meet edge to edge, so a click between two rows lands on the
+  // nearer one (C3-9). Their 16 pt line still starts 1 pt below the fill's top and
+  // ends 2.25 pt inside its right edge.
+  for (const [index, id] of runtime.cells().entries()) {
     expect(style(id)).toMatchObject({
       width: { points: 19 },
       height: { points: 16 },
@@ -1020,13 +1214,23 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
         "auto",
         { points: 0.5 + (index % 7) * 18.5 },
       ],
-      text_align: "end",
-      padding: [0, 1.25, 0, 0],
       border_width: 1,
+    });
+    expect(style(id)).not.toHaveProperty("padding");
+    expect(style(runtime.digits(id))).toMatchObject({
+      position: "absolute",
+      inset: [{ points: -2 }, "auto", "auto", { points: -1 }],
+      width: { points: 18.5 },
+      height: { points: 18 },
+      padding: [2, 1.75, 0, 0],
+      text_align: "end",
+      font_size: 11,
       line_height: 16,
     });
+  }
   // Day ink 38, adjacent-month ink 189 (AppKit's label and tertiary label).
-  const ink = (iso: string) => style(runtime.cell(spoken(iso))).color;
+  const ink = (iso: string) =>
+    style(runtime.digits(runtime.cell(spoken(iso)))).color;
   expect(ink("2026-11-11")).toEqual([38, 38, 38, 255]);
   expect(ink("2026-12-01")).toEqual([189, 189, 189, 255]);
   // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61,
@@ -1130,11 +1334,26 @@ test("names and digits come from the locale", () => {
 test("the selected day is grey with its own ink, and declares accent and white for native emphasis", () => {
   const runtime = realm();
   type Look = { background?: number[]; color?: number[] };
+  // The fill is the cell's and the ink its digits'; each declares its own half of
+  // the emphasis, which the cell owns natively (v49 overlays nested in a cell).
   const look = (iso: string) => {
-    const props = runtime.node(runtime.cell(spoken(iso))).props;
+    const cell = runtime.cell(spoken(iso));
+    const fill = runtime.node(cell).props;
+    const ink = runtime.node(runtime.digits(cell)).props;
+    const style = {
+      ...(fill.style as Look | undefined),
+      ...(ink.style as Look | undefined),
+    };
+    const fillSelected = fill.selected_style as Look | undefined;
+    const inkSelected = ink.selected_style as Look | undefined;
+    expect(fillSelected === undefined).toBe(inkSelected === undefined);
+    expect(fillSelected?.color).toBeUndefined();
+    expect(inkSelected?.background).toBeUndefined();
+    expect(fill.style).not.toHaveProperty("color");
+    expect(ink.style).not.toHaveProperty("background");
     return {
-      style: props.style as Look | undefined,
-      selected: props.selected_style as Look | undefined,
+      style,
+      selected: fillSelected && { ...fillSelected, ...inkSelected },
     };
   };
   // Light, a selected day that is not today: grey fill, the ordinary ink.
@@ -1184,7 +1403,7 @@ test("today refreshes at local midnight and on an environment delivery, with one
   const runtime = realm();
   runtime.render("calendar", { value: "2026-11-10" });
   const style = (iso: string) =>
-    runtime.node(runtime.cell(spoken(iso))).props.style;
+    runtime.node(runtime.digits(runtime.cell(spoken(iso)))).props.style;
   // Today is the accent-inked day; AppKit draws it at the regular weight.
   const accent = [41, 98, 217, 255];
   const today = (iso: string) => {
@@ -1312,19 +1531,30 @@ test("the overlay opens on Return and on a press on the field, never on Alt or C
   });
   // Focus never enters the overlay's grid, so native never emphasizes it: the
   // selected day shows the grey form, with today's accent ink.
-  const selected = runtime.node(runtime.cell(spoken("2026-11-17"))).props;
-  expect(selected.style).toMatchObject({
-    background: [220, 220, 220, 255],
-    color: [41, 98, 217, 255],
-  });
-  expect(selected.selected_style).toEqual({
-    background: [41, 98, 217, 255],
-    color: [255, 255, 255, 255],
-  });
-  // Return while open, and a second press, keep it open.
-  runtime.key(stepper, "enter");
+  const today = runtime.cell(spoken("2026-11-17"));
+  const selected = runtime.node(today).props;
+  const digits = runtime.node(runtime.digits(today)).props;
+  expect(selected.style).toMatchObject({ background: [220, 220, 220, 255] });
+  expect(digits.style).toMatchObject({ color: [41, 98, 217, 255] });
+  expect(selected.selected_style).toEqual({ background: [41, 98, 217, 255] });
+  expect(digits.selected_style).toEqual({ color: [255, 255, 255, 255] });
+  // A second press keeps it open; Return toggles it, as AppKit's does (C3-6).
   runtime.press(anchor);
   expect(runtime.batches).toHaveLength(settled + 1);
+  runtime.key(stepper, "enter");
+  expect(layers()).toEqual([]);
+  runtime.key(stepper, "enter");
+  expect(layers()).toHaveLength(1);
+  // A held Return repeats nothing.
+  runtime.event({
+    node: stepper,
+    kind: "key_down",
+    key: "enter",
+    modifiers: NONE,
+    repeat: true,
+    priority: "discrete",
+  });
+  expect(layers()).toHaveLength(1);
   // A press opens it again after Escape closed it, as a new layer.
   runtime.key(stepper, "escape");
   expect(layers()).toEqual([]);
@@ -1396,6 +1626,15 @@ test("a day click sets the value in one batch and the overlay stays open (R5)", 
   });
   expect(title(runtime)).toBe("Nov 2026");
   expect(calls).toEqual(["2026-11-24", "2026-11-25", "2026-11-24"]);
+  // A click on a day's tile outside its fill picks it too (C3-9).
+  runtime.press(runtime.digits(runtime.cell(spoken("2026-11-26"))));
+  expect(calls.at(-1)).toBe("2026-11-26");
+  expect(layers()).toEqual([layer]);
+  // After a day click Return closes it, as AppKit's does (C3-6), and reopens it.
+  runtime.key(stepper, "enter");
+  expect(layers()).toEqual([]);
+  runtime.key(stepper, "enter");
+  expect(layers()).toHaveLength(1);
   // Escape still closes it.
   runtime.key(stepper, "escape");
   expect(layers()).toEqual([]);

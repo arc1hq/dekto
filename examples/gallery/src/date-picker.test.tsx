@@ -297,8 +297,8 @@ test("card 42 mounts an overlay field and an inline calendar with a role grid", 
   expect(
     creates(runtime).find(
       (op) =>
-        op.kind.text?.accessibility?.label === "Tuesday, November 17, 2026" &&
-        op.kind.text.accessibility.state?.selected,
+        op.kind.view?.accessibility?.label === "Tuesday, November 17, 2026" &&
+        op.kind.view.accessibility.state?.selected,
     ),
   ).toBeDefined();
   raw(runtime, "Meeting: 2026-11-20");
@@ -339,8 +339,26 @@ test("Return opens the meeting calendar and a day click updates the field in one
     expected_revision: 0,
     value: days("2026-11-27"),
   });
-  // The overlay stays open after a day click, as AppKit's does (CUA-2 R5).
+  // The overlay stays open after a day click, as AppKit's does (CUA-2 R5), and
+  // Return then closes it (C3-6); the caption says both.
   expect(ops.filter((op) => op.op === "remove")).toEqual([]);
+  runtime.event({
+    node: meeting,
+    kind: "key_down",
+    key: "enter",
+    modifiers: NONE,
+    repeat: false,
+    priority: "discrete",
+  });
+  expect(
+    runtime.batches
+      .at(-1)
+      ?.ops.filter((op) => op.op === "remove" && op.child === layer?.id),
+  ).toHaveLength(1);
+  raw(
+    runtime,
+    "A click opens the calendar and Return opens or closes it; a day click sets the date and keeps it open; Escape or a click outside closes it.",
+  );
   expect(runtime.errors).toEqual([]);
 });
 

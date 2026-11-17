@@ -654,10 +654,16 @@ test("DatePicker's field adds at most 900 B gzip, the calendar paths their measu
   // 4,119 B: the box's heavier bottom edge, a line View and its style (23 to 31 B);
   // the 18.5 pt pitch, the 19 × 16 fill, the 0.5 pt border and the new inks net
   // out against today's dropped bold (-1 to +6 B).
-  expect(overlay).toBeLessThanOrEqual(3980);
-  expect(calendar).toBeLessThanOrEqual(3280);
+  // DP-FIX-4 measured 4,077 B, 3,388 B and 4,241 B against 3,978 B, 3,276 B and
+  // 4,145 B, each part measured by removing it from the final code: the first arrow
+  // after header paging moving from the value (C3-8, 53 to 66 B), a cell as a fill
+  // View holding a pressable digits tile that covers the band between rows (C3-9,
+  // 51 to 56 B), the box drawn inside its frame (C3-10, 6 to 7 B) and the Return
+  // toggle (C3-6, 4 B).
+  expect(overlay).toBeLessThanOrEqual(4080);
+  expect(calendar).toBeLessThanOrEqual(3390);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4150);
+  expect(both).toBeLessThanOrEqual(4245);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

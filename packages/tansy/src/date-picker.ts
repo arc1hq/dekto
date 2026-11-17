@@ -27,9 +27,9 @@ interface DatePickerOptions extends FocusProps<TextStyle>, AccessibilityProps {
   display?: "stepper" | "field";
   /**
    * Shows a month calendar under the field while it is open, as AppKit's
-   * `presentsCalendarOverlay`. Return or a click on the field opens it; a day click
-   * sets the date and keeps it open; Escape, focus loss, a click outside and window
-   * deactivation close it. Keys keep their field meaning while it is open. Fixed at
+   * `presentsCalendarOverlay`. A click on the field opens it and Return opens or
+   * closes it; a day click sets the date and keeps it open; Escape, focus loss, a
+   * click outside and window deactivation close it. Keys keep their field meaning while it is open. Fixed at
    * mount; default false.
    */
   calendarOverlay?: boolean;

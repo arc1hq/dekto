@@ -5547,38 +5547,56 @@ month, which are pressable, unfocusable Text), a weekday row from
 rotated by `first_weekday`, a 1 pt hairline, and a grid View that declares role `grid` and
 `focus_group: {orientation: "both", columns: 7, wrap: false, activation: "automatic"}`.
 The grid always holds 42 cells (six rows) starting on the first weekday on or before the
-1st, grey days of the adjacent months included. Each cell is one pressable, focusable
-paragraph, absolutely placed on an 18.5 × 18 pitch, so a cell costs two nodes (Text and
-Raw); `role()` gives a paragraph under a View a focus stop that `activates`. A cell's
+1st, grey days of the adjacent months included. Each cell is a pressable, focusable View,
+absolutely placed on an 18.5 × 18 pitch, that holds one pressable Text with its digits
+(accessibility-hidden, so the cell's label is all a reader hears), so a cell costs three
+nodes (View, Text and Raw). The View is the selected fill and carries the ring, the
+press that native's keys send and the accessibility; the Text is the cell's pointer tile
+(DP-FIX-4, C3-9, below). A cell's
 label is the long date formatted in JS from `long_date_pattern`, `months`, `weekdays`
 and `digits` with the v45 grammar (native's DP-5 formatter is not reachable from JS). The
 cell for the value declares `selected`; cells outside [min, max], and every cell of a
-disabled calendar, declare `disabled` and have neither focus nor press. The calendar box
-is 138.5 × 148 (A8) with a square 0.5 pt border and 0.5 pt of top padding, so the rows
-sit where a 1 pt border put them: a 21 pt header row, a 14.5 pt weekday row, the
-hairline, 1 pt of space and a 108 pt grid inside 2.5 pt side padding, so the grid runs
-from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran 2 pt past it).
+disabled calendar, declare `disabled` and have neither focus nor press. The calendar's frame
+is 138.5 × 148 (A8). AppKit draws its box inside that frame (CUA-3: the probe's frame
+from its own log and AX against the capture): 0.5 pt in on the left, top and right and
+flush with the bottom, 137.5 × 147.5. The box is that, with a square 0.5 pt border and
+0.5 pt margins on the left, top and right (DP-FIX-4, C3-10), so the rows sit where
+the frame puts them: a 21 pt header row, a 14.5 pt weekday row, the hairline (0.5 pt
+margins above and below, at y 37), and a 108 pt grid inside 2 pt side padding, so the
+grid runs from 38.5 to 146.5 pt and ends inside the border (before DP-FIX-2b it ran
+2 pt past it). The box takes the picker's `style`; a `margin` there replaces the 0.5 pt
+insets.
 AppKit draws its bottom edge heavier, about 1 pt (CUA-2: 193 then 224 Light, 58 then 88
 Dark, against one 0.5 pt pixel of about 232 / 56 on the other sides). Tansy has one border
 width for all sides, so the box's last child is a 0.5 pt line absolutely placed inside
-the bottom border (which paints over children) in the dim ink, 189 / 94. AppKit's drawn
-box measures 137.5 × 147.5 pt in the captures; the frame keeps A8's 138.5 × 148, with
-a point more to the right and half a point more below (DP-FIX-2c).
+the bottom border (which paints over children) in the dim ink, 189 / 94. Before DP-FIX-4 the box filled
+the frame, a point wider and half a point lower than AppKit's drawing measured from
+its top left (CUA-3). In Dark AppKit draws the box one more device pixel inside on each
+measured side; Tansy keeps the Light geometry for both.
 
 Geometry and glyphs are measured from NSDatePicker (CUA-2 captures, DP-FIX-2b), in points
-from the box's outer edge. The title "Nov 2026" is 13 pt bold, one row, its ink at x 4.
+from the frame's edge. The title "Nov 2026" is 13 pt bold, one row, its ink at x 4.
 The header controls are 14.5 pt wide Text centred at x 100.5, 115 and 129.5, about y 10:
 SF's ◀ and ▶ at 10 pt (6.25 pt triangles; AppKit's measure 6 × 7) and ● at 9 pt (a 7.1 pt
 dot; AppKit's is 7 pt), all in the secondary grey. The weekday row's ink is centred at y
-28.75 and the hairline sits at y 36.5 (N6). Weekday names and day digits are right
+28.75 and the hairline sits at y 37 (N6; 36.5 from the drawn border). Weekday names and day digits are right
 aligned (N7) on shared edges 18.5 pt apart (DP-FIX-2c; AppKit's ink edges step 37 device
 pixels): both end 2.25 pt left of the selected fill's right edge, because AppKit's digit
 ink ends 3 pt inside the fill and SF's digits have about 0.75 pt of right side bearing.
 A cell is AppKit's selected fill, 19 × 16 pt with radius 3, at x 3.5 + 18.5 × column and
 y 38.5 + 18 × row, so neighbouring cells overlap by 0.5 pt and only a selected one paints.
-It spends the 2.25 pt as its 1 pt ring border plus 1.25 pt padding. Its text keeps a
-16 pt line in the 14 pt content box: text is not clipped to its own box, so the digits
-stay where DP-FIX-2b's 18 pt cell drew them, ink top at y 43. A weekday label is an
+Its digits are an 18.5 × 18 Text placed inside the cell's 1 pt ring border from the
+fill's left edge and 1 pt above it, so the tiles meet edge to edge across the grid.
+AppKit picks a day for a click in the 2 pt between two rows (CUA-3), where a 16 pt
+fill alone left a gap: each row's tile takes the half of the band nearer to it, and a
+click on the band's centre line lands on the row below, because hit bounds are
+half-open and the lower tile is painted later. Columns meet at the next cell's fill,
+which is painted after the tile to its left and so takes the 0.5 pt overlap. The top
+row's tile reaches 1 pt above the grid and the bottom row's stops 1 pt short of its
+end. A press on the tile picks like one on the cell, and native gives focus to the
+cell, its nearest focusable ancestor ("Primary presses without a focus destination").
+The tile's 2 pt top and 1.75 pt right padding keep the 16 pt line and the digits'
+end where DP-FIX-2b's 18 pt cell drew them, ink top at y 43.5. A weekday label is an
 18.5 pt box moved 1.25 pt left, so its end is the digits' and a name gets the full pitch.
 Names
 take one row and clip. A row with any short name longer than three UTF-16 units, or with
@@ -5588,7 +5606,10 @@ more than one unit and a first character at or above U+1100 (CJK "周日"), uses
 Colours per appearance (`useColorScheme`): the selected day's base look is AppKit's
 unemphasized selection (CUA-2 N9), a grey fill (220 Light, 70 Dark) keeping the ink it
 would otherwise have, so today stays accent-coloured. It declares `selectedStyle`
-with A7's rendered accent (41,98,217 Light, 36,88,202 Dark) and white ink. Protocol
+with A7's rendered accent (41,98,217 Light, 36,88,202 Dark) and white ink, split as
+the fill on the cell and the ink on its digits; the cell owns both overlays, because
+an overlay's row is the nearest node at or above it whose parent declares
+`focus_group`. Protocol
 v49 applies that natively only while the grid holds focus in the active window, so
 the overlay calendar, which focus never enters, always shows the grey form. Only the
 selected cell declares the overlay. The box is NSDatePicker's (N8): white with a
@@ -5632,10 +5653,25 @@ JS cannot move native focus, and the focused cell's node may not exist in the sh
 month, so a header press gives the focused node (through the same swapped pair) the
 shown month's day with the value's day number, clamped to the month's length and to
 [min, max]; that cell is always enabled. Paging back to the value's month puts the node
-on the value again. Keys then act from that cell: an arrow from it picks a day of the
-shown month (or pages from it at the grid's edge), and Space picks it. AppKit rings the
-whole calendar after a header press and shows no focused day (`cal-native-after-next.png`);
-what its keys do from there is unmeasured.
+on the value again. AppKit rings the whole calendar after a header press and shows no
+focused day (`cal-native-after-next.png`); its first arrow then moves from the value,
+Nov 10 + Right → Nov 11 (CUA-3). Tansy's does too (DP-FIX-4, C3-8), and shows the
+value's month. Native has already moved focus from the stand-in day and, with
+automatic activation, presses the cell it moved to whenever one exists: the next day in
+that direction is in [min, max], which is when `grid_destination`'s clamp finds a stop.
+The key-down only records the arrow; that press then picks the value ± 1 or 7 days, and
+the pressed node, which holds native focus, takes the new day through the swapped
+pair. So nothing is sent until the press, and that commit is the only one. Until it
+lands (one frame or more while JS is busy), the ring sits on the stand-in's neighbour in
+the paged month; no selection changes. When native moves nowhere (a disabled
+neighbour, or a target past the grid's edge), the key-down moves from the value at once
+on the focused node. A paged month stays until the value really changes, so an app that
+rejects the day leaves the grid, and the focused node, as they are; a value that cannot
+move (at the bound) sends nothing. The next arrow is an ordinary native move. Space
+still picks the stand-in day; what AppKit's Space does there is unmeasured.
+**Deviation:** AppKit keeps showing the paged month after that first arrow, with the
+new value off the grid (`cal/native-03-right-key.png`); Tansy shows the value's month,
+as decided in AMENDMENTS-CUA2 C3-8.
 
 "Today" is read from `new Date()` with the local getters. One `setTimeout` per mounted
 calendar fires at the next local midnight; a new day rerenders and re-arms. The calendar
@@ -5654,15 +5690,19 @@ holds a non-focusable calendar. The native field is then always controlled with
 value; an uncontrolled picker keeps its date in JS state. It opens on a non-repeated,
 unmodified Return and on a press on the field outside its arrows; the stepper arrows
 step and never open it (AppKit: 25→26→27→26), and Alt+Down and Cmd+Down only step.
-Return while open keeps it open, as AppKit's does. A day click sets the date and keeps
-the overlay open (R5, AppKit parity): one batch with `set_stepper_value`, and a click on
-the selected day sends nothing. Header buttons page the overlay's shown month only. It
+Return toggles it, open or closed, with or without a prior day click, as AppKit's does
+(CUA-3, DP-FIX-4 C3-6); a press while open keeps it open. A day click sets the date and
+keeps the overlay open (R5, AppKit parity): one batch with `set_stepper_value`, and a
+click on the selected day sends nothing. Header buttons page the overlay's shown month only. It
 closes on Escape (no rollback), on blur, and on native `request_close` from an outside
 press or window deactivation. Closing on deactivation is AppKit parity: AppKit's
 overlay closes when the app deactivates and stays closed after reactivation (CUA-2).
 Each close counts a serial that keys the layer, because native never shows a dismissed
 popover again. **DEVIATIONS** from AppKit: Tansy closes the overlay on blur (Tab), where
-AppKit keeps it open, as ComboBox does. Escape inside a modal also reaches the modal's
+AppKit keeps it open, as ComboBox does. After a day click AppKit's overlay day turns
+accent and the field's segment fill disappears (its panel appears to become key); in
+Tansy keys stay in the field (A9), so the overlay's selected day stays the grey
+unemphasized form and the field keeps its segment (CUA-3 C3-7, deferred). Escape inside a modal also reaches the modal's
 `request_close`, because no native link ties the field to its overlay.
 Layout props in the picker's `style` apply to the field inside the anchor View.
 Visual parity with NSDatePicker's calendar is DP-9's on-screen check.
@@ -5745,6 +5785,11 @@ lowest to highest of three runs, each `render_timing` run alternated with
 | `grid_1000_c7`, `grid_1000_c100`     | 22.0–22.8 µs   | 22.8–25.4 µs   | 23.1–37.1 µs   | O(columns)          |
 | `calendar_page` (Node, JS emit)      | 0.635–0.640 ms | 0.690–0.716 ms | —              | p50 ≤ 2 ms          |
 
+DP-FIX-4's digits tile (a third node per cell) raised `calendar_page` from 56 to 84
+creates and appends per page and from 16 to 30 patches; four interleaved runs against
+its base on a busy machine gave p50 1.04–1.06 ms against 0.75–0.80 ms, about 1.33×,
+inside the target.
+
 - **Field keys.** §7's p99 is key-to-frame-request, the `dispatch` row (about 1.1 µs);
   `key_frame` adds the drawn frame. `date_up` / `steppers_up` in the three interleaved
   runs: dispatch 1.08–1.16 at the median and 1.03, 1.07 and 1.19 at p99; key frame
@@ -5767,7 +5812,9 @@ lowest to highest of three runs, each `render_timing` run alternated with
   appends, 28 inserts, 28 removes, 28 destroys, 15 patches and 1 text. That is 28 cells
   replaced, under §7's 42, but each cell is two nodes (Text and Raw), so 56 created nodes
   exceed a reading of the target as nodes. Node's JIT, not QuickJS, ran it, so the
-  timing is a lower bound on the device.
+  timing is a lower bound on the device. Since DP-FIX-4 a cell is three nodes (View,
+  Text and Raw): 84 creates and appends and 30 patches per page (see the note under the
+  table).
 
 ### Paint-loop regression PF-1
 

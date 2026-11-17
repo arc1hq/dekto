@@ -3574,8 +3574,8 @@ function DatePickerSection(): ReactNode {
         <Text style={styles.stepperReadout}>{`Meeting: ${meeting}`}</Text>
       </View>
       <Text style={styles.caption}>
-        Return or a click opens the calendar; a day, Escape or a click outside
-        closes it.
+        A click opens the calendar and Return opens or closes it; a day click
+        sets the date and keeps it open; Escape or a click outside closes it.
       </Text>
       <Text style={styles.stepperReadout}>{`Day: ${day}`}</Text>
       <DateCalendar
