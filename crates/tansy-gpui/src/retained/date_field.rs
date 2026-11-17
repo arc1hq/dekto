@@ -3,9 +3,14 @@
 //! value-independent intrinsic size, and the per-segment rectangles paint fills and
 //! pointer input (DP-4) hits.
 //!
+//! It also owns the segment cursor of the one focused date leaf (DP-4): the selected
+//! segment, the pending digit buffer and its timer tag, the date keys and the commit
+//! rules, all native, so typing and stepping work while JS is blocked.
+//!
 //! Nothing here runs for a numeric Stepper or any other node: the renderer reaches
 //! this module only from the Stepper style branch and from `record_stepper`'s date
-//! branch, both behind `Interest::STEPPER` or a Stepper kind match.
+//! branch, both behind `Interest::STEPPER` or a Stepper kind match, and key routing
+//! reaches it only after one emptiness test while the tree has no date leaf.
 use super::{Counters, Renderer};
 use gpui::{
     Bounds, DecorationRun, Font, FontWeight, Hsla, LineLayout, Pixels, Point, SharedString,
@@ -13,7 +18,8 @@ use gpui::{
 };
 use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 use tansy_core::{
-    CivilDate, DateSegment, Locale, NodeId, PatternKind, PatternToken, PendingDigits, StepperProps,
+    CivilDate, DateSegment, Kind, Locale, Modifiers, NodeId, NodeKind, PatternKind, PatternToken,
+    PendingDigits, PushOutcome, StepperDirection, StepperProps, Tree,
 };
 
 /// `NSDatePicker`'s regular control font, the default when the leaf declares no size.
@@ -101,6 +107,9 @@ struct Format {
     parts: Box<[Part]>,
     /// The three segments in pattern order: the first is Tab's entry segment.
     order: [DateSegment; 3],
+    /// The pattern literals' characters a typed separator may be: neither
+    /// whitespace nor a bidi or other format mark.
+    separators: Box<[char]>,
 }
 
 impl Format {
@@ -135,12 +144,73 @@ impl Format {
         }
         let order = <[DateSegment; 3]>::try_from(order)
             .unwrap_or_else(|_| unreachable!("a numeric pattern has each field once"));
+        let mut separators: Vec<char> = parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Literal(text) => Some(text.chars()),
+                Part::Field { .. } => None,
+            })
+            .flatten()
+            .filter(|character| !character.is_whitespace() && !is_format_mark(*character))
+            .collect();
+        separators.sort_unstable();
+        separators.dedup();
         Self {
             locale,
             revision,
             parts: parts.into_boxed_slice(),
             order,
+            separators: separators.into_boxed_slice(),
         }
+    }
+
+    /// The decimal value of a typed `text`: an ASCII digit or one of the locale's ten
+    /// digits. Anything else, full-width digits of a Latin locale included, is not one.
+    fn digit(&self, text: &str) -> Option<u8> {
+        if let [byte @ b'0'..=b'9'] = text.as_bytes() {
+            return Some(byte - b'0');
+        }
+        let position = self
+            .locale
+            .digits
+            .iter()
+            .position(|glyph| &**glyph == text)?;
+        u8::try_from(position).ok()
+    }
+
+    /// Whether a typed `text` is one character of the pattern's literals.
+    fn is_separator(&self, text: &str) -> bool {
+        let mut characters = text.chars();
+        matches!(
+            (characters.next(), characters.next()),
+            (Some(character), None) if self.separators.binary_search(&character).is_ok()
+        )
+    }
+
+    /// Where `segment` sits in the pattern order.
+    fn position(&self, segment: DateSegment) -> usize {
+        self.order
+            .iter()
+            .position(|candidate| *candidate == segment)
+            .unwrap_or_else(|| unreachable!("the order holds every segment"))
+    }
+
+    /// The segment after (`forward`) or before `segment` in pattern order; past an
+    /// end it wraps round, or is `None` without `wrap`.
+    fn moved(&self, segment: DateSegment, forward: bool, wrap: bool) -> Option<DateSegment> {
+        let position = self.position(segment);
+        let target = match (forward, wrap) {
+            (true, true) => (position + 1) % 3,
+            (false, true) => (position + 2) % 3,
+            (true, false) => position.checked_add(1).filter(|target| *target < 3)?,
+            (false, false) => position.checked_sub(1)?,
+        };
+        Some(
+            *self
+                .order
+                .get(target)
+                .unwrap_or_else(|| unreachable!("a position below three indexes the order")),
+        )
     }
 
     /// The locale's glyphs for `digits` (ASCII `0`-`9`), appended to `text`.
@@ -210,6 +280,15 @@ impl Format {
         }
         text
     }
+}
+
+/// Bidi controls and other invisible marks a pattern may carry around its literals;
+/// they are never typed as separators.
+fn is_format_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// `number`'s ASCII decimal digits, zero-padded to `minimum`, in the tail of `buffer`.
@@ -320,6 +399,10 @@ struct Leaf {
     cursor: Option<DateSegment>,
     /// Digits typed into the cursor's segment and not yet committed (A1, A5).
     pending: Option<PendingDigits>,
+    /// The value revision `pending` was started against: a different live revision
+    /// means JS (or another native edit) replaced the value, and the buffer is
+    /// dropped, never committed over it.
+    pending_revision: u64,
     shaped: Option<Shaped>,
     /// Segment rectangles from the latest recording, in window points.
     segments: Option<PerSegment<Bounds<Pixels>>>,
@@ -336,6 +419,14 @@ pub(super) struct DateFields {
     /// Widest text width per font, for the current locale revision only.
     widths: Vec<(FontKey, Pixels)>,
     leaves: HashMap<NodeId, Leaf>,
+    /// The leaf whose segment cursor is live: the focus target, once the renderer
+    /// has seen it focused. At most one leaf has a cursor or a buffer.
+    focused: Option<NodeId>,
+    /// Moves on every buffer edit and clear, so the surface's one pending-digit timer
+    /// can tell its own deadline from a later one (A1).
+    generation: u64,
+    /// The latest key was Shift-Tab: a date leaf it focuses enters at its last segment.
+    entry_reverse: bool,
     #[cfg(test)]
     records: usize,
 }
@@ -347,6 +438,9 @@ impl Default for DateFields {
             text: None,
             widths: Vec::new(),
             leaves: HashMap::new(),
+            focused: None,
+            generation: 0,
+            entry_reverse: false,
             #[cfg(test)]
             records: 0,
         }
@@ -443,15 +537,7 @@ pub(crate) struct DateRowProbe {
 
 /// Core validates a date Stepper's value as an integer epoch day in the civil range.
 fn epoch_day(stepper: &StepperProps) -> i32 {
-    let value = stepper.state.value();
-    debug_assert!(
-        value.fract() == 0.0
-            && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY)).contains(&value)
-    );
-    // In range and integral by the invariant above, so the cast is exact.
-    #[allow(clippy::cast_possible_truncation)]
-    let day = value as i32;
-    day
+    bound(stepper.state.value())
 }
 
 fn shape(
@@ -501,9 +587,82 @@ impl DateFields {
         self.leaves.is_empty()
     }
 
-    /// Forgets a destroyed node's state.
+    /// Forgets a destroyed node's state. A destroyed focused leaf's buffer is dropped
+    /// with no event, and its timer disarms.
     pub(super) fn remove(&mut self, id: NodeId) {
-        self.leaves.remove(&id);
+        if self
+            .leaves
+            .remove(&id)
+            .is_some_and(|leaf| leaf.pending.is_some())
+        {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        if self.focused == Some(id) {
+            self.focused = None;
+        }
+    }
+
+    /// Whether `id` is a date leaf: one hash lookup.
+    pub(super) fn contains(&self, id: NodeId) -> bool {
+        self.leaves.contains_key(&id)
+    }
+
+    /// Records whether the latest key-down was Shift-Tab, for the entry segment.
+    pub(super) fn set_entry_reverse(&mut self, reverse: bool) {
+        self.entry_reverse = reverse;
+    }
+
+    /// The segment date leaf `id`'s arrows and Up/Down step: its cursor, or the
+    /// pattern's first segment when the leaf has none (it is not focused).
+    pub(super) fn selected(&self, id: NodeId) -> DateSegment {
+        self.leaves
+            .get(&id)
+            .and_then(|leaf| leaf.cursor)
+            .unwrap_or(self.format.order[0])
+    }
+
+    /// The pending-digit deadline's tag while the focused leaf holds a buffer
+    /// (nonempty or empty), `None` otherwise: an idle field has no deadline.
+    pub(super) fn deadline(&self) -> Option<u64> {
+        let id = self.focused?;
+        self.leaves
+            .get(&id)?
+            .pending
+            .is_some()
+            .then_some(self.generation)
+    }
+
+    /// The segment whose recorded rectangle is under `position`, else the one nearest
+    /// it horizontally; `None` before the leaf's first recording.
+    fn segment_at(&self, id: NodeId, position: Point<Pixels>) -> Option<DateSegment> {
+        let rects = self.leaves.get(&id)?.segments?;
+        let distance = |segment: DateSegment| {
+            let rect = rects.get(segment);
+            if position.x < rect.left() {
+                rect.left() - position.x
+            } else if position.x > rect.right() {
+                position.x - rect.right()
+            } else {
+                Pixels::ZERO
+            }
+        };
+        self.format.order.iter().copied().min_by(|left, right| {
+            f32::from(distance(*left)).total_cmp(&f32::from(distance(*right)))
+        })
+    }
+
+    fn leaf_mut(&mut self, id: NodeId) -> &mut Leaf {
+        self.leaves
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("callers name a restyled date leaf"))
+    }
+
+    /// Replaces `id`'s buffer, moving the timer tag.
+    fn set_pending(&mut self, id: NodeId, pending: Option<PendingDigits>, revision: u64) {
+        self.generation = self.generation.wrapping_add(1);
+        let leaf = self.leaf_mut(id);
+        leaf.pending = pending;
+        leaf.pending_revision = revision;
     }
 
     /// Whether `node` is a date leaf whose declared `arrows` differs from the one its
@@ -813,8 +972,8 @@ impl Renderer {
     /// Moves date leaf `id`'s segment cursor and pending digit buffer. `pending` belongs
     /// to `segment` (or the pattern's first segment for `None`); an empty buffer paints
     /// the segment blank. Changes no value and no layout. False for a non-date node.
-    // DP-4's keys and pointer drive this; until then only tests do.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// DP-3's paint tests set the cursor directly; DP-4's keys and pointer own it.
+    #[cfg(test)]
     pub(crate) fn set_date_cursor(
         &mut self,
         id: NodeId,
@@ -830,15 +989,21 @@ impl Renderer {
     }
 
     /// Date leaf `id`'s segment rectangles from its latest recording, in window points,
-    /// with the pattern's segment order. DP-4 hit-tests presses against them.
-    // DP-4's pointer input reads this; until then only tests do.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// with the pattern's segment order. Presses hit-test against them.
+    #[cfg(test)]
     pub(crate) fn date_segments(
         &self,
         id: NodeId,
     ) -> Option<(PerSegment<Bounds<Pixels>>, [DateSegment; 3])> {
         let segments = self.date_fields.leaves.get(&id)?.segments?;
         Some((segments, self.date_fields.format.order))
+    }
+
+    /// The focused date leaf's cursor and buffer, for tests.
+    #[cfg(test)]
+    pub(crate) fn date_cursor(&self, id: NodeId) -> Option<(DateSegment, Option<PendingDigits>)> {
+        let leaf = self.date_fields.leaves.get(&id)?;
+        Some((leaf.cursor?, leaf.pending))
     }
 
     /// Date-field recordings since this renderer began.
@@ -857,6 +1022,314 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn date_locale_revision(&self) -> u64 {
         self.date_fields.format.revision
+    }
+}
+
+/// A date leaf's declaration, `None` for any other node.
+fn date_declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
+    match tree.get(id)?.kind() {
+        NodeKind::Element(Kind::Stepper(props)) if props.date.is_some() => Some(props),
+        _ => None,
+    }
+}
+
+/// A new buffer for `segment` of the live `value`, which core keeps in the civil range.
+fn empty_buffer(value: i32, segment: DateSegment) -> PendingDigits {
+    PendingDigits::new(value, segment)
+        .unwrap_or_else(|_| unreachable!("core keeps a date value in range"))
+}
+
+/// A date Stepper's value or bound as an epoch day: core validates each as an integer
+/// in the civil range.
+fn bound(value: f64) -> i32 {
+    debug_assert!(
+        value.fract() == 0.0
+            && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY)).contains(&value)
+    );
+    // In range and integral by the invariant above, so the cast is exact.
+    #[allow(clippy::cast_possible_truncation)]
+    let day = value as i32;
+    day
+}
+
+impl Renderer {
+    /// The key-down hook key routing runs first among the navigation keys, only while
+    /// the tree has a date leaf: records whether this key is Shift-Tab (a date leaf it
+    /// focuses enters at its last segment when the surface settles after the key) and
+    /// gives the focused date leaf its field keys. It runs before Tab traversal and
+    /// arrow or group navigation; Escape has already reached the layers.
+    pub(super) fn route_date_key(
+        &mut self,
+        tree: &mut Tree,
+        name: &str,
+        text: &str,
+        modifiers: Modifiers,
+    ) -> bool {
+        self.date_fields
+            .set_entry_reverse(name == "tab" && modifiers.shift);
+        self.focused_date()
+            .is_some_and(|id| self.date_key(tree, id, name, text, modifiers))
+    }
+
+    /// The focused date leaf, if the focus target is one. One emptiness test while the
+    /// tree has no date leaf.
+    pub(super) fn focused_date(&self) -> Option<NodeId> {
+        if self.date_fields.is_empty() {
+            return None;
+        }
+        self.focus
+            .target
+            .filter(|id| self.date_fields.contains(*id))
+    }
+
+    /// The surface's settle after an input or commit: `settle_date_cursor`, then the
+    /// Shift-Tab entry flag ends with its key, unless a list traversal it started has
+    /// yet to land. True when a frame must redraw. Free while the tree has no date leaf.
+    pub(crate) fn settle_date(&mut self, tree: &mut Tree) -> bool {
+        if self.date_fields.is_empty() {
+            return false;
+        }
+        let repaint = self.settle_date_cursor(tree);
+        if self.focus.traversal.is_none() {
+            self.date_fields.entry_reverse = false;
+        }
+        repaint
+    }
+
+    /// Brings the segment cursor in line with focus: a blurred leaf commits its buffer
+    /// and loses its cursor; a newly focused one enters at its first segment, or its
+    /// last after Shift-Tab; the focused leaf commits on window deactivation and drops
+    /// a buffer whose value JS replaced or whose leaf became disabled. True when a
+    /// frame must redraw. It keeps the entry flag, so `date_key` can settle before its
+    /// own Tab traversal runs.
+    pub(super) fn settle_date_cursor(&mut self, tree: &mut Tree) -> bool {
+        if self.date_fields.is_empty() {
+            return false;
+        }
+        let target = self.focused_date();
+        let mut repaint = false;
+        if let Some(old) = self.date_fields.focused.filter(|old| Some(*old) != target) {
+            repaint |= self.commit_date(tree, old);
+            self.date_fields.focused = None;
+            // `remove` clears `focused` with its leaf, so the old leaf is live.
+            repaint |= self.date_fields.leaf_mut(old).cursor.take().is_some();
+        }
+        let Some(id) = target else {
+            return repaint;
+        };
+        if self.date_fields.focused.is_none() {
+            let order = self.date_fields.format.order;
+            let entry = if std::mem::take(&mut self.date_fields.entry_reverse) {
+                order[2]
+            } else {
+                order[0]
+            };
+            self.date_fields.focused = Some(id);
+            let leaf = self.date_fields.leaf_mut(id);
+            leaf.cursor = Some(entry);
+            debug_assert!(leaf.pending.is_none(), "only the focused leaf buffers");
+            return true;
+        }
+        if self.focus.inactive {
+            return self.commit_date(tree, id) || repaint;
+        }
+        let stale = self.date_fields.leaves.get(&id).is_some_and(|leaf| {
+            leaf.pending.is_some()
+                && date_declaration(tree, id).is_none_or(|props| {
+                    props.disabled || props.state.revision() != leaf.pending_revision
+                })
+        });
+        if stale {
+            self.date_fields.set_pending(id, None, 0);
+        }
+        repaint || stale
+    }
+
+    /// Commits date leaf `id`'s buffer (A4: the whole date then clamps to
+    /// `[min, max]`), storing and posting `value_change` when the value changes. A
+    /// buffer whose value was replaced since it began, or on a disabled leaf, is
+    /// dropped instead. True when there was a buffer, so the segment repaints.
+    pub(super) fn commit_date(&mut self, tree: &mut Tree, id: NodeId) -> bool {
+        // A date leaf not yet restyled (before its first layout) has no buffer.
+        let Some(leaf) = self.date_fields.leaves.get(&id) else {
+            return false;
+        };
+        let Some(pending) = leaf.pending else {
+            return false;
+        };
+        let since = leaf.pending_revision;
+        let segment = self.date_fields.selected(id);
+        self.date_fields.set_pending(id, None, 0);
+        let Some(props) = date_declaration(tree, id)
+            .filter(|props| !props.disabled && props.state.revision() == since)
+        else {
+            return true;
+        };
+        let value = epoch_day(props);
+        let next = pending.commit(value, segment, bound(props.min), bound(props.max));
+        if next != value {
+            match tree.set_stepper_date(id, next) {
+                Ok(true) => self.stepper_value_changed(tree, id),
+                Ok(false) => {}
+                Err(error) => self.stepper_refused(id, error),
+            }
+        }
+        true
+    }
+
+    /// The pending-digit deadline's tag, `None` while no buffer is pending (A1).
+    pub(crate) fn date_deadline(&self) -> Option<u64> {
+        self.date_fields.deadline()
+    }
+
+    /// The 500 ms pending-digit timer fired: commits the buffer it was armed for.
+    /// True when a frame must redraw.
+    pub(crate) fn expire_date(&mut self, tree: &mut Tree, generation: u64) -> bool {
+        if self.date_fields.deadline() != Some(generation) {
+            return false;
+        }
+        let Some(id) = self.date_fields.focused else {
+            return false;
+        };
+        self.commit_date(tree, id)
+    }
+
+    /// A primary press anywhere commits the focused leaf's buffer before the press
+    /// moves focus or selects a segment, and ends a Shift-Tab entry flag: a field the
+    /// press focuses enters at its first segment. True when a frame must redraw.
+    pub(crate) fn press_date(&mut self, tree: &mut Tree) -> bool {
+        self.date_fields.entry_reverse = false;
+        self.date_fields
+            .focused
+            .is_some_and(|id| self.commit_date(tree, id))
+    }
+
+    /// A press on date leaf `id`'s field, after it took pointer focus: selects the
+    /// segment under `position`, or the nearest one.
+    pub(super) fn press_date_segment(
+        &mut self,
+        tree: &mut Tree,
+        id: NodeId,
+        position: Point<Pixels>,
+    ) {
+        self.settle_date_cursor(tree);
+        if self.date_fields.focused != Some(id) {
+            return;
+        }
+        if let Some(segment) = self.date_fields.segment_at(id, position) {
+            self.date_fields.leaf_mut(id).cursor = Some(segment);
+        }
+    }
+
+    /// Keys with a field meaning on the focused date leaf `id` (the DP-4 table): the
+    /// segment moves, Up/Down, digits, separators and Backspace/Delete. Returns
+    /// whether the key was consumed; Tab at the edge segment, chords and keys with no
+    /// field meaning fall through to ordinary routing. O(1) per key: no layout, no
+    /// allocation, and no JS round trip before the echo.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn date_key(
+        &mut self,
+        tree: &mut Tree,
+        id: NodeId,
+        name: &str,
+        text: &str,
+        modifiers: Modifiers,
+    ) -> bool {
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return false;
+        }
+        if date_declaration(tree, id).is_none_or(|props| props.disabled) {
+            return false;
+        }
+        self.settle_date_cursor(tree);
+        let Some(props) = date_declaration(tree, id) else {
+            unreachable!("settling changes no node kind");
+        };
+        let value = epoch_day(props);
+        let revision = props.state.revision();
+        let segment = self.date_fields.selected(id);
+        let format = &self.date_fields.format;
+        match name {
+            "right" | "left" => {
+                let next = format.moved(segment, name == "right", true);
+                self.commit_date(tree, id);
+                self.date_fields.leaf_mut(id).cursor = next;
+                true
+            }
+            "tab" => {
+                let next = format.moved(segment, !modifiers.shift, false);
+                self.commit_date(tree, id);
+                // At the edge segment Tab leaves the field by ordinary traversal (R3).
+                let Some(next) = next else {
+                    return false;
+                };
+                self.date_fields.leaf_mut(id).cursor = Some(next);
+                true
+            }
+            "up" | "down" => {
+                let direction = if name == "up" {
+                    StepperDirection::Increment
+                } else {
+                    StepperDirection::Decrement
+                };
+                // `adjust_stepper` commits the buffer first, then steps this segment (A2).
+                self.adjust_stepper(tree, id, direction);
+                true
+            }
+            "backspace" | "delete" => {
+                // A5: remove the last pending digit, or start an empty (blank) buffer.
+                let leaf = self.date_fields.leaf_mut(id);
+                let (pending, since) = match leaf.pending {
+                    Some(mut pending) => {
+                        pending.pop();
+                        (pending, leaf.pending_revision)
+                    }
+                    None => (empty_buffer(value, segment), revision),
+                };
+                self.date_fields.set_pending(id, Some(pending), since);
+                true
+            }
+            _ => {
+                if let Some(digit) = format.digit(text) {
+                    self.date_digit(tree, id, segment, digit, value, revision);
+                    true
+                } else if format.is_separator(text) {
+                    let next = format.moved(segment, true, false);
+                    self.commit_date(tree, id);
+                    // At the last segment a separator only commits: no wrap.
+                    if let Some(next) = next {
+                        self.date_fields.leaf_mut(id).cursor = Some(next);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Appends a typed digit (A3): a complete or rejected append commits at once and
+    /// keeps the segment selected; a pending one waits for more digits or the timer.
+    fn date_digit(
+        &mut self,
+        tree: &mut Tree,
+        id: NodeId,
+        segment: DateSegment,
+        digit: u8,
+        value: i32,
+        revision: u64,
+    ) {
+        let leaf = self.date_fields.leaf_mut(id);
+        let (mut pending, since) = match leaf.pending {
+            Some(pending) => (pending, leaf.pending_revision),
+            None => (empty_buffer(value, segment), revision),
+        };
+        let outcome = pending.push(digit);
+        self.date_fields.set_pending(id, Some(pending), since);
+        if outcome != PushOutcome::Pending {
+            self.commit_date(tree, id);
+        }
     }
 }
 

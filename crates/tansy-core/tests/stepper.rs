@@ -971,3 +971,87 @@ fn date_create_and_patch_error_priority_and_keep() {
     assert_eq!(*declaration(&date, STEPPER), before);
     assert!(changes.live.iter().all(|change| !change.slider));
 }
+
+fn epoch(year: i32, month: i32, day: i32) -> i32 {
+    days_from_civil(CivilDate { year, month, day }).unwrap()
+}
+
+#[test]
+fn native_date_edits_step_segments_clamp_and_refuse_like_adjust() {
+    let min = epoch(2026, 1, 10);
+    let max = epoch(2026, 11, 20);
+    let mut tree =
+        stepper(&json!({"date":{},"min":min,"max":max,"default_value":epoch(2026, 1, 31)}));
+    let revision = tree.revision();
+    let step = |tree: &mut Tree, segment, direction| {
+        let adjusted = tree
+            .step_stepper_date(id(STEPPER), segment, direction)
+            .unwrap();
+        (
+            state(tree, STEPPER).0,
+            adjusted.changed(),
+            adjusted.repeatable(),
+        )
+    };
+    // Month Up from Jan 31 clamps the day to Feb 28: one month, not one day.
+    assert_eq!(
+        step(&mut tree, DateSegment::Month, StepperDirection::Increment),
+        (f64::from(epoch(2026, 2, 28)), true, true)
+    );
+    // Year Up past max clamps to max, and the arrow then stops repeating.
+    assert_eq!(
+        step(&mut tree, DateSegment::Year, StepperDirection::Increment),
+        (f64::from(max), true, false)
+    );
+    assert_eq!(
+        step(&mut tree, DateSegment::Day, StepperDirection::Increment),
+        (f64::from(max), false, false)
+    );
+    // Typed values clamp to [min, max] (A4), and an equal value does not advance.
+    assert!(
+        tree.set_stepper_date(id(STEPPER), epoch(2026, 1, 1))
+            .unwrap()
+    );
+    assert_eq!(state(&tree, STEPPER), (f64::from(min), 3));
+    assert!(!tree.set_stepper_date(id(STEPPER), min).unwrap());
+    assert!(tree.set_stepper_date(id(STEPPER), i32::MAX).unwrap());
+    assert_eq!(state(&tree, STEPPER), (f64::from(max), 4));
+    assert_eq!(
+        tree.revision(),
+        revision,
+        "native edits keep the tree revision"
+    );
+
+    let mut numeric = stepper(&json!({}));
+    let before = numeric.clone();
+    assert_eq!(
+        numeric.set_stepper_date(id(STEPPER), 3),
+        Err(StepperAdjustError::NotDate { id: id(STEPPER) })
+    );
+    assert_eq!(
+        numeric.step_stepper_date(id(STEPPER), DateSegment::Day, StepperDirection::Increment),
+        Err(StepperAdjustError::NotDate { id: id(STEPPER) })
+    );
+    assert_eq!(
+        numeric.set_stepper_date(id(0), 3),
+        Err(StepperAdjustError::Kind { id: id(0) })
+    );
+    assert_eq!(
+        numeric.set_stepper_date(id(STEPPER + 9), 3),
+        Err(StepperAdjustError::Missing {
+            id: id(STEPPER + 9)
+        })
+    );
+    assert_eq!(numeric, before);
+    let mut disabled = stepper(&json!({"date":{},"disabled":true}));
+    let before = disabled.clone();
+    assert_eq!(
+        disabled.set_stepper_date(id(STEPPER), 3),
+        Err(StepperAdjustError::Disabled { id: id(STEPPER) })
+    );
+    assert_eq!(
+        disabled.step_stepper_date(id(STEPPER), DateSegment::Year, StepperDirection::Decrement),
+        Err(StepperAdjustError::Disabled { id: id(STEPPER) })
+    );
+    assert_eq!(disabled, before);
+}

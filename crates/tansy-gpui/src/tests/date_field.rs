@@ -840,11 +840,12 @@ fn only_a_press_on_the_arrow_face_steps_the_value() -> TestResult {
     // On the text: no step (DP-4 gives it a segment meaning).
     press(&mut window, 20.0, 23.0);
     assert_eq!(stored(&mut window), Some(value));
-    // On the face's upper half: one step up.
+    // On the face's upper half: one step up of the selected segment (DP-4), the
+    // month, which the press on the text selected.
     let Some(leaf) = window.painted(DATE) else {
         return Err("painted".into());
     };
     press(&mut window, f32::from(leaf.right()) - 6.5, 14.0);
-    assert_eq!(stored(&mut window), Some(value + 1.0));
+    assert_eq!(stored(&mut window), Some(day(2026, 12, 15)));
     Ok(())
 }

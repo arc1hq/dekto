@@ -18,7 +18,30 @@ pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 /// Main-thread chrome effect, replaceable by a counting implementation in tests.
 pub(crate) type CloseButtonEffect = Rc<dyn Fn(&Window, bool)>;
 
+/// How long a pending date digit buffer waits for another digit before it commits
+/// by itself (A1).
+const DATE_COMMIT_DELAY_MS: u64 = 500;
+
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
+
+/// The one pending-digit wake of the focused date field (A1): its task, and the
+/// buffer generation it was armed for.
+#[derive(Default)]
+pub(crate) struct DateTimer {
+    task: Option<gpui::Task<()>>,
+    generation: Option<u64>,
+    /// Wakes armed since the surface began.
+    #[cfg(test)]
+    pub(crate) starts: usize,
+}
+
+impl DateTimer {
+    /// Drops the task, which cancels its wake. The test counter keeps counting.
+    fn cancel(&mut self) {
+        self.task = None;
+        self.generation = None;
+    }
+}
 
 pub(crate) struct Surface {
     #[cfg(test)]
@@ -60,6 +83,7 @@ pub(crate) struct Surface {
     stepper_timer_deadline: Option<(crate::retained::stepper::Generation, std::time::Instant)>,
     #[cfg(test)]
     pub(crate) stepper_timer_starts: usize,
+    pub(crate) date_timer: DateTimer,
     modal_timer: Option<gpui::Task<()>>,
     tooltip_timer: Option<gpui::Task<()>>,
     tooltip_timer_deadline: Option<std::time::Instant>,
@@ -144,6 +168,7 @@ impl Surface {
                 surface
                     .renderer
                     .window_active(&surface.tree, window.is_window_active());
+                surface.arm_date_timer(cx);
                 cx.notify();
             });
         cx.set_global(crate::app_menu::CommandTarget {
@@ -209,6 +234,7 @@ impl Surface {
             stepper_timer_deadline: None,
             #[cfg(test)]
             stepper_timer_starts: 0,
+            date_timer: DateTimer::default(),
             modal_timer: None,
             tooltip_timer: None,
             tooltip_timer_deadline: None,
@@ -609,10 +635,14 @@ impl Surface {
         self.renderer.stop_stepper(&self.tree);
         self.stepper_timer = None;
         self.stepper_timer_deadline = None;
+        self.date_timer.cancel();
     }
 
-    /// Owns one cancellable repeat wake for the one native held Stepper.
+    /// Owns one cancellable repeat wake for the one native held Stepper, and settles
+    /// the date field's segment cursor and pending-digit wake (`arm_date_timer`),
+    /// since every input and commit that can move a hold can also move focus.
     pub(crate) fn arm_stepper_timer(&mut self, cx: &mut Context<Self>) {
+        self.arm_date_timer(cx);
         if self.failed || self.alert_open.get() {
             self.renderer.stop_stepper(&self.tree);
         }
@@ -660,6 +690,58 @@ impl Surface {
                 });
             }));
         }
+    }
+
+    /// Settles the date segment cursor with focus (a blur or deactivation commits the
+    /// buffer, a controlled replacement drops it), then owns the one 500 ms wake of a
+    /// pending digit buffer (A1): armed for the buffer's generation, replaced when a
+    /// digit or Backspace moves it, cancelled when the buffer commits or is dropped.
+    /// An idle field arms nothing and requests no frame. The activation observer calls
+    /// it after `window_active`, so deactivation commits; the frame its notify
+    /// requests delivers the `value_change`.
+    pub(crate) fn arm_date_timer(&mut self, cx: &mut Context<Self>) {
+        if self.failed {
+            self.date_timer.cancel();
+            return;
+        }
+        if self.renderer.settle_date(&mut self.tree) {
+            cx.notify();
+        }
+        let generation = self.renderer.date_deadline();
+        if generation == self.date_timer.generation {
+            return;
+        }
+        // Dropping the replaced task cancels its wake.
+        self.date_timer.cancel();
+        let Some(expected) = generation else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            self.date_timer.starts += 1;
+        }
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(DATE_COMMIT_DELAY_MS));
+        self.date_timer.generation = Some(expected);
+        self.date_timer.task = Some(cx.spawn(async move |surface, cx| {
+            timer.await;
+            let _ = surface.update(cx, |surface, cx| {
+                if surface.date_timer.generation != Some(expected) {
+                    return;
+                }
+                surface.date_timer.cancel();
+                if surface.failed {
+                    return;
+                }
+                let changed = surface.renderer.expire_date(&mut surface.tree, expected);
+                surface.arm_date_timer(cx);
+                surface.deliver_deferred(cx);
+                if changed {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Keeps one cancellable timer for all closing layers, including occluded windows.

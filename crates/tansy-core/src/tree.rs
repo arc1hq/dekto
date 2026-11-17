@@ -963,6 +963,49 @@ impl Tree {
         stepper.adjust(id, direction)
     }
 
+    /// Steps one segment of date Stepper `id` natively (`civil::date_step`: carry,
+    /// day clamp, then `[min, max]`) without changing the tree revision. O(1).
+    ///
+    /// # Errors
+    /// Refuses a missing node, another kind, a numeric Stepper, a disabled one and an
+    /// exhausted value revision, each leaving the tree unchanged.
+    pub fn step_stepper_date(
+        &mut self,
+        id: NodeId,
+        segment: crate::DateSegment,
+        direction: crate::StepperDirection,
+    ) -> Result<crate::StepperAdjust, crate::StepperAdjustError> {
+        self.date_stepper(id)?.step_date(id, segment, direction)
+    }
+
+    /// Stores a native edit of date Stepper `id` (typed digits), clamped to
+    /// `[min, max]`, without changing the tree revision. Returns whether the value
+    /// changed. O(1).
+    ///
+    /// # Errors
+    /// The same refusals as [`Tree::step_stepper_date`], each leaving the tree
+    /// unchanged.
+    pub fn set_stepper_date(
+        &mut self,
+        id: NodeId,
+        value: i32,
+    ) -> Result<bool, crate::StepperAdjustError> {
+        self.date_stepper(id)?.set_date(id, value)
+    }
+
+    fn date_stepper(
+        &mut self,
+        id: NodeId,
+    ) -> Result<&mut crate::StepperProps, crate::StepperAdjustError> {
+        let slot = self
+            .slot(id)
+            .map_err(|_| crate::StepperAdjustError::Missing { id })?;
+        match &mut self.node_mut(slot).kind {
+            NodeKind::Element(Kind::Stepper(stepper)) => Ok(stepper.as_mut()),
+            _ => Err(crate::StepperAdjustError::Kind { id }),
+        }
+    }
+
     /// Replaces the selection of input `id` from a native pointer gesture. Not reachable
     /// from the protocol. Text and composition are untouched; the edit revision
     /// advances only when the selection changes. The tree revision never changes.
@@ -5457,6 +5500,44 @@ mod stepper_tests {
             value_change: true,
             ..crate::StepperProps::default()
         }))
+    }
+
+    #[test]
+    fn exhausted_date_revision_refuses_native_date_edits_atomically()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        tree.apply(batch(vec![Op::Create {
+            id,
+            kind: Kind::Stepper(Box::new(crate::StepperProps {
+                date: Some(Box::default()),
+                min: f64::from(crate::MIN_DAY),
+                max: f64::from(crate::MAX_DAY),
+                ..crate::StepperProps::default()
+            })),
+        }]))?;
+        let slot = tree.slot(id)?;
+        let NodeKind::Element(Kind::Stepper(stepper)) = &mut tree.node_mut(slot).kind else {
+            unreachable!("test created a stepper");
+        };
+        stepper.state.set_revision_for_test(crate::MAX_ID);
+        let before = tree.clone();
+        assert_eq!(
+            tree.set_stepper_date(id, 5),
+            Err(crate::StepperAdjustError::Revision { id })
+        );
+        assert_eq!(
+            tree.step_stepper_date(
+                id,
+                crate::DateSegment::Month,
+                crate::StepperDirection::Increment
+            ),
+            Err(crate::StepperAdjustError::Revision { id })
+        );
+        assert_eq!(tree, before);
+        // An unchanged value needs no revision.
+        assert_eq!(tree.set_stepper_date(id, 0), Ok(false));
+        Ok(())
     }
 
     #[test]

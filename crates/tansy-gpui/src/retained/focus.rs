@@ -1352,7 +1352,7 @@ impl Renderer {
                     self.focus.reveal = Some(destination);
                 }
                 return true;
-            } else if self.navigation_key(tree, name, modifiers) {
+            } else if self.navigation_key(tree, name, text, modifiers) {
                 return true;
             } else if name == "tab" {
                 if self.menu_scope().is_none() {
@@ -1397,8 +1397,19 @@ impl Renderer {
         false
     }
 
-    fn navigation_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
-        self.keyboard_reorder(tree, name, modifiers)
+    /// Field and navigation keys of the focused node, after layers, menus and type-ahead
+    /// and before Tab traversal and Enter/Space activation. A focused date field goes
+    /// first, so it owns its segment keys before reorder, list and group navigation;
+    /// that costs one emptiness test while the tree has no date leaf.
+    fn navigation_key(
+        &mut self,
+        tree: &mut Tree,
+        name: &str,
+        text: &str,
+        modifiers: Modifiers,
+    ) -> bool {
+        (!self.date_fields.is_empty() && self.route_date_key(tree, name, text, modifiers))
+            || self.keyboard_reorder(tree, name, modifiers)
             || (self.focus.selectable_list && self.key_outline(tree, name, modifiers))
             || (self.focus.selectable_list && self.key_list_selection(tree, name, modifiers))
             || self.group_key(tree, name, modifiers)

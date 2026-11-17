@@ -418,6 +418,11 @@ impl Element for SurfaceElement {
                         // first, so the input method may already have committed it.
                         surface.commit_composition(cx);
                         let Surface { tree, renderer, .. } = surface;
+                        // So does a date field's pending digit buffer; the early returns
+                        // below still repaint the committed segment.
+                        if renderer.press_date(tree) {
+                            cx.notify();
+                        }
                         // A divider drag focuses, presses, selects and arms nothing; a
                         // disclosure slot press only focuses its list and posts intent.
                         if renderer.press_divider(tree, event.position)
@@ -465,6 +470,8 @@ impl Element for SurfaceElement {
                         );
                         // Last, so an input, slider or text selection keeps its drag.
                         renderer.arm_reorder(tree, event.position);
+                        // The press committed any pending date digits: disarm their wake.
+                        surface.arm_date_timer(cx);
                         cx.notify();
                         (surface.renderer.focus_events(), surface.event.clone())
                     });

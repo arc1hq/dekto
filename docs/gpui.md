@@ -5140,3 +5140,99 @@ DP-7 tests bound a key at 4·(`columns` + depth) visits over 1,000 cells and 100
 including sparse grids where both walks run their full length. Calendar dates outside
 min/max are simply not focusable, so Up/Down onto one lands on the nearest in-range
 date between, and stays put when there is none.
+
+### Date field keys
+
+DP-4. The keyboard, pointer and pending-digit timer of a date Stepper. All of it is
+native and runs with JS blocked: typing, stepping, the timer commit and held arrows
+store the value in core, post `value_change` and repaint without a JS round trip.
+
+**Segment cursor.** `DateFields` keeps it for the one focused date leaf: the leaf
+(`focused`), its selected segment and its pending `PendingDigits` (in the leaf entry
+DP-3 paints from), the value revision the buffer started against, and a generation
+that moves on every buffer edit and clear. `Renderer::settle_date` keeps it in line
+with Tansy focus. A blurred leaf commits its buffer and loses its cursor, so its next
+focus starts fresh. A newly focused leaf enters at the pattern's first segment, or its
+last when the key was Shift-Tab. On window deactivation the focused leaf commits. A
+buffer whose value revision moved (JS replaced a controlled value) or whose leaf became
+disabled is dropped, never committed. Destroying the leaf drops the buffer with no
+event. `Surface::arm_date_timer` runs the settle; `arm_stepper_timer` calls it first,
+so every site that already re-arms the Stepper hold (key dispatch, presses, commits,
+`cancel_press`) settles the cursor too, and the activation observer calls it after
+`window_active`. With no date leaf the settle is one emptiness test.
+
+**Keys.** `route_date_key` is the first of `navigation_key`'s alternatives, so it runs
+after layer cancel, the menus and type-ahead, and before reorder, list and group
+navigation, Tab traversal and Enter/Space activation. It is reached only when the
+renderer has a date leaf, and acts only when the focus target is one (one hash
+lookup). `date_key` is `#[cold]`. Chords with Control, Alt, Cmd or Fn have no field
+meaning. Key events still reach JS for every key, consumed or not.
+
+| Key                                                                    | Behaviour                                                                                                                                                   | Consumed           |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Right / Left                                                           | Commit, then the next or previous segment, wrapping.                                                                                                        | yes                |
+| Tab / Shift-Tab                                                        | Commit. Inner: the next or previous segment. At the last (first) segment, ordinary traversal leaves the field (R3).                                         | inner yes, edge no |
+| Up / Down, OS repeats included                                         | `adjust_stepper`: commit, then `Tree::step_stepper_date` on the same segment. An unchanged value posts nothing. On an empty buffer, steps the stored value. | yes                |
+| Digit (`key_char` `0`–`9` or one of the locale's digits)               | `PendingDigits::push`. `Pending` buffers and re-arms the timer. `Complete` and `Rejected` (A3, the digit dropped) commit at once and keep the segment.      | yes                |
+| A pattern literal's character (no whitespace, no bidi or format marks) | Commit, then the next segment. At the last segment it only commits.                                                                                         | yes                |
+| Backspace / Delete                                                     | Pop the buffer's last digit, or start an empty buffer (A5).                                                                                                 | yes                |
+| Escape, Home, End, PageUp, PageDown, Enter, Space, letters             | No field meaning; routing is unchanged and a buffer stays pending.                                                                                          | no                 |
+
+A commit is `PendingDigits::commit` against the live value, min and max (A4), stored
+through `Tree::set_stepper_date` when the value changes. Commit points: `Complete`,
+`Rejected`, the timer, a segment move, Tab, a separator, Up/Down, blur, window
+deactivation and any primary press (`press_date`, at the press's start, beside the
+composition commit). An empty or all-zero buffer commits to the stored value.
+
+Decisions:
+
+- **Controlled replacement.** A value request from JS while digits are pending drops
+  the buffer: the digits were typed against a value the user no longer sees. Core's
+  reply is the only event.
+- **Empty buffer and the timer.** An empty buffer counts as pending: Backspace arms
+  (and re-arms) the 500 ms wake, whose commit redisplays the stored value (A5 lists the
+  timer among an empty buffer's commit points). Only a cursor with no buffer is idle.
+- **A separator at the last segment** commits and stays, as Tab does not wrap.
+- **Shift-Tab entry.** The key sets an entry flag. The surface's settle after the key
+  consumes it when it focuses a date leaf, and otherwise clears it, unless a list
+  traversal is still pending (`focus.traversal`). That traversal lands later
+  (`finish_traversal`), and should then still enter at the last segment. No test covers
+  the list case. Every primary press clears the flag, so a field a press focuses
+  always enters at its first segment.
+- **Event order on blur.** A blur by Tab or by a press commits before focus moves. Any
+  other blur (focus validation after a commit, a modal restore) commits at the next
+  settle, so its `value_change` follows the `blur` event.
+
+**Timer (A1).** `Surface::date_timer` owns at most one task. `arm_date_timer` compares
+the renderer's `date_deadline()` (the buffer generation while a buffer exists, else
+`None`) with the generation it armed. A different one drops the task, which cancels it,
+and spawns one `background_executor().timer(500 ms)`. The wake checks its generation
+again, commits through `expire_date`, re-arms (to nothing) and notifies for a frame. An
+idle field arms nothing and requests no frame. A fatal apply, window close and app quit
+cancel it with the Stepper timer. Tests drive it with `advance_clock`.
+
+**Pointer.** Any primary press first commits pending digits. A press on a date leaf
+outside its arrows takes pointer focus (not keyboard-visible) and selects the segment
+under the pointer, else the horizontally nearest one, from the rectangles DP-3
+recorded (so `date_segments` is now a test probe only). A press on the arrows steps
+the selected segment. A field the press just focused has no cursor yet, so that is the
+first segment. The hold stores the segment at press-down, and its repeats step it even
+if a key moves the cursor. Core's `repeatable` is exact in date mode for every segment
+(any step moves towards its bound), so a held arrow stops at max or min. Arrow dimming
+(`stepper::Unavailable::of`) now ignores `wraps` in date mode, which never wraps: Up dims
+at max and Down at min. DP-3 dimmed neither, because date mode leaves `wraps` at its
+default `true`.
+
+**IME.** The leaf registers no platform text handler (`focused_input` is `None`), so
+digits arrive as plain key events. A digit outside ASCII and the locale's own ten is
+not accepted.
+
+**Core.** Two O(1) native setters, beside `adjust_stepper`: `Tree::step_stepper_date`
+(`civil::date_step`, returning `StepperAdjust`) and `Tree::set_stepper_date` (clamped
+to `[min, max]`). Neither changes the tree revision. Both refuse a missing node, another
+kind, a numeric Stepper (`StepperAdjustError::NotDate`), a disabled one and an
+exhausted value revision, leaving the tree unchanged.
+
+Not verified: every pointer rule (DP-0's pointer calibration was blocked, so they are
+the design defaults), and the look of a pending or blank segment on screen. DP-9
+checks both.

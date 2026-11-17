@@ -196,7 +196,8 @@ pub fn date_step(
 }
 
 /// Result of appending a digit. Rejection preserves the buffer and tells the
-/// renderer to commit it (A3); completion tells it to commit and advance.
+/// renderer to commit it (A3); completion tells it to commit at once and keep the
+/// same segment selected (P2: typing never advances; a separator does).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushOutcome {
     /// More digits may be appended.

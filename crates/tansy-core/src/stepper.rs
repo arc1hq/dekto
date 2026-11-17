@@ -61,6 +61,12 @@ pub enum StepperAdjustError {
         /// Requested identity.
         id: NodeId,
     },
+    /// A date-segment edit reached a numeric Stepper.
+    #[error("stepper {id:?} is not in date mode")]
+    NotDate {
+        /// Requested identity.
+        id: NodeId,
+    },
 }
 
 /// Core-owned live value and monotonic value revision, independent of the tree revision.
@@ -119,6 +125,13 @@ impl StepperState {
         self.revision += 1;
         Ok(true)
     }
+}
+
+/// A date leaf's live value and bounds as epoch days.
+struct DateDays {
+    value: i32,
+    min: i32,
+    max: i32,
 }
 
 /// `-0.0 + 0.0` is `+0.0` and every other value is unchanged.
@@ -298,6 +311,66 @@ impl StepperProps {
             changed,
             repeatable: self.repeatable(direction),
         })
+    }
+
+    /// A date leaf's live value, min and max as epoch days. Validation keeps each an
+    /// integer in the civil range, so the casts are exact.
+    fn date_days(&self, id: NodeId) -> Result<DateDays, StepperAdjustError> {
+        if self.date.is_none() {
+            return Err(StepperAdjustError::NotDate { id });
+        }
+        if self.disabled {
+            return Err(StepperAdjustError::Disabled { id });
+        }
+        let day = |value: f64| {
+            debug_assert!(
+                value.fract() == 0.0
+                    && (f64::from(crate::MIN_DAY)..=f64::from(crate::MAX_DAY)).contains(&value)
+            );
+            // An integer in the civil range by date-mode validation.
+            #[allow(clippy::cast_possible_truncation)]
+            let day = value as i32;
+            day
+        };
+        Ok(DateDays {
+            value: day(self.state.value),
+            min: day(self.min),
+            max: day(self.max),
+        })
+    }
+
+    /// Steps one date segment with carry and the day clamp, then clamps to
+    /// `[min, max]` (`civil::date_step`). `repeatable` follows the day rule, which is
+    /// exact for every segment: a step changes the value unless it is at the bound
+    /// it moves towards.
+    pub(crate) fn step_date(
+        &mut self,
+        id: NodeId,
+        segment: crate::DateSegment,
+        direction: StepperDirection,
+    ) -> Result<StepperAdjust, StepperAdjustError> {
+        let days = self.date_days(id)?;
+        let next = crate::date_step(days.value, segment, direction, days.min, days.max);
+        let changed = self
+            .state
+            .set(f64::from(next))
+            .map_err(|_| StepperAdjustError::Revision { id })?;
+        Ok(StepperAdjust {
+            changed,
+            repeatable: self.repeatable(direction),
+        })
+    }
+
+    /// Stores a native date edit, clamped to the civil range and `[min, max]`.
+    pub(crate) fn set_date(&mut self, id: NodeId, value: i32) -> Result<bool, StepperAdjustError> {
+        let days = self.date_days(id)?;
+        let value = value
+            .clamp(crate::MIN_DAY, crate::MAX_DAY)
+            .max(days.min)
+            .min(days.max);
+        self.state
+            .set(f64::from(value))
+            .map_err(|_| StepperAdjustError::Revision { id })
     }
 
     pub(crate) fn validate_date_value(&self, id: NodeId, value: f64) -> Result<(), Reason> {

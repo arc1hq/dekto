@@ -9,8 +9,8 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tansy_core::{
-    Batch, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch, StepperAdjustError,
-    StepperDirection, StepperProps, Tree, ValueChange,
+    Batch, DateSegment, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch,
+    StepperAdjustError, StepperDirection, StepperProps, Tree, ValueChange,
 };
 
 /// Session identity, independent of both tree and numeric revisions.
@@ -30,6 +30,8 @@ pub(super) struct Hold {
     generation: Generation,
     focus_target: Option<NodeId>,
     direction: StepperDirection,
+    /// A date leaf's segment selected at press-down; every repeat steps it.
+    segment: Option<DateSegment>,
     phase: Phase,
     deadline: Option<Instant>,
     inside: bool,
@@ -180,12 +182,22 @@ impl Renderer {
             return true;
         }
         self.pointer_focus(tree, Some(id));
+        let date = declaration(tree, id).is_some_and(|props| props.date.is_some());
         let Some(direction) = self.stepper_half(tree, id, position) else {
+            if date {
+                self.press_date_segment(tree, id, position);
+            }
             return true;
         };
+        // The arrows step the selected segment: the first one when the press focused
+        // the field, since a blurred leaf keeps no cursor.
+        let segment = date.then(|| {
+            self.settle_date_cursor(tree);
+            self.date_fields.selected(id)
+        });
         let autorepeat = declaration(tree, id).is_some_and(|props| props.autorepeat);
         self.stepper_generation.0 = self.stepper_generation.0.wrapping_add(1);
-        let Some(adjust) = self.adjust_stepper(tree, id, direction) else {
+        let Some(adjust) = self.adjust_stepper_segment(tree, id, direction, segment) else {
             return true;
         };
         let repeatable = adjust.repeatable();
@@ -199,6 +211,7 @@ impl Renderer {
             generation: self.stepper_generation,
             focus_target: self.focus.target,
             direction,
+            segment,
             phase: Phase::Initial,
             deadline: (autorepeat && repeatable).then(|| now + Duration::from_millis(500)),
             inside: true,
@@ -207,41 +220,75 @@ impl Renderer {
     }
 
     /// Native edit shared by pointer, keys and accessibility. Errors never change value.
+    /// A date leaf commits its pending digits, then steps its selected segment (A2).
     pub(crate) fn adjust_stepper(
         &mut self,
         tree: &mut Tree,
         id: NodeId,
         direction: StepperDirection,
     ) -> Option<tansy_core::StepperAdjust> {
+        let segment = declaration(tree, id)
+            .is_some_and(|props| props.date.is_some())
+            .then(|| {
+                self.commit_date(tree, id);
+                self.date_fields.selected(id)
+            });
+        self.adjust_stepper_segment(tree, id, direction, segment)
+    }
+
+    /// One native step: of `segment` for a date leaf (carry, day clamp, `[min, max]`),
+    /// by `step` for a numeric Stepper (`segment` is `None`).
+    fn adjust_stepper_segment(
+        &mut self,
+        tree: &mut Tree,
+        id: NodeId,
+        direction: StepperDirection,
+        segment: Option<DateSegment>,
+    ) -> Option<tansy_core::StepperAdjust> {
         if !self.shown(tree, id) || !self.in_focus_scope(tree, id) {
             return None;
         }
-        match tree.adjust_stepper(id, direction) {
+        let result = match segment {
+            Some(segment) => tree.step_stepper_date(id, segment, direction),
+            None => tree.adjust_stepper(id, direction),
+        };
+        match result {
             Ok(adjust) => {
                 if adjust.changed() {
-                    self.a11y_values_changed();
-                    if let Some(props) = declaration(tree, id)
-                        .filter(|props| props.value_change || props.value.is_some())
-                    {
-                        let state = &props.state;
-                        let Ok(change) = ValueChange::new(state.value(), state.revision()) else {
-                            unreachable!("core validates numeric snapshots");
-                        };
-                        self.focus.post(Event {
-                            node: id,
-                            kind: EventKind::ValueChange(change),
-                        });
-                    }
+                    self.stepper_value_changed(tree, id);
                 }
                 Some(adjust)
             }
             Err(error) => {
-                if matches!(error, StepperAdjustError::Revision { .. }) {
-                    self.stepper_diagnostics
-                        .push(crate::RenderDiagnostic::StepperRevision { stepper: id });
-                }
+                self.stepper_refused(id, error);
                 None
             }
+        }
+    }
+
+    /// After a native value change: accessibility refreshes, and a subscribed or
+    /// controlled Stepper posts `value_change`.
+    pub(super) fn stepper_value_changed(&mut self, tree: &Tree, id: NodeId) {
+        self.a11y_values_changed();
+        if let Some(props) =
+            declaration(tree, id).filter(|props| props.value_change || props.value.is_some())
+        {
+            let state = &props.state;
+            let Ok(change) = ValueChange::new(state.value(), state.revision()) else {
+                unreachable!("core validates numeric snapshots");
+            };
+            self.focus.post(Event {
+                node: id,
+                kind: EventKind::ValueChange(change),
+            });
+        }
+    }
+
+    /// A refused native edit changes nothing; an exhausted revision is reported.
+    pub(super) fn stepper_refused(&mut self, id: NodeId, error: StepperAdjustError) {
+        if matches!(error, StepperAdjustError::Revision { .. }) {
+            self.stepper_diagnostics
+                .push(crate::RenderDiagnostic::StepperRevision { stepper: id });
         }
     }
 
@@ -342,9 +389,10 @@ impl Renderer {
         if hold.deadline.is_none_or(|deadline| now < deadline) {
             return feedback_changed;
         }
-        let (id, direction, inside) = (hold.node, hold.direction, hold.inside);
+        let (id, direction, segment, inside) =
+            (hold.node, hold.direction, hold.segment, hold.inside);
         let adjust = inside
-            .then(|| self.adjust_stepper(tree, id, direction))
+            .then(|| self.adjust_stepper_segment(tree, id, direction, segment))
             .flatten();
         if inside && adjust.is_none() {
             return self.stop_stepper(tree) || feedback_changed;
@@ -417,9 +465,12 @@ pub(super) struct Unavailable {
 impl Unavailable {
     /// A non-wrapping Stepper's arrow is unavailable while one step would not change its
     /// live value (core's `repeatable` rule), so a value that reaches a bound by any path
-    /// dims that arrow in the next frame. A wrapping Stepper never dims an arrow.
+    /// dims that arrow in the next frame. A wrapping Stepper never dims an arrow. Date
+    /// mode never wraps, whatever `wraps` holds: Up dims at max and Down at min, for
+    /// every segment, because any segment's step moves the date towards its bound.
     pub(super) fn of(props: &StepperProps) -> Self {
-        let blocked = |direction| !props.wraps && !props.repeatable(direction);
+        let wraps = props.wraps && props.date.is_none();
+        let blocked = |direction| !wraps && !props.repeatable(direction);
         Self {
             increment: blocked(StepperDirection::Increment),
             decrement: blocked(StepperDirection::Decrement),
