@@ -162,7 +162,7 @@ fn assert_at_rest(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) {
 #[test]
 fn a_new_area_flashes_once_then_rests_hidden_without_frames_or_timers() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
     assert_eq!(reads.get(), 1);
@@ -218,7 +218,7 @@ fn a_new_area_flashes_once_then_rests_hidden_without_frames_or_timers() -> TestR
 #[test]
 fn scrolling_shows_at_once_and_holds_until_half_a_second_after_the_last_scroll() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mounted_at_rest(cx, &view)?;
     wheel(cx, &view, -100.0)?;
     assert_eq!(bars(cx), [shade(1.0)]);
@@ -263,7 +263,7 @@ fn scrolling_shows_at_once_and_holds_until_half_a_second_after_the_last_scroll()
 #[test]
 fn hover_holds_a_shown_indicator_and_leaving_restarts_the_hold() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mounted_at_rest(cx, &view)?;
     let viewport = painted(cx, &view, id(VIEWPORT)).ok_or("viewport not painted")?;
     let strip = point(viewport.right() - px(5.0), viewport.center().y);
@@ -306,7 +306,7 @@ fn hover_holds_a_shown_indicator_and_leaving_restarts_the_hold() -> TestResult {
 #[test]
 fn legacy_scrollers_always_show_and_activation_rereads_the_style() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(false))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
     commit(cx, &view, list())?;
@@ -352,7 +352,7 @@ fn legacy_scrollers_always_show_and_activation_rereads_the_style() -> TestResult
 #[test]
 fn reduce_motion_skips_the_fades_and_the_timer_alone_hides() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
@@ -382,7 +382,7 @@ fn reduce_motion_skips_the_fades_and_the_timer_alone_hides() -> TestResult {
 #[test]
 fn a_keyboard_focus_reveal_shows_the_indicator_and_one_that_moves_nothing_does_not() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mounted_rows_at_rest(cx, &view, true)?;
     // Rows 0 to 9 fill the 200 pt viewport: focusing them scrolls nothing.
     for _ in 0..10 {
@@ -412,7 +412,7 @@ fn a_keyboard_focus_reveal_shows_the_indicator_and_one_that_moves_nothing_does_n
 #[test]
 fn a_wheel_under_a_still_pointer_on_the_strip_holds_the_bar() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mounted_at_rest(cx, &view)?;
     let viewport = painted(cx, &view, id(VIEWPORT)).ok_or("viewport not painted")?;
     let strip = point(viewport.right() - px(5.0), viewport.center().y);
@@ -439,7 +439,7 @@ fn a_wheel_under_a_still_pointer_on_the_strip_holds_the_bar() -> TestResult {
 #[test]
 fn growing_content_at_rest_shows_nothing() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mounted_at_rest(cx, &view)?;
     let starts = timer_starts(cx, &view);
     let mut ops = Vec::new();
@@ -465,7 +465,7 @@ fn growing_content_at_rest_shows_nothing() -> TestResult {
 fn a_multiline_input_hides_its_bar_at_rest_and_shows_it_while_scrolling() -> TestResult {
     const INPUT: u64 = 65536;
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
     // Three 20 pt rows tall, ten lines long.

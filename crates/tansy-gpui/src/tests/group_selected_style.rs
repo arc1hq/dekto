@@ -1,5 +1,6 @@
 //! Protocol v49: `selected_style` on a focus group's selected cell applies natively
 //! while the group holds focus in the active window, with no batch from JS.
+use crate::tests::OpenActive;
 use crate::{
     application::Surface,
     selection_colors::{SelectionColors, TestReader},
@@ -136,7 +137,7 @@ impl Harness {
         app.update(|cx| {
             cx.set_global(TestReader(Rc::new(|_| SelectionColors::FALLBACK)));
         });
-        let (view, cx) = app.add_window_view(test_surface);
+        let (view, cx) = app.add_active_window_view(test_surface);
         Self {
             cx: cx.clone(),
             view,

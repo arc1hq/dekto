@@ -44,7 +44,8 @@ struct Harness {
 impl Harness {
     fn new(scale: Option<f32>, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut harness = Self {
             entity,
             cx: cx.clone(),

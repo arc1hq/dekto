@@ -162,7 +162,7 @@ impl Window {
         let events: Rc<RefCell<Vec<Event>>> = Rc::default();
         let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let window = app.open_window(size(px(640.0), px(480.0)), move |window, cx| {
+        let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,
@@ -173,7 +173,6 @@ impl Window {
             .root(&mut app)
             .unwrap_or_else(|_| unreachable!("new test window has a root"));
         let mut cx = VisualTestContext::from_window(window.into(), &app);
-        cx.update(|window, _| window.activate_window());
         commit(&mut cx, &view, ops)?;
         events.borrow_mut().clear();
         Ok(Self { view, cx, events })

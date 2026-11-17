@@ -28,7 +28,7 @@ fn command() -> ClipboardCommand {
 fn fifo_write_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let window = cx.add_window(move |window, cx| {
+    let window = cx.add_active_window(move |window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event)),
             window,
@@ -116,7 +116,7 @@ fn fifo_write_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
 #[gpui::test]
 fn queued_write_after_close_or_fatal_never_calls_platform(cx: &mut TestAppContext) {
     for close_window in [true, false] {
-        let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let (commands, receiver) = async_channel::bounded(2);
         let (quit, _) = async_channel::bounded(1);
         let handle = Handle {

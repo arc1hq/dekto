@@ -6087,3 +6087,142 @@ so that at 2x the 15 x 9 px box lies on pixel edges, as AppKit's does.
 - Dark inks;
 - whether the active pop-up button's accent box and white chevrons should be built;
 - that the ComboBox mark sits where CUA-3 measured AppKit's.
+
+## Initial window activation (INACT-1)
+
+A surface starts in the activation state its window has when it is built, not in
+"active". `Surface::new` calls `Surface::activation_changed`, the same method the
+`observe_window_activation` subscription runs on every later change. So the initial
+state and every change share one path. While the window is inactive, that path draws
+no focus ring, grey Stepper and date chevrons, and inactive selection fills.
+`Renderer::window_active` returns early only when the flag already matches. The flag
+starts at "active", so an initial inactive call is never swallowed. An initial active
+call is a no-op.
+
+**What GPUI reports at the pinned commit (`58e29b6`):**
+
+- `Window::new` opens the platform window first (`gpui/src/window.rs:1677`). It then
+  seeds `Window::active` from `PlatformWindow::is_active()` (`window.rs:1716`).
+  `is_window_active` returns that cell (`window.rs:3204`).
+- On macOS `is_active` is `isKeyWindow` (`gpui_macos/src/window.rs:1848`). With
+  `focus` and `show` set, which `WindowOptions` defaults to (`gpui/src/platform.rs:2801`),
+  `MacWindow::open` (`gpui_macos/src/window.rs:985`, reached from the platform's
+  `open_window`, `platform.rs:768`) calls `makeKeyAndOrderFront`
+  (`gpui_macos/src/window.rs:1314`). This happens before `Window::new` reads
+  `is_active`.
+- `App::open_window` builds the root view (`gpui/src/app.rs:1616`) before the first
+  `window.draw` (`app.rs:1625`). The surface's creation-time state is therefore the
+  state of the first frame.
+- Later changes come from `windowDidBecomeKey:` and `windowDidResignKey:`. AppKit sends
+  them to `window_did_change_key_status` (`gpui_macos/src/window.rs:3217`), which
+  spawns the activate callback on the foreground executor. That callback sets
+  `Window::active` and runs the activation observers (`gpui/src/window.rs:2181–2193`).
+  The observer is registered after the platform window opens, but the callback runs
+  later on the executor, so a window that becomes key during creation still delivers
+  one activation callback. It finds the flag already active and changes nothing.
+- The test platform's `TestWindow::is_active` is always `false`
+  (`gpui/src/platform/test/window.rs:432`). Its `activate` goes through
+  `set_active_window`, which delivers the change on the next park
+  (`platform/test/platform.rs:391–410`). Activating a window that is already the
+  active one delivers nothing. An activation also runs `bounds_changed`, which
+  re-reads the platform scale factor (`window.rs:3004`).
+
+**First frame in each case:**
+
+| Case                                         | `is_active()` when built     | First frame              | Later                                                |
+| -------------------------------------------- | ---------------------------- | ------------------------ | ---------------------------------------------------- |
+| App already frontmost, window opens key      | true                         | active look              | the deferred `didBecomeKey` callback changes nothing |
+| Window opened while another app is frontmost | false                        | inactive look            | flips to active on the first real activation         |
+| App launch, however it is started            | AppKit decides; not verified | the state AppKit reports | the observer flips it once the window is key         |
+
+**Launch order (INACT-1b).** `run_with_environment` asks for activation,
+`cx.activate(true)`, before it opens the window, not after `ready` as it did before.
+The surface takes its first state from `isKeyWindow` when it is built, and a window
+can only be key in an active app, so activating first is what gives an ordinary launch
+the chance to build its surface active. The order is valid at that point:
+
+- The run callback is invoked from `applicationDidFinishLaunching:`
+  (`gpui_macos/src/platform.rs:1316`, the call at `:1349`), after the activation
+  policy is set (`:1320`).
+- `App::activate` (`gpui/src/app.rs:1641`) calls the platform's `activate`, which on
+  macOS is only `NSApplication activateIgnoringOtherApps:`
+  (`gpui_macos/src/platform.rs:647–650`). It reads no window and needs none.
+- The window opens after it and `MacWindow::open` still calls `makeKeyAndOrderFront`
+  (`gpui_macos/src/window.rs:1314`).
+- On Linux and Windows `activate` does nothing (`gpui_linux/src/linux/platform.rs:755`,
+  `gpui_windows/src/platform.rs:694`), so the order changes nothing there.
+
+Whether AppKit makes the app active synchronously inside that call, so that
+`isKeyWindow` is already true when `Window::new` reads it, is runtime behaviour this
+source cannot show. If it is asynchronous, the third row still applies: the surface is
+built inactive and the observer flips it when the window becomes key, as before the
+reorder. No test can cover this. The test platform's `is_active` is hard-coded
+`false` and `run_with_environment` needs the real platform. Only an on-screen launch
+can confirm it.
+
+`run_with_environment` opens Tansy's only native window. Sheets, modals, popovers,
+tooltips and menus are layers inside that surface. Alerts are AppKit sheets on that
+window (`crate::prompt::native`) and open no surface. `Headless` and the accessibility
+measurement harness are test-support windows, covered below.
+
+Before INACT-1 the second row drew the active look until the first activation change.
+At launch the tree holds only the root until JS commits, so a frame drawn before
+activation settles is usually the bare background.
+
+**Audit of other activation-keyed state:**
+
+- Selection colours are read at install (`install_selection_colors`), whatever the
+  activation state.
+- The motion preference is read when `follow_motion` installs it.
+- The environment locale is captured when `environment::install` runs.
+
+None of these waits for an activation. The creation-time sync runs before
+`install_selection_colors`, so an active window reads the platform colours once. The
+tooltip, press, date-timer and Stepper-timer work on the inactive branch has nothing
+to act on at creation. A test asserts that the initial inactive sync posts no event
+and arms no timer.
+
+**Test harnesses (INACT-1b):** every test window is active, as it effectively was
+before INACT-1, unless its test is about an inactive window.
+
+- Unit tests open windows through `tests::OpenActive`
+  (`add_active_window_view`, `add_active_window`, `open_active_window`). Each is
+  GPUI's opener followed by `headless::activate`.
+- `Headless::build` and the accessibility measurement harness call
+  `headless::activate` too.
+- `headless::activate` activates through the platform path, parks so the change lands
+  before the caller commits or installs anything, and puts back a scale the test set
+  before it. The activation's `bounds_changed` would otherwise reset that scale to the
+  test platform's 2x.
+- The surface is built while the window is still inactive and is then activated once.
+  So it draws one more frame before the test's first commit than it did before
+  INACT-1, or two when the build set a scale: one at the platform's 2x, then one after
+  the scale is put back. With the restore removed, 16 tests fail.
+- An opener on an app that already has a window deactivates that window. In the 17
+  tests that open several windows on one app, each window is finished with before the
+  next one opens.
+
+GPUI's raw openers remain only where a test needs an inactive window or a second one:
+
+- the `field_ring`, `date_field` and `selection_emphasis` harnesses, which can also
+  open the inactive windows that INACT-1's tests need;
+- the `selection_colors` platform-read test, which opens an empty window with no
+  surface;
+- the throwaway second windows in `environment` and `selection_emphasis`. Those tests
+  are about another window's close, and activating that window would deactivate the
+  window under test.
+
+Whether a test's outcome depends on the activation was measured. With the opener's
+activation removed, 180 tests fail, all of them in harnesses that were activated
+before INACT-1 or by INACT-1. No test in the 53 files INACT-1 left unactivated changes
+outcome, so none of their assertions held only because the window was inactive.
+
+One test, `list::two_measured_lists_and_a_nested_list_share_tokens_and_rotate`, was
+sensitive to the extra frame. The test failed after one extra frame even without any
+activation. List row work rotates on `measurement_frame`, which counts every frame the
+surface has drawn. So which viewport a given frame favours depends on how many frames
+came before the commit. The test compared the discovery frame with the next one, and
+that comparison held only for one parity. It now asserts that each later frame changes
+the favoured viewport. That check holds after 0 to 6 earlier frames, which covers the
+rotation's full period: `% 2` while discovering, `% 3` after. It still fails when
+rotation is removed.

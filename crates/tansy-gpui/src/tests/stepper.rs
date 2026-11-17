@@ -17,7 +17,7 @@ impl Harness {
         *props.props.style = sized(20.0, 26.0);
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
-        let (view, cx) = app.add_window_view(move |window, cx| {
+        let (view, cx) = app.add_active_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,

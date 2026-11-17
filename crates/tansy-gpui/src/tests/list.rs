@@ -72,7 +72,8 @@ fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal: bool) {
 fn only_the_window_has_derived_state_and_scrolling_realizes_rows() -> TestResult {
     for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(cx, &entity, rows(500, axis, Some(0.0))?)?;
         let horizontal = axis == ListAxis::Horizontal;
         let visible = if horizontal { 10 } else { 5 };
@@ -133,7 +134,8 @@ fn only_the_window_has_derived_state_and_scrolling_realizes_rows() -> TestResult
 #[::core::prelude::v1::test]
 fn off_window_hidden_toggle_updates_positions_without_reading_siblings() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(500, ListAxis::Vertical, Some(0.0))?)?;
     let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
     commit(
@@ -165,7 +167,8 @@ fn text_edits_are_lazy_and_scrolling_work_does_not_depend_on_row_count() -> Test
     let mut visits = Vec::new();
     for count in [5_000, 20_000] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(count, ListAxis::Vertical, Some(0.0))?;
         for index in 0..count {
             ops.extend([
@@ -255,7 +258,8 @@ fn tab_reveals_off_window_rows_and_focus_survives_scrolling() -> TestResult {
 #[::core::prelude::v1::test]
 fn structural_commit_rebuilds_once_and_moves_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
     let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
     commit(
@@ -312,7 +316,7 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
         for hidden in [false, true] {
             let mut app = TestAppContext::single();
             let (entity, cx) =
-                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             let mut ops = rows(8, axis, Some(10_000.0))?;
             for op in &mut ops {
                 if let Op::Create {
@@ -387,8 +391,8 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
                 })
                 .collect();
             let mut reference_app = TestAppContext::single();
-            let (reference_entity, reference_cx) =
-                reference_app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let (reference_entity, reference_cx) = reference_app
+                .add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             commit(reference_cx, &reference_entity, reference)?;
             let actual: Vec<_> = (0..8)
                 .filter(|&index| !hidden || index != 2)
@@ -410,7 +414,8 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
 #[::core::prelude::v1::test]
 fn default_overscan_bounds_the_window_beyond_the_old_content_cap() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
@@ -467,7 +472,7 @@ proptest! {
         overscan in prop::option::of(0_u16..300),
     ) {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let axis = if horizontal { ListAxis::Horizontal } else { ListAxis::Vertical };
         let mut ops = rows(u64::try_from(hidden.len())?, axis, overscan.map(f64::from)).map_err(|error| TestCaseError::fail(error.to_string()))?;
         for op in &mut ops {
@@ -559,7 +564,8 @@ fn press_is_held_outside_the_window_but_release_cannot_hit_an_absent_row() -> Te
 #[::core::prelude::v1::test]
 fn removing_list_mode_restores_all_children_and_normal_geometry() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
     commit(
         cx,
@@ -679,7 +685,8 @@ fn nested_lists_and_scroll_views_chain_wheels_and_release_nested_state() -> Test
 #[::core::prelude::v1::test]
 fn destroying_a_window_row_and_its_text_leaves_no_stale_layout_links() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     ops.extend([
         text(300_000, Props::default()),
@@ -716,7 +723,8 @@ fn destroying_a_window_row_and_its_text_leaves_no_stale_layout_links() -> TestRe
 fn window_changes_preserve_unrelated_scroll_culling_caches() -> TestResult {
     use tansy_core::Scroll;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(5_000, ListAxis::Vertical, Some(0.0))?;
     let content_style = Style {
         shrink: Some(NonNegative::new(0.0)?),
@@ -812,7 +820,8 @@ fn nested_indices_are_maintained_off_window_and_survive_eviction() -> TestResult
     let mut visits = Vec::new();
     for count in [5_000, 20_000] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
         ops.extend([
             view(
@@ -932,7 +941,8 @@ fn subpixel_extents_do_not_panic_when_focus_reveal_collapses_at_float_precision(
 #[::core::prelude::v1::test]
 fn row_bounds_stay_fixed_when_padding_exceeds_the_declared_extent() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -954,7 +964,8 @@ fn row_bounds_stay_fixed_when_padding_exceeds_the_declared_extent() -> TestResul
 #[::core::prelude::v1::test]
 fn hidden_lists_release_their_window_even_with_explicit_overscan() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(1000.0))?)?;
     assert!(cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()) > 2);
     commit(
@@ -1024,7 +1035,8 @@ fn ordinary_scroll_view_inside_a_row_keeps_paint_culling() -> TestResult {
     use tansy_core::Scroll;
     for inner in [500_u64, 5_000] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
         for op in &mut ops {
             if let Op::Create {
@@ -1085,7 +1097,8 @@ fn ordinary_scroll_view_inside_a_row_keeps_paint_culling() -> TestResult {
 #[::core::prelude::v1::test]
 fn a_row_longer_than_the_viewport_is_revealed_at_its_start() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -1120,7 +1133,8 @@ fn a_row_longer_than_the_viewport_is_revealed_at_its_start() -> TestResult {
 #[::core::prelude::v1::test]
 fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -1179,7 +1193,8 @@ fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResu
 #[::core::prelude::v1::test]
 fn a_list_never_sizes_to_its_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
     ops.retain(|op| !matches!(op, Op::Append { parent, .. } if *parent == id(0)));
     for op in &mut ops {
@@ -1221,7 +1236,8 @@ fn a_list_never_sizes_to_its_rows() -> TestResult {
 #[::core::prelude::v1::test]
 fn hiding_a_row_inside_the_window_shifts_later_rows_by_one_stride() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -1267,7 +1283,8 @@ fn hiding_a_row_inside_the_window_shifts_later_rows_by_one_stride() -> TestResul
 fn a_scroll_view_becomes_a_list_in_one_patch() -> TestResult {
     use tansy_core::Scroll;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -1332,7 +1349,8 @@ fn a_scroll_view_becomes_a_list_in_one_patch() -> TestResult {
 #[::core::prelude::v1::test]
 fn an_axis_patch_turns_a_vertical_list_horizontal() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(500, ListAxis::Vertical, Some(0.0))?)?;
     wheel(cx, 200.0, false);
     assert_eq!(list_offset(cx, &entity).y, px(200.0));
@@ -1371,7 +1389,8 @@ fn an_axis_patch_turns_a_vertical_list_horizontal() -> TestResult {
 #[::core::prelude::v1::test]
 fn focus_survives_a_commit_while_the_focused_row_is_off_window() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
     assert_eq!(tab(cx, &entity), vec![id(FIRST)]);
     wheel(cx, 1_000.0, false);
@@ -1406,7 +1425,8 @@ fn reset_with_thousands_of_hidden_rows_is_linear() -> TestResult {
     let mut previous_reads = None;
     for count in [300, 600, 2_100] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(count, ListAxis::Vertical, Some(0.0))?;
         for op in &mut ops {
             if let Op::Create {
@@ -1451,7 +1471,8 @@ fn reset_with_thousands_of_hidden_rows_is_linear() -> TestResult {
 #[::core::prelude::v1::test]
 fn ordinary_move_preserves_hidden_children_without_rebuilding() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
     ops.extend([
         view(700_000, Props::default()),
@@ -1496,7 +1517,8 @@ fn ordinary_move_preserves_hidden_children_without_rebuilding() -> TestResult {
 #[::core::prelude::v1::test]
 fn ordinary_move_keeps_shaped_paragraphs_when_a_list_exists() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
     ops.extend([
         view(
@@ -1546,7 +1568,8 @@ fn ordinary_move_keeps_shaped_paragraphs_when_a_list_exists() -> TestResult {
 #[::core::prelude::v1::test]
 fn moving_a_row_between_lists_in_one_commit_realizes_its_subtree() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
     ops.extend([
         view(
@@ -1590,7 +1613,8 @@ fn moving_a_row_between_lists_in_one_commit_realizes_its_subtree() -> TestResult
 #[::core::prelude::v1::test]
 fn moving_hidden_children_into_an_omitted_row_defers_realization() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     ops.extend([view(700_000, Props::default()), append(0, 700_000)]);
     for child in 0..2_100 {
@@ -1640,7 +1664,7 @@ fn percentage_growth_after_list_switches_matches_fresh_mounts() -> TestResult {
         for switch in [false, true] {
             let mut app = TestAppContext::single();
             let (entity, cx) =
-                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             let mut ops = rows(1, ListAxis::Vertical, Some(0.0))?;
             for op in &mut ops {
                 if let Op::Create {
@@ -1717,7 +1741,8 @@ fn percentage_growth_after_list_switches_matches_fresh_mounts() -> TestResult {
 fn a_view_with_hidden_children_becomes_a_list_without_orphaned_slots() -> TestResult {
     use tansy_core::Scroll;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -1971,7 +1996,7 @@ fn large_prefix_local_geometry_hits_and_focus_match_origin_rows() -> TestResult 
                 let mut app = TestAppContext::single();
                 let events = Rc::new(RefCell::new(Vec::new()));
                 let capture = events.clone();
-                let (entity, cx) = app.add_window_view(|window, cx| {
+                let (entity, cx) = app.add_active_window_view(|window, cx| {
                     window.set_scale_factor(scale);
                     surface(
                         Rc::new(move |event| capture.borrow_mut().push(event)),
@@ -2165,7 +2190,8 @@ fn precise_y(native: &mut crate::headless::Headless, node: u64) -> Result<f64, B
 #[::core::prelude::v1::test]
 fn placement_map_reads_only_list_row_roots() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(50, ListAxis::Vertical, Some(0.0))?;
     for index in 0..50 {
         ops.extend([
@@ -2237,7 +2263,8 @@ fn anchored_list(
     app: &mut TestAppContext,
     style: Style,
 ) -> Result<(gpui::Entity<Surface>, &mut gpui::VisualTestContext), Box<dyn Error>> {
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     if let Some(Op::Create {
         kind: Kind::View(props),
@@ -2621,7 +2648,8 @@ fn move_to_end(node: u64) -> [Op; 2] {
 #[::core::prelude::v1::test]
 fn prepending_rows_at_the_start_shows_them() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
     commit(cx, &entity, insert_rows(90_000, 3, FIRST))?;
     assert_offset(cx, &entity, 0.0);
@@ -2638,7 +2666,8 @@ fn prepending_rows_at_the_start_shows_them() -> TestResult {
 #[::core::prelude::v1::test]
 fn swapping_the_top_rows_at_the_start_stays_at_the_start() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
     // Neither row of a swap counts as moved, so only the start rule keeps offset 0.
     commit(
@@ -2752,7 +2781,8 @@ fn an_overscan_patch_keeps_the_index_and_the_anchor() -> TestResult {
 #[::core::prelude::v1::test]
 fn a_horizontal_list_anchors_along_its_own_axis() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Horizontal, Some(0.0))?)?;
     wheel(cx, 1_010.0, true);
     let offset = |cx: &mut gpui::VisualTestContext| {
@@ -2804,7 +2834,8 @@ fn estimated_commit(
 fn measured_main_sizes_min_max_zero_and_horizontal_axes() -> TestResult {
     for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(4, axis, Some(1000.0))?;
         for op in &mut ops {
             if let Op::Create {
@@ -2866,7 +2897,8 @@ fn measured_main_sizes_min_max_zero_and_horizontal_axes() -> TestResult {
 #[::core::prelude::v1::test]
 fn different_wrapping_text_lengths_measure_different_heights() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(2, ListAxis::Vertical, Some(1000.0))?;
     ops.extend([
         text(90_000, Props::default()),
@@ -2895,7 +2927,8 @@ fn different_wrapping_text_lengths_measure_different_heights() -> TestResult {
 #[::core::prelude::v1::test]
 fn estimated_window_corrects_prefixes_and_reuses_evicted_measurements() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -2931,7 +2964,8 @@ fn estimated_window_corrects_prefixes_and_reuses_evicted_measurements() -> TestR
 #[::core::prelude::v1::test]
 fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
     wheel(cx, 1000.0, false);
     let (_, measured, count) = cx.update(|_, cx| {
@@ -2952,7 +2986,8 @@ fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
 #[::core::prelude::v1::test]
 fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(40.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -3015,7 +3050,8 @@ fn measured_text_rows() -> Result<Vec<Op>, Box<dyn Error>> {
 #[::core::prelude::v1::test]
 fn measured_text_edits_remeasure_visible_rows_and_keep_off_window_hints() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
     let state = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
@@ -3062,7 +3098,8 @@ fn measured_text_edits_remeasure_visible_rows_and_keep_off_window_hints() -> Tes
 #[::core::prelude::v1::test]
 fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
     let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     commit(
@@ -3148,7 +3185,8 @@ fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult 
 #[::core::prelude::v1::test]
 fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
     // Measure a distant row, then evict it so global invalidation is observable.
     wheel(cx, 2000.0, false);
@@ -3209,7 +3247,8 @@ fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> 
 fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
     for layout_change in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = measured_text_rows()?;
         for op in &mut ops {
             if let Op::Create {
@@ -3405,7 +3444,8 @@ fn off_window_measured_rows_go_stale_only_for_layout_style_edits() -> TestResult
         .chain(off_window_layout_edits()?)
     {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = measured_text_rows()?;
         ops.extend([
             text(OFF_WINDOW_LABEL, Props::default()),
@@ -3444,7 +3484,8 @@ fn off_window_measured_rows_go_stale_only_for_layout_style_edits() -> TestResult
 #[::core::prelude::v1::test]
 fn measured_nested_lists_own_independent_invalidations() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = measured_text_rows()?;
     ops.extend([
         view(
@@ -3533,7 +3574,8 @@ fn measured_nested_lists_own_independent_invalidations() -> TestResult {
 #[::core::prelude::v1::test]
 fn measured_batch_edits_deduplicate_shared_core_ancestry() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = measured_text_rows()?;
     ops.extend([raw(90_004, "second"), append(90_000, 90_004)]);
     estimated_commit(cx, &entity, ops, 40.0)?;
@@ -3566,7 +3608,8 @@ fn measured_batch_edits_deduplicate_shared_core_ancestry() -> TestResult {
 #[::core::prelude::v1::test]
 fn measured_rehover_defers_a_second_compute_to_the_next_native_frame() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_mouse_move(point(px(20.0), px(20.0)), None, Modifiers::default());
     let mut ops = measured_text_rows()?;
     for op in &mut ops {
@@ -3615,7 +3658,8 @@ fn tiny_measured_rows(count: u64, extent: f64) -> Result<Vec<Op>, Box<dyn Error>
 #[::core::prelude::v1::test]
 fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(50_000, 1.0)?;
     if let Some(Op::Create {
         kind: Kind::View(props),
@@ -3655,7 +3699,8 @@ fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResu
 fn candidate_orders_query_the_index_once_per_considered_row() -> TestResult {
     const PER_ORDER: usize = 12;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(20_000, 25.0)?;
     if let Some(Op::Create {
         kind: Kind::View(props),
@@ -3692,7 +3737,8 @@ fn candidate_orders_query_the_index_once_per_considered_row() -> TestResult {
 #[::core::prelude::v1::test]
 fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, tiny_measured_rows(50_000, 1.0)?, 1.0)?;
     wheel(cx, 25_000.0, false);
     let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
@@ -3716,7 +3762,8 @@ fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> Test
 #[::core::prelude::v1::test]
 fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(1000, 1.0)?;
     for list in [100_000, 200_000] {
         ops.extend([
@@ -3771,11 +3818,12 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
     cx.run_until_parked();
     let second = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
     assert_eq!(second.len(), 32);
-
-    assert_ne!(
-        first.get(3).map(|row| row.get() / 1000),
-        second.first().map(|row| row.get() / 1000)
-    );
+    // Each later frame hands the bulk of the visible work to another viewport. The
+    // rotation is keyed on the frames the surface has drawn, so which viewport a given
+    // frame starts with depends on how many frames came before this commit; only the
+    // change from one frame to the next is fixed.
+    let list = |rows: &[NodeId]| rows.first().map(|row| row.get() / 1000);
+    let mut previous = list(&second);
     // Rotation eventually gives the nested viewport the bulk of the visible work.
     let mut nested_progress = false;
     for _ in 0..4 {
@@ -3783,6 +3831,8 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
         cx.run_until_parked();
         let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
         assert!(computations.len() <= 32);
+        assert_ne!(list(&computations), previous);
+        previous = list(&computations);
         nested_progress |= computations
             .iter()
             .any(|row| (200_002..201_001).contains(&row.get()));
@@ -3794,7 +3844,8 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
 #[::core::prelude::v1::test]
 fn focus_destination_precedes_anchor_and_other_visible_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| -> TestResult {
             surface.apply(batch(tiny_measured_rows(1000, 1.0)?), cx)?;
@@ -3815,7 +3866,8 @@ fn focus_destination_precedes_anchor_and_other_visible_rows() -> TestResult {
 #[::core::prelude::v1::test]
 fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, tiny_measured_rows(50_000, 0.001)?, 0.001)?;
     let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
     assert_eq!(computations.len(), 32);
@@ -3853,7 +3905,8 @@ fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end(
 fn hidden_and_zero_cross_viewports_stop_measurement_continuations() -> TestResult {
     for hidden in [true, false] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         estimated_commit(cx, &entity, tiny_measured_rows(1000, 1.0)?, 1.0)?;
         commit(
             cx,
@@ -3885,7 +3938,8 @@ fn hidden_and_zero_cross_viewports_stop_measurement_continuations() -> TestResul
 #[::core::prelude::v1::test]
 fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, tiny_measured_rows(100, 1.0)?, 1.0)?;
     for _ in 0..3 {
         cx.update(gpui::Window::simulate_next_frame);
@@ -4037,7 +4091,8 @@ fn pending_reveal_after(
 #[::core::prelude::v1::test]
 fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_it() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     pending_reveal(cx, &entity)?;
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
@@ -4094,7 +4149,8 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
     use crate::retained::a11y::AccessibilityAction;
     for navigation in ["wheel", "scroll into view", "tab", "press"] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         pending_reveal(cx, &entity)?;
         let expected_focus = match navigation {
             "wheel" => {
@@ -4172,7 +4228,8 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
 #[::core::prelude::v1::test]
 fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(100, 1.0)?;
     for op in &mut ops {
         if let Op::Create {
@@ -4298,7 +4355,8 @@ fn settle(cx: &mut gpui::VisualTestContext) {
 #[::core::prelude::v1::test]
 fn image_readiness_remeasures_its_row_and_moves_only_following_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, image_rows(FIRST + 12)?, 20.0)?;
     settle(cx);
     wheel(cx, 205.0, false);
@@ -4325,7 +4383,8 @@ fn image_readiness_remeasures_its_row_and_moves_only_following_rows() -> TestRes
 #[::core::prelude::v1::test]
 fn a_culled_image_that_becomes_ready_makes_its_row_stale_until_it_reenters() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, image_rows(FIRST + 60)?, 20.0)?;
     wheel(cx, 1200.0, false);
     settle(cx);
@@ -4358,7 +4417,8 @@ fn a_culled_image_that_becomes_ready_makes_its_row_stale_until_it_reenters() -> 
 #[::core::prelude::v1::test]
 fn fixed_list_image_readiness_keeps_extents_and_does_no_measurement_work() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, image_rows(FIRST + 2)?)?;
     assert_eq!(top(cx, &entity, FIRST + 3), Some(60.0));
     let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
@@ -4414,7 +4474,8 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
     const INNER_ROW: u64 = 91_001;
     for nested in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = tiny_measured_rows(100, 1.0)?;
         if nested {
             // An inner estimated list with no width inside an outer estimated row.
@@ -4498,7 +4559,8 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
     const FAR: u64 = FIRST + 20_000;
     // Rejected: two cap-height children make the row's intrinsic extent invalid.
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(100, 1.0)?;
     for op in &mut ops {
         if let Op::Create {
@@ -4536,7 +4598,8 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
     // Admission: the first frame admits 512 dense rows; a reveal in a retry of that
     // frame finds the list's admission full, so it waits one fresh frame.
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(50_000, 1.0)?;
     if let Some(Op::Create {
         kind: Kind::View(props),
@@ -4637,7 +4700,8 @@ fn nested_lists(depth: u64) -> Result<NestedLists, Box<dyn Error>> {
 fn nested_pending_reveals_converge_within_the_shared_budget() -> TestResult {
     for depth in [2, 40] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let NestedLists { ops, lists, target } = nested_lists(depth)?;
         cx.update(|_, cx| {
             entity.update(cx, |surface, cx| -> TestResult {
@@ -4710,7 +4774,8 @@ fn commits_during_a_pending_reveal_keep_or_drop_it_as_the_focus_model_says() -> 
         "remove list mode",
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         pending_reveal_with_second_list(cx, &entity)?;
         let ops = match edit {
             "insert above" => insert_rows(96_000, 40, FIRST + 10),
@@ -4773,7 +4838,8 @@ fn leading_row(
 #[::core::prelude::v1::test]
 fn a_commit_during_a_held_reveal_restores_the_leading_anchor_and_ends_the_hold() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     pending_reveal(cx, &entity)?;
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
     cx.run_until_parked();
@@ -4870,7 +4936,8 @@ fn navigation_between_two_frames_resolves_in_arrival_order() -> TestResult {
         [Press, ScrollIntoView],
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         pending_reveal(cx, &entity)?;
         navigate(cx, &entity, &inputs);
         cx.run_until_parked();
@@ -4918,7 +4985,8 @@ fn a_wheel_that_moves_nothing_at_a_boundary_keeps_the_pending_reveal() -> TestRe
     // end moves nothing the user can see, so the pending reveal still completes.
     const LAST: u64 = FIRST + 999;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, reveal_rows()?, 2.0)?;
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
@@ -4979,7 +5047,8 @@ fn image_reloaded(
 #[::core::prelude::v1::test]
 fn image_resets_errors_and_scale_changes_remeasure_only_their_row() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, image_rows(FIRST + 2)?, 20.0)?;
     settle(cx);
     let extent = |cx: &mut gpui::VisualTestContext| {
@@ -5032,7 +5101,8 @@ fn image_readiness_in_a_fixed_list_nested_in_an_estimated_row_stays_inside_it() 
     const INNER: u64 = 89_000;
     const INNER_ROW: u64 = 89_001;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(100, 20.0)?;
     for op in &mut ops {
         if let Op::Create {
@@ -5091,7 +5161,8 @@ fn image_readiness_in_a_fixed_list_nested_in_an_estimated_row_stays_inside_it() 
 #[::core::prelude::v1::test]
 fn a_pending_focus_placeholder_is_published_at_its_estimated_geometry() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     pending_reveal(cx, &entity)?;
     assert!(painted(cx, &entity, id(TARGET)).is_none());
     let node = cx.update(|window, cx| {
@@ -5118,7 +5189,8 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
     const PADDING: f64 = 7.0;
     const GAP: f64 = 3.0;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Horizontal, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -5197,7 +5269,8 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
 #[::core::prelude::v1::test]
 fn fixed_to_estimated_through_the_seam_and_back_keeps_geometry_and_modes_apart() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, tiny_measured_rows(100, 20.0)?)?;
     wheel(cx, 1_010.0, false);
     assert_eq!(top(cx, &entity, FIRST + 51), Some(10.0));
@@ -5275,7 +5348,8 @@ fn measured_config(
 #[::core::prelude::v1::test]
 fn wire_estimated_modes_measure_reset_and_remove_native_state() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -5421,7 +5495,8 @@ fn verify_fixed_and_removed_modes(
 #[::core::prelude::v1::test]
 fn quiet_estimated_frames_reuse_the_window_and_still_see_every_change() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {
@@ -5543,7 +5618,8 @@ fn drawn_rows(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) 
 #[::core::prelude::v1::test]
 fn an_estimate_patch_resizes_unmeasured_rows_above_and_keeps_drawn_rows_in_place() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     wheeled_wire_estimated_list(cx, &entity)?;
     let before = drawn_rows(cx, &entity);
     let leading = before.first().map(|&(row, _)| row).ok_or("no drawn rows")?;
@@ -5580,7 +5656,8 @@ fn an_estimate_patch_resizes_unmeasured_rows_above_and_keeps_drawn_rows_in_place
 #[::core::prelude::v1::test]
 fn an_axis_patch_resets_every_measured_hint_to_the_declared_estimate() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     wheeled_wire_estimated_list(cx, &entity)?;
     let row_state = |cx: &mut gpui::VisualTestContext, row: u64| {
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
@@ -5635,7 +5712,8 @@ fn an_axis_patch_resets_every_measured_hint_to_the_declared_estimate() -> TestRe
 fn a_fixed_list_realizes_its_whole_window_while_the_measured_budget_is_spent() -> TestResult {
     const FIXED: u64 = 100_000;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = tiny_measured_rows(1000, 1.0)?;
     ops.extend([
         view(
@@ -5681,7 +5759,7 @@ fn lb14t_non_unit_scale_large_prefix_rows_have_exact_shared_edges() -> TestResul
     for scale in [1.25, 2.0] {
         for estimated in [false, true] {
             let mut app = TestAppContext::single();
-            let (entity, cx) = app.add_window_view(|window, cx| {
+            let (entity, cx) = app.add_active_window_view(|window, cx| {
                 window.set_scale_factor(scale);
                 surface(Rc::new(|_| {}), window, cx)
             });
@@ -5750,7 +5828,8 @@ fn lb14t_non_unit_scale_large_prefix_rows_have_exact_shared_edges() -> TestResul
 #[::core::prelude::v1::test]
 fn lb14t_hidden_estimated_list_restores_its_anchor_after_edits() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     wheeled_wire_estimated_list(cx, &entity)?;
     let before = drawn_rows(cx, &entity);
     assert!(!before.is_empty());
@@ -5771,7 +5850,8 @@ fn lb14t_hidden_estimated_list_restores_its_anchor_after_edits() -> TestResult {
 fn lb14t_wheel_on_unrelated_scroll_view_cancels_pending_list_reveal() -> TestResult {
     const SCROLLER: u64 = 100_000;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = reveal_rows()?;
     ops.extend([
         view(
@@ -5858,7 +5938,8 @@ fn windowed_million_rows_place_runs_and_leave_placeholders_inert() -> TestResult
         vec![(500_000, 2), (500_002, 3)],
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(cx, &entity, windowed_fixture(1_000_000, &runs)?)?;
         assert!(painted(cx, &entity, id(FIRST)).is_none());
         assert_eq!(
@@ -5906,7 +5987,8 @@ fn windowed_million_rows_place_runs_and_leave_placeholders_inert() -> TestResult
 #[::core::prelude::v1::test]
 fn windowed_splices_anchor_and_rebind_the_same_mounted_nodes() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
     wheel(cx, 1_025.0, false);
     let before = painted(cx, &entity, id(FIRST + 3)).ok_or("anchor row missing")?;
@@ -5930,7 +6012,8 @@ fn windowed_splices_anchor_and_rebind_the_same_mounted_nodes() -> TestResult {
 #[::core::prelude::v1::test]
 fn windowed_hidden_rows_uncollapse_when_the_binding_unmounts_them() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(100, &[(0, 10)])?)?;
     commit(
         cx,
@@ -5977,7 +6060,8 @@ fn windowed_hidden_rows_uncollapse_when_the_binding_unmounts_them() -> TestResul
 #[::core::prelude::v1::test]
 fn windowed_toggle_and_extent_mode_changes_reset_offset() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000, &[(0, 50)])?)?;
     wheel(cx, 200.0, false);
     let mut ordinary = config(ListAxis::Vertical, 10.0, Some(0.0))?;
@@ -6047,7 +6131,8 @@ fn windowed_toggle_and_extent_mode_changes_reset_offset() -> TestResult {
 #[::core::prelude::v1::test]
 fn windowed_focus_reveals_mounted_rows_at_their_logical_position() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000_000, &[(500_000, 50)])?)?;
     assert_eq!(tab(cx, &entity), vec![id(FIRST)]);
     assert_eq!(list_offset(cx, &entity).y, px(4_999_910.0));
@@ -6063,7 +6148,8 @@ fn windowed_focus_reveals_mounted_rows_at_their_logical_position() -> TestResult
 #[::core::prelude::v1::test]
 fn windowed_multiple_commits_before_layout_restore_each_splice() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
     wheel(cx, 1_025.0, false);
     let first = batch(vec![windowed_rows_op(
@@ -6097,7 +6183,8 @@ fn windowed_multiple_commits_before_layout_restore_each_splice() -> TestResult {
 #[::core::prelude::v1::test]
 fn windowed_hidden_row_above_viewport_keeps_visible_content_still() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000, &[(90, 50)])?)?;
     wheel(cx, 1_025.0, false);
     let before = painted(cx, &entity, id(FIRST + 13)).ok_or("anchor row missing")?;
@@ -6120,7 +6207,8 @@ fn windowed_hidden_row_above_viewport_keeps_visible_content_still() -> TestResul
 #[::core::prelude::v1::test]
 fn windowed_fixed_extent_edits_preserve_the_logical_anchor() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
     wheel(cx, 1_025.0, false);
     let mut list = *config(ListAxis::Vertical, 20.0, Some(0.0))?;
@@ -6427,7 +6515,7 @@ fn windowed_rest_reservoir_is_symmetric_away_from_origin() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event)),
             window,

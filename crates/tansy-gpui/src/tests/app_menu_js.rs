@@ -85,14 +85,13 @@ fn mapping_availability_selection_and_default_restore() -> TestResult {
     app.update(|cx| app_menu::install(cx, "Notes", Rc::new(app_menu::Recorded::default())))?;
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| sink.borrow_mut().push(event)),
             window,
             cx,
         )
     });
-    cx.update(|window, _| window.activate_window());
     advance(cx, 250);
     commit(cx, &entity, vec![declaration(17, true)])?;
     assert_eq!(names(cx), ["Notes", "File", "Window", "Edit"]);
@@ -144,7 +143,8 @@ fn mapping_availability_selection_and_default_restore() -> TestResult {
 #[test]
 fn one_rebuild_per_batch_and_one_latest_trailing_rebuild() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     advance(cx, 250);
     let before = cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt);
     commit(
@@ -250,7 +250,7 @@ fn budget_reports_once_restores_defaults_and_retains_new_declarations() -> TestR
     let mut app = TestAppContext::single();
     let diagnostics = Rc::new(RefCell::new(Vec::new()));
     let sink = diagnostics.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         let mut view = surface(Rc::new(|_| {}), window, cx);
         view.diagnostic = Rc::new(move |diagnostic| sink.borrow_mut().push(diagnostic));
         view
@@ -356,7 +356,7 @@ fn titles_apply_and_absence_restores_the_launch_title() -> TestResult {
     let mut app = TestAppContext::single();
     let effects = Rc::new(app_menu::Recorded::default());
     app.update(|cx| app_menu::install(cx, "Notes", effects.clone()))?;
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut view = surface(Rc::new(|_| {}), window, cx);
         view.launch_title = "Launch title".into();
         view
@@ -469,7 +469,8 @@ fn native_roles_keep_edit_about_quit_and_sheet_gating_with_a_js_bar() -> TestRes
 fn startup_interval_equal_declarations_and_native_only_work() -> TestResult {
     let mut app = TestAppContext::single();
     app.update(|cx| app_menu::install(cx, "Notes", Rc::new(app_menu::Recorded::default())))?;
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -651,7 +652,7 @@ fn unbound_commands_keep_selection_and_disabled_availability() -> TestResult {
     app.update(|cx| app_menu::install(cx, "Notes", Rc::new(app_menu::Recorded::default())))?;
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| sink.borrow_mut().push(event)),
             window,

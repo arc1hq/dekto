@@ -246,7 +246,7 @@ impl Window {
         let palette = Rc::new(Cell::new(palette(EVEN, ODD)));
         let read = palette.clone();
         app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             window.set_scale_factor(1.0);
             surface(Rc::new(|_| {}), window, cx)
         });

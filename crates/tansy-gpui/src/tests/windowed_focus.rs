@@ -147,7 +147,7 @@ fn windowed_focus_waits_requests_completes_and_routes_key_up() -> TestResult {
         let mut app = TestAppContext::single();
         let events = Rc::new(RefCell::new(Vec::new()));
         let recorded = events.clone();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             surface(
                 Rc::new(move |event| recorded.borrow_mut().push(event)),
                 window,
@@ -188,7 +188,8 @@ fn windowed_focus_waits_requests_completes_and_routes_key_up() -> TestResult {
 fn windowed_focus_cancellation_does_not_resume_after_mount() -> TestResult {
     for cancellation in ["pointer", "same_pointer", "focus", "hidden", "destroy"] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(cx, &entity, fixture(100, 0, true)?)?;
         focus(cx, &entity, ROW);
         key(cx, &entity, false, true);
@@ -262,7 +263,8 @@ fn windowed_focus_cancellation_does_not_resume_after_mount() -> TestResult {
 fn windowed_focus_at_logical_end_and_ordinary_lists_leave_normally() -> TestResult {
     for windowed in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(cx, &entity, fixture(1, 0, windowed)?)?;
         focus(cx, &entity, ROW);
         key(cx, &entity, false, true);
@@ -276,7 +278,8 @@ fn windowed_focus_at_logical_end_and_ordinary_lists_leave_normally() -> TestResu
 #[::core::prelude::v1::test]
 fn windowed_focus_empty_destination_continues_normal_traversal() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, fixture(2, 0, true)?)?;
     focus(cx, &entity, ROW);
     key(cx, &entity, false, true);
@@ -288,7 +291,8 @@ fn windowed_focus_empty_destination_continues_normal_traversal() -> TestResult {
 #[::core::prelude::v1::test]
 fn windowed_focus_selects_first_descendant_in_preorder() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, fixture(100, 0, true)?)?;
     focus(cx, &entity, ROW);
     key(cx, &entity, false, true);
@@ -313,7 +317,8 @@ fn windowed_focus_selects_first_descendant_in_preorder() -> TestResult {
 #[::core::prelude::v1::test]
 fn windowed_focus_count_shrink_cancels_pending_and_next_tab_leaves() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, fixture(100, 0, true)?)?;
     focus(cx, &entity, ROW);
     key(cx, &entity, false, true);
@@ -344,7 +349,7 @@ fn windowed_focus_far_scroll_keeps_focused_row_pin() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event)),
             window,
@@ -373,7 +378,7 @@ fn windowed_focus_dense_range_keeps_destination_and_independent_old_focus_pin() 
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event)),
             window,
@@ -407,7 +412,8 @@ fn windowed_focus_dense_range_keeps_destination_and_independent_old_focus_pin() 
 #[::core::prelude::v1::test]
 fn windowed_focus_destroyed_list_cancels_pending() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, fixture(100, 0, true)?)?;
     focus(cx, &entity, ROW);
     key(cx, &entity, false, true);
@@ -434,7 +440,7 @@ fn million_row_tab_requests_and_reveals_the_last_row() -> TestResult {
         let mut app = TestAppContext::single();
         let events = Rc::new(RefCell::new(Vec::new()));
         let recorded = events.clone();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             surface(
                 Rc::new(move |event| recorded.borrow_mut().push(event)),
                 window,

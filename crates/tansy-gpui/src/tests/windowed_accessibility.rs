@@ -120,7 +120,7 @@ fn act(
 #[::core::prelude::v1::test]
 fn windowed_accessibility_counts_logical_rows_and_ranks_after_collapse_and_prepend() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });
@@ -186,7 +186,7 @@ fn windowed_accessibility_counts_logical_rows_and_ranks_after_collapse_and_prepe
 #[::core::prelude::v1::test]
 fn windowed_accessibility_publishes_busy_childless_placeholders_and_neighbours() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });
@@ -245,7 +245,7 @@ fn windowed_accessibility_placeholder_reveal_requests_rows_but_focus_and_click_d
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = Rc::clone(&events);
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event)),
             window,
@@ -315,7 +315,7 @@ fn windowed_accessibility_placeholder_reveal_requests_rows_but_focus_and_click_d
 #[::core::prelude::v1::test]
 fn windowed_accessibility_far_focused_mounted_row_survives_placeholder_viewport() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });
@@ -359,7 +359,7 @@ fn cache_frame(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>)
 #[::core::prelude::v1::test]
 fn windowed_accessibility_quiet_placeholder_frames_reuse_the_snapshot() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });
@@ -378,7 +378,8 @@ fn windowed_accessibility_quiet_placeholder_frames_reuse_the_snapshot() -> TestR
 #[::core::prelude::v1::test]
 fn windowed_accessibility_stale_or_hidden_placeholder_requests_are_noops() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, fixture(500_000, 1)?)?;
     let target = ActionTarget::placeholder(id(LIST), 100);
     // The published placeholder is now a mounted row, so its old action cannot act.
@@ -417,7 +418,8 @@ fn windowed_accessibility_placeholder_reveal_also_reveals_outer_scrollers() -> T
     const OUTER: u64 = 100_000;
     const SPACER: u64 = 100_001;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = fixture(500_000, 1)?;
     ops.extend([
         view(
@@ -561,7 +563,7 @@ fn assert_span(actual: (f64, f64), start: f64, extent: f64, what: &str) {
 #[::core::prelude::v1::test]
 fn measured_windowed_placeholders_publish_their_own_remembered_extent() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });
@@ -595,7 +597,7 @@ fn measured_windowed_placeholders_publish_their_own_remembered_extent() -> TestR
 #[::core::prelude::v1::test]
 fn a_measured_windowed_mounted_row_outside_the_window_publishes_its_own_extent() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         surface(Rc::new(|_| {}), window, cx)
     });

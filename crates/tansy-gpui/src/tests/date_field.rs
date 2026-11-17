@@ -131,11 +131,26 @@ impl Window {
         leaves: Vec<(u64, StepperProps)>,
         colors: &Rc<Cell<SelectionColors>>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::open(app, parent, leaves, colors, true)
+    }
+
+    /// As `with_palette`, in a window activated only when `active`.
+    fn open(
+        app: &mut TestAppContext,
+        parent: &Style,
+        leaves: Vec<(u64, StepperProps)>,
+        colors: &Rc<Cell<SelectionColors>>,
+        active: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let read = colors.clone();
         app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+        // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
+        // windows that tests of a background window need.
         let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut cx = cx.clone();
-        cx.update(|window, _| window.activate_window());
+        if active {
+            super::activate(&mut cx);
+        }
         let mut ops = vec![padded(parent)?];
         let ids: Vec<u64> = leaves.iter().map(|(node, _)| *node).collect();
         ops.extend(leaves.into_iter().map(|(node, props)| stepper(node, props)));
@@ -696,6 +711,49 @@ fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResul
     // the frame as `AppKit`'s does (36 + 2.75 - 1 → 37.5).
     assert_eq!(field.line_height, px(15.5));
     assert_eq!(field.origin, point(px(12.5), px(37.5)));
+    Ok(())
+}
+
+#[test]
+fn a_window_opened_inactive_draws_grey_chevrons_until_its_first_activation() -> TestResult {
+    let mut app = TestAppContext::single();
+    // A test window opens inactive, as a window shown behind another app does.
+    let mut window = Window::open(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
+        &Rc::new(Cell::new(palette())),
+        false,
+    )?;
+    let inks = |window: &mut Window| -> Vec<Hsla> {
+        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+    };
+    assert_eq!(inks(&mut window), [LIGHT.inactive_ink]);
+    super::activate(&mut window.cx);
+    assert_eq!(inks(&mut window), [LIGHT.ink]);
+    Ok(())
+}
+
+/// A regression guard rather than proof of the fix: the test platform opens every
+/// window inactive, so a surface built while its window is already key is reached by
+/// replacing the root of a window activated first. No activation change follows it.
+#[test]
+fn a_surface_built_in_an_active_window_draws_active_chevrons_at_once() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, &Style::default(), Vec::new())?;
+    window.entity = window.cx.update(|gpui_window, cx| {
+        gpui_window.replace_root(cx, |gpui_window, cx| {
+            surface(Rc::new(|_| {}), gpui_window, cx)
+        })
+    });
+    window.commit(vec![
+        padded(&Style::default())?,
+        stepper(DATE, date_props(day(2026, 11, 15), true, Style::default())),
+        append(PARENT, DATE),
+        append(0, PARENT),
+    ])?;
+    let inks: Vec<Hsla> = window.paths().into_iter().map(|(_, _, ink)| ink).collect();
+    assert_eq!(inks, [LIGHT.ink]);
     Ok(())
 }
 

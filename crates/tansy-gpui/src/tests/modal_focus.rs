@@ -308,7 +308,8 @@ fn initial_focus_inherits_keyboard_or_pointer_visibility() -> TestResult {
 fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
     use gpui::EntityInputHandler;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,

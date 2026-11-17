@@ -3,6 +3,7 @@
 //! pinned Taffy laying rows out.
 use super::super::Renderer;
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Bounds, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext,
     VisualTestContext, point, px,
@@ -146,7 +147,7 @@ impl Window {
         let mut app = TestAppContext::single();
         let events: Rc<RefCell<Vec<Event>>> = Rc::default();
         let emitted = events.clone();
-        let (entity, cx) = app.add_window_view(move |window, cx| {
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
             window.set_scale_factor(scale);
             let mut tree = Tree::default();
             tree.add_root(id(0))

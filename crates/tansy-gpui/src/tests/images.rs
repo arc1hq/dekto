@@ -61,7 +61,8 @@ fn ready_image_scene_geometry_radius_opacity_order_and_reuse() -> TestResult {
         ResizeMode::Center,
     ] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let style = decorated_image_style()?;
         mount(
             cx,
@@ -128,7 +129,7 @@ fn ready_image_scene_geometry_radius_opacity_order_and_reuse() -> TestResult {
 #[test]
 fn scrolled_clipped_hidden_and_culled_images() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(
         cx,
         &view,
@@ -269,7 +270,7 @@ fn assert_ready_scene(
 #[test]
 fn image_only_patches_refresh_geometry_and_clear_superseded_bitmap() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(
         cx,
         &view,
@@ -423,7 +424,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
 fn failed_bitmap_paints_only_box_until_replaced() -> TestResult {
     use crate::retained::image::ImageError;
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(
         cx,
         &view,
@@ -500,7 +501,7 @@ fn assert_indicator_order(window: &gpui::Window) {
 #[test]
 fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,

@@ -265,7 +265,7 @@ fn clipboard_shortcuts_on_a_focused_input_still_take_the_key_path() -> TestResul
 
 /// A window whose Surface holds focus but no Tansy node is focused.
 fn unfocused_window(app: &mut TestAppContext) -> gpui::VisualTestContext {
-    let (_, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (_, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.clone()
 }
 

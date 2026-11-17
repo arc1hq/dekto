@@ -62,7 +62,7 @@ fn range_re_snaps_post_one_native_value_change_per_commit_before_focus_events() 
     let mut app = TestAppContext::single();
     let events: Rc<RefCell<Vec<Event>>> = Rc::default();
     let emitted = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,

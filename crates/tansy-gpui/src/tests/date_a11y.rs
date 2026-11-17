@@ -125,7 +125,7 @@ impl Field {
     ) -> Result<Self, Box<dyn Error>> {
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
-        let (entity, cx) = app.add_window_view(move |window, cx| {
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,
@@ -133,7 +133,6 @@ impl Field {
             )
         });
         let mut cx = cx.clone();
-        cx.update(|window, _| window.activate_window());
         let mut ops = vec![
             view(
                 COLUMN,
@@ -631,7 +630,7 @@ fn an_estimated_list_row_field_publishes_its_long_date_and_follows_the_locale() 
     let field_id = 71_000;
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,

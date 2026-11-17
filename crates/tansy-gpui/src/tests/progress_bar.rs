@@ -130,7 +130,8 @@ fn fill_spans_its_fraction_of_the_track_at_each_scale() -> TestResult {
             (0.25, 240.0, 6.0),
         ] {
             let mut app = TestAppContext::single();
-            let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let (view, cx) =
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             cx.update(|window, _| window.set_scale_factor(scale));
             commit(
                 cx,
@@ -164,7 +165,7 @@ fn fill_spans_its_fraction_of_the_track_at_each_scale() -> TestResult {
 #[test]
 fn one_read_only_numeric_progress_semantic_and_no_fill_node() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &view, bar(0.4, 160.0, 4.0))?;
     let published = node(cx, &view, TRACK).ok_or("track is published")?;
     assert_eq!(published.role(), Role::ProgressIndicator);
@@ -224,7 +225,8 @@ fn one_read_only_numeric_progress_semantic_and_no_fill_node() -> TestResult {
 #[test]
 fn hidden_bar_paints_and_publishes_nothing() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut hidden = track(0.4, 160.0, 4.0);
     hidden.hidden = true;
     commit(

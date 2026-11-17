@@ -1,5 +1,6 @@
 //! Fixed sticky presentation through the production headless surface.
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, point, px};
 use std::{cell::RefCell, error::Error, rc::Rc};
 use tansy_core::{
@@ -194,7 +195,7 @@ fn pinned_once_pushed_and_scaled_both_axes() -> TestResult {
         for scale in [1.0, 2.0] {
             let mut app = TestAppContext::single();
             let (entity, cx) =
-                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             cx.update(|window, _| window.set_scale_factor(scale));
             commit(
                 cx,
@@ -244,7 +245,7 @@ fn pin_occludes_rows_and_preserves_wheel_and_press_identity() -> TestResult {
         let events = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&events);
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             surface(
                 Rc::new(move |event| sink.borrow_mut().push(event)),
                 window,
@@ -304,7 +305,8 @@ fn pin_occludes_rows_and_preserves_wheel_and_press_identity() -> TestResult {
 #[test]
 fn unmounted_header_is_inert_list_background_placeholder() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(ListAxis::Vertical, false, true, true)?)?;
     wheel(cx, 40.0, false);
     assert!(painted(cx, &entity, id(FIRST)).is_none());
@@ -327,7 +329,8 @@ fn unmounted_header_is_inert_list_background_placeholder() -> TestResult {
 #[test]
 fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(ListAxis::Vertical, true, false, true)?;
     ops.retain(
         |op| !matches!(op, Op::Append { parent, child } if *parent == id(0) && *child == id(LIST)),
@@ -381,7 +384,8 @@ fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
 fn input_descendant_uses_the_pinned_frame_for_caret_and_ime() -> TestResult {
     for scale in [1.0, 2.0] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         cx.update(|window, _| window.set_scale_factor(scale));
         let mut ops = rows(ListAxis::Vertical, true, false, true)?;
         let mut input = tansy_core::TextInputProps {
@@ -440,7 +444,8 @@ fn input_descendant_uses_the_pinned_frame_for_caret_and_ime() -> TestResult {
 #[test]
 fn plain_list_scene_is_identical_with_inactive_metadata() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let ops = rows(ListAxis::Vertical, false, false, false)?;
     let mut config = ops
         .iter()
@@ -478,7 +483,8 @@ fn plain_list_scene_is_identical_with_inactive_metadata() -> TestResult {
 #[test]
 fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(ListAxis::Vertical, true, false, true)?;
     ops.extend([
         view(
@@ -526,7 +532,8 @@ fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
 #[test]
 fn modal_stays_above_sticky_paint_and_hits() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(ListAxis::Vertical, true, false, true)?)?;
     wheel(cx, 40.0, false);
     commit(
@@ -581,7 +588,8 @@ fn list_and_sticky_header_inside_a_sheet_paint_and_hit_at_the_placed_position() 
     const SHEET: u64 = 500_000;
     for metadata in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = rows(ListAxis::Vertical, true, false, metadata)?;
         ops.retain(|op| !matches!(op, Op::Append { parent, child } if *parent == id(0) && *child == id(LIST)));
         ops.extend([
@@ -639,7 +647,8 @@ fn list_and_sticky_header_inside_a_sheet_paint_and_hit_at_the_placed_position() 
 #[test]
 fn header_text_and_image_use_the_translated_subtree_once() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(ListAxis::Vertical, true, false, true)?;
     let absolute = Style {
         position: Some(tansy_core::Position::Absolute),
@@ -723,7 +732,8 @@ fn header_text_and_image_use_the_translated_subtree_once() -> TestResult {
 #[test]
 fn stationary_hover_moves_from_row_to_pin_after_scroll() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = rows(ListAxis::Vertical, true, false, true)?;
     for op in &mut ops {
         if let Op::Create {
@@ -978,7 +988,7 @@ fn with_measured(
 ) -> TestResult {
     let sink = Rc::clone(events);
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| sink.borrow_mut().push(event)),
             window,

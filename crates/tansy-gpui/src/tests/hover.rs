@@ -134,7 +134,7 @@ fn window() -> (VisualTestContext, View, Rc<RefCell<Vec<NodeId>>>) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let window = app.open_window(size(px(640.0), px(480.0)), move |window, cx| {
+    let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event.node)),
             window,

@@ -3,6 +3,7 @@
 //! focused list's active descendant, and the snapshot rebuild a selection change costs.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Bounds, Entity, TestAppContext, VisualTestContext,
     accesskit::{self, Action, Role},
@@ -171,7 +172,7 @@ fn with_list(
     let events: Events = Rc::default();
     let sink = Rc::clone(&events);
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         let mut tree = Tree::default();
         tree.add_root(id(0))

@@ -140,7 +140,7 @@ fn real_png_data_and_sanitized_errors_reach_surface() -> TestResult {
         let output = events.clone();
         let mut app = TestAppContext::single();
         let roots = root.roots()?;
-        let (view, cx) = app.add_window_view(|window, cx| {
+        let (view, cx) = app.add_active_window_view(|window, cx| {
             let mut surface = surface(
                 Rc::new(move |event| output.borrow_mut().push(event)),
                 window,
@@ -194,7 +194,7 @@ fn superseded_destroyed_unsubscribed_and_failed_commits() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -275,7 +275,7 @@ fn two_active_sixty_four_pending_fifo_and_newest_rejected() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -337,7 +337,7 @@ fn production_executor_loads_hidden_image_and_reveal_keeps_pixels() -> TestResul
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -398,7 +398,7 @@ fn production_executor_without_asset_grant_decodes_data_and_denies_paths() -> Te
             let events = Rc::new(RefCell::new(Vec::new()));
             let output = events.clone();
             let mut app = TestAppContext::single();
-            let (view, cx) = app.add_window_view(|window, cx| {
+            let (view, cx) = app.add_active_window_view(|window, cx| {
                 let mut surface = surface(
                     Rc::new(move |event| output.borrow_mut().push(event)),
                     window,
@@ -452,7 +452,7 @@ fn dedup_and_cache_hits_have_independent_lifecycle_sequences() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -535,7 +535,7 @@ fn eviction_defers_actual_atlas_drop_until_after_current_update() -> TestResult 
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -606,7 +606,7 @@ fn negative_hit_skips_worker_and_reports_same_error() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -650,7 +650,7 @@ fn negative_hit_skips_worker_and_reports_same_error() -> TestResult {
 #[test]
 fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(Rc::new(|_| {}), window, cx);
         surface.controlled_images = Some(Vec::new());
         surface.images.set_budget(4);
@@ -724,7 +724,7 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         let mut surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
@@ -787,7 +787,7 @@ fn production_worker_loads_dropped_image_without_file_roots() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,

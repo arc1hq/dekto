@@ -100,7 +100,7 @@ fn successful_destruction_retires_only_existing_channel_owners() -> TestResult {
     let mut cx = TestAppContext::single();
     let retired = Rc::new(RefCell::new(Vec::new()));
     let observed = retired.clone();
-    let (view, cx) = cx.add_window_view(move |window, cx| {
+    let (view, cx) = cx.add_active_window_view(move |window, cx| {
         let mut surface = surface(Rc::new(|_| {}), window, cx);
         surface.retired = Box::new(move |nodes| observed.borrow_mut().push(nodes.to_vec()));
         surface

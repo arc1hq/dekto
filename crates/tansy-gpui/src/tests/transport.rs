@@ -36,7 +36,7 @@ fn bounded_transport_preserves_cross_thread_order() -> TestResult {
 
 #[gpui::test]
 fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
-    let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let view = window
         .root(cx)
         .unwrap_or_else(|error| unreachable!("test window: {error}"));
@@ -180,7 +180,7 @@ fn quit_before_receiver_starts_and_closed_submission() {
 
 #[gpui::test]
 fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
-    let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (sender, receiver) = async_channel::bounded(1);
     let (quit, _) = async_channel::bounded(1);
     let handle = Handle {

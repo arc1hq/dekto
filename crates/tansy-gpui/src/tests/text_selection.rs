@@ -20,7 +20,7 @@ impl Harness {
         let events = Rc::new(RefCell::new(Vec::new()));
         let recorded = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(move |window, cx| {
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| recorded.borrow_mut().push(event)),
                 window,

@@ -3,6 +3,7 @@
 //! and `SetValue` moving it as a drag would without collapsing a pane.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Bounds, Entity, TestAppContext, VisualTestContext,
     accesskit::{self, Action, Orientation, Role},
@@ -152,7 +153,7 @@ impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
         let events: Events = Rc::default();
         let sink = Rc::clone(&events);
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             window.set_scale_factor(1.0);
             let mut tree = Tree::default();
             tree.add_root(id(0))

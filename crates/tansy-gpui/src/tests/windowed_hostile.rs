@@ -65,7 +65,8 @@ fn wheel(cx: &mut gpui::VisualTestContext, distance: f32) {
 fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
     for declaration_before_reset in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(
             cx,
             &entity,

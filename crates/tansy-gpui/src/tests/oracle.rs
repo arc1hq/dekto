@@ -151,7 +151,7 @@ fn window<V: 'static + gpui::Render>(
     build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V + 'static,
 ) -> (VisualTestContext, Entity<V>) {
     let mut app = TestAppContext::single();
-    let window = app.open_window(size(px(640.0), px(480.0)), move |window, cx| {
+    let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
         build(window, cx)
     });
     let view = window

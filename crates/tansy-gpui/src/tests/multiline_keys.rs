@@ -4,6 +4,7 @@
 //! drives `MultilineState` directly to count the work of one vertical move.
 use super::*;
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 use tansy_core::{
@@ -70,7 +71,7 @@ fn harness(app: &mut TestAppContext, field: TextInputProps) -> TestResult<Harnes
     let root = NodeId::new(0)?;
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::new();
         tree.add_root(root)
             .unwrap_or_else(|error| unreachable!("test root: {error}"));

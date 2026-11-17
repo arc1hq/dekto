@@ -90,7 +90,7 @@ impl Field {
     ) -> Result<Self, Box<dyn Error>> {
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
-        let (view, cx) = app.add_window_view(move |window, cx| {
+        let (view, cx) = app.add_active_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,
@@ -98,7 +98,6 @@ impl Field {
             )
         });
         let mut cx = cx.clone();
-        cx.update(|window, _| window.activate_window());
         commit(
             &mut cx,
             &view,

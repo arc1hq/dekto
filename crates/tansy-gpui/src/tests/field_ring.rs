@@ -208,8 +208,17 @@ struct Window {
 impl Window {
     /// An active window holding `ops`. The test platform starts with no active window.
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
+        let mut window = Self::inactive(app, ops)?;
+        super::activate(&mut window.cx);
+        Ok(window)
+    }
+
+    /// A window holding `ops`, left inactive as the test platform opens it.
+    fn inactive(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
         let events: Rc<RefCell<Vec<Event>>> = Rc::default();
         let emitted = events.clone();
+        // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
+        // windows that tests of a background window need.
         let (entity, cx) = app.add_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
@@ -219,7 +228,6 @@ impl Window {
         });
         let mut cx = cx.clone();
         commit(&mut cx, &entity, ops)?;
-        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         Ok(Self { entity, cx, events })
     }
@@ -430,6 +438,27 @@ fn an_inactive_window_hides_the_ring_and_activation_restores_it() -> TestResult 
     assert_eq!(window.rings(), []);
     window.cx.update(|window, _| window.activate_window());
     window.cx.run_until_parked();
+    assert_eq!(window.rings(), [field_ring()]);
+    assert!(window.focus_events().is_empty(), "no events for activation");
+    Ok(())
+}
+
+#[test]
+fn a_window_opened_inactive_draws_no_ring_until_its_first_activation() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::inactive(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    // The creation-time sync posts nothing and arms no timer.
+    assert!(window.events.borrow().is_empty());
+    let (tooltip, date) = window.cx.update(|_, cx| {
+        let surface = window.entity.read(cx);
+        (surface.tooltip_timer_starts, surface.date_timer.starts)
+    });
+    assert_eq!((tooltip, date), (0, 0));
+    window.key("tab");
+    assert_eq!(window.focus_events(), ["focus:65538"]);
+    assert!(!window.focus_ring_on(INPUT));
+    assert_eq!(window.rings(), []);
+    super::activate(&mut window.cx);
     assert_eq!(window.rings(), [field_ring()]);
     assert!(window.focus_events().is_empty(), "no events for activation");
     Ok(())

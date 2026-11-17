@@ -60,7 +60,7 @@ fn reopen_cancels_and_destroy_forgets() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -127,7 +127,7 @@ fn reduce_motion_snaps_and_hidden_enters_request_no_frames() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -171,7 +171,7 @@ fn dismiss_timer_runs_with_drawing_disabled() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -202,7 +202,7 @@ fn show_waits_for_completed_enter_in_a_drawn_frame_and_mount_closed_is_silent() 
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -250,7 +250,7 @@ fn sheet_boundary_refreshes_motion_without_activation() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,

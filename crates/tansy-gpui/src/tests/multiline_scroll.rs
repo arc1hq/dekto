@@ -3,6 +3,7 @@
 //! placeholder's retained wrap.
 use super::*;
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Entity, EntityInputHandler, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
 };
@@ -69,7 +70,7 @@ fn harness(
     below: f64,
 ) -> TestResult<Harness> {
     let root = NodeId::new(0)?;
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::new();
         tree.add_root(root)
             .unwrap_or_else(|error| unreachable!("test root: {error}"));

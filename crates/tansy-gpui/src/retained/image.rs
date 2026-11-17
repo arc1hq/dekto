@@ -137,6 +137,7 @@ pub(super) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::OpenActive;
     use gpui::{Styled, TestAppContext, canvas};
 
     #[test]
@@ -174,7 +175,7 @@ mod tests {
         }
         let ready = ReadyImage::from_bgra(2, 1, vec![255; 8])?;
         let mut app = TestAppContext::single();
-        let (_, cx) = app.add_window_view(move |_, _| Probe(ready));
+        let (_, cx) = app.add_active_window_view(move |_, _| Probe(ready));
         cx.update(|window, _| {
             let scene = window.rendered_scene();
             assert_eq!(scene.polychrome_sprites.len(), 1);

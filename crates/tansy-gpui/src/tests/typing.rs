@@ -40,7 +40,7 @@ pub(super) fn field(
     props.change_text = true;
     props.submit = true;
     configure(&mut props);
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,

@@ -16,7 +16,7 @@ struct Mounted5k {
 
 fn mounted(shape: Shape) -> Result<Mounted5k, Box<dyn Error>> {
     let mut app = TestAppContext::single();
-    let window = app.open_window(size(px(640.0), px(480.0)), |window, cx| {
+    let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
         surface(Rc::new(|_| {}), window, cx)
     });
     let view = window.root(&mut app)?;

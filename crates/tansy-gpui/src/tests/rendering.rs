@@ -5,7 +5,7 @@ fn layout_click_detach_and_fatal_apply() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |window, cx| {
+    let (view, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,
@@ -42,7 +42,7 @@ fn layout_click_detach_and_fatal_apply() -> TestResult {
 #[::core::prelude::v1::test]
 fn row_padding_gap_and_percent_bounds() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(cx, &view, fixtures::row())?;
     assert_eq!(
         painted(cx, &view, id(65537)),
@@ -66,7 +66,7 @@ fn right_click_and_pointer_release_outside_do_not_activate() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |window, cx| {
+    let (view, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,
@@ -115,7 +115,7 @@ fn inline_span_click_wins_and_text_resets_view_text_style() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |window, cx| {
+    let (view, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,

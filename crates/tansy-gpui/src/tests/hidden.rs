@@ -6,7 +6,7 @@ fn hidden_containers_and_paragraphs_have_no_layout_or_targets() -> TestResult {
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(move |window, cx| {
+        let (view, cx) = app.add_active_window_view(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,

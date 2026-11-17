@@ -50,7 +50,7 @@ fn pair_with(
     let prepared = Rc::new(Cell::new(0));
     let discarded = Rc::new(Cell::new(0));
     let (hook_prepared, hook_discarded) = (prepared.clone(), discarded.clone());
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         let callbacks = Callbacks {
             event: Box::new(move |event| emitted.borrow_mut().push(event)),
             retired: Box::new(|_| {}),

@@ -159,7 +159,8 @@ fn start(
 #[::core::prelude::v1::test]
 fn content_length_counts_remembered_and_estimated_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 200.0)?)?;
     assert_eq!(logical(cx, &entity, 0)?.0, 15.0);
     assert!(logical(cx, &entity, 9)?.1);
@@ -174,7 +175,8 @@ fn content_length_counts_remembered_and_estimated_rows() -> TestResult {
 #[::core::prelude::v1::test]
 fn a_remount_reuses_the_remembered_extent_without_an_anchor_jump() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 20, 15.0, 20.0, 100.0)?)?;
     wheel(cx, 150.0);
     settle(cx);
@@ -222,7 +224,8 @@ fn a_remount_reuses_the_remembered_extent_without_an_anchor_jump() -> TestResult
 #[::core::prelude::v1::test]
 fn an_estimate_edit_touches_no_chunk_and_keeps_remembered_extents() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 200.0)?)?;
     let (chunks, _) = crate::retained::Renderer::logical_work();
     commit(
@@ -249,7 +252,8 @@ fn an_estimate_edit_touches_no_chunk_and_keeps_remembered_extents() -> TestResul
 #[::core::prelude::v1::test]
 fn a_measured_correction_above_the_viewport_keeps_visible_content_still() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 60, 15.0, 20.0, 100.0)?)?;
     wheel(cx, 300.0);
     settle(cx);
@@ -282,7 +286,8 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
     let mut ops = windowed(100, 100, 2.0, 20.0, 0.0)?;
     ops.extend(list(OTHER, OTHER + 1, 100, 2.0, config(20.0, 0.0, false)?));
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (_, passes) = crate::retained::Renderer::logical_work();
     commit(cx, &entity, ops)?;
     let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
@@ -308,7 +313,8 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
     }
     // 512 admitted rows per list, as for ordinary measured lists.
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     // 600 one-point rows inside a 700-point window: more candidates than admissions.
     start(cx, &entity, windowed(600, 600, 1.0, 1.0, 600.0)?)?;
     let (_, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
@@ -321,7 +327,8 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
 #[::core::prelude::v1::test]
 fn the_list_cap_evicts_far_extents_and_evicted_mounted_rows_remeasure() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 200, 15.0, 20.0, 0.0)?)?;
     let (_, _, chunk) = logical(cx, &entity, 0)?;
     cx.update(|_, cx| {
@@ -396,7 +403,8 @@ fn estimated_windowed_lists_request_ranges_from_remembered_geometry() -> TestRes
 #[::core::prelude::v1::test]
 fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = windowed(1_000, 200, 15.0, 20.0, 0.0)?;
     ops.extend(list(OTHER, OTHER + 1, 200, 15.0, config(20.0, 0.0, true)?));
     ops.push(rows_op_on(OTHER, 1_000, 1, &[(0, 200)], &[(0, 0, 1_000)])?);
@@ -434,7 +442,8 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
 #[::core::prelude::v1::test]
 fn no_commit_copies_the_logical_index() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 0.0)?)?;
     wheel(cx, 40.0);
     settle(cx);
@@ -507,7 +516,8 @@ fn no_commit_copies_the_logical_index() -> TestResult {
 #[::core::prelude::v1::test]
 fn an_axis_change_forgets_remembered_extents_of_unmounted_rows() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 200.0)?)?;
     let mut unmount: Vec<Op> = (FIRST + 5..FIRST + 10)
         .map(|row| Op::Remove {
@@ -550,7 +560,8 @@ fn million_row_lists_reach_the_tail_and_anchor_beyond_the_old_cap() -> TestResul
     use tansy_core::{ItemExtent, NonNegative};
     for measured in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut configuration = config(25.0, 100.0, true)?;
         if !measured {
             configuration.extent = ListExtent::Fixed(ItemExtent::new(25.0)?);
@@ -596,7 +607,7 @@ fn million_row_lists_reach_the_tail_and_anchor_beyond_the_old_cap() -> TestResul
 fn maximum_logical_content_keeps_the_end_indicator_in_its_track() -> TestResult {
     for measured in [false, true] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             window.set_scale_factor(1.0);
             surface(Rc::new(|_| {}), window, cx)
         });

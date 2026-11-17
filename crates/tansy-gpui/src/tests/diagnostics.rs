@@ -63,7 +63,7 @@ fn measured(
     app: &mut TestAppContext,
     diagnostic: impl Fn(RenderDiagnostic) + 'static,
 ) -> Result<(gpui::Entity<Surface>, gpui::VisualTestContext), Box<dyn Error>> {
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         let mut surface = surface(Rc::new(|_| {}), window, cx);
         surface.diagnostic = Rc::new(diagnostic);
         surface
@@ -298,7 +298,7 @@ fn fatal_errors_still_take_the_apply_path_only() -> TestResult {
 fn fixed_lists_never_queue_or_deliver_diagnostics() -> TestResult {
     let mut app = TestAppContext::single();
     let (log, sink) = recorder();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         let mut surface = surface(Rc::new(|_| {}), window, cx);
         surface.diagnostic = Rc::new(sink);
         surface

@@ -647,7 +647,8 @@ fn positioned_child_culling_is_bounded_and_large_side_sets_scan() -> TestResult 
         (20_000, shapes::PositionedRows::ManyAbsolute, false, None),
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut list = shapes::position_list(rows, id(0), mode)?;
         if relative {
             for operation in list.batches.iter_mut().flat_map(|batch| &mut batch.ops) {

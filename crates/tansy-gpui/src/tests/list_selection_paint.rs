@@ -1,4 +1,5 @@
 use super::Cursor;
+use crate::tests::OpenActive;
 use tansy_core::SelectionRange;
 
 #[test]
@@ -144,7 +145,7 @@ impl Harness {
         let palette = Rc::new(Cell::new(PALETTE));
         let reads = Rc::new(Cell::new(0));
         let mut app = test_app(palette.clone(), reads.clone());
-        let (view, cx) = app.add_window_view(test_surface);
+        let (view, cx) = app.add_active_window_view(test_surface);
         let mut harness = Self {
             cx: cx.clone(),
             view,

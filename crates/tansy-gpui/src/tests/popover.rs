@@ -1,5 +1,6 @@
 //! Popover placement and invalidation through the production surface.
 use crate::headless::Headless;
+use crate::tests::OpenActive;
 use gpui::{Bounds, point, px, size};
 use tansy_core::{
     Batch, EventKind, Finite, Kind, Layer, Length, NodeId, NonNegative, Op, Patch, PopoverAlign,
@@ -751,7 +752,7 @@ fn pointer_dismissal_consumes_all_buttons_before_focus_and_press() -> TestResult
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(move |window, cx| {
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
             let mut tree = tansy_core::Tree::default();
             tree.add_root(id(0))
                 .unwrap_or_else(|error| unreachable!("fixture root: {error}"));
@@ -1877,7 +1878,7 @@ fn menu_type_ahead_uses_typed_character_and_preserves_js_key_names() -> TestResu
     let emitted = events.clone();
     let mut app = gpui::TestAppContext::single();
     let executor = app.background_executor.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         let mut tree = tansy_core::Tree::default();
         tree.add_root(id(0))
             .unwrap_or_else(|error| unreachable!("fixture root: {error}"));

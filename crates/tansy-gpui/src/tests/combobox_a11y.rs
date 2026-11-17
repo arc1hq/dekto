@@ -6,6 +6,7 @@
 //! never commits back, so each test runs as if JS were blocked.
 use super::{COMBOBOX_INPUTS, SharedSnapshot, Snapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Bounds, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
     accesskit::{self, Action, HasPopup, Role},
@@ -204,7 +205,7 @@ fn with_combobox(
     let events: Events = Rc::default();
     let sink = Rc::clone(&events);
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         let mut tree = Tree::default();
         tree.add_root(id(0))

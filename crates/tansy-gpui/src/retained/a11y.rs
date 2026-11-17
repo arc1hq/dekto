@@ -1944,6 +1944,7 @@ mod tests {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+    use crate::tests::OpenActive;
     use crate::{Options, application::Surface};
     use gpui::TestAppContext;
     use tansy_core::{
@@ -1972,7 +1973,7 @@ mod frame_tests {
         let mut tree = Tree::default();
         tree.add_root(root)?;
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(move |window, cx| {
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
             Surface::new(
                 tree,
                 root,
@@ -2288,7 +2289,7 @@ mod frame_tests {
             snapshot: None,
         }));
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|_, _| GeometryView(state.clone()));
+        let (entity, cx) = app.add_active_window_view(|_, _| GeometryView(state.clone()));
         cx.simulate_scale_factor_change(scale);
         let initial = state
             .borrow()
@@ -2434,7 +2435,8 @@ pub mod measurement {
     }
 
     impl Harness {
-        /// Opens a 640×480 test window with a registered root at identity zero.
+        /// Opens a 640×480 test window with a registered root at identity zero, active
+        /// as a frontmost app's window is.
         ///
         /// # Errors
         /// Returns invalid-root or tree registration errors.
@@ -2459,8 +2461,10 @@ pub mod measurement {
             let view = window
                 .root(&mut context)
                 .unwrap_or_else(|_| unreachable!("new measurement window has a root"));
+            let mut context = VisualTestContext::from_window(window.into(), &context);
+            crate::headless::activate(&mut context);
             Ok(Self {
-                context: VisualTestContext::from_window(window.into(), &context),
+                context,
                 view,
                 shared: SharedSnapshot::default(),
                 publication: None,

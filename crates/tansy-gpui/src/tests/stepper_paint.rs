@@ -24,7 +24,8 @@ struct Window {
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut cx = cx.clone();
         commit(&mut cx, &entity, ops)?;
         Ok(Self { entity, cx })

@@ -87,7 +87,8 @@ fn mounted(
     app: &mut TestAppContext,
     accessibility: Option<Accessibility>,
 ) -> Result<(gpui::Entity<Surface>, &mut gpui::VisualTestContext), Box<dyn Error>> {
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_resize(size(px(640.0), px(480.0)));
     commit(
         cx,
@@ -240,7 +241,8 @@ fn cached_snapshots_follow_the_placed_panel_across_a_resize() -> TestResult {
 #[test]
 fn oversize_panel_publishes_inside_the_margins_as_it_paints() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_resize(size(px(640.0), px(480.0)));
     let mut oversize = sheet(true, None);
     oversize.style = Style {
@@ -273,7 +275,7 @@ fn background_is_omitted_while_the_sheet_blocks_and_scope_changes_rebuild() -> T
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event.kind)),
             window,
@@ -384,7 +386,7 @@ fn menu_window(app: &mut TestAppContext) -> Result<MenuWindow<'_>, Box<dyn Error
     app.update(|cx| app_menu::install(cx, "Notes", effects.clone()))?;
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event.kind)),
             window,
@@ -639,7 +641,8 @@ fn close_button_changes_once_per_presentation_not_per_frame_or_stacked_layer() -
 #[test]
 fn close_button_ignores_modal_popover_and_hidden_sheet_without_a_window_menu() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let calls = record_close_button(&entity, cx);
     let mut hidden = sheet(true, None);
     hidden.hidden = true;

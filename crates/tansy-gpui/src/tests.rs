@@ -1,6 +1,8 @@
 use super::*;
 use crate::{application::Surface, paragraph::paragraph};
-use gpui::{AlignItems, FlexDirection, JustifyContent, Modifiers, TestAppContext, point};
+use gpui::{
+    AlignItems, FlexDirection, JustifyContent, Modifiers, TestAppContext, VisualTestContext, point,
+};
 use gpui::{Bounds, MouseButton, px, size};
 use std::rc::Rc;
 use std::{cell::RefCell, error::Error};
@@ -46,6 +48,79 @@ fn surface(
         window,
         cx,
     )
+}
+
+pub(crate) use crate::headless::activate;
+
+/// Opens test windows active, as a frontmost app's window opens: each opener is GPUI's
+/// own (`TestAppContext::add_window_view`, `add_window`, `open_window`) followed by
+/// [`activate`], so the window is key before the caller commits or installs anything.
+/// GPUI's test window opens inactive; a test about an inactive window uses GPUI's
+/// opener directly and says so.
+pub(crate) trait OpenActive {
+    /// [`TestAppContext::add_window_view`], then [`activate`].
+    fn add_active_window_view<V, F>(
+        &mut self,
+        build: F,
+    ) -> (gpui::Entity<V>, &mut VisualTestContext)
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render;
+
+    /// [`TestAppContext::add_window`], then [`activate`].
+    fn add_active_window<V, F>(&mut self, build: F) -> gpui::WindowHandle<V>
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render;
+
+    /// [`TestAppContext::open_window`], then [`activate`].
+    fn open_active_window<V, F>(
+        &mut self,
+        window_size: gpui::Size<gpui::Pixels>,
+        build: F,
+    ) -> gpui::WindowHandle<V>
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render;
+}
+
+impl OpenActive for TestAppContext {
+    fn add_active_window_view<V, F>(
+        &mut self,
+        build: F,
+    ) -> (gpui::Entity<V>, &mut VisualTestContext)
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render,
+    {
+        let (view, cx) = self.add_window_view(build);
+        activate(cx);
+        (view, cx)
+    }
+
+    fn add_active_window<V, F>(&mut self, build: F) -> gpui::WindowHandle<V>
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render,
+    {
+        let window = self.add_window(build);
+        activate(&mut VisualTestContext::from_window(window.into(), self));
+        window
+    }
+
+    fn open_active_window<V, F>(
+        &mut self,
+        window_size: gpui::Size<gpui::Pixels>,
+        build: F,
+    ) -> gpui::WindowHandle<V>
+    where
+        F: FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V,
+        V: 'static + gpui::Render,
+    {
+        let window = self.open_window(window_size, build);
+        activate(&mut VisualTestContext::from_window(window.into(), self));
+        window
+    }
 }
 
 /// What a test saw happen, in order.

@@ -64,7 +64,8 @@ fn modal_consumer_omits_background_publishes_name_bounds_and_focus_then_restores
         Some(AccessibilityRole::AlertDialog),
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut layer = modal(true);
         layer.accessibility = Some(Box::new(Accessibility {
             role: declared,
@@ -144,7 +145,7 @@ fn stale_background_actions_are_inert_but_modal_click_still_acts() -> TestResult
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| recorded.borrow_mut().push(event)),
             window,
@@ -203,7 +204,8 @@ fn stale_background_actions_are_inert_but_modal_click_still_acts() -> TestResult
 #[test]
 fn empty_modal_scope_changes_invalidate_cached_snapshots_without_focus_change() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -255,7 +257,8 @@ fn empty_modal_scope_changes_invalidate_cached_snapshots_without_focus_change() 
 fn stacked_modals_publish_only_topmost_and_hidden_or_closed_layers_publish_nothing() -> TestResult {
     const UPPER: u64 = 65_540;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -316,7 +319,8 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
     use crate::retained::a11y::ActionTarget;
     use tansy_core::{ItemExtent, ListAxis, ListConfig, ListExtent, ListRowsRequest, ListSplice};
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = Props {
         list: Some(Box::new(ListConfig {
             outline: false,

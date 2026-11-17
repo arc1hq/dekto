@@ -46,7 +46,7 @@ fn paragraph_defaults_partial_styles_and_opacity() -> TestResult {
 fn ancestor_opacity_multiplies_text_paint() -> TestResult {
     let _probe = probe::enable();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(cx, &view, fixtures::opacity_chain())?;
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let mut colors: Vec<_> = cx
@@ -73,7 +73,8 @@ fn a_row_label_wraps_only_without_its_min_content_floor() -> TestResult {
     let long = "Row 0, edited, now long enough to wrap onto another line and push rows down";
     for (floor, expect_wrap) in [(None, false), (Some(points(0.0)), true)] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let label = tansy_core::Style {
             min_width: floor,
             ..Style::default()
@@ -128,7 +129,8 @@ fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
 
     let _probe = probe::enable();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let parent_style = |alpha| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
             opacity: Some(Opacity::new(alpha)?),
@@ -217,7 +219,8 @@ fn opaque_paragraphs_bypass_adapter_including_after_a_fade() -> TestResult {
 
     let _probe = probe::enable();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let scopes = probe::text_opacity_scopes();
     commit(
         cx,
@@ -316,7 +319,8 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
         (EllipsizeMode::Clip, "0123"),
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let style = |width| -> Result<Style, Box<dyn Error>> {
             Ok(Style {
                 width: Some(points(width)),
@@ -412,7 +416,7 @@ fn text_line_limits_wrap_spans_nested_inertness_and_selectable_fallback() -> Tes
         ] {
             let mut app = TestAppContext::single();
             let (entity, cx) =
-                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             let mut props = Props {
                 selectable,
                 style: Style {
@@ -498,7 +502,8 @@ fn text_line_limit_patches_remeasure_and_reset_to_full_display() -> TestResult {
     use fixtures::{append, raw, text};
     use tansy_core::{NonNegative, Patch, PropsPatch, ViewPatch};
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let props = Props {
         style: Style {
             width: Some(points(50.0)),
@@ -592,7 +597,8 @@ fn text_line_limit_keeps_full_max_content_width() -> TestResult {
     let mut full_width = None;
     for limit in [None, std::num::NonZeroU16::new(1)] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut props = Props {
             style: Style {
                 font_size: Some(NonNegative::new(20.0)?),
@@ -662,7 +668,7 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
         ] {
             let mut app = TestAppContext::single();
             let (entity, cx) =
-                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             let style = |width| -> Result<Style, Box<dyn Error>> {
                 Ok(Style {
                     width: Some(points(width)),
@@ -740,7 +746,8 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
 fn text_truncation_fast_path_fallback_is_counted() -> TestResult {
     use fixtures::{append, raw, text};
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = Props {
         style: Style {
             width: Some(points(40.0)),
@@ -785,7 +792,8 @@ fn text_without_line_limit_allocates_no_truncation_state() -> TestResult {
     use fixtures::{append, raw, text};
     use tansy_core::{NonNegative, Patch, PropsPatch, ViewPatch};
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let style = |width| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
             width: Some(points(width)),

@@ -160,7 +160,7 @@ fn invalid_episodes_keep_last_good_and_revision_exhaustion_reports_once() -> Tes
 #[test]
 fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let latest = Rc::new(RefCell::new(None));
     let updates = Rc::new(std::cell::Cell::new(0));
     let retained = latest.clone();
@@ -257,7 +257,7 @@ fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
 #[test]
 fn invalid_native_initial_fails_and_fatal_apply_revokes_pending_work() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
             window.set_scale_factor(f32::NAN);
@@ -296,7 +296,7 @@ fn invalid_native_initial_fails_and_fatal_apply_revokes_pending_work() -> TestRe
 #[test]
 fn another_windows_close_keeps_delivery_and_its_own_close_ends_it() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut cx = cx.clone();
     let delivered = Rc::new(RefCell::new(Vec::new()));
     let retained = delivered.clone();
@@ -480,7 +480,7 @@ fn titlebar_revision_only_on_change_and_invalid_episode_preserves_latest() -> Te
 #[test]
 fn transparent_capture_and_bounds_observer_keep_launch_height() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let delivered = Rc::new(RefCell::new(Vec::new()));
     let retained = delivered.clone();
     cx.update(|window, cx| {
@@ -790,7 +790,7 @@ fn locale_change_publishes_at_once_and_time_zone_republishes_unchanged() -> Test
 #[test]
 fn locale_change_handler_publishes_new_revision_and_reports_fallback_once() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let delivered = Rc::new(RefCell::new(Vec::new()));
     let diagnostics = Rc::new(RefCell::new(Vec::new()));
     let retained = delivered.clone();
@@ -855,7 +855,7 @@ fn locale_change_handler_publishes_new_revision_and_reports_fallback_once() -> T
 #[test]
 fn initial_capture_fallback_is_reported_through_the_environment_diagnostic() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let diagnostics = Rc::new(RefCell::new(Vec::new()));
     let reported = diagnostics.clone();
     let mut raw = raw_en_us();
@@ -948,7 +948,7 @@ fn fixed_locales_capture_through_foundation() {
 #[test]
 fn activation_reading_publishes_only_when_locale_or_time_zone_changed() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let delivered = Rc::new(RefCell::new(Vec::new()));
     let retained = delivered.clone();
     cx.update(|window, cx| {

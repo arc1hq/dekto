@@ -59,7 +59,7 @@ impl Harness {
         let mut app = TestAppContext::single();
         let events: Rc<RefCell<Vec<Event>>> = Rc::default();
         let emitted = events.clone();
-        let window = app.add_window(move |window, cx| {
+        let window = app.add_active_window(move |window, cx| {
             surface(
                 Rc::new(move |event| emitted.borrow_mut().push(event)),
                 window,
@@ -83,7 +83,6 @@ impl Harness {
         let controller =
             app.update(|cx| Controller::install(cx, window, id(0), presenter, Rc::new(|_, _| {})));
         let mut cx = VisualTestContext::from_window(window.into(), &app);
-        cx.update(|window, _| window.activate_window());
         commit(&mut cx, &entity, ops)?;
         Ok(Self {
             entity,

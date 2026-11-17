@@ -215,7 +215,8 @@ fn painted_rect(
 fn open_menu_publishes_only_itself_with_item_roles_and_checked_then_closing_restores_trigger()
 -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, menu_ops()?)?;
     let tree = consumer(cx, &entity);
     assert!(
@@ -279,7 +280,8 @@ fn declared_role_wins_and_a_tab_popover_is_a_non_modal_dialog() -> TestResult {
         ),
     ] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let accessibility = Accessibility {
             role: declared,
             ..labelled("Options")?
@@ -313,7 +315,8 @@ fn bounds_equal_the_placed_box_after_a_flip_and_after_a_snap() -> TestResult {
     // keeps its side and snaps left.
     for flipped in [true, false] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (entity, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let (width, height, scale) = window(cx);
         let margin = if flipped {
             [height - 40.0, 0.0, 0.0, 10.0]
@@ -346,7 +349,8 @@ fn bounds_equal_the_placed_box_after_a_flip_and_after_a_snap() -> TestResult {
 #[test]
 fn a_popover_over_a_modal_publishes_only_the_popover() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = vec![view(DIALOG, modal(LayerAnimation::None)), append(0, DIALOG)];
     ops.extend(menu_ops()?);
     commit(cx, &entity, ops)?;
@@ -368,7 +372,8 @@ fn a_popover_over_a_modal_publishes_only_the_popover() -> TestResult {
 #[test]
 fn a_menu_opened_from_a_dialog_hides_the_dialog_until_it_closes() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     // The trigger lives in the dialog; the menu paints above the dialog.
     let mut ops = vec![
         view(DIALOG, modal(LayerAnimation::None)),
@@ -398,7 +403,8 @@ fn a_menu_opened_from_a_dialog_hides_the_dialog_until_it_closes() -> TestResult 
 #[test]
 fn a_never_painted_anchor_publishes_no_popover_while_it_still_blocks() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let clip = Props {
         style: Style {
             overflow: Some(tansy_core::Overflow::Hidden),
@@ -458,7 +464,8 @@ fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
 #[test]
 fn quiet_frames_reuse_the_snapshot_and_a_moved_anchor_rebuilds_it() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     // The anchor rides a sliding dialog: its painted box moves on frames that change
     // neither the tree nor the layout, and the menu follows it.
     let mut ops = vec![
@@ -505,7 +512,8 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
     const LIST: u64 = 65_600;
     const ROW: u64 = 70_000;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -645,7 +653,8 @@ fn move_trigger(margin: [f64; 4]) -> Result<Op, Box<dyn Error>> {
 fn a_commit_that_moves_the_anchor_publishes_the_painted_box_after_one_requested_frame() -> TestResult
 {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, menu_ops()?)?;
     requested(cx);
     assert_eq!(cache_frame(cx, &entity), 1);
@@ -703,7 +712,8 @@ fn a_commit_that_moves_the_anchor_publishes_the_painted_box_after_one_requested_
 #[test]
 fn a_menu_on_a_sliding_dialog_publishes_the_settled_box_after_the_slide() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = vec![
         view(DIALOG, modal(LayerAnimation::Slide)),
         append(0, DIALOG),
@@ -743,7 +753,7 @@ fn passive_dismissal_omits_paint_hits_and_accessibility_across_commits() -> Test
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let posted = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| posted.borrow_mut().push(event)),
             window,
@@ -839,7 +849,8 @@ fn passive_dismissal_omits_paint_hits_and_accessibility_across_commits() -> Test
 fn passive_content_and_padding_commit_composition_without_taking_focus() -> TestResult {
     use gpui::EntityInputHandler;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut input = tansy_core::TextInputProps::default();
     *input.props.style = sized(100.0, 30.0);
     commit(

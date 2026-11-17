@@ -68,14 +68,6 @@ fn copied(field: &mut Field) -> Option<String> {
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
-/// Makes `cx`'s window the active window, as `AppKit`'s main window is. GPUI's test
-/// platform activates no window by itself, and `App::is_action_available` reads only
-/// the active one.
-fn activate(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-}
-
 /// `typing::field` in the active window, with no events left over.
 fn field(
     app: &mut TestAppContext,
@@ -83,7 +75,6 @@ fn field(
     configure: impl FnOnce(&mut tansy_core::TextInputProps),
 ) -> Result<Field, Box<dyn Error>> {
     let mut field = super::typing::field(app, text, configure)?;
-    activate(&mut field.cx);
     field.take_events();
     Ok(field)
 }
@@ -391,9 +382,9 @@ fn window(
     ops: Vec<Op>,
     keys: &str,
 ) -> Result<(gpui::Entity<Surface>, gpui::VisualTestContext), Box<dyn Error>> {
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut cx = cx.clone();
-    activate(&mut cx);
     commit(&mut cx, &entity, ops)?;
     if !keys.is_empty() {
         cx.simulate_keystrokes(keys);

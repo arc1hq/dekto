@@ -354,7 +354,7 @@ fn a_quiet_frame_with_one_layer_reads_no_root_child_to_order_it() -> TestResult 
     for kind in Kind::ALL {
         let mut app = TestAppContext::single();
         let (view_entity, cx) =
-            app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut ops = layer_ops(LAYER, LAYER_BUTTON, kind, BLUE)?;
         ops.push(append(ROOT, LAYER));
         for sibling in 0..SIBLINGS {

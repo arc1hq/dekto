@@ -6741,6 +6741,7 @@ mod sticky_tests {
     #![allow(clippy::float_cmp)]
     use super::*;
     use crate::application::Surface;
+    use crate::tests::OpenActive;
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use std::{error::Error, rc::Rc};
     use tansy_core::{
@@ -6822,7 +6823,7 @@ mod sticky_tests {
         };
         let horizontal = config.axis == ListAxis::Horizontal;
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             let mut tree = Tree::default();
             tree.add_root(id(0))
                 .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));
@@ -8047,6 +8048,7 @@ mod sticky_tests {
 mod placement_memo_tests {
     use super::*;
     use crate::application::Surface;
+    use crate::tests::OpenActive;
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use std::{error::Error, rc::Rc};
     use tansy_core::{
@@ -8173,7 +8175,7 @@ mod placement_memo_tests {
         test: impl FnOnce(&mut VisualTestContext, &Entity<Surface>) -> TestResult,
     ) -> TestResult {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| {
+        let (entity, cx) = app.add_active_window_view(|window, cx| {
             let mut tree = Tree::default();
             tree.add_root(id(0))
                 .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));

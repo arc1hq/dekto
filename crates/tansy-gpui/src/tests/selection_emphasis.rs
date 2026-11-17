@@ -113,7 +113,17 @@ fn tree(opacity: f64) -> Result<Vec<Op>, Box<dyn Error>> {
 }
 
 impl Harness {
+    /// An active window with the Text and both inputs selected.
     fn new(opacity: f64) -> Result<Self, Box<dyn Error>> {
+        let mut harness = Self::open(opacity, true)?;
+        harness.select_text()?;
+        harness.select_input(SINGLE, 0, 6)?;
+        harness.select_input(MULTI, 2, 9)?;
+        Ok(harness)
+    }
+
+    /// The tree with nothing selected, in a window activated only when `active`.
+    fn open(opacity: f64, active: bool) -> Result<Self, Box<dyn Error>> {
         let mut app = TestAppContext::single();
         let platform = Platform {
             palette: Rc::new(Cell::new(PALETTE)),
@@ -128,30 +138,30 @@ impl Harness {
         });
         let counted = platform.reads.clone();
         let mut installed = 0;
+        // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
+        // windows that tests of a background window need.
         let (entity, cx) = app.add_window_view(|window, cx| {
             let surface = surface(Rc::new(|_| {}), window, cx);
             installed = counted.get();
             surface
         });
         let mut cx = cx.clone();
-        cx.update(|window, _| window.activate_window());
+        if active {
+            cx.update(|window, _| window.activate_window());
+        }
         let notifies: Rc<Cell<usize>> = Rc::default();
         let counted = notifies.clone();
         let observer =
             cx.update(|_, cx| cx.observe(&entity, move |_, _| counted.set(counted.get() + 1)));
         commit(&mut cx, &entity, tree(opacity)?)?;
-        let mut harness = Self {
+        Ok(Self {
             entity,
             cx,
             platform,
             installed,
             notifies,
             _observer: observer,
-        };
-        harness.select_text()?;
-        harness.select_input(SINGLE, 0, 6)?;
-        harness.select_input(MULTI, 2, 9)?;
-        Ok(harness)
+        })
     }
 
     fn reads(&self) -> usize {
@@ -407,6 +417,22 @@ fn deactivation_keeps_input_ranges_greys_them_and_hides_the_caret() -> TestResul
     harness.focus(MULTI, AccessibilityAction::Blur);
     assert!(harness.multi()?.selection.is_empty());
     assert_eq!(harness.single()?.selection, None);
+    Ok(())
+}
+
+#[test]
+fn a_window_opened_inactive_fills_inactive_until_its_first_activation() -> TestResult {
+    // A test window opens inactive, as a window shown behind another app does.
+    let mut harness = Harness::open(1.0, false)?;
+    harness.select_input(SINGLE, 0, 6)?;
+    harness.focus(SINGLE, AccessibilityAction::Focus);
+    assert_eq!(harness.focused(), Some(id(SINGLE)));
+    assert_eq!(harness.single()?.selection_color, INACTIVE);
+    assert!(!harness.caret(false)?);
+    harness.cx.update(|window, _| window.activate_window());
+    harness.redraw();
+    assert_eq!(harness.single()?.selection_color, ACTIVE);
+    assert!(harness.caret(false)?);
     Ok(())
 }
 

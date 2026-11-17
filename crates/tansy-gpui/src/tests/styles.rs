@@ -79,7 +79,8 @@ fn extreme_numeric_styles_draw_finitely() -> TestResult {
     for font in [0.0, tansy_core::MAX_MAGNITUDE] {
         for negative in [false, true] {
             let mut app = TestAppContext::single();
-            let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let (view, cx) =
+                app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
             mount(cx, &view, fixtures::extreme(font, negative))?;
             let bounds = painted(cx, &view, id(65537)).ok_or("missing bounds")?;
             assert!(f32::from(bounds.size.width).is_finite());
@@ -111,7 +112,7 @@ fn extreme_percent_chain_at_depth_limit_stays_finite() -> TestResult {
 
 fn extreme_percent_chain() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(cx, &view, fixtures::percent_chain())?;
     let bounds = painted(cx, &view, id(65791)).ok_or("missing deepest view")?;
     assert!(f32::from(bounds.size.width).is_finite());
@@ -140,7 +141,8 @@ fn ordinary_large_geometry_and_percentages_are_preserved() -> TestResult {
 #[::core::prelude::v1::test]
 fn transition_only_style_patches_do_no_layout_work() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,

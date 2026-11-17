@@ -106,7 +106,7 @@ fn controlled(
     cx: &mut TestAppContext,
     presenter: Presenter,
 ) -> (WindowHandle<Surface>, Controller, Completions) {
-    let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let completions: Completions = Rc::default();
     let recorded = completions.clone();
     let controller = cx.update(|cx| {
@@ -420,7 +420,7 @@ fn closing_after_presentation_dismisses_once_and_ignores_the_late_answer(cx: &mu
 #[gpui::test]
 fn completion_runs_outside_surface_leases_while_frames_continue(cx: &mut TestAppContext) {
     let (presenter, _, answers) = seam();
-    let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let view = window
         .root(cx)
         .unwrap_or_else(|error| unreachable!("test window: {error}"));

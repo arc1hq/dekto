@@ -163,25 +163,7 @@ impl Surface {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let activation_subscription =
-            cx.observe_window_activation(window, |surface, window, cx| {
-                if window.is_window_active() {
-                    surface.refresh_preferences(cx);
-                    // Accent and contrast change in System Settings, while another
-                    // app is active.
-                    surface.refresh_selection_colors(window, cx);
-                }
-                if !window.is_window_active() {
-                    surface.renderer.hide_tooltip(false);
-                    // The release of a held button goes to the window now active.
-                    surface.cancel_press(cx);
-                    surface.arm_tooltip_timer(cx);
-                }
-                surface
-                    .renderer
-                    .window_active(&surface.tree, window.is_window_active());
-                surface.arm_date_timer(cx);
-                cx.notify();
-            });
+            cx.observe_window_activation(window, Self::activation_changed);
         cx.set_global(crate::app_menu::CommandTarget {
             root,
             event: event.clone(),
@@ -257,8 +239,33 @@ impl Surface {
             modal_timer_starts: 0,
             modal_timer_deadline: None,
         };
+        // A window shown while another app is frontmost is not key, and no activation
+        // change reaches it until it becomes key, so its first frame must not draw the
+        // active look. Before the colours install, so an active window reads them once.
+        surface.activation_changed(window, cx);
         surface.install_selection_colors(window, cx);
         surface
+    }
+
+    /// Brings the surface in line with `window.is_window_active()`: once at creation,
+    /// then on every activation change GPUI reports. At creation nothing is pressed,
+    /// shown or pending, so the inactive branch only sets the flag the next frame reads.
+    fn activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = window.is_window_active();
+        if active {
+            self.refresh_preferences(cx);
+            // Accent and contrast change in System Settings, while another app is
+            // active.
+            self.refresh_selection_colors(window, cx);
+        } else {
+            self.renderer.hide_tooltip(false);
+            // The release of a held button goes to the window now active.
+            self.cancel_press(cx);
+            self.arm_tooltip_timer(cx);
+        }
+        self.renderer.window_active(&self.tree, active);
+        self.arm_date_timer(cx);
+        cx.notify();
     }
 
     /// Reads the motion preference at most once per batch, and only when the batch
@@ -1859,6 +1866,9 @@ pub fn run_with_environment(
             exit.quit(cx);
             return;
         }
+        // Before the window opens: the surface takes its first activation state from
+        // whether the window is key when it is built, and only an active app's window is.
+        cx.activate(true);
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
         let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
@@ -1929,7 +1939,6 @@ pub fn run_with_environment(
         );
         receive_quit(cx, quit_receiver, receiver.clone(), exit);
         ready(root, Handle::new(commands, quit, linking), initial);
-        cx.activate(true);
         if let Some(mark) = hooks.startup {
             cx.spawn(async move |_| mark("foreground task entered"))
                 .detach();

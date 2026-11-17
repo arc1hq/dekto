@@ -57,7 +57,7 @@ fn fade_samples_enter_exit_and_show_completion_without_layout_work() -> TestResu
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -105,7 +105,7 @@ fn reopen_cancels_and_destroy_forgets() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -191,7 +191,7 @@ fn click(
 #[test]
 fn slide_translates_paint_and_hits_but_occludes_the_whole_window_until_exit() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -256,7 +256,7 @@ fn reduce_motion_snaps_and_hidden_enters_request_no_frames() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (view, cx) = app.add_window_view(|window, cx| {
+    let (view, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -304,7 +304,7 @@ fn simultaneous_closes_share_one_timer_and_earliest_deadline_rearms_it() -> Test
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event)),
             window,
@@ -367,7 +367,7 @@ fn dismiss_timer_runs_with_drawing_disabled() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -402,7 +402,7 @@ fn hidden_enter_waits_for_first_draw_and_close_interrupts_from_displayed_opacity
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = events.clone();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         surface(
             Rc::new(move |event| captured.borrow_mut().push(event.kind)),
             window,
@@ -450,7 +450,8 @@ fn hidden_enter_waits_for_first_draw_and_close_interrupts_from_displayed_opacity
 fn slide_accessibility_uses_unanimated_bounds_and_leaves_at_close_apply() -> TestResult {
     use gpui::accesskit::{NodeId as AccessibilityId, TreeId};
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -505,7 +506,7 @@ fn slide_accessibility_uses_unanimated_bounds_and_leaves_at_close_apply() -> Tes
 #[test]
 fn redraw_modal_deadline_draws_without_input() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,

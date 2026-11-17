@@ -7,6 +7,23 @@ use std::{
 };
 use tansy_core::{NodeId, Tree};
 
+/// Makes a test window key through the platform path and delivers the change before it
+/// returns, so the activation lands here and not at an arbitrary later park. GPUI's
+/// test window opens inactive and its surface starts that way. Delivering an activation
+/// re-reads the platform's scale (GPUI `Window::bounds_changed`); a scale the caller
+/// set on the window before this call is put back, so it stands as if no activation
+/// had happened.
+pub(crate) fn activate(context: &mut VisualTestContext) {
+    let scale = context.update(|window, _| window.scale_factor());
+    context.update(|window, _| window.activate_window());
+    context.run_until_parked();
+    let reset = context.update(|window, _| window.scale_factor().to_bits() != scale.to_bits());
+    if reset {
+        context.update(|window, _| window.set_scale_factor(scale));
+        context.run_until_parked();
+    }
+}
+
 /// Failures from a single nonblocking headless commit application.
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyNextError {
@@ -206,6 +223,8 @@ pub type AlertCompletion = (
 );
 
 /// A headless native window using the same renderer and submission handle as production.
+/// Every constructor returns it active, as a frontmost app's key window is, before any
+/// commit; [`Headless::deactivate`] makes it inactive.
 pub struct Headless {
     context: VisualTestContext,
     view: gpui::Entity<Surface>,
@@ -382,7 +401,10 @@ impl Headless {
         view.update(&mut context, |surface, _| {
             surface.clipboard.limiter = limiter;
         });
-        let context = VisualTestContext::from_window(window.into(), &context);
+        let mut context = VisualTestContext::from_window(window.into(), &context);
+        // A test window opens inactive. This harness stands for a frontmost app, so it
+        // activates the window before the first commit.
+        activate(&mut context);
         let (commands, receiver) = async_channel::bounded(64);
         let (quit, _) = async_channel::bounded(1);
         Ok(Self {

@@ -62,7 +62,7 @@ fn parent(width: f64, height: f64) -> Op {
 }
 
 fn harness(app: &mut TestAppContext) -> (gpui::Entity<Surface>, &mut gpui::VisualTestContext) {
-    app.add_window_view(|window, cx| {
+    app.add_active_window_view(|window, cx| {
         let mut surface = surface(Rc::new(|_| {}), window, cx);
         surface.controlled_images = Some(Vec::new());
         surface

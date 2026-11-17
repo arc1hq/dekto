@@ -2,6 +2,7 @@
 // Tests use exact whole-point geometry.
 #![allow(clippy::float_cmp)]
 use super::*;
+use crate::tests::OpenActive;
 use crate::{
     application::Surface,
     retained::{list_logical::LogicalRow, list_sticky::StickyIndex},
@@ -85,7 +86,7 @@ fn with_list(
     };
     let horizontal = config.axis == ListAxis::Horizontal;
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| {
+    let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::default();
         tree.add_root(id(0))
             .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));

@@ -53,7 +53,8 @@ fn rigid(width: f64, height: f64) -> Result<Style, Box<dyn Error>> {
 type Window = (gpui::Entity<Surface>, VisualTestContext);
 
 fn mounted(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Window, Box<dyn Error>> {
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut cx = cx.clone();
     commit(&mut cx, &entity, ops)?;
     Ok((entity, cx))

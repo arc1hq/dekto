@@ -50,7 +50,7 @@ fn next(cx: &mut gpui::VisualTestContext) -> usize {
 #[test]
 fn native_loop_rotates_paths_without_restyle_or_layout_or_js() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -78,7 +78,7 @@ fn native_loop_rotates_paths_without_restyle_or_layout_or_js() -> TestResult {
 #[test]
 fn reduce_motion_is_static_and_resumes_on_flag_change() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));
     commit(
         cx,
@@ -105,7 +105,7 @@ fn reduce_motion_is_static_and_resumes_on_flag_change() -> TestResult {
 #[test]
 fn platform_motion_is_read_at_startup_and_activation_and_stops_frames() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let setting = Rc::new(std::cell::Cell::new(Some(true)));
     let reads = Rc::new(std::cell::Cell::new(0));
     let captured_setting = setting.clone();
@@ -165,7 +165,7 @@ fn platform_motion_is_read_at_startup_and_activation_and_stops_frames() -> TestR
 #[test]
 fn activation_motion_preference_snaps_in_flight_and_later_transitions() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let setting = Rc::new(std::cell::Cell::new(false));
     let captured_setting = setting.clone();
     cx.update(|window, cx| {
@@ -226,7 +226,7 @@ fn activation_motion_preference_snaps_in_flight_and_later_transitions() -> TestR
 #[test]
 fn stopped_hidden_detached_and_destroyed_indicators_go_idle() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -298,7 +298,7 @@ fn stopped_hidden_detached_and_destroyed_indicators_go_idle() -> TestResult {
 #[test]
 fn overlay_color_opacity_and_content_clip_apply_to_arc() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = spinner_props();
     props.hover_style = Style {
         color: Some(Color::from([255, 0, 0, 255])),
@@ -363,7 +363,8 @@ fn overlay_color_opacity_and_content_clip_apply_to_arc() -> TestResult {
 fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
     for virtualized in [false, true] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let parent = Props {
             scroll: if virtualized {
                 tansy_core::Scroll::None
@@ -451,7 +452,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
 #[test]
 fn clipping_and_rehover_do_not_request_for_unpainted_arcs_or_duplicate_frames() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
     let mut props = spinner_props();
     props.hover_style = Style {
@@ -513,7 +514,7 @@ fn clipping_and_rehover_do_not_request_for_unpainted_arcs_or_duplicate_frames() 
 #[test]
 fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let parent = styled(Style {
         color: Some(Color::from([255, 0, 0, 255])),
         opacity: Some(tansy_core::Opacity::new(0.5)?),
@@ -654,7 +655,7 @@ fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
 #[test]
 fn background_steps_from_start_to_target_on_a_js_free_surface() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -698,7 +699,7 @@ fn background_steps_from_start_to_target_on_a_js_free_surface() -> TestResult {
 fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     let _probe = probe::enable();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let style = |border: [u8; 4], opacity: f64| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
             border_width: Some(NonNegative::new(4.0)?),
@@ -767,7 +768,7 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
 #[test]
 fn colors_interpolate_premultiplied_from_and_to_no_background() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let clear = Style {
         background: None,
         ..fading(RED, 100.0, TransitionEasing::Linear)
@@ -829,7 +830,7 @@ fn colors_interpolate_premultiplied_from_and_to_no_background() -> TestResult {
 #[test]
 fn hover_fades_in_with_overlay_timing_and_out_with_base_timing() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = styled(fading(RED, 200.0, TransitionEasing::Linear));
     props.hover_style = Style {
         background: Some(Color::from(BLUE)),
@@ -866,7 +867,7 @@ fn hover_fades_in_with_overlay_timing_and_out_with_base_timing() -> TestResult {
 #[test]
 fn interrupted_transition_continues_from_the_displayed_value() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -909,7 +910,7 @@ fn interrupted_transition_continues_from_the_displayed_value() -> TestResult {
 #[test]
 fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut hidden = styled(fading(RED, 150.0, TransitionEasing::Linear));
     hidden.hidden = true;
     commit(
@@ -944,7 +945,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
     );
 
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = Props {
         list: Some(Box::new(tansy_core::ListConfig {
             outline: false,
@@ -992,7 +993,8 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
 fn zero_duration_reset_and_hiding_snap_to_the_target() -> TestResult {
     for case in 0..3 {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(
             cx,
             &view,
@@ -1053,7 +1055,7 @@ fn zero_duration_reset_and_hiding_snap_to_the_target() -> TestResult {
 #[test]
 fn reduce_motion_snaps_transitions_without_frame_requests() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));
     commit(
         cx,
@@ -1079,7 +1081,7 @@ fn reduce_motion_snaps_transitions_without_frame_requests() -> TestResult {
 #[test]
 fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
     let mut hovered = styled(fading(RED, 100.0, TransitionEasing::Linear));
     hovered.hover_style = Style {
@@ -1178,7 +1180,7 @@ fn origin(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>, node: 
 #[test]
 fn margins_without_transition_do_no_animation_margin_work() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let instant = |left| Style {
         transition_duration: None,
         ..moving([0.0, 0.0, 0.0, left])
@@ -1207,7 +1209,8 @@ fn margins_without_transition_do_no_animation_margin_work() -> TestResult {
 fn adding_duration_with_margin_change_starts_at_before_change_margin() -> TestResult {
     for scale in [1.0, 1.25, 2.0] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         cx.update(|window, _| window.set_scale_factor(scale));
         commit(
             cx,
@@ -1249,7 +1252,7 @@ fn adding_duration_with_margin_change_starts_at_before_change_margin() -> TestRe
 #[test]
 fn unchanged_fractional_margin_does_not_start_layout_motion_on_recolor() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|window, _| window.set_scale_factor(1.25));
     let style = moving([0.0, 0.0, 0.0, 20.4]);
     commit(
@@ -1278,7 +1281,7 @@ fn unchanged_fractional_margin_does_not_start_layout_motion_on_recolor() -> Test
 #[test]
 fn margin_frames_move_hits_reflow_siblings_and_restyle_only_the_leaf() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = styled(moving([0.0; 4]));
     props.press = true;
     commit(
@@ -1331,7 +1334,7 @@ fn margin_frames_move_hits_reflow_siblings_and_restyle_only_the_leaf() -> TestRe
 #[test]
 fn interrupted_margin_continues_from_displayed_edges_and_reduce_motion_snaps() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &view,
@@ -1364,7 +1367,8 @@ fn interrupted_margin_continues_from_displayed_edges_and_reduce_motion_snaps() -
 fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
     for measured in [false, true] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let list = Props {
             list: Some(Box::new(tansy_core::ListConfig {
                 outline: false,
@@ -1460,7 +1464,8 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
 fn margin_zero_duration_and_undrawn_nodes_restore_target_layout() -> TestResult {
     for hide in [false, true] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         commit(
             cx,
             &view,
@@ -1531,7 +1536,8 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
     let padding = NonNegative::new(2.0)?;
     for reduced in [false, true] {
         let mut app = TestAppContext::single();
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         cx.update(|_, cx| cx.set_reduce_motion(reduced));
         let thumb = |left| Style {
             width: Some(points(20.0)),
@@ -1604,7 +1610,7 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
 #[test]
 fn margin_hover_uses_after_change_timing_and_new_nodes_snap() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = styled(moving([0.0; 4]));
     props.hover_style = Style {
         margin: moving([0.0, 0.0, 0.0, 20.0]).margin,
@@ -1633,7 +1639,7 @@ fn margin_hover_uses_after_change_timing_and_new_nodes_snap() -> TestResult {
     assert_eq!(origin(cx, &view, 65536), (0.0, 0.0));
     assert_eq!(next(cx), 0);
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.simulate_mouse_move(point(px(30.0), px(20.0)), None, Modifiers::default());
     commit(
         cx,

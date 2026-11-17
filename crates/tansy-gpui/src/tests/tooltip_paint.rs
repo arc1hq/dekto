@@ -2,6 +2,7 @@
 //! drawn after everything else in the frame, records no hit region and is shaped once per showing.
 use super::{Key, MAX_ROWS, Shaped, drawn_copy, layout_box};
 use crate::application::Surface;
+use crate::tests::OpenActive;
 use gpui::{
     Bounds, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext, point,
     px, size,
@@ -81,7 +82,7 @@ fn set_text(text: &str) -> Result<Op, tansy_core::ValueError> {
 
 fn window() -> (VisualTestContext, View) {
     let mut app = TestAppContext::single();
-    let window = app.open_window(size(px(640.0), px(480.0)), |window, cx| {
+    let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
         let mut tree = Tree::default();
         tree.add_root(id(0))
             .unwrap_or_else(|error| unreachable!("test root: {error}"));

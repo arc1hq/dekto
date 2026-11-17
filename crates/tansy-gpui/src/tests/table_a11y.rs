@@ -167,7 +167,8 @@ struct Harness {
 
 impl Harness {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (view, cx) =
+            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut cx = cx.clone();
         commit(&mut cx, &view, ops)?;
         Ok(Self { view, cx })

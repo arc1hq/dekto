@@ -2,6 +2,7 @@
 // Fixture construction and invariant assertions should fail immediately.
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::tests::OpenActive;
 use gpui::{IntoElement, TestAppContext, point, px, size};
 use tansy_core::{
     Batch, Direction, Length, Op, PROTOCOL_VERSION, Patch, PropsPatch, Split, SplitPane,
@@ -159,7 +160,7 @@ fn close(actual: f64, expected: f64) {
 #[test]
 fn unresolved_shares_and_defaults_with_both_axes() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     for direction in [Direction::Row, Direction::Column] {
         let mut harness = Harness::new(
             vec![
@@ -181,7 +182,7 @@ fn unresolved_shares_and_defaults_with_both_axes() {
 #[test]
 fn lowest_tier_resizes_proportionally_and_steady_frames_write_nothing() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         vec![
             declaration(Some(100.0), 100, 0.0, None),
@@ -215,7 +216,7 @@ fn lowest_tier_resizes_proportionally_and_steady_frames_write_nothing() {
 #[test]
 fn promotion_at_minimum_uses_one_extra_compute() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         vec![
             declaration(Some(200.0), 100, 150.0, None),
@@ -236,7 +237,7 @@ fn promotion_at_minimum_uses_one_extra_compute() {
 #[test]
 fn hostile_tiers_obey_global_budget_and_continue_next_frame() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         (1..=8)
             .map(|priority| declaration(Some(100.0), priority, 0.0, Some(110.0)))
@@ -261,7 +262,7 @@ fn hostile_tiers_obey_global_budget_and_continue_next_frame() {
 #[test]
 fn command_pins_size_and_concealment_preserves_return_size_and_focus() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         vec![
             declaration(Some(200.0), 250, 0.0, None),
@@ -329,7 +330,7 @@ fn command_pins_size_and_concealment_preserves_return_size_and_focus() -> TestRe
 #[test]
 fn nested_splits_converge_in_the_same_compute() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut nested = declaration(Some(200.0), 250, 0.0, None);
     nested.split = Some(Split::default());
     let mut harness = Harness::new(
@@ -357,7 +358,7 @@ fn nested_splits_converge_in_the_same_compute() {
 #[test]
 fn overrides_main_styles_but_preserves_cross_axis_and_ignores_absolute_overlays() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut pane = declaration(Some(100.0), 250, 0.0, None);
     pane.style.width = Some(points(999.0));
     pane.style.height = Some(points(30.0));
@@ -387,7 +388,7 @@ fn overrides_main_styles_but_preserves_cross_axis_and_ignores_absolute_overlays(
 #[test]
 fn request_clamps_and_reset_restores_ordinary_children_without_losing_state() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         vec![
             declaration(Some(100.0), 250, 50.0, Some(150.0)),
@@ -435,7 +436,7 @@ fn request_clamps_and_reset_restores_ordinary_children_without_losing_state() ->
 #[test]
 fn promotion_budget_is_shared_with_paint_time_layout_retries() {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| Blank::default());
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         (1..=8)
             .map(|priority| declaration(Some(100.0), priority, 0.0, Some(110.0)))

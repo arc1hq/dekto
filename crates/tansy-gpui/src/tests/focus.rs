@@ -631,7 +631,7 @@ fn focus_host_routes_keys_without_gpui_tab_stops_or_extra_frames() -> TestResult
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,
@@ -732,7 +732,8 @@ fn focus_host_routes_keys_without_gpui_tab_stops_or_extra_frames() -> TestResult
 #[test]
 fn focus_host_preserves_window_filling_geometry_without_key_layout() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
         cx,
         &entity,
@@ -772,7 +773,8 @@ fn focus_host_has_stable_accessibility_identity_and_group_role() {
     use gpui::{Element, IntoElement, Render};
 
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (entity, cx) =
+        app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|window, cx| {
         entity.update(cx, |surface, cx| {
             let host = surface.render(window, cx).into_element();
@@ -787,7 +789,7 @@ fn focus_host_refocuses_on_click_and_keeps_focus_across_activation() -> TestResu
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(move |window, cx| {
+    let (entity, cx) = app.add_active_window_view(move |window, cx| {
         surface(
             Rc::new(move |event| emitted.borrow_mut().push(event)),
             window,
