@@ -624,13 +624,7 @@ impl Surface {
             }
         });
         let (changes, notifications) = async_channel::bounded(1);
-        let caret_changes = cx.spawn(async move |surface, cx| {
-            while notifications.recv().await.is_ok() {
-                if surface.update(cx, Self::refresh_caret_settings).is_err() {
-                    break;
-                }
-            }
-        });
+        let caret_changes = caret_changes::watch(notifications, cx);
         #[cfg(all(target_os = "macos", not(test)))]
         let observer = crate::non_blinking::observe(
             objc2_foundation::NSNotificationCenter::defaultCenter(),
@@ -674,6 +668,30 @@ impl Surface {
         if self.renderer.set_caret_settings((controller.caret)()) {
             cx.notify();
         }
+    }
+}
+
+/// The task that re-reads the caret settings. It lives in its own module because of
+/// codegen, not structure (PF-3, docs/gpui.md): spawned inline in
+/// `install_selection_colors`, it regrouped the crate's codegen units and cost
+/// `paint::drain` a register-allocation draw, about 5% of a focus frame.
+mod caret_changes {
+    use crate::application::Surface;
+    use gpui::Context;
+
+    /// Re-reads the caret settings for each message on `notifications`, until the surface
+    /// is gone.
+    pub(super) fn watch(
+        notifications: async_channel::Receiver<()>,
+        cx: &mut Context<Surface>,
+    ) -> gpui::Task<()> {
+        cx.spawn(async move |surface, cx| {
+            while notifications.recv().await.is_ok() {
+                if surface.update(cx, Surface::refresh_caret_settings).is_err() {
+                    break;
+                }
+            }
+        })
     }
 }
 

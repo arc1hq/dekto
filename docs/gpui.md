@@ -7736,3 +7736,73 @@ compare minified bundles byte for byte, and esbuild's frequency-based renaming (
 counts all parsed source text, TypeScript types and tree-shaken code included) swapped
 `r` and `s` until the two overlay wrappers became arrow constants; the bundles do not
 differ in length either way.
+
+## Paint-loop regression PF-3
+
+CARET-1b (92a6df64) made focus frames and held-Stepper frames about 5% slower and quiet
+sibling frames about 4% slower. PF-3 recovers CARET-1b's share and changes no behaviour.
+
+**Cause: one spawned task regrouped the codegen units.** `paint::drain`'s source and its
+callee set are the same before and after CARET-1b. One-change release builds on fb47f257
+(16 codegen units) found the trigger:
+
+| Build                                                       | `drain` reloads |
+| ----------------------------------------------------------- | --------------- |
+| fb47f257 (and v0)                                           | 151             |
+| + the two `objc2-foundation` features                       | 151             |
+| + `input_caret.rs` (blink settings in `Blink`)              | 151             |
+| + `non_blinking.rs` and its `mod` line                      | 151             |
+| + `selection_colors.rs` (md5-identical to 92a6df64's build) | 178             |
+| main without the spawned caret task (screen only)           | 151             |
+
+The count is `ldr`/`ldur` from `[sp]` in the disassembly; the frame stays 0x430 bytes.
+The build with all of CARET-1b except `selection_colors.rs` timed at b2's speed (focus
+1.005 × v0), so the whole regression comes with that file, and within it with the task
+`install_selection_colors` spawns. That task runs only at install and on a non-blinking
+notification, never in a measured frame. With it spawned inline, `drain` sits in a
+different codegen unit (511 functions instead of 473, read from the rlib's objects).
+None of the functions that differ between the two units is one `drain` calls, and the
+allocator spills more of the per-node loop. The exact LLVM mechanism was not identified.
+
+**Fix.** The task is spawned from `selection_colors::caret_changes::watch`, a nested
+module with the same body. `drain` is then instruction-identical to v0's (constant-pool
+labels aside), and `emit` to the fast build without `selection_colors.rs`. A plain free
+function in the same module (178 kept) and `#[inline(never)]` on it did not help.
+Applied to 92a6df64 itself, the same change measures b2's speed: focus 0.988–1.003,
+held over siblings 0.995–0.998 × v0 (12 rounds).
+
+**TL-5 residue.** On main (8ceb5dfa) the same fix leaves 1.2–2.0% on focus and
+2.2–3.1% on held rows (12 rounds). The fixed main's `drain` and `emit` are identical to
+the fast builds. TL-5's activation restyle and declaration index run only on activation
+and at commit. It also adds an 8-byte `inactive_style` overlay to every node's props and
+one more check to overlay resolution. The remainder was not attributed further. That
+TL-5 measured level with CARET-1b is consistent with both sharing the slow draw.
+
+Release A/B (M4 Pro, medians, ratio to v0 = 7d933a18; main = 8ceb5dfa). Focus and held
+rows come from 12 interleaved rounds, the siblings rows from a 4-round run of all modes:
+
+| Row                                  | v0 ms  | main  | PF-3  |
+| ------------------------------------ | ------ | ----- | ----- |
+| focus 20000 `tab_frame`              | 0.3175 | 1.061 | 1.020 |
+| focus 20000 `focus_visible_frame`    | 0.3180 | 1.060 | 1.019 |
+| focus 5000 `tab_frame`               | 0.0830 | 1.060 | 1.012 |
+| focus 5000 `focus_visible_frame`     | 0.0830 | 1.048 | 1.012 |
+| held over siblings 5000 `held_quiet` | 0.0581 | 1.059 | 1.031 |
+| held over siblings 5000 `tick`       | 0.0616 | 1.050 | 1.022 |
+| siblings 20000 `no_change_frame`     | 0.2275 | 1.040 | 1.004 |
+| siblings 20000 `paint_only_update`   | 0.2390 | 1.040 | 1.015 |
+| siblings 5000 `no_change_frame`      | 0.0580 | 1.052 | 1.017 |
+| siblings 5000 `paint_only_update`    | 0.0600 | 1.050 | 1.017 |
+| `views_1000` quiet                   | 0.0478 | 1.018 | 1.009 |
+
+In the 4-round run, 9 of 179 rows across the default, `--stepper-only`, `--list-only`,
+`--list-scroll-only`, `--multiline-only` and `--focus-only` modes are more than 2%
+above main:
+
+- Six are default-mode list and `scroll_list` rows whose rounds spread 10–20% in every
+  binary. Their `--list-only` twins are within 1.5% of main.
+- Three print in 1 µs steps.
+
+Like PF-2, this restores a draw; it is not a structural guarantee. The next change that
+adds code anywhere in the crate can regroup the units again, and the `drain` reload
+count is the cheap check.
