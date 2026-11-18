@@ -6393,8 +6393,8 @@ of it is kept:
 - `indicator.rs` has no flash cause, flash constants or fade-in. A shown entry always
   means "scrolled: shown at once, held 500 ms, faded 250 ms".
 - `ScrollState` has no per-area flash flag. `shown_indicators` no longer takes the
-  scroll state, so the paint sites in `visit_clipping` and `record_input` copy it as
-  they did before SC-1.
+  scroll state, so `visit_clipping` copies it as it did before SC-1; `record_input`
+  borrows it (PF-2, below: the copy there cost 5% of a focus frame through codegen).
 - `Indicators` has no `unstamped` flag, and `Animations::request_frame` is as it was
   before SC-1. The flag existed only for a flash noted mid-recording without a clock.
   `scrolled` is now the only source of entries. Every one of its 12 call sites runs in
@@ -6833,3 +6833,70 @@ read offscreen. Its Dark placeholder read 154 on 30, white at about 0.55.
     selection under label ink, Disclosure marks, Modal, Popover and Sheet panels,
     Table and toolbar;
   - hover, pressed and selected styles, which the mount does not exercise.
+
+## Paint-loop regression PF-2
+
+SC-2 (f374c4b9) made focus frames about 5% slower and quiet sibling frames 3–4% slower.
+PF-2 recovers both with one binding in `record_input` and changes no behaviour.
+
+**Cause: one copy changed `drain`'s register allocation.** SC-2 turned
+`record_input`'s `if let Some(scroll) = state.scroll.as_deref_mut()` into
+`if let Some(&scroll) = state.scroll.as_deref()`, a copy of the `ScrollState`.
+`record_input` and `visit_clipping` are inlined into `drain`. The copy grew `drain`'s
+frame from 0x3f0 to 0x430 bytes and its stack reloads from 199 to 229, counted in the
+disassembly. The focus fixture and the siblings fixtures hold only Views, so the
+changed line never runs there. The cost is therefore codegen by construction: the
+allocator spilled more of the per-node path. One-change builds at the default 16 codegen
+units:
+
+- Copy in `visit_clipping` only, borrow in `record_input` (a `&` or `&mut` borrow):
+  v0 speed, with 200 reloads.
+- Borrow in `visit_clipping`, copy in `record_input`: still 1.04 × v0, with 228 reloads.
+- `#[inline(never)]` on `record_input`, with the copy kept: 1.09 × v0. Moving the
+  function out of line is not a fix.
+- `&` borrow in both functions: the same times as the fix on every row measured.
+  `&mut` in both was slow in about a third of processes.
+
+`visit_clipping` keeps SC-2's copy. The SC-2 section's sentence that both paint sites
+copy the state no longer holds for `record_input`.
+
+**This is a layout draw, not a cost of SC-2's logic.** v0's own source (82c73e36),
+built with tansy-gpui at 8 and 32 codegen units, has 226 and 221 reloads in `drain`. It
+measures 1.08 and 1.04 × the 16-unit v0 binary on focus frames. At 8 and 32 units, main
+and PF-2 measure about the same (1.04–1.05). So v0's speed at 16 units is the good draw
+of `drain`'s allocation. SC-2 lost that draw, and PF-2 restores it at the setting that
+ships. Over 20 interleaved runs, the share of runs above 1.03 × v0 on focus frames is
+0–3 of 20 for both v0 and PF-2, and 20 of 20 for main.
+
+Release A/B (M4 Pro, 6 interleaved rounds, medians, ratio to v0 = 82c73e36; main =
+264e314c):
+
+| Row                                  | v0 ms  | main  | PF-2  |
+| ------------------------------------ | ------ | ----- | ----- |
+| focus 20000 `tab_frame`              | 0.319  | 1.052 | 0.989 |
+| focus 20000 `focus_visible_frame`    | 0.319  | 1.050 | 0.989 |
+| focus 5000 `tab_frame`               | 0.083  | 1.048 | 0.988 |
+| focus 5000 `focus_visible_frame`     | 0.083  | 1.048 | 0.988 |
+| held over siblings 5000 `held_quiet` | 0.0587 | 1.041 | 0.990 |
+| held over siblings 5000 `tick`       | 0.0622 | 1.036 | 0.992 |
+| siblings 20000 `no_change_frame`     | 0.2245 | 1.036 | 0.998 |
+| siblings 20000 `paint_only_update`   | 0.2360 | 1.038 | 1.002 |
+| siblings 5000 `no_change_frame`      | 0.0580 | 1.034 | 1.000 |
+| siblings 5000 `paint_only_update`    | 0.0600 | 1.042 | 1.000 |
+| `views_1000` quiet                   | 0.0484 | 1.006 | 0.992 |
+
+Across the default, `--stepper-only`, `--list-only`, `--list-scroll-only` and
+`--focus-only` modes there are 167 rows. Eight came out more than 2% above main in that
+run. A 10-round rerun of the list modes left two, each a few microseconds:
+
+- `list_scroll_end_append` 5000 `commit_frame`: 0.138 ms, against 0.135 for main and
+  v0 (24 runs each).
+- `scroll_list` 5000 `no_change_frame`: 0.014 ms in 22 of 24 runs, where main splits
+  0.013 / 0.014. The row prints in 1 µs steps.
+
+Both fixtures hold only Views, so the changed line never runs there either. The borrow
+in both functions gives the same `commit_frame` time. The other six rows are noise:
+
+- Two default-mode list rows where main had a fast mode in some rounds and PF-2 matched
+  v0: 20000 `first_mount` and 20000 `text_update_in_window`.
+- Four rows a 1 µs print step apart.
