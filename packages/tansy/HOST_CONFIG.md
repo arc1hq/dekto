@@ -1,6 +1,6 @@
 # Reconciler 0.34.0 host-config audit
 
-Audited the installed development and production bundles. Both read the same 165 properties. This table is exhaustive. Family hooks listed as undefined are deliberately disabled by the corresponding support flag; they are never called in mutation mode. View transition and fragment-ref entry points throw a developer error because this reconciler has no global support flag for those opt-in APIs. `suspendOnActiveViewTransition` is an unconditional suspension coordination probe and therefore a no-op even without view transitions.
+Audited the installed development, production and profiling bundles. All three read the same 165 properties, each once as `$$$config.name`, with no `in` check, spread or key enumeration. This table is exhaustive. Family hooks listed as undefined are deliberately disabled by the corresponding support flag and left out of the config, which the reconciler reads as undefined; they are never called in mutation mode. View transition and fragment-ref entry points throw a developer error because this reconciler has no global support flag for those opt-in APIs. `suspendOnActiveViewTransition` is an unconditional suspension coordination probe and therefore a no-op even without view transitions.
 
 | Property                                         | Implementation or disablement                                                                  |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |

@@ -1496,6 +1496,167 @@ describe("chevron declaration v50", () => {
   });
 });
 
+describe("props only some host kinds carry", () => {
+  const press = () => {};
+  const chevron = { color: [0, 0, 0, 255] };
+  const outlineRow = { level: 0 };
+  // Most cases fail two or more checks, and the expected error is the one that wins.
+  // Window, drop and context-menu kinds are checked at render, split, outline, table
+  // and chevron kinds only at the first commit, and Text line limits where each
+  // path checks them.
+  test("on create, the first failing check wins", () => {
+    const cases: [string, Record<string, unknown>, string | null][] = [
+      [
+        "Text",
+        { focusEntry: 0, windowDrag: true },
+        "Invalid focusEntry on Text",
+      ],
+      [
+        "Text",
+        { windowDrag: true, onFileDrop: press },
+        "windowDrag requires true on View",
+      ],
+      [
+        "View",
+        { windowDrag: false, onFileDrop: 5 },
+        "windowDrag requires true on View",
+      ],
+      ["TextInput", { onFileDrop: 5 }, "TextInput does not support file drops"],
+      [
+        "TextInput",
+        { dropStyle: {}, onContextMenu: press },
+        "TextInput does not support file drops",
+      ],
+      [
+        "View",
+        { onFileDrop: 5, numberOfLines: 1 },
+        "onFileDrop must be a function",
+      ],
+      [
+        "TextInput",
+        { onContextMenu: press, numberOfLines: 1 },
+        "TextInput does not support onContextMenu",
+      ],
+      [
+        "View",
+        { numberOfLines: 1, focusGroup: { orientation: "diagonal" } },
+        "View does not support Text line limits",
+      ],
+      [
+        "Text",
+        { scroll: "vertical", windowDrag: true },
+        "windowDrag requires true on View",
+      ],
+      [
+        "Text",
+        { split: {}, focusGroup: {} },
+        "Text does not support focusGroup",
+      ],
+      [
+        "Text",
+        { numberOfLines: 0, table: {} },
+        "Text numberOfLines must be an integer from 1 through 65535",
+      ],
+      [
+        "ActivityIndicator",
+        { animating: 1, split: {} },
+        "ActivityIndicator animating must be boolean",
+      ],
+      [
+        "Text",
+        { split: {}, outlineRow, table: {}, chevron },
+        "Text cannot be a split view or pane",
+      ],
+      [
+        "Text",
+        { splitPaneHandle: {}, outlineRow },
+        "Text cannot be a split view or pane",
+      ],
+      ["Text", { outlineRow, table: {} }, "Text cannot be an outline row"],
+      [
+        "Text",
+        { tableCell: { column: 0 }, chevron },
+        "Text cannot be a table or a table cell",
+      ],
+      ["Text", { table: null }, "Text cannot be a table or a table cell"],
+      // onContextMenu and chevron ignore falsy values; the other props reject any defined one.
+      ["Text", { chevron: null, onContextMenu: press }, null],
+      ["TextInput", { onContextMenu: false }, null],
+    ];
+    for (const [type, props, error] of cases) {
+      const runtime = emitter();
+      runtime.render(type, props);
+      expect(
+        runtime.caught.map(String)[0],
+        `${type} ${Object.keys(props)}`,
+      ).toBe(error === null ? undefined : `TypeError: ${error}`);
+    }
+  });
+
+  test("on update, the first failing check wins", () => {
+    const cases: [string, Record<string, unknown>, string][] = [
+      [
+        "Text",
+        { focusEntry: 0, windowDrag: true },
+        "Invalid focusEntry on Text",
+      ],
+      [
+        "Text",
+        { scroll: "vertical", windowDrag: true },
+        "Text cannot scroll; wrap it in a ScrollView",
+      ],
+      [
+        "Text",
+        { windowDrag: true, onFileDrop: press },
+        "windowDrag requires true on View",
+      ],
+      [
+        "View",
+        { windowDrag: false, onFileDrop: 5 },
+        "windowDrag requires true on View",
+      ],
+      ["TextInput", { onFileDrop: 5 }, "TextInput does not support file drops"],
+      [
+        "TextInput",
+        { onContextMenu: press, split: {} },
+        "TextInput does not support onContextMenu",
+      ],
+      [
+        "View",
+        { onFileDrop: 5, numberOfLines: 1 },
+        "onFileDrop must be a function",
+      ],
+      [
+        "Text",
+        { split: {}, outlineRow },
+        "Text cannot be a split view or pane",
+      ],
+      ["Text", { outlineRow, table: {} }, "Text cannot be an outline row"],
+      [
+        "Text",
+        { table: {}, chevron },
+        "Text cannot be a table or a table cell",
+      ],
+      ["Text", { chevron, numberOfLines: 0 }, "Text cannot draw a chevron"],
+      [
+        "View",
+        { numberOfLines: 1, focusGroup: { orientation: "diagonal" } },
+        "Invalid focusGroup declaration",
+      ],
+    ];
+    for (const [type, props, error] of cases) {
+      const runtime = emitter();
+      runtime.render(type, {});
+      expect(runtime.caught).toEqual([]);
+      runtime.render(type, props);
+      expect(
+        runtime.caught.map(String)[0],
+        `${type} ${Object.keys(props)}`,
+      ).toBe(`TypeError: ${error}`);
+    }
+  });
+});
+
 test("font weights preserve exact spellings through decode and encode", () => {
   for (const weight of ["normal", "medium", "semibold", "bold"]) {
     const decoded = fontWeight.parse(JSON.parse(JSON.stringify(weight)));

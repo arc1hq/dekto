@@ -8,7 +8,7 @@ import {
   withHeadroom,
 } from "./bundle.test-helper.js";
 
-test("bundle-budgets.json holds exactly the measured budgets, each a multiple of 10 B", () => {
+test("bundle-budgets.json has one entry per budget name, each a positive multiple of 10 B", () => {
   expect(Object.keys(budgets).sort()).toEqual([...BUDGET_NAMES].sort());
   for (const [name, bytes] of Object.entries(budgets)) {
     expect(Number.isInteger(bytes), name).toBe(true);

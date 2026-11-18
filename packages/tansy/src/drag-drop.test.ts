@@ -6,7 +6,7 @@ import {
 import type { DroppedFileHandle } from "./events.js";
 import { listWindowRuns, requestedListWindow } from "./list.js";
 import { mapWindow } from "./list-diff.js";
-import { validateContextMenu } from "./op-emitter.js";
+import { validateDragDropAndContextMenu } from "./op-emitter.js";
 import { makeElement } from "./shadow-tree.js";
 
 test("dropped Image handles accept only the nonzero u32 range and exact sources", () => {
@@ -37,7 +37,9 @@ test("file declarations reject non-Views and drop styles complete edges from the
       { onFileDrop: () => {} },
       { dropStyle: { opacity: 0.5 } },
     ])
-      expect(() => validateContextMenu(type, props)).toThrow(/file drops/);
+      expect(() => validateDragDropAndContextMenu(type, props)).toThrow(
+        /file drops/,
+      );
   expect(
     makeElement("View", { style: { padding: 4 }, dropStyle: { paddingTop: 7 } })
       .dropStyle,

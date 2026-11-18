@@ -340,21 +340,97 @@ export function normalizeFocusGroup(
     : { orientation: "both", wrap, activation, columns: group.columns };
 }
 
-/** Only a View can be a split container or a pane. */
-function validateSplit(type: string, props: HostProps): void {
-  if (
-    type !== "View" &&
-    (props.split !== undefined ||
-      props.splitPane !== undefined ||
-      props.splitPaneHandle !== undefined)
-  )
-    throw new TypeError(`${type} cannot be a split view or pane`);
+/** Props only some host kinds may carry, and the error every other kind gets. */
+interface KindRule {
+  readonly props: readonly (keyof HostProps)[];
+  readonly kinds: readonly string[];
+  /** A falsy value counts as absent; set for the two props that always tested truthiness. */
+  readonly falsyIsAbsent?: true;
+  readonly message: (type: string) => string;
 }
 
-/** Only a View can be an outline row; core checks its list parent at batch end. */
-function validateOutlineRow(type: string, props: HostProps): void {
-  if (type !== "View" && props.outlineRow !== undefined)
-    throw new TypeError(`${type} cannot be an outline row`);
+const WINDOW_DRAG_ERROR = "windowDrag requires true on View";
+
+const VIEW: readonly string[] = ["View"];
+
+const TEXT: readonly string[] = ["Text"];
+
+/**
+ * Every prop only some host kinds may carry, grouped by where it is checked. Each
+ * path checks its groups at the point it always has, and each group in its order,
+ * so the error that wins does not change; protocol.test.ts pins those orders. Core
+ * checks the shapes these declare (an outline row's list parent, a table's cells) at
+ * batch end; this only rejects the wrong kind. Value checks stay with each prop's
+ * other validation.
+ */
+const KIND_ONLY = {
+  /** Checked when React creates an instance, before anything commits, and on update. */
+  dragDropAndContextMenu: [
+    {
+      props: ["windowDrag"],
+      kinds: VIEW,
+      message: () => WINDOW_DRAG_ERROR,
+    },
+    {
+      props: ["onFileDrop", "dropStyle"],
+      kinds: VIEW,
+      message: (type) => `${type} does not support file drops`,
+    },
+    {
+      props: ["onContextMenu"],
+      kinds: ["View", "Text"],
+      falsyIsAbsent: true,
+      message: (type) => `${type} does not support onContextMenu`,
+    },
+  ],
+  /** First checked when a created instance commits, and on update. */
+  structure: [
+    {
+      props: ["split", "splitPane", "splitPaneHandle"],
+      kinds: VIEW,
+      message: (type) => `${type} cannot be a split view or pane`,
+    },
+    {
+      props: ["outlineRow"],
+      kinds: VIEW,
+      message: (type) => `${type} cannot be an outline row`,
+    },
+    {
+      props: ["table", "tableCell"],
+      kinds: VIEW,
+      message: (type) => `${type} cannot be a table or a table cell`,
+    },
+    {
+      props: ["chevron"],
+      kinds: VIEW,
+      falsyIsAbsent: true,
+      message: (type) => `${type} cannot draw a chevron`,
+    },
+  ],
+  /** Checked with the line-limit values, at render, at create and on update. */
+  textLines: [
+    {
+      props: ["numberOfLines", "ellipsizeMode"],
+      kinds: TEXT,
+      message: (type) => `${type} does not support Text line limits`,
+    },
+  ],
+} satisfies Record<string, readonly KindRule[]>;
+
+/** Throws the error of the first rule in `rules` that `type` breaks. */
+function validateKindProps(
+  type: string,
+  props: HostProps,
+  rules: readonly KindRule[],
+): void {
+  for (const rule of rules) {
+    if (rule.kinds.includes(type)) continue;
+    for (const prop of rule.props) {
+      const value = props[prop];
+      if (rule.falsyIsAbsent ? value : value !== undefined)
+        throw new TypeError(rule.message(type));
+    }
+  }
 }
 
 function sameOutlineRow(
@@ -367,17 +443,6 @@ function sameOutlineRow(
     left.expandable === right.expandable &&
     left.expanded === right.expanded
   );
-}
-
-/** Only a View can declare a table or a cell; core checks the table's shape at batch end. */
-function validateTable(type: string, props: HostProps): void {
-  if (
-    type !== "View" &&
-    (props.table !== undefined || props.tableCell !== undefined)
-  )
-    throw new TypeError(`${type} cannot be a table or a table cell`);
-  if (type !== "View" && props.chevron)
-    throw new TypeError(`${type} cannot draw a chevron`);
 }
 
 /**
@@ -436,22 +501,19 @@ function sameSplitPane(
 /** The wire default of `split.divider_color`. */
 const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
-/** Rejects View-only declarations and context menus on unsupported host kinds. */
-export function validateContextMenu(type: string, props: HostProps): void {
-  if (
-    props.windowDrag !== undefined &&
-    (type !== "View" || props.windowDrag !== true)
-  )
-    throw new TypeError("windowDrag requires true on View");
-  if (
-    type !== "View" &&
-    (props.onFileDrop !== undefined || props.dropStyle !== undefined)
-  )
-    throw new TypeError(`${type} does not support file drops`);
+/**
+ * Rejects window drag, file drops and context menus on host kinds that cannot carry
+ * them, then invalid window drag and file drop values, which only a View reaches.
+ */
+export function validateDragDropAndContextMenu(
+  type: string,
+  props: HostProps,
+): void {
+  validateKindProps(type, props, KIND_ONLY.dragDropAndContextMenu);
+  if (props.windowDrag !== undefined && props.windowDrag !== true)
+    throw new TypeError(WINDOW_DRAG_ERROR);
   if (props.onFileDrop !== undefined && typeof props.onFileDrop !== "function")
     throw new TypeError("onFileDrop must be a function");
-  if (props.onContextMenu && type !== "View" && type !== "Text")
-    throw new TypeError(`${type} does not support onContextMenu`);
 }
 
 /** The anchor token of a popover declaration, if it names its anchor by token. */
@@ -818,13 +880,11 @@ export function createEmitter(
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
-        validateSplit(current.type, current.props);
+        validateKindProps(current.type, current.props, KIND_ONLY.structure);
         if (current.props.split) props.split = current.props.split;
         if (current.props.splitPane) props.split_pane = current.props.splitPane;
-        validateOutlineRow(current.type, current.props);
         if (current.props.outlineRow)
           props.outline_row = current.props.outlineRow;
-        validateTable(current.type, current.props);
         if (current.props.table) props.table = current.props.table;
         if (current.props.tableCell) props.table_cell = current.props.tableCell;
         if (current.props.chevron) props.chevron = current.props.chevron;
@@ -1070,14 +1130,12 @@ export function createEmitter(
     if (instance.type === "ActivityIndicator") validateIndicator(props);
     if (instance.type === "Stepper") validateStepper(props);
     focusEntryOf(instance.type, props.focusEntry);
-    validateContextMenu(instance.type, props);
-    validateSplit(instance.type, props);
-    validateOutlineRow(instance.type, props);
+    validateDragDropAndContextMenu(instance.type, props);
+    validateKindProps(instance.type, props, KIND_ONLY.structure);
     const outlineRowChanged = !sameOutlineRow(
       props.outlineRow,
       instance.props.outlineRow,
     );
-    validateTable(instance.type, props);
     const tableChanged = !sameTable(props.table, instance.props.table);
     const tableCellChanged = !sameTableCell(
       props.tableCell,
@@ -1635,11 +1693,7 @@ function equalLayer(
 }
 
 export function validateTextLines(type: string, props: HostProps): void {
-  if (
-    type !== "Text" &&
-    (props.numberOfLines !== undefined || props.ellipsizeMode !== undefined)
-  )
-    throw new TypeError(`${type} does not support Text line limits`);
+  validateKindProps(type, props, KIND_ONLY.textLines);
   if (
     props.numberOfLines !== undefined &&
     (!Number.isInteger(props.numberOfLines) ||

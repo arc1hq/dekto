@@ -5,7 +5,7 @@ import type { SupportedHostConfig } from "./host-config-types.js";
 import {
   type createEmitter,
   focusEntryOf,
-  validateContextMenu,
+  validateDragDropAndContextMenu,
   validateTextLines,
   normalizeFocusGroup,
 } from "./op-emitter.js";
@@ -103,7 +103,7 @@ export function createHostConfig(
         );
       // A bad `focusEntry` (v52) throws at render, before anything commits.
       focusEntryOf(type, props.focusEntry);
-      validateContextMenu(type, props);
+      validateDragDropAndContextMenu(type, props);
       validateTextLines(type, props);
       normalizeFocusGroup(type, props.focusGroup);
       if (type === "Text" && props.scroll !== undefined)
