@@ -5383,9 +5383,9 @@ Paint. The order is the bezel, the arrow face, the selected-segment fill, then t
 - **Arrows (N4).** The face is the Stepper chrome (`record_chrome`) on the column's
   face (13 × 20 at 13 pt, 13 × 16 at 11 pt), centred vertically and the column's margin
   in from the right edge, with chevrons drawn 7.5 pt wide (about 4.5 tall) at both
-  sizes, as the 11 pt capture and probe show: the Stepper's chevron shape scaled about
-  its centre (`Look::chevron_scale`, 1 for a numeric Stepper, whose output is
-  unchanged). While the window is inactive the chevrons grey as a numeric Stepper's do
+  sizes, as the 11 pt capture and probe show, in their own round-cap, round-join shape
+  with NSDatePicker's stroke (`Chevrons::Date`, DP-FIX-7, below; a numeric Stepper
+  keeps `Chevrons::Numeric`). While the window is inactive the chevrons grey as a numeric Stepper's do
   (C3-3, below). There is never a ring, because a date field has no whole-field focus
   ring (A7). `stepper_geometry` returns the arrows' hit area, `NSStepper`'s frame: from
   the reach left of the face (3.5 pt at 13 pt; 2 pt at 11 pt, derived from the small
@@ -6622,3 +6622,77 @@ There is no native accessibility hit test to fix.
 **On-screen only.** The CUA-5 C5-1 repro (completing Fruit field, click Cherry over
 the Catalogue input), the arrow cursor and row highlight over rows that lie over
 inputs, and wheel over the popup padding against a scrolled gallery.
+
+## Date-arrow chevrons carry NSDatePicker's ink (DP-FIX-7)
+
+CUA-5 (C5-3) measured the date arrows' chevrons on screen. They had the same 7.5 × 4.5 pt
+box as NSDatePicker's, but only 10.1 pt² of ink coverage each against AppKit's 13.05.
+The cause was that the arrows drew the numeric Stepper's mitred shape scaled to 7.5 pt,
+which gave about a 1.03 pt stroke.
+
+**AppKit.** An offscreen probe drew NSDatePicker (text field and stepper) and NSStepper
+cells at 2x into a bitmap. The window was never ordered front, and the activation policy
+was `.prohibited`.
+
+- NSDatePicker's chevrons read 13.03–13.06 pt² at both the regular and the small size,
+  in Light and in Dark. CUA-5's on-screen 13.05 is reproduced.
+- A least-squares fit to the 2x coverage map gives a 45° chevron with round caps. The
+  round join fits better than a mitre (SSE 0.167 against 0.190). The fitted stroke is
+  1.35–1.39 pt with a reach of about 3.1 pt.
+- NSStepper's chevrons read 25.6–25.7 pt² (regular, 11.5 × 6.5 pt ink box), both offscreen
+  and in CUA-5's captures. CUA-5's 10.94 for NSStepper was one arm only: `dchev.py` keeps
+  the rightmost column cluster.
+
+**GPUI's raster.** Paths are rasterised into a 4x MSAA target, so the coverage a capture
+reads is the sample count, not the exact area. An emulation with Metal's standard four
+sample positions reproduces the captures:
+
+- the numeric Stepper reads exactly 26.875;
+- the CHEV-1 ComboBox mark reads 13.69;
+- the old date chevron reads 10.1875 against 10.125 on screen, one sample apart.
+
+At the date arrows' phase (centres snapped to device pixels, 7.5 pt box centred), the
+reading jumps by up to 15% for a 0.05 pt change of stroke or anchor. Constants were
+therefore chosen from the middle of a plateau, not from the exact-area optimum.
+
+**Change.** The date arrows now draw `chevron.rs`'s round-capped, round-joined builder
+(CHEV-1's, now parametrised by `Stroke { reach, radius }`) with `DATE_STROKE`:
+
+- reach 3.09 and half stroke 0.66, so the stroke is 1.32 pt and the box 7.5 × 4.41 pt;
+- the box sits 0.15 pt towards the chevron's open side (`DATE_BASE_OFFSET`), where the
+  scaled shape sat 0.05 pt that way.
+
+It reads 12.75 pt² at 2x, 2.3% under AppKit, and every radius and anchor within ±0.02 pt
+reads 12.62–12.81. CHEV-1's own 1.5 pt constants would read 13.69 (+4.9%). That is inside
+the bar but at its edge, and AppKit's fitted stroke is 1.35–1.39 pt, not 1.5. The mark
+therefore keeps those constants, and the date arrows get their own stroke.
+
+The emulated threshold ink box (`dchev.py`'s grey < 200) reads 8.0 × 4.5 pt for the
+active inks, as the old shape's did in emulation; on screen that read 7.5 × 4.5. For the
+inactive ink the new box reads 7.5 × 4.5, against the old shape's 7.0 × 4.5.
+
+Both boxes moved about 0.1 pt towards the divider, so the pair is about 0.2 pt closer.
+At 1x the new chevron reads 13.25–13.5 pt²; AppKit's 1x was not measured.
+
+`stepper::Look` now carries `Chevrons::Numeric` or `Chevrons::Date { width }` in place of
+a bare scale. A size cannot tell the two shapes apart: a date field near 20 pt would have
+scale 1.
+
+**Not changed:**
+
+- The numeric Stepper is 26.875 against 25.65, or +4.8%, inside the 6% bar.
+- Inks, centre snapping, the 7.5 pt width, faces and hit areas.
+
+**Recorded, not built.** AppKit's 15 × 9 px date-chevron box lies on whole device pixels,
+0.5 px left of and above each half's centre. Tansy's centre-snapped box straddles pixel
+edges. A fit with that alignment matched AppKit's coverage map about ten times better
+(SSE 0.36 against 3.5).
+
+**Tests (`stepper.rs`).** A 4x MSAA raster of the real paths at 2x checks that:
+
+- each date chevron is within 5% of 13.05 at three device-pixel centres;
+- the numeric chevron is exactly 26.875 and within 6% of 25.65;
+- the date boxes are 7.5 × 4.41 pt at their anchor, with a 1.32 pt stroke at 45°;
+- another width scales the shape.
+
+With the old scaled shape restored, both date tests fail (10.1875 pt²).

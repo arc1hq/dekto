@@ -2126,7 +2126,7 @@ fn record_stepper(
             && stepper.date.is_none(),
         colors: traversal.selection_colors.stepper,
         opacity,
-        chevron_scale: 1.0,
+        chevrons: super::stepper::Chevrons::Numeric,
         inactive: traversal.inactive,
     };
     let bounds = Bounds {
@@ -2255,7 +2255,9 @@ fn record_date(
     });
     if let Some(arrows) = recorded.arrows {
         let look = super::stepper::Look {
-            chevron_scale: arrows.chevron_scale,
+            chevrons: super::stepper::Chevrons::Date {
+                width: arrows.chevron_width,
+            },
             ..look
         };
         record_chrome(scratch, arrows.face, visible, look, traversal.scale, clip);

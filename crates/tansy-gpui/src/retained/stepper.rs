@@ -1,5 +1,5 @@
 //! Native arrow tracking, deadlines and chrome. No borrowed tree state survives an input.
-use super::{Renderer, focus::LastInput};
+use super::{Renderer, chevron::Stroke, focus::LastInput};
 use crate::selection_colors::StepperColors;
 use gpui::{
     BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Path, PathVertex, Pixels,
@@ -463,9 +463,22 @@ const CHEVRON_DROP: f32 = 5.0;
 /// Half the stroke width, measured perpendicular to an arm, and the end caps' radius.
 const CHEVRON_RADIUS: f32 = 0.8;
 
-/// A chevron path's full width: both arms' reach plus their round caps (11.6 pt). An
-/// arrow face never draws narrower, so the chevrons stay inside it.
-pub(super) const CHEVRON_WIDTH: f32 = 2.0 * (CHEVRON_REACH + CHEVRON_RADIUS);
+/// A date field's chevron (DP-FIX-7). `NSDatePicker` strokes its arrows' chevrons as
+/// `NSComboBox` does, at 45 degrees with round caps and a round join, in the same
+/// 7.5 x 4.5 pt box but thinner: its offscreen 2x probe inks 13.05 pt² a chevron at both
+/// sizes, where the Stepper shape scaled to 7.5 pt inked 10.2. Holding the 7.5 pt width,
+/// this half stroke reads 12.75 pt² through GPUI's 4x MSAA at the snapped centre (12.67
+/// pt² of exact area), and every radius and anchor within 0.02 pt of it reads within 5%
+/// of `AppKit`'s.
+const DATE_STROKE: Stroke = Stroke {
+    reach: 3.09,
+    radius: 0.66,
+};
+
+/// How far a date chevron's box centre sits from its half's centre towards the
+/// chevron's open side, the anchor the fit used: an Up chevron's box sits this much
+/// below the centre. The scaled Stepper shape sat 0.05 pt that way.
+const DATE_BASE_OFFSET: f32 = 0.15;
 
 /// A round cap's vertices as weights of the arm's outer normal and its direction: a
 /// semicircle from the outer edge round the end to the inner edge, in four triangles.
@@ -523,9 +536,8 @@ pub(super) struct Look {
     pub(super) colors: StepperColors,
     /// Accumulated opacity of the node and its ancestors.
     pub(super) opacity: f32,
-    /// The chevrons' size relative to the measured Stepper chevron: 1 for a numeric
-    /// Stepper, smaller on a date field's narrower face (N4).
-    pub(super) chevron_scale: f32,
+    /// The numeric Stepper's chevrons or a date field's.
+    pub(super) chevrons: Chevrons,
     /// The window is inactive: enabled, available chevrons take
     /// `StepperColors::inactive_ink` (C3-3). Disabled and unavailable ink wins.
     pub(super) inactive: bool,
@@ -545,6 +557,16 @@ impl Look {
         }
         .opacity(self.opacity)
     }
+}
+
+/// Which chevrons a Stepper face draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Chevrons {
+    /// `NSStepper`'s, as measured from the ST-7 captures.
+    Numeric,
+    /// `NSDatePicker`'s (`DATE_STROKE`), `width` points across: 7.5 at both anchor
+    /// sizes (N4), and scaled about each centre at other font sizes.
+    Date { width: f32 },
 }
 
 /// A chevron path and the ink it fills with.
@@ -665,7 +687,7 @@ impl Chrome {
             down,
             look.chevron_ink(dim_up),
             look.chevron_ink(dim_down),
-            look.chevron_scale,
+            look.chevrons,
         );
         let ring = look
             .ring
@@ -680,16 +702,19 @@ impl Chrome {
     }
 }
 
-/// Both chevrons as one path in their shared ink, or each in its own path and ink.
-/// Both chevrons, `scale` times the measured size about their centres.
+/// Both chevrons as one path in their shared ink, or each in its own path and ink,
+/// centred on `up` and `down`.
 fn chevron_paths(
     up: Point<Pixels>,
     down: Point<Pixels>,
     up_ink: Hsla,
     down_ink: Hsla,
-    scale: f32,
+    chevrons: Chevrons,
 ) -> (Inked, Option<Inked>) {
-    let [upper_template, lower_template] = &*CHEVRONS;
+    let ([upper_template, lower_template], scale) = match chevrons {
+        Chevrons::Numeric => (&*CHEVRONS, 1.0),
+        Chevrons::Date { width } => (&*DATE_CHEVRONS, width / DATE_STROKE.size().width),
+    };
     let shared = up_ink == down_ink;
     let mut upper = upper_template.path(up, if shared { 2 } else { 1 }, scale);
     if shared {
@@ -767,7 +792,11 @@ fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQ
 /// Immutable offsets in the original triangle order. Snapping happens to the centres
 /// before this point, so the same templates serve every device scale.
 static CHEVRONS: LazyLock<[ChevronTemplate; 2]> =
-    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::new));
+    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::numeric));
+
+/// A date field's Up and Down chevrons, offsets from their halves' centres.
+static DATE_CHEVRONS: LazyLock<[ChevronTemplate; 2]> =
+    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::date));
 
 struct ChevronTemplate {
     vertices: Vec<Point<Pixels>>,
@@ -776,7 +805,8 @@ struct ChevronTemplate {
 }
 
 impl ChevronTemplate {
-    fn new(pointing: f32) -> Self {
+    /// The numeric Stepper's chevron: arms that meet in a mitre, with round caps.
+    fn numeric(pointing: f32) -> Self {
         let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
         let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
         let apex = pointing * CHEVRON_APEX;
@@ -808,8 +838,28 @@ impl ChevronTemplate {
                 vertices.extend([centre_of_cap, offset(*from), offset(*to)]);
             }
         }
-        let mut minimum = outer_tip;
-        let mut maximum = outer_tip;
+        Self::from_vertices(vertices)
+    }
+
+    /// The date chevron: `DATE_STROKE`'s box centred across, and `DATE_BASE_OFFSET`
+    /// towards its open side.
+    fn date(pointing: f32) -> Self {
+        let size = DATE_STROKE.size();
+        let left = -size.width / 2.0;
+        let top = -size.height / 2.0 - pointing * DATE_BASE_OFFSET;
+        Self::from_vertices(
+            super::chevron::chevron(DATE_STROKE, pointing)
+                .into_iter()
+                .map(|vertex| point(px(left + vertex.x), px(top + vertex.y)))
+                .collect(),
+        )
+    }
+
+    /// The template of `vertices`, whose extent is its bounds.
+    fn from_vertices(vertices: Vec<Point<Pixels>>) -> Self {
+        debug_assert!(!vertices.is_empty() && vertices.len().is_multiple_of(3));
+        let mut minimum = point(px(f32::MAX), px(f32::MAX));
+        let mut maximum = point(px(f32::MIN), px(f32::MIN));
         for vertex in &vertices {
             minimum.x = minimum.x.min(vertex.x);
             minimum.y = minimum.y.min(vertex.y);
@@ -869,7 +919,8 @@ mod tests {
                 (point(px(1001.0), px(999.5)), point(px(1001.0), px(1012.5))),
             ] {
                 for down_ink in [ink, dim] {
-                    let (actual, actual_down) = chevron_paths(up, down, ink, down_ink, 1.0);
+                    let (actual, actual_down) =
+                        chevron_paths(up, down, ink, down_ink, Chevrons::Numeric);
                     let mut expected = Path::new(chevron_tip(up, -1.0));
                     chevron(&mut expected, up, -1.0);
                     if ink == down_ink {
@@ -889,6 +940,162 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Metal's standard sample positions in a device pixel of a 4x multisampled target,
+    /// where GPUI rasterises paths.
+    const SAMPLES: [(f32, f32); 4] = [
+        (0.375, 0.125),
+        (0.875, 0.375),
+        (0.125, 0.625),
+        (0.625, 0.875),
+    ];
+
+    /// `path`'s ink in square points as GPUI's 4x MSAA raster leaves it at `scale` device
+    /// pixels a point, and as the capture scripts integrate it: each sample inside any
+    /// triangle, edges included, covers a quarter of its pixel. The CUA-5 captures read
+    /// this exactly for the numeric Stepper (26.875) and within one sample for the old
+    /// date chevrons (10.125 against 10.1875).
+    fn msaa_coverage(path: &Path<Pixels>, scale: f32) -> f32 {
+        let device = |vertex: &PathVertex<Pixels>| {
+            point(
+                f32::from(vertex.xy_position.x) * scale,
+                f32::from(vertex.xy_position.y) * scale,
+            )
+        };
+        let (triangles, rest) = path.vertices.as_chunks::<3>();
+        assert!(rest.is_empty());
+        let triangles: Vec<[Point<f32>; 3]> = triangles
+            .iter()
+            .map(|triangle| triangle.each_ref().map(device))
+            .collect();
+        let cross = |a: Point<f32>, b: Point<f32>, at: Point<f32>| {
+            (b.x - a.x) * (at.y - a.y) - (b.y - a.y) * (at.x - a.x)
+        };
+        let covers = |at: Point<f32>| {
+            triangles.iter().any(|[a, b, c]| {
+                let signs = [cross(*a, *b, at), cross(*b, *c, at), cross(*c, *a, at)];
+                signs.iter().all(|sign| *sign >= 0.0) || signs.iter().all(|sign| *sign <= 0.0)
+            })
+        };
+        let bounds = path.bounds;
+        let left = (f32::from(bounds.origin.x) * scale).floor() - 1.0;
+        let right = (f32::from(bounds.right()) * scale).ceil() + 1.0;
+        let top = (f32::from(bounds.origin.y) * scale).floor() - 1.0;
+        let bottom = (f32::from(bounds.bottom()) * scale).ceil() + 1.0;
+        let mut covered = 0.0;
+        let mut row = top;
+        while row < bottom {
+            let mut column = left;
+            while column < right {
+                for (x, y) in SAMPLES {
+                    if covers(point(column + x, row + y)) {
+                        covered += 0.25;
+                    }
+                }
+                column += 1.0;
+            }
+            row += 1.0;
+        }
+        covered / (scale * scale)
+    }
+
+    /// Each chevron on its own path: different inks split them.
+    fn split_paths(
+        up: Point<Pixels>,
+        down: Point<Pixels>,
+        chevrons: Chevrons,
+    ) -> [Path<Pixels>; 2] {
+        let ink = gpui::black();
+        let (upper, lower) = chevron_paths(up, down, ink, ink.opacity(0.4), chevrons);
+        let Some((lower, _)) = lower else {
+            unreachable!("different inks split the paths");
+        };
+        [upper.0, lower]
+    }
+
+    #[test]
+    fn date_chevrons_carry_nsdatepickers_ink_through_gpuis_msaa() {
+        // DP-FIX-7: `NSDatePicker`'s chevrons ink 13.05 pt² each at 2x, offscreen at
+        // both sizes and on screen (CUA-5: 13.03 to 13.10). The Stepper shape scaled to
+        // 7.5 pt read 10.19 here, 10.12 on screen. Centres land on device pixels, as
+        // `Chrome::new` snaps them; both anchor sizes draw 7.5 pt chevrons.
+        for (up, down) in [
+            (point(px(13.0), px(19.0)), point(px(13.0), px(32.0))),
+            (point(px(200.5), px(23.5)), point(px(200.5), px(33.5))),
+            (point(px(-7.5), px(3.0)), point(px(-7.5), px(14.5))),
+        ] {
+            for path in split_paths(up, down, Chevrons::Date { width: 7.5 }) {
+                let ink = msaa_coverage(&path, 2.0);
+                assert!(
+                    (ink / 13.05 - 1.0).abs() <= 0.05,
+                    "{ink} pt² at {:?}",
+                    path.bounds
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_chevrons_keep_their_ink_within_nsteppers() {
+        // `NSStepper`'s chevrons ink 25.6 to 25.7 pt² at 2x (CUA-5 captures and the
+        // DP-FIX-7 offscreen probe); the numeric Stepper's read 26.875, 5% more, inside
+        // the 6% bar, so its shape stays as ST-7 fitted it.
+        for path in split_paths(
+            point(px(25.0), px(16.0)),
+            point(px(25.0), px(29.0)),
+            Chevrons::Numeric,
+        ) {
+            let ink = msaa_coverage(&path, 2.0);
+            assert!((ink - 26.875).abs() < 1e-3, "{ink}");
+            assert!((ink / 25.65 - 1.0).abs() <= 0.06, "{ink}");
+        }
+    }
+
+    #[test]
+    fn date_chevrons_fill_the_7_5_by_4_5_box_with_a_1_32_point_stroke() {
+        let centre = point(px(40.0), px(12.0));
+        let [up, down] = &*DATE_CHEVRONS;
+        for (template, pointing) in [(up, -1.0), (down, 1.0)] {
+            let bounds = template.bounds(centre, 1.0);
+            // As wide as before and the arrow column expects; reach plus two half
+            // strokes tall, within a device pixel of 4.5 pt at 2x.
+            assert!(
+                (f32::from(bounds.size.width) - 7.5).abs() < 1e-5,
+                "{bounds:?}"
+            );
+            assert!(
+                (f32::from(bounds.size.height) - 4.41).abs() < 1e-5,
+                "{bounds:?}"
+            );
+            assert!((f32::from(bounds.center().x) - 40.0).abs() < 1e-5);
+            // The box sits `DATE_BASE_OFFSET` towards the open side: below the centre
+            // for Up.
+            let offset = f32::from(bounds.center().y) - 12.0;
+            assert!((offset + pointing * 0.15).abs() < 1e-5, "{offset}");
+            // The first triangle is the arm's (inner apex, inner end, outer end): its
+            // inner and outer edges are 1.32 pt apart at 45 degrees.
+            let (Some(inner_apex), Some(inner_end), Some(outer_end)) = (
+                template.vertices.first(),
+                template.vertices.get(1),
+                template.vertices.get(2),
+            ) else {
+                unreachable!("a chevron has triangles");
+            };
+            let edge = *inner_end - *inner_apex;
+            let to_outer = *outer_end - *inner_apex;
+            let length = f32::from(edge.x).hypot(f32::from(edge.y));
+            let across = (f32::from(edge.x) * f32::from(to_outer.y)
+                - f32::from(edge.y) * f32::from(to_outer.x))
+            .abs()
+                / length;
+            assert!((across - 1.32).abs() < 1e-4, "{across}");
+            assert!((f32::from(edge.x).abs() - f32::from(edge.y).abs()).abs() < 1e-4);
+        }
+        // Another font size scales the shape about each centre to its width.
+        let [path, _] = split_paths(centre, centre, Chevrons::Date { width: 9.0 });
+        assert!((f32::from(path.bounds.size.width) - 9.0).abs() < 1e-4);
+        assert!((f32::from(path.bounds.size.height) - 4.41 * 1.2).abs() < 1e-4);
     }
 
     fn assert_path(actual: &Path<Pixels>, expected: &Path<Pixels>, scale: f32) {

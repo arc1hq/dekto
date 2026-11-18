@@ -81,8 +81,8 @@ struct ArrowMetrics {
     height: f32,
     /// The bezel's inset from the leaf's top and bottom.
     bezel_inset: f32,
-    /// The chevrons' width (about 0.6 of it tall); the Stepper's chevron shape is drawn
-    /// at this width, which keeps its proportions.
+    /// The chevrons' width (about 0.6 of it tall); `NSDatePicker`'s chevron shape
+    /// (`stepper::DATE_STROKE`) is drawn at this width, which keeps its proportions.
     chevron_width: f32,
 }
 
@@ -896,8 +896,8 @@ pub(super) struct Bezel {
 pub(super) struct Arrows {
     /// The drawn face, centred vertically at the leaf's right.
     pub(super) face: Bounds<Pixels>,
-    /// The chevron size relative to the numeric Stepper's (N4: 7.5 pt at 13 pt).
-    pub(super) chevron_scale: f32,
+    /// The chevrons' width in points (N4: 7.5 pt at 13 pt).
+    pub(super) chevron_width: f32,
 }
 
 /// The parts of one date field a recording draws, in window points.
@@ -1411,7 +1411,7 @@ impl DateFields {
             },
             arrows: look.arrows.then(|| Arrows {
                 face: arrow_face(bounds, &look),
-                chevron_scale: look.arrow_metrics().chevron_width / super::stepper::CHEVRON_WIDTH,
+                chevron_width: look.arrow_metrics().chevron_width,
             }),
             fill: highlighted.then(|| {
                 (

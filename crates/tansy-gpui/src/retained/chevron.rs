@@ -11,21 +11,38 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::LazyLock;
 use tansy_core::ChevronDirection;
 
-/// Horizontal reach, and equal drop, of each arm's centre line from the apex.
-const REACH: f32 = 3.0;
+/// A 45 degree chevron with round caps and a round join, as `AppKit` strokes its
+/// combo-box, pop-up and date-picker chevrons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Stroke {
+    /// Horizontal reach, and equal drop, of each arm's centre line from the apex.
+    pub(super) reach: f32,
+    /// Half the stroke width, measured across an arm, and the radius of caps and join.
+    pub(super) radius: f32,
+}
 
-/// Half the stroke width, measured across an arm, and the radius of caps and join.
-const RADIUS: f32 = 0.75;
+impl Stroke {
+    /// The ink box: both arms' reach plus their caps across, the drop plus the cap
+    /// above and the join below down.
+    pub(super) const fn size(self) -> Size<f32> {
+        Size {
+            width: 2.0 * (self.reach + self.radius),
+            height: self.reach + 2.0 * self.radius,
+        }
+    }
+}
+
+/// `NSComboBox`'s and `NSPopUpButton`'s chevron: a 1.5 pt stroke in a 7.5 x 4.5 pt box.
+const MARK: Stroke = Stroke {
+    reach: 3.0,
+    radius: 0.75,
+};
 
 /// Distance between the two chevrons' centres in the `UpDown` mark.
 const PAIR_PITCH: f32 = 6.0;
 
-/// One chevron's ink box: both arms' reach plus their caps across, the drop plus the
-/// cap above and the join below down (7.5 x 4.5 pt).
-const SINGLE: Size<f32> = Size {
-    width: 2.0 * (REACH + RADIUS),
-    height: REACH + 2.0 * RADIUS,
-};
+/// One mark chevron's ink box (7.5 x 4.5 pt).
+const SINGLE: Size<f32> = MARK.size();
 
 /// `cos` and `sin` of 22.5 degrees: the join's middle vertex halves the 45 degree
 /// turn between an arm's outer normal and straight down.
@@ -87,8 +104,8 @@ pub(super) fn path(
 
 fn template(direction: ChevronDirection) -> &'static Template {
     static TEMPLATES: LazyLock<[Template; 2]> = LazyLock::new(|| {
-        let down = chevron(1.0);
-        let up = chevron(-1.0);
+        let down = chevron(MARK, 1.0);
+        let up = chevron(MARK, -1.0);
         [
             Template::new(down.iter().copied(), SINGLE),
             // The up chevron's box above the down chevron's, `PAIR_PITCH` apart.
@@ -124,17 +141,20 @@ impl Template {
     }
 }
 
-/// One chevron's triangles in its own 7.5 x 4.5 box, pointing down for `pointing` 1
-/// and up for -1. Each half is the arm, its end cap and its half of the round join,
-/// tiled without overlap: the arm runs from the point where the two inner edges meet
-/// on the axis to the end, and the join fills between that point, the arm's outer
-/// corner and the bottom of the join on the axis. Overlap would composite a
-/// translucent ink twice, as GPUI blends each triangle over the last.
-fn chevron(pointing: f32) -> Vec<Point<f32>> {
+/// One `stroke` chevron's triangles in its own ink box (`Stroke::size`, top-left at the
+/// origin), pointing down for `pointing` 1 and up for -1. Each half is the arm, its end
+/// cap and its half of the round join, tiled without overlap: the arm runs from the
+/// point where the two inner edges meet on the axis to the end, and the join fills
+/// between that point, the arm's outer corner and the bottom of the join on the axis.
+/// Overlap would composite a translucent ink twice, as GPUI blends each triangle over
+/// the last.
+pub(super) fn chevron(stroke: Stroke, pointing: f32) -> Vec<Point<f32>> {
+    let Stroke { reach, radius } = stroke;
+    let size = stroke.size();
     // Box centre, then the centre line's apex and ends, `pointing` mirroring y.
-    let centre = point(SINGLE.width / 2.0, SINGLE.height / 2.0);
+    let centre = point(size.width / 2.0, size.height / 2.0);
     let at = |x: f32, y: f32| point(centre.x + x, centre.y + pointing * y);
-    let apex_y = SINGLE.height / 2.0 - RADIUS;
+    let apex_y = size.height / 2.0 - radius;
     let mut vertices = Vec::with_capacity(54);
     for side in [-1.0, 1.0] {
         // Unit vectors in unmirrored space: along the arm away from the apex, and the
@@ -143,12 +163,12 @@ fn chevron(pointing: f32) -> Vec<Point<f32>> {
         let normal = (side * FRAC_1_SQRT_2, FRAC_1_SQRT_2);
         let offset = |base: (f32, f32), (normal_weight, along_weight): (f32, f32)| {
             at(
-                base.0 + RADIUS * (normal_weight * normal.0 + along_weight * along.0),
-                base.1 + RADIUS * (normal_weight * normal.1 + along_weight * along.1),
+                base.0 + radius * (normal_weight * normal.0 + along_weight * along.0),
+                base.1 + radius * (normal_weight * normal.1 + along_weight * along.1),
             )
         };
         let apex = (0.0, apex_y);
-        let end = (side * REACH, apex_y - REACH);
+        let end = (side * reach, apex_y - reach);
         // Where both inner edges cross the axis.
         let inner_apex = offset(apex, (-1.0, 1.0));
         let outer_apex = offset(apex, (1.0, 0.0));
@@ -161,10 +181,10 @@ fn chevron(pointing: f32) -> Vec<Point<f32>> {
             vertices.extend([end_centre, offset(end, *from), offset(end, *to)]);
         }
         let join = at(
-            side * RADIUS * SIN_EIGHTH_PI,
-            apex_y + RADIUS * COS_EIGHTH_PI,
+            side * radius * SIN_EIGHTH_PI,
+            apex_y + radius * COS_EIGHTH_PI,
         );
-        let bottom = at(0.0, apex_y + RADIUS);
+        let bottom = at(0.0, apex_y + radius);
         let apex = at(apex.0, apex.1);
         vertices.extend([inner_apex, outer_apex, apex]);
         vertices.extend([apex, outer_apex, join]);
@@ -227,8 +247,8 @@ mod tests {
         let edge = *inner_end - *inner_apex;
         let length = edge.x.hypot(edge.y);
         let across = cross(*inner_apex, *inner_end, *outer_end).abs() / length;
-        assert!(near(across, 2.0 * RADIUS), "{across}");
-        assert!(near(2.0 * RADIUS, 1.5));
+        assert!(near(across, 2.0 * MARK.radius), "{across}");
+        assert!(near(2.0 * MARK.radius, 1.5));
         assert!(near(edge.x.abs(), edge.y.abs()), "45 degree arm");
     }
 
