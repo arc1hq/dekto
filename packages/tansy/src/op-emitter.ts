@@ -291,8 +291,8 @@ function columnsOf(group: CanonicalFocusGroup | undefined): number | undefined {
   return group?.orientation === "both" ? group.columns : undefined;
 }
 
-/** A declared `focusEntry`: View only, and a u32 as native decodes it (v52). */
-function focusEntryOf(type: string, entry: number | undefined) {
+/** A declared `focusEntry`, which must be on a View and a u32 as native decodes it (v52); throws otherwise. */
+export function focusEntryOf(type: string, entry: number | undefined) {
   if (
     entry !== undefined &&
     (type !== "View" ||
@@ -438,8 +438,6 @@ const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
 /** Rejects View-only declarations and context menus on unsupported host kinds. */
 export function validateContextMenu(type: string, props: HostProps): void {
-  // The render-phase check of `focusEntry` (v52) rides on this existing call.
-  focusEntryOf(type, props.focusEntry);
   if (
     props.windowDrag !== undefined &&
     (type !== "View" || props.windowDrag !== true)
@@ -1071,6 +1069,7 @@ export function createEmitter(
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
     if (instance.type === "Stepper") validateStepper(props);
+    focusEntryOf(instance.type, props.focusEntry);
     validateContextMenu(instance.type, props);
     validateSplit(instance.type, props);
     validateOutlineRow(instance.type, props);

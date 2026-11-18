@@ -3,6 +3,11 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host } from "./host.js";
 import {
   type Batch,
@@ -1278,70 +1283,28 @@ test("golden: table-mount and table-sort-resize", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-test("Table adds at most 2,100 B gzip and leaves 0 B when unused", async () => {
-  const { gzipSync } = await import("node:zlib");
-  async function bundle(contents: string, strip: boolean) {
-    const result = await build({
-      stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      metafile: true,
-      define: hostDefines(true),
-      plugins: [
-        ...hostPlugins(),
-        {
-          name: "omit-table",
-          setup(builder) {
-            if (!strip) return;
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-              const { readFile } = await import("node:fs/promises");
-              const source = await readFile(args.path, "utf8");
-              return {
-                contents: source.replace(
-                  /export \{[^}]*\} from "\.\/table\.js";\n/g,
-                  "",
-                ),
-                loader: "ts",
-              };
-            });
-          },
-        },
-      ],
-    });
-    const code = result.outputFiles[0]?.text;
-    if (!code) throw new Error("Missing production bundle");
-    return { code, inputs: Object.keys(result.metafile.inputs) };
-  }
-  const full = await bundle("export * from './index.ts'", false);
-  const baseline = await bundle("export * from './index.ts'", true);
-  const added = gzipSync(full.code).length - gzipSync(baseline.code).length;
-  console.log(
-    `Table public entry gzip: full=${gzipSync(full.code).length}, without=${gzipSync(baseline.code).length}, added=${added}`,
+test("Table stays within its gzip budget, leaves nothing when unused and reaches only React", async () => {
+  const full = await measure("export * from './index.ts'");
+  const baseline = await measure("export * from './index.ts'", {
+    omit: ["table"],
+  });
+  expectWithinBudget(
+    "table",
+    full.gzip - baseline.gzip,
+    `gzip full=${full.gzip} without=${baseline.gzip}`,
   );
-  // 2,000 B design budget plus the AppKit inset style the Table owns (TB-7b, ~90 B).
-  expect(added).toBeLessThanOrEqual(2100);
-  expect(full.code).toContain("columnResizing must be");
-  expect(baseline.code).not.toContain("columnResizing must be");
-  const unusedEntry = "export { View, render } from './index.ts'";
-  const unused = await bundle(unusedEntry, false);
-  expect(unused.code).not.toContain("columnResizing must be");
-  // Side-effect free package: not even a React import wrapper remains.
-  expect(unused.code).toBe((await bundle(unusedEntry, true)).code);
+  const marker = "columnResizing must be";
+  expect(baseline.code).not.toContain(marker);
+  // Side-effect free package: not a byte of the module remains when unused.
+  await expectUnused(full, ["table.ts"], marker);
   // Table's own runtime graph is React plus package files.
-  const own = await bundle(
-    "export { Table, TableText } from './table.ts'",
-    false,
-  );
+  const own = await measure("export { Table, TableText } from './table.ts'");
   const outside = own.inputs.filter(
     (input) =>
       input !== "<stdin>" &&
       !input.startsWith("packages/tansy/src/") &&
       !/node_modules\/\.pnpm\/(react|scheduler)@/.test(input),
   );
-  console.log(`Table runtime inputs: ${own.inputs.join(", ")}`);
   expect(outside).toEqual([]);
   expect(own.inputs.some((input) => input.includes("react-reconciler"))).toBe(
     false,

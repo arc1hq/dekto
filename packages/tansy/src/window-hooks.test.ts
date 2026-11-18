@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { expectWithinBudget, measure } from "./bundle.test-helper.js";
 import type { Host } from "./host.js";
 import type { MenuBarSpec } from "./menu-bar.js";
 import { type Batch, type MenuItem, PROTOCOL_VERSION } from "./protocol.js";
@@ -279,48 +279,23 @@ test("throwing onSelect reports through the ordinary event error path", () => {
   expect(result.errors[0]?.[0]).toBe("Tansy event handler failed");
 });
 
-test("production hooks add at most 1.5 KiB gzip and contain no owner warning", async () => {
-  async function bundle(include: boolean) {
-    const result = await build({
-      stdin: {
-        resolveDir: new URL(".", import.meta.url).pathname,
-        contents: include
-          ? "export * from './index.ts'"
-          : "export * from './index.ts'",
-      },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      define: { "process.env.NODE_ENV": '"production"' },
-      plugins: include
-        ? []
-        : [
-            {
-              name: "omit-hooks",
-              setup(builder) {
-                builder.onLoad({ filter: /menu-bar\.ts$/ }, () => ({
-                  contents:
-                    "export const WindowDeclarationsContext={}; export const createWindowDeclarations=()=>({flush(){}}); export const useMenuBar=()=>{}; export const useWindowTitle=()=>{};",
-                  loader: "ts",
-                }));
-              },
-            },
-          ],
-    });
-    const output = result.outputFiles[0]?.text;
-    if (!output) throw new Error("Missing production bundle");
-    return output;
-  }
-  const full = await bundle(true),
-    baseline = await bundle(false);
-  expect(full).not.toContain("multiple mounted owners");
-  const added = gzipSync(full).length - gzipSync(baseline).length;
-  console.log(
-    `Window hooks public entry gzip: full=${gzipSync(full).length}, stub=${gzipSync(baseline).length}, added=${added}`,
+test("production hooks stay within their gzip budget and contain no owner warning", async () => {
+  const full = await measure("export * from './index.ts'", {
+    hostPlugins: false,
+  });
+  const baseline = await measure("export * from './index.ts'", {
+    hostPlugins: false,
+    stub: {
+      "menu-bar.ts":
+        "export const WindowDeclarationsContext={}; export const createWindowDeclarations=()=>({flush(){}}); export const useMenuBar=()=>{}; export const useWindowTitle=()=>{};",
+    },
+  });
+  expect(full.code).not.toContain("multiple mounted owners");
+  expectWithinBudget(
+    "windowHooks",
+    full.gzip - baseline.gzip,
+    `gzip full=${full.gzip} stub=${baseline.gzip}`,
   );
-  expect(added).toBeLessThanOrEqual(1536);
 });
 
 test("app items and nested commands retain the right handlers and canonical shortcuts", () => {

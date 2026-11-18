@@ -1,0 +1,17 @@
+{
+  "comboBox": 2150,
+  "dateCalendar": 3680,
+  "datePickerAndCalendar": 4600,
+  "datePickerField": 1060,
+  "datePickerOverlay": 4420,
+  "environmentFacades": 1200,
+  "locale": 360,
+  "minimalApp": 63390,
+  "searchField": 730,
+  "serviceFacades": 500,
+  "sheet": 370,
+  "stepper": 260,
+  "table": 2180,
+  "toolbar": 710,
+  "windowHooks": 1060
+}

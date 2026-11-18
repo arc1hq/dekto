@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import type { ColorSchemeName } from "./appearance.js";
 import type { ScaledSize } from "./dimensions.js";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host, ServiceHost } from "./host.js";
 import {
   type Batch,
@@ -552,25 +557,10 @@ test("an unstable subscribing parent does rerender every List row", () => {
   expect(result.counts.rows).toBe(6_000);
 });
 
-test("environment facades add at most 1,079 B gzip and are dropped when unused", async () => {
-  async function bundle(contents: string) {
-    const result = await build({
-      stdin: { resolveDir: new URL(".", import.meta.url).pathname, contents },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      define: { "process.env.NODE_ENV": '"production"' },
-    });
-    const output = result.outputFiles[0]?.text;
-    if (!output) throw new Error("Missing production bundle");
-    return output;
-  }
+test("environment facades stay within their gzip budget and are dropped when unused", async () => {
   // Every value the barrel re-exports from the facade modules, so a new facade is
   // priced without editing this test.
-  const { readFile } = await import("node:fs/promises");
-  const barrel = await readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const barrel = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   const facades = [
     ...barrel.matchAll(
       /export \{([^}]*)\} from "\.\/(environment|appearance|dimensions|titlebar|locale)\.js";/g,
@@ -597,8 +587,8 @@ test("environment facades add at most 1,079 B gzip and are dropped when unused",
   // barrel: no component module is reachable from either side, so adding one cannot
   // move the number (through the barrel, module order alone shifts it a few bytes).
   const fixed = "export { View, render } from './renderer.ts';";
-  const baseline = await bundle(fixed);
-  const full = await bundle(
+  const baseline = await measure(fixed, { hostPlugins: false });
+  const full = await measure(
     [
       fixed,
       ...facades.map(
@@ -606,29 +596,18 @@ test("environment facades add at most 1,079 B gzip and are dropped when unused",
           `export { ${names.join(", ")} } from './${module}.ts';`,
       ),
     ].join("\n"),
+    { hostPlugins: false },
   );
-  expect(full).toContain("listenEnvironment");
-  expect(baseline).not.toContain("listenEnvironment");
-  const added = gzipSync(full).length - gzipSync(baseline).length;
-  console.log(
-    `Environment facades over { View, render } gzip: with=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
+  expect(baseline.code).not.toContain("listenEnvironment");
+  expectWithinBudget(
+    "environmentFacades",
+    full.gzip - baseline.gzip,
+    `gzip with=${full.gzip} without=${baseline.gzip}`,
   );
-  // CHEV-1 (v50) measured 1,047 B against the 1 KiB budget with no change to the
-  // facades: the shared op emitter, inside `renderer.ts` on both sides, grew by the
-  // chevron declaration, which moves this gzip difference. With the base emitter
-  // swapped back in, the same tree measures 1,025 B. DARK-TEXT-1 (v51) measured
-  // 1,057 B (with 61,470, without 60,413) against 1,047 B (61,456 / 60,409) with no
-  // change to the facades. Restoring v50's `modal.ts` alone (no appearance read, one
-  // fill style) measures 1,047 B again; the Menu and Picker ink pins move nothing.
-  // CAL-ENTRY (v52) measured 1,079 B (with 61,584, without 60,505) against 1,057 B
-  // (61,471 / 60,414) with no change to the facades: the shared `focusEntry`
-  // validation and patch in the op emitter. With the base emitter swapped back in it
-  // measures 1,057 B.
-  expect(added).toBeLessThanOrEqual(1079);
   // The public barrel drops them when an app uses none.
-  const unused = await bundle("export { View, render } from './index.ts'");
-  expect(unused).not.toContain("listenEnvironment");
-  expect(unused).not.toContain("getEnvironment");
+  const modules = facades.map(({ module }) => `${module}.ts`);
+  await expectUnused(full, modules, "listenEnvironment");
+  await expectUnused(full, modules, "getEnvironment");
 });
 
 test("useTitlebar keeps identity and isolates other environment slices", () => {

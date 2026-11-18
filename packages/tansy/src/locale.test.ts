@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host, ServiceHost } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
 import {
@@ -191,72 +193,35 @@ test("useLocale rerenders only on a locale change and keeps identity otherwise",
   expect(app.getLocale()).toBe(german);
 });
 
-test("locale hooks add at most 250 B gzip and nothing when unused", async () => {
-  async function bundle(contents: string, strip: boolean) {
-    const result = await build({
-      stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      metafile: true,
-      define: hostDefines(true),
-      plugins: [
-        ...hostPlugins(),
-        {
-          name: "omit-locale",
-          setup(builder) {
-            // DateCalendar, and DatePicker through its overlay, read the locale;
-            // omit them on each side so `added` measures the hooks alone.
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, (args) => {
-              const text = readFileSync(args.path, "utf8").replace(
-                /export \{[^}]*\} from "\.\/(date-calendar|date-picker)\.js";\n/g,
-                "",
-              );
-              return {
-                contents: strip
-                  ? text.replace(
-                      /export \{ getLocale, useLocale \} from "\.\/locale\.js";\n/g,
-                      "",
-                    )
-                  : text,
-                loader: "ts",
-              };
-            });
-          },
-        },
-      ],
-    });
-    const output = result.outputFiles[0]?.text;
-    if (!output) throw new Error("Missing bundle");
-    expect(
-      Object.keys(result.metafile.inputs).filter(
-        (path) =>
-          path.includes("node_modules/") &&
-          !/node_modules\/(react|react-reconciler|scheduler)\//.test(path),
-      ),
-    ).toEqual([]);
-    expect(
-      Object.keys(result.metafile.inputs).filter((path) =>
-        path.endsWith("validate-locale.ts"),
-      ),
-    ).toEqual([]);
-    return output;
-  }
-  const gzip = (text: string) => gzipSync(text, { level: 9 }).length;
-  const full = await bundle("export * from './index.ts'", false);
-  const baseline = await bundle("export * from './index.ts'", true);
-  expect(full).toContain("weekdays_very_short");
-  expect(baseline).not.toContain("weekdays_very_short");
-  const added = gzip(full) - gzip(baseline);
-  const unused = "export {View, render} from './index.ts'";
-  const unusedFull = await bundle(unused, false);
-  const unusedBaseline = await bundle(unused, true);
-  console.log(
-    `Locale gzip level 9: full=${gzip(full)}, without=${gzip(baseline)}, added=${added}; unused raw delta=${unusedFull.length - unusedBaseline.length}, gzip delta=${gzip(unusedFull) - gzip(unusedBaseline)}`,
+test("locale hooks stay within their gzip budget and add nothing when unused", async () => {
+  // DateCalendar, and DatePicker through its overlay, read the locale; omit them
+  // on each side so the difference measures the hooks alone.
+  const dates = ["date-calendar", "date-picker"];
+  const full = await measure("export * from './index.ts'", {
+    omit: dates,
+    level: 9,
+  });
+  const baseline = await measure("export * from './index.ts'", {
+    omit: [...dates, "locale"],
+    level: 9,
+  });
+  // The barrel loads every package module, so this covers every build below.
+  expect(
+    full.inputs.filter(
+      (path) =>
+        path.includes("node_modules/") &&
+        !/node_modules\/(react|react-reconciler|scheduler)\//.test(path),
+    ),
+  ).toEqual([]);
+  expect(
+    full.inputs.filter((path) => path.endsWith("validate-locale.ts")),
+  ).toEqual([]);
+  expect(baseline.code).not.toContain("weekdays_very_short");
+  expectWithinBudget(
+    "locale",
+    full.gzip - baseline.gzip,
+    `gzip level 9 full=${full.gzip} without=${baseline.gzip}`,
   );
-  expect(added).toBeLessThanOrEqual(250);
-  expect(unusedFull).not.toContain("weekdays_very_short");
-  expect(unusedFull).not.toContain("Locale listener failed");
+  await expectUnused(full, ["locale.ts"], "weekdays_very_short");
+  await expectUnused(full, ["locale.ts"], "Locale listener failed");
 });

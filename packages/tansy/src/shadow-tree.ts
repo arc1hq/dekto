@@ -529,20 +529,23 @@ function kindOverlay(
     throw new TypeError(`${type} does not support ${prop}`);
   return normalizeOverlay(props.style, props[prop], type, prop);
 }
+
 /** The normalized `selectedStyle`; View and Text only, as native requires. */
-export const selectedOverlay = (props: HostProps, type: string): Style =>
-  kindOverlay(props, type, "selectedStyle", type === "View" || type === "Text");
+export function selectedOverlay(props: HostProps, type: string): Style {
+  const supported = type === "View" || type === "Text";
+  return kindOverlay(props, type, "selectedStyle", supported);
+}
+
 /** The normalized `inactiveStyle` (v53); View, Text, TextInput and Image only. */
-export const inactiveOverlay = (props: HostProps, type: string): Style =>
-  kindOverlay(
-    props,
-    type,
-    "inactiveStyle",
+export function inactiveOverlay(props: HostProps, type: string): Style {
+  const supported =
     type === "View" ||
-      type === "Text" ||
-      type === "TextInput" ||
-      type === "Image",
-  );
+    type === "Text" ||
+    type === "TextInput" ||
+    type === "Image";
+  return kindOverlay(props, type, "inactiveStyle", supported);
+}
+
 export function makeRaw(text: string): RawNode {
   return {
     type: "Raw",

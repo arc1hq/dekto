@@ -2,6 +2,7 @@ import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { expectWithinBudget } from "./bundle.test-helper.js";
 import type { Clipboard } from "./clipboard.js";
 import type { Linking } from "./linking.js";
 
@@ -124,5 +125,9 @@ test("service facades add no runtime imports or eager host access", () => {
     "packages/tansy/src/linking.ts",
   ]);
   expect(() => runInNewContext(code, {})).not.toThrow();
-  expect(gzipSync(code).length).toBeLessThan(1000);
+  expectWithinBudget(
+    "serviceFacades",
+    gzipSync(code).length,
+    `Clipboard and Linking gzip of ${code.length} bytes`,
+  );
 });

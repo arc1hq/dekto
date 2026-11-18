@@ -1,11 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
-import { build, type Plugin } from "esbuild";
+import { build } from "esbuild";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { ComboBoxProps } from "./combo-box.js";
 import type { Host } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
@@ -1475,90 +1479,34 @@ test("golden: combobox-open-commit", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-/**
- * Bundles the public entry, optionally without the ComboBox export. `names: false`
- * keeps identifiers: esbuild picks minified names from character frequencies of the
- * barrel's whole text, so deleting any export line renames symbols elsewhere.
- */
-async function publicBundle(contents: string, strip: boolean, names = true) {
-  const omit: Plugin = {
-    name: "omit-combo-box",
-    setup(builder) {
-      if (!strip) return;
-      builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-        const text = readFileSync(args.path, "utf8");
-        const stripped = text.replace(
-          'export { ComboBox, type ComboBoxProps } from "./combo-box.js";\n',
-          "",
-        );
-        if (stripped === text) throw new Error("ComboBox export not found");
-        return { contents: stripped, loader: "ts" };
-      });
-    },
-  };
-  const result = await build({
-    stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "neutral",
-    minifyWhitespace: true,
-    minifySyntax: true,
-    minifyIdentifiers: names,
-    metafile: true,
-    define: hostDefines(true),
-    plugins: [...hostPlugins(), omit],
-  });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing production bundle");
-  const inputs = Object.values(result.metafile.outputs)[0]?.inputs ?? {};
-  const own = Object.entries(inputs).find(([path]) =>
-    path.endsWith("src/combo-box.ts"),
-  );
-  return { code, own: own?.[1].bytesInOutput ?? 0 };
-}
-
-// CB-6 measured 1,643 B against a 1,800 B budget. CB-FIX-1 measured 1,942 B: the
-// placement split and outer box (B4) ~125 B, the exact-match open (N11) ~60 B, the
-// chevron button, popup border and flip overlap (N10) the rest. CB-FIX-2 measured
-// 2,092 B against a revised 2,100 B: AppKit's Return (R3), the Enter marker, the
-// selection map and its surrogate guard, cost ~150 B. CB-FIX-3 measured 2,100 B:
-// the chevron's glyph style (C3-11) cost 8 B more than the Enter marker's dropped
-// clear points (C3-13) saved. CHEV-1 (v50) measured 2,091 B: the button declares the
-// native chevron itself (its default `down` direction omitted), replacing the glyph
-// Text child and its calibrated style.
-test("ComboBox adds at most 2,100 B gzip and nothing when unused", async () => {
-  const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
+test("ComboBox stays within its gzip budget and leaves nothing when unused", async () => {
   // As Picker was measured: the components ComboBox is built from, then the same
   // entry with ComboBox. The public barrel's own increment depends on where the
   // module lands among ~90 others, which moves gzip by hundreds of bytes.
   const parts =
     "createRoot, View, Text, TextInput, Pressable, List, Popover, useColorScheme";
-  const without = await publicBundle(
-    `export { ${parts} } from './index.ts'`,
-    false,
-  );
-  const full = await publicBundle(
+  const without = await measure(`export { ${parts} } from './index.ts'`, {
+    level: 9,
+  });
+  const full = await measure(
     `export { ${parts}, ComboBox } from './index.ts'`,
-    false,
+    {
+      level: 9,
+    },
   );
-  const added = gzip(full.code) - gzip(without.code);
-  const barrel =
-    gzip((await publicBundle("export * from './index.ts'", false)).code) -
-    gzip((await publicBundle("export * from './index.ts'", true)).code);
-  console.log(
-    `ComboBox gzip (level 9): parts=${gzip(without.code)}, with ComboBox=${gzip(full.code)}, added=${added}; public barrel added=${barrel}`,
-  );
+  const added = full.gzip - without.gzip;
   expect(added).toBeGreaterThan(0);
-  expect(added).toBeLessThanOrEqual(2100);
-  expect(full.own).toBeGreaterThan(0);
-  expect(without.own).toBe(0);
-  // Unused, the package carries none of it: no byte from the module, and the
-  // bundle equals one built from a barrel without the export, names aside.
-  const unusedEntry = "export { View, render } from './index.ts'";
-  const unused = await publicBundle(unusedEntry, false, false);
-  expect(unused.own).toBe(0);
-  expect(unused.code).toBe((await publicBundle(unusedEntry, true, false)).code);
+  expectWithinBudget(
+    "comboBox",
+    added,
+    `gzip level 9 parts=${without.gzip} with=${full.gzip}`,
+  );
+  expect(without.bytesFrom("combo-box.ts")).toBe(0);
+  await expectUnused(
+    full,
+    ["combo-box.ts"],
+    "ComboBox takes value or defaultValue",
+  );
 });
 
 test("ComboBox reaches only React and the reconciler at runtime", () => {

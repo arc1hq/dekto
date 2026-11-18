@@ -3,6 +3,11 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host, ServiceHost } from "./host.js";
 import {
   type Batch,
@@ -471,68 +476,29 @@ test("toolbar reconciler golden", () => {
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
 
-test("toolbar forced bundle adds at most 600 B gzip, leaves 0 B when unused, and imports no new runtime dependency", async () => {
-  const { gzipSync } = await import("node:zlib");
-  async function bundle(contents: string, strip: boolean) {
-    const result = await build({
-      stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      metafile: true,
-      define: hostDefines(true),
-      plugins: [
-        ...hostPlugins(),
-        {
-          name: "omit-toolbar",
-          setup(builder) {
-            if (!strip) return;
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, (args) => ({
-              contents: readFileSync(args.path, "utf8")
-                .replace(
-                  /export \{ useTitlebar \} from "\.\/titlebar\.js";\n/g,
-                  "",
-                )
-                .replace(/export \{[^}]*\} from "\.\/toolbar\.js";\n/g, ""),
-              loader: "ts",
-            }));
-          },
-        },
-      ],
-    });
-    const code = result.outputFiles[0]?.text;
-    if (!code) throw new Error("Missing bundle");
-    const dependencies = Object.keys(result.metafile.inputs).filter(
+test("toolbar forced bundle stays within its gzip budget, leaves 0 B when unused, and imports no new runtime dependency", async () => {
+  const full = await measure("export * from './index.ts'", { level: 9 });
+  const baseline = await measure("export * from './index.ts'", {
+    omit: ["titlebar", "toolbar"],
+    level: 9,
+  });
+  // The barrel loads every package module, so this covers every build below.
+  expect(
+    full.inputs.filter(
       (path) =>
         path.includes("node_modules/") &&
         !/node_modules\/(react|react-reconciler|scheduler)\//.test(path),
-    );
-    expect(dependencies).toEqual([]);
-    return code;
-  }
-  const full = await bundle("export * from './index.ts'", false);
-  const baseline = await bundle("export * from './index.ts'", true);
-  const added =
-    gzipSync(full, { level: 9 }).length -
-    gzipSync(baseline, { level: 9 }).length;
-  console.log(
-    `Toolbar gzip level 9: full=${gzipSync(full, { level: 9 }).length}, without=${gzipSync(baseline, { level: 9 }).length}, added=${added}`,
+    ),
+  ).toEqual([]);
+  expect(baseline.code).not.toContain("ToolbarSpacer");
+  expectWithinBudget(
+    "toolbar",
+    full.gzip - baseline.gzip,
+    `gzip level 9 full=${full.gzip} without=${baseline.gzip}`,
   );
-  expect(full).toContain("ToolbarSpacer");
-  expect(baseline).not.toContain("ToolbarSpacer");
-  expect(added).toBeLessThanOrEqual(600);
-  const unused = "export {View,render} from './index.ts'";
-  const unusedFull = await bundle(unused, false);
-  const unusedBaseline = await bundle(unused, true);
-  console.log(
-    `Toolbar unused: raw delta=${unusedFull.length - unusedBaseline.length}, gzip delta=${gzipSync(unusedFull, { level: 9 }).length - gzipSync(unusedBaseline, { level: 9 }).length}`,
-  );
-  expect(unusedFull).not.toContain("ToolbarSpacer");
   // The package is side-effect free, so unused toolbar and titlebar modules
   // leave nothing behind, not even their React import wrappers.
-  expect(unusedFull).toBe(unusedBaseline);
+  await expectUnused(full, ["toolbar.ts", "titlebar.ts"], "ToolbarSpacer");
 });
 
 test("height changes update item sizing without rerendering app siblings", () => {

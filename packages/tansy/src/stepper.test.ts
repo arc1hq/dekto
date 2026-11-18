@@ -1,9 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
-import { build, type Plugin } from "esbuild";
+import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host } from "./host.js";
 import {
   type Batch,
@@ -774,53 +778,21 @@ test("golden stepper", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-/** Bundles the public entry, optionally without the Stepper export. */
-async function publicBundle(contents: string, strip: boolean) {
-  const omitStepper: Plugin = {
-    name: "omit-stepper",
-    setup(builder) {
-      if (!strip) return;
-      builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-        const text = readFileSync(args.path, "utf8");
-        const stripped = text.replace(
-          /\n {2}Stepper,\n {2}type StepperProps,/,
-          "",
-        );
-        if (stripped === text) throw new Error("Stepper export not found");
-        return { contents: stripped, loader: "ts" };
-      });
-    },
-  };
-  const result = await build({
-    stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "neutral",
-    minify: true,
-    define: hostDefines(true),
-    plugins: [...hostPlugins(), omitStepper],
+test("the Stepper component stays within its gzip budget and is dropped when unused", async () => {
+  const full = await measure("export * from './index.ts'");
+  const baseline = await measure("export * from './index.ts'", {
+    omitNames: ["Stepper", "type StepperProps"],
   });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing production bundle");
-  return code;
-}
-
-test("the Stepper component adds at most 1,500 B gzip and is dropped when unused", async () => {
-  const full = await publicBundle("export * from './index.ts'", false);
-  const baseline = await publicBundle("export * from './index.ts'", true);
-  const added = gzipSync(full).length - gzipSync(baseline).length;
-  console.log(
-    `Stepper public entry gzip: full=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
-  );
+  const added = full.gzip - baseline.gzip;
   expect(added).toBeGreaterThan(0);
-  expect(added).toBeLessThanOrEqual(1500);
-  const message = "Stepper requires positive step";
-  expect(full).toContain(message);
-  expect(baseline).not.toContain(message);
-  const unused = await publicBundle(
-    "export { View, render } from './index.ts'",
-    false,
+  expectWithinBudget(
+    "stepper",
+    added,
+    `gzip full=${full.gzip} without=${baseline.gzip}`,
   );
-  expect(unused).not.toContain(message);
+  const message = "Stepper requires positive step";
+  expect(baseline.code).not.toContain(message);
+  // Stepper shares `controls.ts` with the other controls; an app using none of
+  // them carries none of it.
+  await expectUnused(full, ["controls.ts"], message);
 });

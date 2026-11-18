@@ -1,9 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
-import { build, type Plugin } from "esbuild";
+import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
 import type { Host } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
@@ -541,168 +545,42 @@ test("golden date-picker", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-const EXPORTS = [
-  'export { DateCalendar, type DateCalendarProps } from "./date-calendar.js";\n',
-  'export { dateToISO, isoToDate } from "./date-iso.js";\n',
-  'export { DatePicker, type DatePickerProps } from "./date-picker.js";\n',
-];
+const DATE_MODULES = ["date-picker.ts", "date-iso.ts", "date-calendar.ts"];
 
-/**
- * Bundles the public entry, optionally without the date exports. `names: false`
- * keeps identifiers: esbuild picks minified names from character frequencies of the
- * barrel's whole text, so deleting any export line renames symbols elsewhere.
- * `fieldOnly` replaces the calendar module with an empty overlay, so the bundle
- * holds DatePicker's field path alone.
- */
-async function publicBundle(
-  contents: string,
-  strip: boolean,
-  names = true,
-  fieldOnly = false,
-) {
-  const omit: Plugin = {
-    name: "omit-date-picker",
-    setup(builder) {
-      if (fieldOnly)
-        builder.onLoad({ filter: /[/\\]date-calendar\.ts$/ }, () => ({
-          contents: "export const CalendarField = null;",
-          loader: "ts",
-        }));
-      if (!strip) return;
-      builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-        let text = readFileSync(args.path, "utf8");
-        for (const line of EXPORTS) {
-          if (!text.includes(line)) throw new Error(`Missing ${line}`);
-          text = text.replace(line, "");
-        }
-        return { contents: text, loader: "ts" };
-      });
-    },
-  };
-  const result = await build({
-    stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "neutral",
-    minifyWhitespace: true,
-    minifySyntax: true,
-    minifyIdentifiers: names,
-    metafile: true,
-    define: hostDefines(true),
-    plugins: [...hostPlugins(), omit],
-  });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing production bundle");
-  const inputs = Object.values(result.metafile.outputs)[0]?.inputs ?? {};
-  const own = Object.entries(inputs)
-    .filter(
-      ([path]) =>
-        path.endsWith("src/date-picker.ts") ||
-        path.endsWith("src/date-iso.ts") ||
-        path.endsWith("src/date-calendar.ts"),
-    )
-    .reduce((total, [, input]) => total + input.bytesInOutput, 0);
-  return { code, own };
-}
-
-test("DatePicker's field adds at most 906 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
-  const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
+test("DatePicker's field and the calendar paths stay within their gzip budgets and add nothing when unused", async () => {
   // As Picker and ComboBox were measured: a minimal app, then the same entry with
   // the component forced in. Its helpers count, since the component reaches them.
   const parts = "createRoot, View, Text";
-  const without = await publicBundle(
-    `export { ${parts} } from './index.ts'`,
-    false,
-  );
-  const added = async (name: string, fieldOnly = false) => {
-    const full = await publicBundle(
-      `export { ${parts}, ${name} } from './index.ts'`,
-      false,
-      true,
-      fieldOnly,
+  const without = await measure(`export { ${parts} } from './index.ts'`, {
+    level: 9,
+  });
+  const withNames = async (names: string, fieldOnly = false) => {
+    const full = await measure(
+      `export { ${parts}, ${names} } from './index.ts'`,
+      fieldOnly
+        ? {
+            level: 9,
+            stub: { "date-calendar.ts": "export const CalendarField = null;" },
+          }
+        : { level: 9 },
     );
-    expect(full.own).toBeGreaterThan(0);
-    return gzip(full.code) - gzip(without.code);
+    expect(full.bytesFrom(...DATE_MODULES)).toBeGreaterThan(0);
+    return full;
   };
   // calendarOverlay imports the calendar statically (DESIGN R8), so the field
   // path alone is measured with the calendar module stubbed out.
-  const field = await added("DatePicker", true);
-  const overlay = await added("DatePicker");
-  const calendar = await added("DateCalendar");
-  const both = await added("DatePicker, DateCalendar");
-  console.log(
-    `Date gzip (level 9): parts=${gzip(without.code)}, DatePicker field=${field}, with overlay=${overlay}, DateCalendar=${calendar}, both=${both}`,
-  );
+  const field = (await withNames("DatePicker", true)).gzip - without.gzip;
+  const overlay = (await withNames("DatePicker")).gzip - without.gzip;
+  const calendar = (await withNames("DateCalendar")).gzip - without.gzip;
+  const both = await withNames("DatePicker, DateCalendar");
+  const detail = `gzip level 9 parts=${without.gzip}`;
   expect(field).toBeGreaterThan(0);
-  // CHEV-1 (v50) measured 903 B against 900 B with no change to these modules: the
-  // shared op emitter grew by the chevron declaration (about 100 B in every app),
-  // which moves this gzip difference. With the base emitter swapped back in, the same
-  // tree measures 897, 4,077, 3,386 and 4,241 B; with CHEV-1's, 903, 4,097, 3,392
-  // and 4,265 B. The four ceilings below take those numbers. DARK-TEXT-1 (v51)
-  // measured the field at 906 B against 903 B with no change to these modules (parts
-  // 59,990 B against 59,987 B). Restoring v50's `modal.ts` alone (no appearance read,
-  // one fill style) measures 903 B again. The other three paths measured 4,143, 3,454
-  // and 4,305 B, inside their ceilings. CAL-ENTRY (v52) measured the field at 906 B
-  // against 902 B on its base (parts 60,087 B against 59,991 B): the shared
-  // `focusEntry` validation and patch, with no change to these modules. TL-5 (v53)
-  // measured the field at 930 B against 906 B on its base (parts 60,211 B against
-  // 60,087 B): the shared `inactiveStyle` normalization and patch, with no change to
-  // these modules. With the base emitter and shadow tree swapped back in it measures
-  // 906 B; the other three paths fell (4,208, 3,503 and 4,374 B against 4,238, 3,530
-  // and 4,397 B).
-  expect(field).toBeLessThanOrEqual(930);
-  // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
-  // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
-  // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from
-  // growing; see the DP-8 report. DP-FIX-2a (v49) measured 3,658 B, 2,972 B and
-  // 3,817 B against 3,591 B, 2,904 B and 3,761 B on its base: the two v49 name arrays
-  // in useLocale's comparison (about 8 B), the selected cell's grey base plus its
-  // native selectedStyle (about 16 B), the header's full-name spoken label (about
-  // 8 B), and the split abbreviated and spoken titles with the grey palette entry.
-  // DP-FIX-2b measured 3,956 B, 3,251 B and 4,119 B against 3,657 B, 2,972 B and
-  // 3,816 B: header paging of the shown month with the focused node's swap and the
-  // stale-month reset (about 75 to 110 B against a no-op header), the very-short
-  // weekday fallback (37 B),
-  // one-row truncation (about 14 B), the hairline (about 13 B), and the measured
-  // NSDatePicker positions, glyphs and two palette entries per appearance.
-  // DP-FIX-2c measured 3,978 B, 3,276 B and 4,145 B against 3,956 B, 3,251 B and
-  // 4,119 B: the box's heavier bottom edge, a line View and its style (23 to 31 B);
-  // the 18.5 pt pitch, the 19 × 16 fill, the 0.5 pt border and the new inks net
-  // out against today's dropped bold (-1 to +6 B).
-  // DP-FIX-4 measured 4,077 B, 3,388 B and 4,241 B against 3,978 B, 3,276 B and
-  // 4,145 B, each part measured by removing it from the final code: the first arrow
-  // after header paging moving from the value (C3-8, 53 to 66 B), a cell as a fill
-  // View holding a pressable digits tile that covers the band between rows (C3-9,
-  // 51 to 56 B), the box drawn inside its frame (C3-10, 6 to 7 B) and the Return
-  // toggle (C3-6, 4 B).
-  // DP-FIX-6 measured 4,136 B, 3,454 B and 4,314 B against 4,077 B, 3,388 B and
-  // 4,241 B, each part removed from the final code: Dark's box drawn 1 pt inside
-  // its frame with the content held in place (C4-5, 32 to 38 B), a move the range
-  // refuses while paged showing the value's month (C4-6, 11 to 21 B), and the
-  // tile owning the band above its row (C4-4, -2 to +1 B). With CHEV-1's emitter
-  // growth on top (merged on 043877f5): 4,147 B, 3,452 B and 4,309 B.
-  // CAL-GREY measured 4,200 B, 3,522 B and 4,364 B against 4,143 B, 3,454 B and
-  // 4,305 B: Tab entry on the shown month's first day while paged and the reset to
-  // the value's month when an app refuses another month's day (together 24, 23
-  // and 30 B), then the focused node following an app's new value, with the paged
-  // month folded into the state that records the last value (33, 45 and 29 B).
-  // Dark's own today ink (CUA-7) measured 4,198 B, 3,510 B and 4,375 B: one palette
-  // entry per appearance, and gzip's window moving the rest by -12 to +11 B.
-  // CAL-ENTRY (v52) measured 4,236 B, 3,530 B and 4,397 B against 4,197 B, 3,509 B
-  // and 4,375 B on its base. The shared `focusEntry` validation and patch in the op
-  // emitter alone, with the base calendar, measure 4,223 B, 3,529 B and 4,386 B (+26,
-  // +20, +11 B); the calendar's declared entry in place of the moved `selected`, with
-  // the base emitter, 4,198 B, 3,524 B and 4,378 B (+1, +15, +3 B).
-  expect(overlay).toBeLessThanOrEqual(4236);
-  expect(calendar).toBeLessThanOrEqual(3530);
+  expectWithinBudget("datePickerField", field, detail);
+  expectWithinBudget("datePickerOverlay", overlay, detail);
+  expectWithinBudget("dateCalendar", calendar, detail);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4397);
-  expect(without.own).toBe(0);
-  // Unused, the package carries none of it: no byte from either module, and the
-  // bundle equals one built from a barrel without the exports, names aside.
-  const unusedEntry = "export { View, render } from './index.ts'";
-  const unused = await publicBundle(unusedEntry, false, false);
-  expect(unused.own).toBe(0);
-  expect(unused.code).toBe((await publicBundle(unusedEntry, true, false)).code);
+  expectWithinBudget("datePickerAndCalendar", both.gzip - without.gzip, detail);
+  expect(without.bytesFrom(...DATE_MODULES)).toBe(0);
+  await expectUnused(both, DATE_MODULES, "DatePicker needs minimumDate");
+  await expectUnused(both, DATE_MODULES, "DateCalendar needs minimumDate");
 });

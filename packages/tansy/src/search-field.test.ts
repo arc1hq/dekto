@@ -2,6 +2,11 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import {
+  expectUnused,
+  expectWithinBudget,
+  measure,
+} from "./bundle.test-helper.js";
 import type { Host } from "./host.js";
 import {
   type Batch,
@@ -334,57 +339,18 @@ test("changing controlled mode reports an error", () => {
 });
 
 test("public package gzip delta and unused SearchField leaves 0 B", async () => {
-  const { gzipSync } = await import("node:zlib");
-  async function bundle(contents: string, strip: boolean) {
-    const result = await build({
-      stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname },
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "neutral",
-      minify: true,
-      define: hostDefines(true),
-      plugins: [
-        ...hostPlugins(),
-        {
-          name: "omit-search-field",
-          setup(builder) {
-            if (!strip) return;
-            builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-              const { readFile } = await import("node:fs/promises");
-              const source = await readFile(args.path, "utf8");
-              return {
-                contents: source.replace(
-                  /export \{[^}]*\} from "\.\/search-field\.js";\n/g,
-                  "",
-                ),
-                loader: "ts",
-              };
-            });
-          },
-        },
-      ],
-    });
-    const code = result.outputFiles[0]?.text;
-    if (!code) throw new Error("Missing production bundle");
-    return code;
-  }
-  const full = await bundle("export * from './index.ts'", false);
-  const baseline = await bundle("export * from './index.ts'", true);
-  const added = gzipSync(full).length - gzipSync(baseline).length;
-  console.log(
-    `SearchField public entry gzip: full=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
+  const full = await measure("export * from './index.ts'");
+  const baseline = await measure("export * from './index.ts'", {
+    omit: ["search-field"],
+  });
+  expectWithinBudget(
+    "searchField",
+    full.gzip - baseline.gzip,
+    `gzip full=${full.gzip} without=${baseline.gzip}`,
   );
-  // CB-FIX-4 measured 455 B and 7d933a18 433 B. SF-1's frame box and its copy of
-  // ComboBox's placement split cost about 125 B of the 605 B it measured.
-  expect(added).toBeLessThanOrEqual(610);
-  expect(full).toContain("Clear search");
-  expect(baseline).not.toContain("Clear search");
-  const unusedEntry = "export { View, render } from './index.ts'";
-  const unused = await bundle(unusedEntry, false);
-  expect(unused).not.toContain("Clear search");
-  // Side-effect free package: not even a React import wrapper remains.
-  expect(unused).toBe(await bundle(unusedEntry, true));
+  expect(baseline.code).not.toContain("Clear search");
+  // Side-effect free package: not a byte of the module remains when unused.
+  await expectUnused(full, ["search-field.ts"], "Clear search");
 });
 
 test.each([

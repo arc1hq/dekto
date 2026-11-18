@@ -4,6 +4,7 @@ import { disabledHostConfig } from "./disabled-host-config.js";
 import type { SupportedHostConfig } from "./host-config-types.js";
 import {
   type createEmitter,
+  focusEntryOf,
   validateContextMenu,
   validateTextLines,
   normalizeFocusGroup,
@@ -100,6 +101,8 @@ export function createHostConfig(
         throw new TypeError(
           "Text cannot contain View; use nested Text for spans",
         );
+      // A bad `focusEntry` (v52) throws at render, before anything commits.
+      focusEntryOf(type, props.focusEntry);
       validateContextMenu(type, props);
       validateTextLines(type, props);
       normalizeFocusGroup(type, props.focusGroup);
