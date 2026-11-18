@@ -4,8 +4,6 @@ use tansy_core::{ApplyError, Batch, PROTOCOL_VERSION, Reason, Startup};
 use tansy_gpui::headless::Headless;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-#[allow(clippy::unwrap_used)]
-// Constant native root zero is valid.
 fn options(source: &str) -> tansy_js::Options {
     tansy_js::Options {
         source: source.into(),
@@ -354,8 +352,6 @@ fn output_labels_are_stable_lowercase() {
 
 #[test]
 #[cfg(debug_assertions)]
-// Channel receivers remain live until the session has joined.
-#[allow(clippy::unwrap_used)]
 fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
     let session = Rc::new(RefCell::new(Session::new(None, false)));
     let events = session.clone();
@@ -414,6 +410,8 @@ mod alert;
 mod counter;
 
 mod stall;
+
+mod test_app;
 
 mod windowed;
 

@@ -730,10 +730,7 @@ mod tests {
         let poisoned = std::panic::catch_unwind(|| -> Result<(), Error> {
             let _guard = inbox.log.lock().map_err(|_| Error::Thread)?;
             // Deliberately unwind while locked to test the poison error path.
-            #[allow(clippy::panic)]
-            {
-                panic!("test poison");
-            }
+            panic!("test poison");
         });
         assert!(poisoned.is_err());
         let (sender, _) = mpsc::sync_channel(4);

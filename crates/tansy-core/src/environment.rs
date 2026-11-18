@@ -197,8 +197,6 @@ impl EnvironmentSnapshot {
 mod tests {
     use super::*;
 
-    #[allow(clippy::unwrap_used)]
-    // Constant native root zero is valid.
     fn sample() -> EnvironmentSnapshot {
         EnvironmentSnapshot {
             root: NodeId::new(0).unwrap(),
@@ -216,8 +214,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)]
-    // Constant native root one is valid.
     fn numeric_bounds_and_revision_exhaustion() {
         let mut snapshot = sample();
         assert_eq!(snapshot.validate(&[snapshot.root]), Ok(()));

@@ -139,13 +139,12 @@ mod tests {
     fn statistics_cover_empty_single_even_and_nearest_rank() {
         assert!(summarize(&mut []).is_none());
         let mut latencies: Vec<_> = (1..=20).rev().map(Duration::from_millis).collect();
-        let summary = summarize(&mut latencies).unwrap_or_else(|| unreachable!("nonempty"));
+        let summary = summarize(&mut latencies).expect("nonempty");
         assert_eq!(summary.count, 20);
         assert_eq!(summary.median, Duration::from_micros(10_500));
         assert_eq!(summary.p95, Duration::from_millis(19));
         assert_eq!(summary.max, Duration::from_millis(20));
-        let summary =
-            summarize(&mut [Duration::from_millis(7)]).unwrap_or_else(|| unreachable!("nonempty"));
+        let summary = summarize(&mut [Duration::from_millis(7)]).expect("nonempty");
         assert_eq!(summary.median, summary.max);
         assert_eq!(summary.p95, summary.max);
     }

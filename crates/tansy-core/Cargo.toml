@@ -21,18 +21,11 @@ serde = { workspace = true, optional = true }
 serde_json.workspace = true
 proptest.workspace = true
 
+# Every integration test is a module of one binary; most decode the serde wire format.
 [[test]]
-name = "contract"
+name = "integration"
 required-features = ["serde"]
 
 [[bench]]
 name = "tree"
 harness = false
-
-[[test]]
-name = "reconciler"
-required-features = ["serde"]
-
-[[test]]
-name = "text_input"
-required-features = ["serde"]

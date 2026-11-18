@@ -901,7 +901,6 @@ mod tests {
 
     #[test]
     #[cfg(feature = "serde")]
-    #[allow(clippy::indexing_slicing)] // serde_json::Value indexing returns Null, never panics.
     fn shared_locale_fixture() -> Result<(), serde_json::Error> {
         use serde_json::Value;
         let fixture: Value =

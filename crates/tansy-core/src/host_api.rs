@@ -574,8 +574,6 @@ mod tests {
 
     #[test]
     #[cfg(feature = "serde")]
-    #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-    // The shared fixture has fixed, asserted test-only shapes and valid root zero.
     fn shared_host_api_fixtures() {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/protocol/host-api.json")).unwrap();

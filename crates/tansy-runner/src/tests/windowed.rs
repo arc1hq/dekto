@@ -3,13 +3,12 @@
 //! thread is held inside a console call this test controls, never by a clock: while
 //! it is held the window keeps scrolling over placeholders, and once it is released
 //! the newest range request is the only one JS acts on.
+use super::test_app;
 use crate::{Outcome, Output, Session};
 use std::{
     cell::RefCell,
     collections::HashMap,
     error::Error,
-    path::Path,
-    process::Command,
     rc::Rc,
     sync::mpsc,
     time::{Duration, Instant},
@@ -41,50 +40,6 @@ const ROW_FOCUS: tansy_core::Color = tansy_core::Color {
     b: 0x99,
     a: 255,
 };
-
-/// Bundles `windowed_list.js` with the repository's own build settings (the esbuild
-/// options of `scripts/bundle.mjs::bundle`, its defines and its plugins), resolving
-/// imports from `packages/tansy`, exactly as `stall.rs` bundles its app.
-fn bundle() -> Result<String> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/windowed_list.js");
-    let package = repository.join("packages/tansy");
-    let script = r#"
-        import { readFileSync } from "node:fs";
-        import { build } from "esbuild";
-        import { hostDefines, hostPlugins } from "./scripts/bundle.mjs";
-        const [entry, resolveDir] = process.argv.slice(1);
-        const result = await build({
-          stdin: { contents: readFileSync(entry, "utf8"), resolveDir, sourcefile: entry },
-          bundle: true,
-          write: false,
-          format: "iife",
-          platform: "neutral",
-          target: "es2023",
-          conditions: ["default"],
-          define: hostDefines(false),
-          plugins: hostPlugins(),
-        });
-        process.stdout.write(result.outputFiles[0].text);
-    "#;
-    let output = Command::new("node")
-        .current_dir(&repository)
-        .arg("--input-type=module")
-        .arg("-e")
-        .arg(script)
-        .arg(&entry)
-        .arg(&package)
-        .output()
-        .map_err(|error| format!("running node to bundle the test app: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "bundling the test app failed (run pnpm install first): {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(String::from_utf8(output.stdout)?)
-}
 
 /// What `windowed_list.js` reads from `globalThis.windowedTest`.
 struct Config {
@@ -253,7 +208,11 @@ struct Harness {
 
 impl Harness {
     fn start(config: &Config) -> Result<Self> {
-        let source = format!("{}{}", config.prelude(), bundle()?);
+        let source = format!(
+            "{}{}",
+            config.prelude(),
+            test_app::bundle("windowed_list.js")?
+        );
         let session = Rc::new(RefCell::new(Session::new(None, false)));
         let events = session.clone();
         let native = Headless::with_events(move |event| events.borrow_mut().event(event))?;

@@ -407,8 +407,6 @@ impl TryFrom<crate::protocol::MapOnly<RangeWire>> for ListRange {
 }
 
 #[cfg(test)]
-// Tests assert construction and application succeed at known valid boundaries.
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

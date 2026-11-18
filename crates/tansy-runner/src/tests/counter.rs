@@ -7,8 +7,6 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 #[cfg(debug_assertions)]
-#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
-// Assertions inspect a fixed, checked two-child test tree.
 fn production_and_development_counter() -> Result {
     for suffix in ["", ".development"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -64,8 +62,6 @@ fn production_and_development_counter() -> Result {
     Ok(())
 }
 
-// Assertions inspect the fixed two-child example tree.
-#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 fn assert_initial_tree(tree: &tansy_core::Tree) {
     let column = tree.roots().next().unwrap().children().next().unwrap();
     let children: Vec<_> = column.children().collect();

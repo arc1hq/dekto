@@ -1,12 +1,11 @@
 //! M1 acceptance: while the JS thread is blocked, the window keeps scrolling and its
 //! hover and pressed styles keep responding. A real React bundle runs in the real
 //! engine; the JS thread is held inside a console call by this test, not by a clock.
+use super::test_app;
 use crate::{Outcome, Output, Session};
 use std::{
     cell::RefCell,
     error::Error,
-    path::Path,
-    process::Command,
     rc::Rc,
     sync::{
         Arc,
@@ -32,51 +31,6 @@ const BUTTON_PRESSED: Color = rgb(0xd6, 0x33, 0x6c);
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color { r, g, b, a: 255 }
-}
-
-/// Bundles `hover_stall.js` with the repository's own build settings (the esbuild
-/// options of `scripts/bundle.mjs::bundle`, its defines and its plugins), resolving
-/// imports from `packages/tansy` as the reconciler goldens do. Returns the classic
-/// development script.
-fn bundle() -> Result<String> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/hover_stall.js");
-    let package = repository.join("packages/tansy");
-    let script = r#"
-        import { readFileSync } from "node:fs";
-        import { build } from "esbuild";
-        import { hostDefines, hostPlugins } from "./scripts/bundle.mjs";
-        const [entry, resolveDir] = process.argv.slice(1);
-        const result = await build({
-          stdin: { contents: readFileSync(entry, "utf8"), resolveDir, sourcefile: entry },
-          bundle: true,
-          write: false,
-          format: "iife",
-          platform: "neutral",
-          target: "es2023",
-          conditions: ["default"],
-          define: hostDefines(false),
-          plugins: hostPlugins(),
-        });
-        process.stdout.write(result.outputFiles[0].text);
-    "#;
-    let output = Command::new("node")
-        .current_dir(&repository)
-        .arg("--input-type=module")
-        .arg("-e")
-        .arg(script)
-        .arg(&entry)
-        .arg(&package)
-        .output()
-        .map_err(|error| format!("running node to bundle the test app: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "bundling the test app failed (run pnpm install first): {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(String::from_utf8(output.stdout)?)
 }
 
 /// The nodes the test drives, found by structure in the mounted tree.
@@ -143,10 +97,10 @@ struct Frozen {
 }
 
 #[test]
-// Channel receivers stay live until the session has joined, so these sends succeed.
-#[allow(clippy::unwrap_used, clippy::too_many_lines)]
+// One scenario drives scrolling, hover and press against the same blocked JS session.
+#[allow(clippy::too_many_lines)]
 fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
-    let source = bundle()?;
+    let source = test_app::bundle("hover_stall.js")?;
     let session = Rc::new(RefCell::new(Session::new(None, false)));
     let events = session.clone();
     let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;

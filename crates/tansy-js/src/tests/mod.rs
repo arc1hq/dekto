@@ -3,8 +3,6 @@ use std::error::Error as StdError;
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
-#[allow(clippy::unwrap_used)]
-// Constant root zero is valid.
 fn options(source: &str) -> Options {
     Options {
         source: source.into(),
@@ -202,8 +200,6 @@ mod windowed_heap;
 mod alert;
 mod host_api;
 
-#[allow(clippy::unwrap_used)]
-// Constant root zero is valid.
 fn sample_environment() -> tansy_core::EnvironmentSnapshot {
     tansy_core::EnvironmentSnapshot {
         root: tansy_core::NodeId::new(0).unwrap(),
