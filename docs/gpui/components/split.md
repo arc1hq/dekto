@@ -6,7 +6,7 @@ observes snapshots. JS is `packages/tansy/src/split-view.ts`. Pane state is in
 `tansy_core` (`PaneState`, `SplitPane`, `SplitChange`); layout, dividers, drags and
 snapshots are `tansy_gpui::retained::split` (`layout_splits`, `SplitLayout`,
 `dividers`, `press_divider`); divider accessibility is `retained::a11y::dividers`. The
-wire is the protocol's Version 35 section. A [table](table.md) header is a split.
+wire is in [protocol](../../protocol.md#split-views). A [table](table.md) header is a split.
 
 ## Declarations
 

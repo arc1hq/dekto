@@ -96,7 +96,7 @@ coalesced environment revisions and invalid-sample diagnostics
 ## Title and edited state
 
 A window declaration in JS sets the title and the edited indicator
-([protocol](../../protocol.md#menu-bars-and-window-declarations-v30)). Changes defer
+([protocol](../../protocol.md#menu-bars-and-window-declarations)). Changes defer
 `set_window_title` and `set_window_edited` to a window update outside the surface
 lease; nothing runs in render, layout or paint.
 

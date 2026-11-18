@@ -110,7 +110,7 @@ DNS/IPv4 domain, without headers, query, fragment or percent escapes. Its local 
 uses letters, digits and `!$&'*+-/=_~.` only, and cannot start with `//`; the
 other RFC 5322 characters (`` ` { | } ^ ``) reject `invalid_argument` because macOS
 would rewrite them. See the
-[protocol URL grammar](protocol.md#read-api-and-evolution) for the full contract.
+[protocol URL grammar](protocol.md#linking) for the full contract.
 There are no incoming-link subscriptions, initial-URL, settings or intent methods.
 
 ## Concurrency, rates and errors

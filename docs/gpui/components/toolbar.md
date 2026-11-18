@@ -30,7 +30,8 @@ which takes no press, focus or selection, so a press on it drags the window. The
 no overflow menu: items shrink with flex, and an app hides items by width itself.
 
 Bundle cost is a test bound: `toolbar.test.ts` fails if forcing the toolbar into a
-bundle adds more than 600 B gzip, or if an unused toolbar leaves any bytes.
+bundle adds more gzip bytes than the `toolbar` entry of
+`packages/tansy/src/bundle-budgets.json`, or if an unused toolbar leaves any bytes.
 
 ## Inactive dimming
 
@@ -68,7 +69,7 @@ nothing; the bezel change belongs to AppKit's glass bezel, which Tansy's items d
 draw. Title text is app-owned and dims only when the app declares it, for example
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }` (AppKit's 86 and 183).
 
-The native rule is protocol [Version 53](../../protocol.md#version-53-inactive-window-style-overlay).
+The wire rule is protocol [Style overlays](../../protocol.md#style-overlays).
 Its index is `inactive_styled` (`retained::Renderer`), fed at commit by
 `NodeChange::inactive_style` and by destruction. `Renderer::window_active` restyles the
 focus target and the indexed nodes, then settles once. Test

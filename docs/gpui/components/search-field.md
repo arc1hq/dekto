@@ -63,7 +63,8 @@ emoji's colour and the rendered layout.
 
 ## Bundle size
 
-SearchField adds at most 610 B gzip to the public entry and nothing to a bundle that
-does not use it (`search-field.test.ts`).
+SearchField adds at most the `searchField` entry of `packages/tansy/src/bundle-budgets.json`
+(gzip bytes) to the public entry and nothing to a bundle that does not use it
+(`search-field.test.ts`).
 
 Stage IDs: SF-1, JSP-1, CB-FIX-4, CUA-4, CUA-5, C4-7, TI-1, DARK-POLISH

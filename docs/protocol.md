@@ -1,5 +1,11 @@
 # Tansy protocol version 53
 
+This is the wire contract between the JS bundle and the native host at protocol version 53
+(`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
+topic and describe the current version only. [Versions](#versions) lists what each version
+added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
+[host-apis.md](host-apis.md).
+
 ## Ownership and transport
 
 - `tansy-core` owns the retained tree and imports no UI or JS-engine types.
@@ -16,7 +22,7 @@
 ## Decode rules
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
-- Reject null except `menu_bar.menu`, environment `color_scheme`, event `list_range.focus`/`drag`, `selection_change.anchor`/`cursor` and dropped-file `path`; optional fields may be absent, never null.
+- Reject null except `menu_bar.menu`, the `window` op `title`, environment `color_scheme`, event `change_text.composing`, `list_range.focus`/`drag`, `selection_change.anchor`/`cursor` and dropped-file `path`; optional fields may be absent, never null.
 - Exact objects have only the fields shown below; tuples have exactly the declared number of entries. An object is never accepted as an array: a batch, an op (even one led by its `op` tag), props, a patch, a Style, a `set` value or any nested object given as an array, positional or empty, fails decode.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
@@ -27,15 +33,210 @@
 
 ## Startup
 
-| Message                                | Required fields                                             | Example          |
-| -------------------------------------- | ----------------------------------------------------------- | ---------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":44}` |
+| Message                                | Required fields                                             | Example                         |
+| -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
+| Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":53}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
-- Protocol v28 also requires host interface 2 (`__tansy.alert`); there is no separate host negotiation or fallback.
-- Protocol v31 requires host interface 3 and exactly one root, with its environment snapshot.
+- The protocol requires host interface 3 ([host.md](host.md)); there is no separate host negotiation or fallback.
+- Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
+
+### Environment
+
+Startup carries required `environment` data, independent of Batch, Op, Event and tree
+revision:
+
+```json
+{
+  "version": 53,
+  "roots": [0],
+  "environment": {
+    "root": 0,
+    "revision": 0,
+    "color_scheme": "dark",
+    "titlebar": { "style": "standard", "height": 0, "leading": 0 },
+    "locale": {
+      "tag": "en-US",
+      "date_pattern": "M/d/y",
+      "long_date_pattern": "EEEE, MMMM d, y",
+      "first_weekday": 1,
+      "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+      "months": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "months_standalone": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December"
+      ],
+      "months_standalone_abbreviated": [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec"
+      ],
+      "weekdays": [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday"
+      ],
+      "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"],
+      "weekdays_standalone_short": ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+    },
+    "window": { "width": 1000, "height": 700, "scale": 2, "font_scale": 1 }
+  }
+}
+```
+
+Every object has exactly these keys, and `window`, `titlebar` and `locale` are objects,
+never arrays. Environment `root` is the sole registered native root; revision is a
+session monotonic integer in 0..9007199254740991, incremented only on publication of
+changed values and never wrapped. At exhaustion retain the last snapshot and report a
+typed diagnostic once. `color_scheme` is `light`, `dark`, or explicit null when a
+backend cannot identify appearance. It is the environment's only nullable field (see
+[Decode rules](#decode-rules)); missing color is invalid. Width and height are finite
+logical content units in 0..16777216; scale is finite in (0,16]; font_scale is exactly 1.
+Invalid initial samples fail startup; invalid later samples retain the last good value
+and report once per invalid episode. The snapshot describes the sole startup window.
+How native throttles and delivers samples, and the JS environment API, are in
+[host.md](host.md) and [host-apis.md](host-apis.md).
+
+The `titlebar` object has all three fields: `style` is `"standard"` or `"transparent"`;
+`height` and `leading` are finite logical points in `0..=16777216`. Missing fields,
+null, unknown keys and invalid metrics fail validation. The independent environment
+revision and publication rules apply. Native publishes standard style and zero metrics
+by default; transparent launch mode publishes its reserved height and live control
+leading space (zero in full screen or with missing buttons), keeping the last valid
+sample on invalid metrics. `useTitlebar()` returns referentially stable metrics and
+subscribes only to that slice; titlebar-only changes do not notify dimensions or
+appearance subscribers.
+
+#### Locale
+
+`locale` is an exact map-only object, Gregorian only. All eleven keys are required. Wire
+order: `months_standalone_abbreviated` follows `months_standalone`, and
+`weekdays_standalone_short` follows `weekdays_very_short`. Missing keys, null, unknown keys, arrays in place of the
+object and wrong types fail validation in both languages.
+
+| Field                           | Bound                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `tag`                           | 1..=64 bytes of ASCII letters, digits and `-` (BCP 47 characters)        |
+| `date_pattern`                  | 1..=64 UTF-8 bytes; the grammar below, with exactly one `y`, `M` and `d` |
+| `long_date_pattern`             | 1..=64 UTF-8 bytes; the grammar below, names allowed                     |
+| `first_weekday`                 | integer in 1..=7; 1 is Sunday                                            |
+| `digits`                        | exactly 10 strings (zero to nine) of 1..=8 UTF-8 bytes each              |
+| `months`                        | exactly 12 names, January first                                          |
+| `months_standalone`             | exactly 12 names, January first                                          |
+| `months_standalone_abbreviated` | exactly 12 names, January first                                          |
+| `weekdays`                      | exactly 7 names, Sunday first (Foundation order)                         |
+| `weekdays_very_short`           | exactly 7 names, Sunday first                                            |
+| `weekdays_standalone_short`     | exactly 7 names, Sunday first                                            |
+
+Each name is 1..=128 UTF-8 bytes. No string may contain a Unicode `Cc` character (C0
+U+0000..U+001F, DEL U+007F, C1 U+0080..U+009F) or a lone surrogate; bidi marks such as
+U+200F and other format characters are allowed. The whole object is at most 8192 bytes,
+measured as the UTF-8 length of its compact JSON encoding (`JSON.stringify` with no
+whitespace; `"` and `\` count two bytes). Key order does not change the length. Every
+field at its plain-character bound takes 7,983 bytes, so within the per-field bounds the
+limit is reachable only through escaped characters. A name-array validation error names
+its list (for example `names:months_standalone_abbreviated` or
+`names:weekdays_standalone_short`).
+
+`months_standalone` is the full name and `weekdays_very_short` the narrow one ("S").
+`months_standalone_abbreviated` and `weekdays_standalone_short` are AppKit's calendar
+header ("Nov 2026") and weekday row ("Su Mo Tu We Th Fr Sa"), measured on screen in
+CUA-2.
+
+**Pattern grammar.** Pattern letters are ASCII `A`-`Z` and `a`-`z` (Unicode TR35); any
+other character outside quotes is a literal, so `y年M月d日` and Thai text parse as
+literals. `'text'` is quoted literal text and `''` is one literal quote, inside or
+outside quotes; an unclosed quote is invalid.
+
+| Token        | Meaning                               | Allowed in               |
+| ------------ | ------------------------------------- | ------------------------ |
+| `y`, `yy`, … | full year, never two digits           | both                     |
+| `M`, `MM`    | month number, unpadded or zero-padded | both                     |
+| `d`, `dd`    | day number, unpadded or zero-padded   | both                     |
+| `MMMM`       | month name from `months`              | `long_date_pattern` only |
+| `E`, `EEEE`  | weekday name from `weekdays`          | `long_date_pattern` only |
+
+Any other letter (an era `G`, an hour `h`) or width (`MMM`, `ddd`, `EEE`) is invalid.
+`date_pattern` must contain exactly one each of `y`, `M` and `d`; `long_date_pattern`
+has no field-count rule. `tansy-core` parses patterns (`parse_pattern`) into typed
+tokens; a snapshot that validates always parses. JS checks the grammar only in tests;
+the package entry point never imports the checker.
+
+**Native capture (macOS).** At startup, `tansy-gpui` reads the user's
+`autoupdatingCurrentLocale` through a Gregorian `NSCalendar` and an `NSDateFormatter`
+whose locale has its `calendar` keyword replaced by `gregorian`:
+`dateFormatFromTemplate` of `yMd` and `yMMMMEEEEd`, `firstWeekday`, `monthSymbols`,
+`standaloneMonthSymbols`, `shortStandaloneMonthSymbols` (CLDR width "abbreviated", for
+`months_standalone_abbreviated`), `weekdaySymbols` and `veryShortWeekdaySymbols`.
+Foundation has no symbol list for CLDR's "short" weekday width: `shortWeekdaySymbols`
+are the abbreviated "Sun" and `veryShortWeekdaySymbols` the narrow "S". So
+`weekdays_standalone_short` is a second Gregorian formatter of the same locale, pinned
+to UTC with the format `cccccc`, formatting noon UTC of Sunday 1970-01-04 and the six
+days after it. Digits are an `NSNumberFormatter` for the locale formatting 0 to 9, so
+the locale's numbering system (including `@numbers=` overrides) decides them. The tag is
+the identifier with `@` keywords dropped and `_` turned into `-`. A field outside its
+bound or the grammar is replaced, never truncated: patterns by `y-MM-dd` and
+`EEEE, d MMMM y`, every other field by its en-US value; a field that would break the
+8 KiB limit falls back too. Native reports each replaced field once per capture through
+the existing non-fatal environment diagnostic (`EnvironmentError::Locale`), and repeats
+nothing while the same fallback recurs. Other platforms publish the en-US constants.
+
+**Publication.** Each time the window becomes active, native reads the locale and
+the system time-zone name again. When either differs from what was last published,
+it publishes a new environment revision at once, outside the 100 ms bounds interval,
+carrying any pending bounds sample. This is the one exception to "revisions advance
+only on changed values": a time-zone change republishes an unchanged locale so JS can
+recompute "today" from `new Date()`. Revision exhaustion still stops publication.
+Bounds and appearance samples reuse the last captured locale and never read
+Foundation. Activation is the trigger because Foundation's
+`NSCurrentLocaleDidChangeNotification` and `NSSystemTimeZoneDidChangeNotification`
+can only be observed through `unsafe` registration, which this workspace confines to
+the engine heap probe. A settings change reaches an inactive app; a time-zone change
+while the window stays active is seen at the next activation.
+
+**JS.** `getLocale()` and `useLocale()` (own module and store, like `useTitlebar`)
+return the host's frozen locale object, arrays included. The value keeps its identity
+while every field is equal, so a republish with an unchanged locale, and bounds,
+appearance or titlebar changes, rerender no `useLocale` caller. An app that imports
+neither bundles neither.
 
 ## Identities and content
 
@@ -62,32 +263,265 @@
 | Stepper           | no   | no   | no        | no    | no                | no     | no      | no  | no   |
 | Raw               | no   | no   | no        | no    | no                | no     | no      | no  | no   |
 
-A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
+A View carrying `layer` (see [Layers](#layers)) is the one exception to the View row: only a Root
 may parent it.
 
-| Content       | Shape/example                                                                                                                                                                    | Meaning                                                                                                                                                                          |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| View          | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                                                                        |
-| Text          | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                                                                         |
-| TextInput     | `{"text_input":{}}`                                                                                                                                                              | Input leaf with core-owned live edit state; optional single-line `combobox` links (v44)                                                                                          |
-| Raw           | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                                                                                    |
-| View Props    | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                                                                        |
-| `window_drag` | `true` only, optional View prop                                                                                                                                                  | Native window drag-region declaration; no native effect in TL-1                                                                                                                  |
-| Text Props    | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`, `number_of_lines?: integer`, `ellipsize_mode?: string`; View-only fields fail decode |
-| PropsPatch    | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                                                                                |
-| Patch<T>      | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                                                                               |
+| Content                                   | Shape/example                                                                                                                                                                    | Meaning                                                                                      |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| View                                      | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                    |
+| Text                                      | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                     |
+| TextInput                                 | `{"text_input":{}}`                                                                                                                                                              | Input leaf with core-owned live edit state; optional single-line `combobox` links (v44)      |
+| Image, ActivityIndicator, Slider, Stepper | variants `image`, `activity_indicator`, `slider`, `stepper`                                                                                                                      | Leaves; see [Leaf kinds](#leaf-kinds)                                                        |
+| Raw                                       | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                |
+| View Props                                | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; every other View field is in the props table below      |
+| Text Props                                | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | All fields optional; the fields the props table marks for Text; View-only fields fail decode |
+| PropsPatch                                | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                            |
+| Patch<T>                                  | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                           |
 
-- `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
+Every create prop and declaration of View and Text, and the common props the leaves share.
+A kind whose column is empty has no such key: naming it in that kind's create props fails
+decode, and a non-keep patch naming it on that kind, on Raw or on a root is an apply
+`{"code":"kind","id":ID}` error.
+Leaf-specific props are in [Leaf kinds](#leaf-kinds).
+
+| Prop              | View | Text | TextInput | Image | ActivityIndicator | Slider | Stepper | Specified in                                                                 |
+| ----------------- | ---- | ---- | --------- | ----- | ----------------- | ------ | ------- | ---------------------------------------------------------------------------- |
+| `style`           | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Style values](#style-values)                                                |
+| `hover_style`     | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Style overlays](#style-overlays)                                            |
+| `pressed_style`   | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Style overlays](#style-overlays)                                            |
+| `focus_style`     | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Style overlays](#style-overlays), [Focus and keyboard](#focus-and-keyboard) |
+| `inactive_style`  | yes  | yes  | yes       | yes   |                   |        |         | [Style overlays](#style-overlays)                                            |
+| `selected_style`  | yes  | yes  |           |       |                   |        |         | [Style overlays](#style-overlays)                                            |
+| `drop_style`      | yes  |      |           |       |                   |        |         | [Style overlays](#style-overlays)                                            |
+| `press`           | yes  | yes  | yes       | yes   | yes               | yes    |         | [Hover, pressed and cursor](#hover-pressed-and-cursor), [Events](#events)    |
+| `focusable`       | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Focus and keyboard](#focus-and-keyboard)                                    |
+| `hidden`          | yes  | yes  | yes       | yes   | yes               | yes    | yes     | this section                                                                 |
+| `accessibility`   | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Accessibility](#accessibility)                                              |
+| `context_menu`    | yes  | yes  |           |       |                   |        |         | this section                                                                 |
+| `selectable`      |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
+| `number_of_lines` |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
+| `ellipsize_mode`  |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
+| `scroll`          | yes  |      |           |       |                   |        |         | this section                                                                 |
+| `list`            | yes  |      |           |       |                   |        |         | [Lists](#lists)                                                              |
+| `layer`           | yes  |      |           |       |                   |        |         | [Layers](#layers)                                                            |
+| `focus_group`     | yes  |      |           |       |                   |        |         | [Focus groups](#focus-groups)                                                |
+| `focus_entry`     | yes  |      |           |       |                   |        |         | [Focus groups](#focus-groups)                                                |
+| `drop`            | yes  |      |           |       |                   |        |         | [File drops](#file-drops)                                                    |
+| `window_drag`     | yes  |      |           |       |                   |        |         | [Window drag regions](#window-drag-regions)                                  |
+| `split`           | yes  |      |           |       |                   |        |         | [Split views](#split-views)                                                  |
+| `split_pane`      | yes  |      |           |       |                   |        |         | [Split views](#split-views)                                                  |
+| `outline_row`     | yes  |      |           |       |                   |        |         | [Outlines](#outlines)                                                        |
+| `table`           | yes  |      |           |       |                   |        |         | [Tables](#tables)                                                            |
+| `table_cell`      | yes  |      |           |       |                   |        |         | [Tables](#tables)                                                            |
+| `chevron`         | yes  |      |           |       |                   |        |         | [Chevron](#chevron)                                                          |
+
+- `hidden` defaults to false on every kind with props. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
 - Setting style replaces the whole object. JS merges declarative style fields before sending it.
-- `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
+- `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`; a real change sets `NodeChange::scroll`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
 - A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
-- The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. This version has no `onScroll` event and no `scrollTo`; both are later stages.
-- `context_menu` (v24) is a boolean, default false, on View and Text only, inline spans included. It is retained and patchable like `press`: `"keep"`, `"reset"` (false) or `{"set":BOOL}`. TextInput, Image, ActivityIndicator and Slider props have no such field, so naming it in their create props fails decode. A patch naming it (anything but `"keep"`) on one of those kinds, on Raw or on a root is an apply `{"code":"kind","id":ID}` error, and a Rust-built leaf with `context_menu: true` fails create the same way. Serde output omits it when false. A real change sets `NodeChange::press`, the press-interest flag, because both decide hit regions and inline-span targets; there is no separate flag. It declares interest in the `context_menu` event (see Events). A span takes part as it does for `press`: the target is the innermost interested span of a paragraph, else the paragraph or View. A node with `context_menu` gets a hit region even without press, hover or cursor interest, so like a pressable node it hides regions painted below it from hover and the cursor.
-- `selectable` (v27) is a Text-only boolean, default false. It is retained and patchable: `"keep"`, `"reset"` (false) or `{"set":BOOL}`; serde omits false. Naming it on any other kind's create props fails decode. A non-keep patch on any other kind, Raw or a root returns `{"code":"kind","id":ID}` with atomic rollback; a Rust-built non-Text with `selectable: true` fails create likewise. A real change sets `NodeChange::press`; an equal set does not. Nested Text spans store it without effect: only the outer paragraph declares selection. S1 stores the flag only; it does not yet alter hit regions, paint, focus, events or accessibility. Native gestures and copying follow in later stages. The intended native behavior gives press targets priority over selection, including a Text's own `onPress`. Use read-only TextInput for a focusable field with a caret and keyboard selection.
+- The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. There is no `onScroll` event and no `scrollTo`.
+- `context_menu` (v24) is a boolean, default false, on View and Text only, inline spans included. It is retained and patchable like `press`: `"keep"`, `"reset"` (false) or `{"set":BOOL}`. TextInput, Image, ActivityIndicator, Slider and Stepper props have no such field, so naming it in their create props fails decode. A patch naming it (anything but `"keep"`) on one of those kinds, on Raw or on a root is an apply `{"code":"kind","id":ID}` error, and a Rust-built leaf with `context_menu: true` fails create the same way. Serde output omits it when false. A real change sets `NodeChange::press`, the press-interest flag, because both decide hit regions and inline-span targets; there is no separate flag. It declares interest in the `context_menu` event (see [Events](#events)), which native posts from pointer input (see [Hover, pressed and cursor](#hover-pressed-and-cursor)) and from the ShowContextMenu action (see [Accessibility](#accessibility)). A span takes part as it does for `press`: the target is the innermost interested span of a paragraph, else the paragraph or View. A node with `context_menu` gets a hit region even without press, hover or cursor interest, so like a pressable node it hides regions painted below it from hover and the cursor.
 - No handler IDs or functions cross the wire; press and context-menu are native event interest.
 
-### Accessibility (v12)
+### Text props
+
+- `selectable` (v27) is a Text-only boolean, default false. It is retained and patchable: `"keep"`, `"reset"` (false) or `{"set":BOOL}`; serde omits false. Naming it on any other kind's create props fails decode. A non-keep patch on any other kind, Raw or a root returns `{"code":"kind","id":ID}` with atomic rollback; a Rust-built non-Text with `selectable: true` fails create likewise. A real change sets `NodeChange::press`; an equal set does not. Nested Text spans store it without effect: only the outer paragraph declares selection. Native gestures, paint, keys and copying are in [selectable text](gpui/components/selectable-text.md). Press targets have priority over selection, including a Text's own `onPress`. Selection posts no events and changes neither the accessibility tree nor Tab order. Use read-only TextInput for a focusable field with a caret and keyboard selection.
+- `number_of_lines` (v41) and `ellipsize_mode` (v41) are Text-only:
+
+| Text prop         | Values                                   | Default           |
+| ----------------- | ---------------------------------------- | ----------------- |
+| `number_of_lines` | integer 1–65535                          | absent: unlimited |
+| `ellipsize_mode`  | `"tail"`, `"middle"`, `"head"`, `"clip"` | `"tail"`          |
+
+Both declarations are retained, serialized, and patched with `keep`, `reset`, or
+`{"set": value}`. Reset removes the cap or restores tail. Other kinds reject them;
+non-keep patches on other kinds fail atomically with `kind`. Nested Text stores
+both without effect: only the outer paragraph controls wrapping and truncation.
+An ellipsis declaration without a cap has no display effect.
+
+At a definite width, native shaping limits the paragraph to at most the declared
+rows and replaces omitted text with `…`; clip omits the affix. Head and middle
+apply to one nonselectable row; multi-row and selectable paragraphs use tail.
+Max-content width remains the full source width. Width changes re-truncate
+natively without JS. All retained source ranges keep their original run styles.
+Accessibility names and values use the full source text. Native shaping and caching are
+in [text](gpui/components/text.md#line-limits).
+
+Pointer selection resolves displayed source offsets; the ellipsis maps to the
+prefix cut, a source grapheme boundary. Word/paragraph gestures, keyboard
+selection, Select All and Copy operate on the full source text, including hidden
+text; selection paint covers only displayed glyphs. This preserves native copy
+semantics without inventing offsets for the generated ellipsis.
+
+JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
+`<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.
+
+### Window drag regions
+
+- View accepts optional `window_drag: true` (v43); false, null and other types fail decode.
+  Other node kinds reject the key. Patches accept `"keep"`, `"reset"` and `{"set":true}`;
+  non-keep patches on non-Views (including roots and Raw) fail atomically with `kind`.
+  Reset disables the declaration. A real change sets `NodeChange::press`; equal and
+  net-zero updates leave change flags clear.
+- A `window_drag` View is a native window drag region. It takes a hover-only hit region (its
+  clipped border box). Hover and occlusion treat it like any region, and it takes no press.
+  Native moves the window from it with no JS event, so a drag works while JS is blocked. The
+  claim and move rules, the implicit titlebar strip and disabled controls are in
+  [window](gpui/components/window.md#window-drag).
+- JS exposes `windowDrag?: true` on View. `Toolbar` declares it
+  ([toolbar](gpui/components/toolbar.md)).
+
+### Chevron
+
+A View may declare `chevron` (v50), a native chevron mark that native draws from a cached
+template. It replaces text glyphs ("⌵", "⌄") whose size and position depended on
+CoreText font fallback and line-box metrics.
+
+```json
+"chevron": {"direction": "up_down", "color": [34, 34, 34, 255]}
+```
+
+| Field       | Value                                     | Default |
+| ----------- | ----------------------------------------- | ------- |
+| `direction` | `"down"` or `"up_down"`                   | `down`  |
+| `color`     | Color: four integer channels in `0..=255` | none    |
+
+- **Decode.** `color` is required and `direction` optional; serialization writes both.
+  Any other key, another direction (`"Down"`, `"up-down"`, `"left"`, a trailing
+  space), `null` for the declaration or either field, a non-object, and a colour that
+  is not exactly four integers in `0..=255` fail decode, in create props and in a patch
+  `set`. The patch is `"keep"`, `"reset"` (no mark) or `{"set": …}`.
+- **Kinds.** View only. Text props have no `chevron` key, so a Text create naming one
+  fails decode; a patch that sets or resets it on any kind but View is an apply `kind`
+  error, as for `table`. JS throws `Text cannot draw a chevron` before anything is sent.
+- **Paint.** The mark is centred in the View's content box (inside border and padding)
+  after the View's background and before its children and border, in `color` times the
+  inherited opacity. Its ink box is snapped to whole device pixels. Hover, pressed,
+  focus and selected overlays do not change `color`; a component that needs another
+  ink patches the declaration.
+- **Geometry.** `down` is NSComboBox's chevron: a 7.5 x 4.5 pt ink box, 45 degree
+  arms, a 1.5 pt stroke with round caps and a round join. `up_down` is NSPopUpButton's
+  pair: an up chevron above a down one, centres 6 pt apart, 7.5 x 10.5 pt. The
+  measurements are in [chevron](gpui/components/chevron.md#measured-targets).
+- **Layout.** On each axis its style leaves auto, the View takes the ink box's size as
+  its size and minimum, as a Stepper takes its native frame, so a childless chevron
+  View needs no font. A declared width or height wins.
+- **Changes.** A new `direction` is a layout change (the intrinsic size); a new
+  `color` alone is a paint-only style change.
+- **Accessibility.** The mark publishes nothing. A chevron View is published only by
+  its own declaration, like any View: without one it is transparent, and on a labelled
+  button the button keeps its label and gains no child.
+- **Input.** The declaration takes no hit region; a chevron View is interactive only
+  through its other props.
+- **JS.** Host prop `chevron` on View, in the wire shape. Equality is by value (an
+  omitted direction equals `"down"`), so a component that rebuilds the object each
+  render sends nothing until a field changes. `ComboBox` declares it on its button
+  (`{color}`, Light 34, Dark 230). `Picker` draws `up_down` in its value ink: opaque
+  black in Light, white at 216/255 in Dark, or the colour its `itemStyle` sets.
+- **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
+  `reset` and `keep`, the Text apply error and every decode reject in create and in
+  patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
+
+### Style overlays
+
+A Style overlay is a partial Style that native applies over `style` while a state holds.
+Every overlay has the same fields, decoding and validation as `style`, and is retained,
+patchable (`"keep"`, `"reset"`, `{"set":STYLE}`) and resettable like `style`, default
+empty. All style overlays must be objects; arrays are rejected both on create and in
+patch `set` values. An empty overlay is the same value as none: setting `{}` over none is
+no change, and serde output omits it.
+
+| Overlay                | Kinds                                                | Applies while                                                                | Change flag                                             | JS prop         |
+| ---------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- | --------------- |
+| `inactive_style` (v53) | View, Text (inline spans included), TextInput, Image | the node's window is not key                                                 | `NodeChange::inactive_style` (shared with `drop_style`) | `inactiveStyle` |
+| `focus_style`          | every kind with props                                | the node is focus-visible ([Focus and keyboard](#focus-and-keyboard))        | `NodeChange::focus_style`                               | `focusStyle`    |
+| `hover_style`          | every kind with props, inline spans included         | the node is hovered ([Hover, pressed and cursor](#hover-pressed-and-cursor)) | `NodeChange::hover_style`                               | `hoverStyle`    |
+| `pressed_style`        | every kind with props, inline spans included         | the node is pressed ([Hover, pressed and cursor](#hover-pressed-and-cursor)) | `NodeChange::pressed_style`                             | `pressedStyle`  |
+| `selected_style` (v34) | View, Text (inline spans included)                   | the node's nearest row is selected and its owner is emphasized               | `NodeChange::selected_style`                            | `selectedStyle` |
+| `drop_style` (v33)     | View                                                 | the node is the resolved target of a file drag ([File drops](#file-drops))   | `NodeChange::drop_style` (shared with `inactive_style`) | `dropStyle`     |
+
+- The effective style is `style`, then `inactive_style` while the window
+  is not key, then `focus_style` while focus-visible, then `hover_style` while the node is
+  hovered, then `pressed_style` while it is pressed, then `selected_style` while its row is
+  selected and emphasized, then `drop_style` while it is the resolved drop target, each
+  field the overlay sets overriding the one before. Native evaluates every state without
+  JS. An inactive window shows no focus ring, so `focus_style` and `inactive_style` never
+  apply together; hover and press still draw over it, as AppKit's tracking does.
+- Padding, margin and inset are one field each, and `flex` sets
+  `grow`, `shrink` and `basis`. JS completes each of these an overlay sets from `style`
+  before sending it, so a hover `paddingTop` keeps the base's other edges.
+- The table's kinds are the only ones with the key. Elsewhere naming it in
+  create props fails decode, a Rust-built node carrying a non-empty one fails create with
+  `kind`, and a non-keep patch on such a kind, on Raw or on a root is an apply `kind`
+  error; the batch rolls back whole.
+- A real change sets the overlay's flag. `layout_style` is set too when a
+  field `Style::same_layout` classifies as layout changes, whether or not the overlay is
+  active. `drop_style` and `inactive_style` share one bit, read as
+  `NodeChange::drop_style` or `NodeChange::inactive_style`; a consumer re-reads both
+  overlays. A created node that declares a non-empty `inactive_style` sets that bit too,
+  so a renderer can index declarations without reading every created node's props.
+  Equal values, keep and net-zero changes set nothing; failed batches restore
+  declarations and flags atomically.
+- Transition fields in an overlay animate it like any style change (see
+  [Style values](#style-values)).
+
+#### Inactive-window overlay
+
+```json
+{
+  "text": {
+    "style": { "color": [29, 29, 31, 255] },
+    "inactive_style": { "color": [178, 178, 178, 255] }
+  }
+}
+```
+
+- `inactive_style` applies while the node's window is not key: another window of the app
+  is key, or another app is active. AppKit draws both the same way, and it is the state
+  GPUI reports as `is_window_active`. A `cursor` in it applies to a hovered node like any
+  overlay's.
+- The renderer keeps the set of nodes that declare the overlay, at commit, from the
+  `NodeChange::inactive_style` bit and from destruction. When the window gains or loses key
+  status it restyles exactly those nodes, in the frame the activation change draws, with no
+  commit and no JS, so it works while JS is blocked; a window that declares none does no
+  per-node work. A paint-only overlay repaints; a layout field relays out.
+- JS takes `inactiveStyle` on View, Pressable, Text (a nested Text applies it to that
+  span), TextInput and Image, completed from `style` like the other overlays. A Slider,
+  Stepper or ActivityIndicator host node carrying it throws `<type> does not support
+  inactiveStyle`; an Image's may not set padding. `ToolbarItem` declares the measured
+  dimming ([toolbar](gpui/components/toolbar.md#inactive-dimming)).
+- **Shared fixture.** `fixtures/protocol/inactive-style.json` creates the overlay on all
+  four kinds, sets, keeps and resets it, rolls back a batch whose last op patches an
+  ActivityIndicator (`kind`), and rejects null, array, string, number, boolean and
+  invalid-field overlays, a null or unknown patch, and the key on control creates. Rust
+  serde, QuickJS and the TypeScript schema all run it.
+
+#### Selected-row overlay
+
+`selected_style` applies while the node's nearest row is selected and that row's owner is
+emphasized (native emphasis semantics). The nearest row is a list row
+([Selection](#selection)) or a focus group's cell ([Focus groups](#focus-groups)), whichever
+is nearer. A cursor in it gives the node hover interest. List and OutlineList apps style
+selected-row text through `selectedStyle`; native does not flip label colours
+([list selection](gpui/components/list-selection.md#selected-style)).
+
+#### Drop-target overlay
+
+View-only `drop_style` applies only to the resolved drop target of a file drag, over every
+other overlay. Its target rules and the `drop` declaration are in
+[File drops](#file-drops). Its `cursor` is not read.
+
+### Hover, pressed and cursor
+
+- Hovered follows CSS `:hover`. Hit regions are the border boxes of nodes and paragraphs with `press`, `context_menu`, `focusable`, `window_drag`, `drop`, an accessibility `tooltip`, a non-empty `hover_style`, or a `cursor` in `style`, `pressed_style`, `selected_style` or `inactive_style`, and of selectable paragraphs, clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; siblings overlap through `position` and `inset`, negative margins or overflowing content, and the later one in tree order is on top.
+- Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
+- Pressed follows CSS `:active`: a primary-button press-down without Control over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
+- Control + primary press-down is a context-menu request: it presses and focuses nothing, posts `context_menu` to the target the [`context_menu`](#identities-and-content) prop resolves, and does nothing where no node declares `context_menu`.
+- `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow. A TextInput whose effective style sets no cursor declares `"text"` (the I-beam); a style cursor on it still wins. A selectable outer paragraph with no `press` on itself or an ancestor declares `"text"` the same way; a pressable span in a selectable paragraph declares `"default"` unless an ancestor declares a cursor.
+- There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
+
+### Accessibility
 
 ```json
 "accessibility": {
@@ -96,29 +530,34 @@ may parent it.
   "hint": "Saves the document",
   "tooltip": "Save (⌘S)",
   "value": { "text": "Medium" },
+  "live": "polite",
   "hidden": false,
   "state": { "disabled": false, "selected": false, "checked": "mixed",
              "expanded": true, "busy": false }
 }
 ```
 
-- One optional, retained prop on View, Text, TextInput and Image (all common props
+- One optional, retained prop (v12) on every kind with props (all common props
   shapes). Raw has no props. Inline Text spans store it without effect, as they do
   `focusable`.
 - Exact object: every field optional; unknown keys, `null`, wrong types and arrays fail
   decode. `state` is an exact object of optional booleans, except `checked`, which is
   `true`, `false` or `"mixed"`.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
-  `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
-  `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
-  `alertdialog`, `combobox`, `progressbar`, `searchbox`, `grid` (`grid` from v48, `searchbox` from v35; `dialog` and `alertdialog` from v20, the two menu-item
-  roles from v24, `combobox` from v25, `progressbar` from v26). Unknown values (including other casings) fail
-  decode. `combobox` is a closed select control that shows its chosen item as its
+  `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `tabpanel`, `list`, `menu`,
+  `menuitem`, `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`,
+  `searchbox`, `dialog`, `alertdialog`, `combobox`, `progressbar`, `grid` (`dialog` and
+  `alertdialog` from v20, the two menu-item roles from v24, `combobox` from v25,
+  `progressbar` from v26, `tabpanel` from v34, `searchbox` from v35, `grid` from v48).
+  Unknown values (including other casings such as `Grid` and `GRID`, neighbouring names such as `gridcell` and
+  `treegrid`, and a trailing space) fail decode in both languages. `combobox` is a closed
+  select control that shows its chosen item as its
   `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field.
   It publishes its label, value and Click action when pressable; accessibility-hidden
   trigger content leaves it childless. `menuitemcheckbox` and
   `menuitemradio` publish AccessKit `MenuItemCheckBox` and `MenuItemRadio`; their checked
-  value is `state.checked`, published like a checkbox's.
+  value is `state.checked`, published like a checkbox's. `tabpanel` publishes AccessKit
+  `TabPanel`.
   `none` is not the same as absent: it makes a node that would get an implicit role
   transparent. `textbox` names an editable text field; a TextInput publishes that
   role natively without declaring it. `searchbox` is valid only on TextInput; other
@@ -127,6 +566,20 @@ may parent it.
   created in the same batch and otherwise defers target-kind checks to Rust.
   It publishes AccessKit `SearchInput` (macOS AXTextField
   with subrole AXSearchField), retaining normal TextInput editing behavior.
+- `grid` is a two-dimensional container of cells, such as `DateCalendar`'s month grid,
+  valid on every kind that takes an `accessibility` declaration, in create props and in
+  patch `set`, like `list` or `tablist`. The role adds no native navigation: arrows come
+  from the node's own `focus_group` ([Focus groups](#focus-groups), a grid when it
+  declares `columns`). It publishes AccessKit `Role::Grid`, which accesskit_macos 0.26.3
+  maps to `AXTable`. AccessKit treats a Grid as a container with selectable children, so
+  macOS advertises `AXRows`, `AXSelectedRows` and `AXSelectedChildren`. They list only
+  item-like children (list items, tabs, menu items and the like), so a grid of button
+  cells, as the calendar's are, publishes empty row lists; each cell is still a child with
+  its own role, label and `selected` state. VoiceOver behaviour is not verified. The
+  shared fixture `fixtures/protocol/accessibility-grid.json` holds the accept cases
+  (create with a seven-column grid group, patch `set`, `reset`) and the reject cases,
+  each in a create and in a patch; Rust serde, QuickJS and the TypeScript schema all run
+  it.
 - `label`, `hint`, `tooltip` and `value.text` are UTF-8 strings of at most 4096 bytes
   each (`MAX_ACCESSIBILITY_TEXT_BYTES`). Live decoding checks the length against that cap and
   the remaining batch text budget before copying.
@@ -134,8 +587,8 @@ may parent it.
   node. It has the same decode rules, canonical form, budgets and whole-object patch as
   `label` and `hint`; a declaration with only a tooltip is not empty and is stored.
   `hidden: true` hides the node from assistive technology only and does not affect the
-  tooltip. There is no top-level tooltip prop and no tooltip event. v25 natives retain
-  it and report its changes; native display follows in later stages. The accessibility
+  tooltip. There is no top-level tooltip prop and no tooltip event. Native ownership,
+  timing, placement and paint are in [tooltip](gpui/components/tooltip.md). The accessibility
   snapshot follows the accname `title` fallback: the tooltip names a node that has no
   `label`, is not Label-role (a Text keeps its visible text as the value) and has no
   content by the bounded content-only summary unlabelled headers use (a TextInput's
@@ -143,12 +596,13 @@ may parent it.
   declared, which wins. Without a role, a View with a tooltip → Group and an Image
   with one → Image, as with a `label`. The drawn bubble is never published (no
   Tooltip-role node) and AccessKit's own `tooltip` property is left unset.
-- `value` (text from v25, numeric range from v26) is the exact object
+- `accessibility.value` (text from v25, numeric range from v26) is the exact object
   `{text?:string, now?:number, min?:number, max?:number}`. Numeric keys must be all
   three or none: finite numbers with magnitude ≤ 2^53−1 and `min ≤ now ≤ max`.
   Equal bounds are valid; signed zero is normalized. Unknown keys, null, arrays,
   partial triples, wrong types and invalid numbers/order fail before application.
-  Text has the same cap and budgets as labels, counted exactly once. Empty text is
+  Text has the same cap and budgets as labels, counted exactly once, and is restored on
+  rollback. Empty text is
   absent; `{}` is absent, but an all-zero triple is a real value. The whole-object
   patch replaces all old text and numbers; a change sets only accessibility.
   `progressbar` maps to AccessKit ProgressIndicator (macOS AXProgressIndicator).
@@ -157,6 +611,9 @@ may parent it.
   strings before numbers; retained text still counts toward budgets. Other roles
   preserve their string value alongside numbers. Label-role nodes, TextInput and
   Slider keep their native values, regardless of declared role.
+- `accessibility.live` (v33) is optional `polite` or `assertive`; absence means off. Null, wrong types
+  and unknown values fail decode. A change sets the existing `NodeChange::accessibility`
+  flag. Native live regions announce `value.text`, not the label.
 - Canonical form: an empty `label`, `hint`, `tooltip` or `value`, `hidden`, `disabled` or
   `busy` set to false, an empty `state` and an empty object all equal absence, and `Tree::apply`
   stores an empty declaration as none. `selected`, `checked` and `expanded` are
@@ -173,11 +630,12 @@ may parent it.
 - A real retained change sets `NodeChange::accessibility`. It invalidates neither
   layout nor paint: the GPUI renderer does no derived-state work for an
   accessibility-only change (not even the paragraph re-read other inline-span changes
-  cause); only the accessibility snapshot is rebuilt. The one exception is `tooltip`:
-  a net change of the retained tooltip text also sets `NodeChange::tooltip` (always
-  together with `accessibility`), because it decides whether the node takes hover, so
-  a renderer re-derives that node's hover interest; a change of any other field leaves
-  `tooltip` clear and keeps the fast path.
+  cause); only the accessibility snapshot is rebuilt. The exceptions are `tooltip` and a
+  focus group cell's `selected` state. A net change of the retained tooltip text also sets
+  `NodeChange::tooltip` (always together with `accessibility`), because it decides whether
+  the node takes hover, so a renderer re-derives that node's hover interest; a change of
+  any other field leaves `tooltip` clear and keeps the fast path. A cell's `selected`
+  state decides whether its `selected_style` overlays apply ([Focus groups](#focus-groups)).
 - Native semantics (AccessKit snapshot, published only while a platform adapter is
   active): a declared `role` always wins over the implicit one. `none` publishes no
   node (its semantic descendants attach to the nearest published ancestor), except
@@ -245,15 +703,16 @@ may parent it.
   in lists). ScrollIntoView reveals by the same rule without moving focus. Blur clears
   focus when sent to the focus target or the surface host, and never takes window
   focus from the surface. Events are queued natively and reach JS through the normal
-  ordered queue; no action waits on JS. ShowContextMenu is not advertised on a node in
+  ordered queue; no action waits on JS. ShowContextMenu posts `context_menu` on a node
+  that declares it; it is not advertised on a node in
   a List row outside the realized window, which has no painted box to post at.
 - Popover layers (native only, no wire change): a `navigation: "menu"` popover has the
   implicit role Menu and a `"tab"` popover Dialog, neither with the modal flag (a passive
   `"none"` popover has no implicit role and publishes as an ordinary View); declared
   roles win and the declared label is the name. Its bounds, and every descendant's, are
-  the placed box paint draws (flip, snap and device-pixel translation; see Layers). A
+  the placed box paint draws (flip, snap and device-pixel translation; see [Layers](#layers)). A
   popover paint does not draw (invalid anchor, or a node anchor that has never
-  painted) publishes nothing. The modal rule in Layers applies to the topmost blocking
+  painted) publishes nothing. The modal rule in [Layers](#layers) applies to the topmost blocking
   layer: while a popover is topmost the accessibility root publishes only it and the
   shown layers after it, so neither the trigger nor a dialog under the menu is
   published until it closes. A change of the topmost layer or of a popover's placed box
@@ -261,44 +720,80 @@ may parent it.
 - JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
   TextInput, Image and the ScrollView container (not its inner content View):
   `accessibilityRole`, `accessibilityLabel` or `aria-label`,
-  `accessibilityHint`, `accessibilityState`, `accessibilityElementsHidden` or
-  `aria-hidden`. Where both members of an alias pair are set, the ARIA name wins; an
+  `accessibilityHint`, `accessibilityState`, `accessibilityValue`,
+  `accessibilityLiveRegion`, `tooltip`, `accessibilityElementsHidden` or
+  `aria-hidden`. Every component that takes accessibility props takes `tooltip`. Where
+  both members of an alias pair are set, the ARIA name wins; an
   `undefined` member does not count. `Pressable` defaults `accessibilityRole` to
-  `"button"`. The emitter sends the canonical declaration, so equal props emit no patch.
+  `"button"`. `accessibilityRole: "grid"` is in the `AccessibilityRole` union and the
+  schema. The emitter sends the canonical declaration, so equal props emit no patch.
 
-### Hover, pressed and cursor
+## Style values
 
-- `hover_style` and `pressed_style` are partial Style overlays on View, Text, TextInput and Image, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change. All style overlays (`hover_style`, `pressed_style`, `focus_style`, `inactive_style` (v53) and View-only `drop_style`) must be objects; arrays are rejected both on create and in patch `set` values.
-- The effective style is `style`, then `inactive_style` while the window is not key (v53, see "Version 53"), then `focus_style` while focus-visible, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
-- Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, `context_menu`, `focusable`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; siblings overlap through `position` and `inset`, negative margins or overflowing content, and the later one in tree order is on top.
-- Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
-- Pressed follows CSS `:active`: a primary-button press-down without Control (Control + primary is a context-menu request, see the `context_menu` event) over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
-- `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow. A TextInput whose effective style sets no cursor declares `"text"` (the I-beam); a style cursor on it still wins.
-- There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
+| Type                       | Wire examples                                  | Constraints                                            |
+| -------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| Length                     | `"auto"`, `{"points":12}`, `{"percent":150}`   | Finite nonnegative numbers; magnitude at most 16777216 |
+| SignedLength               | `"auto"`, `{"points":-4}`, `{"percent":-50}`   | Finite signed numbers; magnitude at most 16777216      |
+| Color                      | `[255,0,0,255]`                                | Four integer channels in 0..255, straight RGBA         |
+| Padding                    | `[1,2,3,4]`                                    | Top/right/bottom/left, finite nonnegative points       |
+| Margin                     | `[-1,0,0,0]`                                   | Top/right/bottom/left, finite signed points            |
+| Inset                      | `[{"points":0},"auto","auto",{"percent":-10}]` | Top/right/bottom/left, each a SignedLength             |
+| Opacity                    | `0.5`                                          | Finite in inclusive 0..1                               |
+| Other numeric style values | `12`                                           | Finite nonnegative                                     |
+
+- Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
+- Measurements are logical points, independent of device scale.
+- Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
+- Auto min/max denotes unconstrained intrinsic/default bounds.
+- JS parses color strings. Core accepts only numeric channels; renderers normalize/premultiply as needed.
+- Every Style field is optional; absence selects these defaults.
+
+| Fields                                       | Type                                                                                  | Default                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------- |
+| direction                                    | `"row"` or `"column"`                                                                 | column                                    |
+| justify                                      | `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"` | start                                     |
+| align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
+| gap                                          | nonnegative number                                                                    | 0                                         |
+| padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
+| position                                     | `"relative"`, `"absolute"`                                                            | relative                                  |
+| inset                                        | Inset                                                                                 | ["auto","auto","auto","auto"]             |
+| width, height                                | Length                                                                                | auto                                      |
+| min_width, min_height, max_width, max_height | Length                                                                                | auto                                      |
+| grow, shrink                                 | nonnegative number                                                                    | 0, 1 respectively                         |
+| basis                                        | Length                                                                                | auto                                      |
+| background                                   | Color                                                                                 | transparent [0,0,0,0]                     |
+| border_width, border_radius                  | nonnegative number                                                                    | 0                                         |
+| border_color                                 | Color                                                                                 | transparent [0,0,0,0]                     |
+| transition_duration                          | integer milliseconds in 0..=10000                                                     | 0 (no transition)                         |
+| transition_easing                            | `"linear"`, `"ease_in"`, `"ease_out"`, `"ease_in_out"`                                | ease_in_out                               |
+| opacity                                      | number in 0..1                                                                        | 1                                         |
+| color                                        | Color                                                                                 | inherited or the system label colour      |
+| font_size                                    | nonnegative points                                                                    | inherited or 14                           |
+| font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
+| line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
+| text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
+| overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
+| cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
+
+- Transition fields (v16) are ordinary Style fields, including in every overlay. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
+- Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
+- Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Only point-to-point edges animate. Edges accept finite point values only; auto and percentage margins are not representable (unsupported units fail validation rather than transitioning).
+- Text-only fields on Views are stored without effect, and so is `overflow` on Text.
+- JS rejects a style key it does not map, at commit and whatever its value: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View and `unsupported on Text` for `overflow` on Text. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Tansy does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
+- `position` and `inset` (v22) are layout fields on View and Text, including in overlays. A change of either sets `NodeChange::layout_style`; the renderer maps both to Taffy. JS maps `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. `relative` keeps the box in flow and `inset` offsets it after flow layout without moving siblings; `absolute` takes it out of flow and places it by `inset` against its parent's padding box. Paint and hit order stay tree order; there is no `zIndex`. A list's direct children (rows) store both without effect, like their main-axis sizes. They are not animatable: a declared transition never animates them and they change instantly like every non-animatable field (there is no per-field transition list, so there is nothing to reject). Every node that is not absolute is the containing block of its absolute children, so an absolute box is always placed against its own parent. Absolute descendants of a list row take no part in the row's measured extent. A modal layer keeps its window-filling layout whatever `position` and `inset` it declares.
+- Decode rejects a non-finite inset value or one with magnitude above 2^24 in either unit, a tuple without exactly four entries, `null` anywhere, an object with zero, two or unknown keys, and any `position` other than the two names. Unlike width percentages, inset percentages can grow a box: an absolute box with both opposing insets set and an auto size in that axis is as large as its containing block minus both insets, so negative percentages multiply size along an ancestor path. The renderer's percentage growth bound counts them: in each axis where both insets are set and the size is auto, the factor is `1 - (start + end) / 100`, with point insets counting as 0%; past the 2^24 path bound, that axis's inset percentages become 0%.
+- `overflow` (v5): `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
+- Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
+- Text fields inherit through nested Text only.
+- An absent `color` (v51) is not black. The root of an unset colour chain (a Text whose own style and every enclosing Text leave it unset) draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. Nested Text with no colour inherits its parent span's ink, whichever it is. Opacity still multiplies the ink. A TextInput without `color` draws its value (single-line and multiline), caret and marked-text underline in the same label colour, as an editable `NSTextField` does on screen, and its placeholder in `NSColor.placeholderTextColor` (black at 0.5 in Light, white at 140/255 in Dark); a TextInput with an explicit `color` draws its placeholder in that colour at half its alpha in both appearances. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. JS sends a declared colour as its value and never elides one equal to an old default. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.**
+- The window itself, unless the native host sets `Options.background` (optional, unset by default), is filled, including unoccupied space, with `NSColor.windowBackgroundColor` resolved under the window's effective appearance (white in Light, `[30, 30, 30]` in Dark), so an app with no background of its own needs no text colour. A host that sets `Options.background` gets exactly that colour in every appearance, white included; text it draws there follows the rule above.
+- Native caches both inks and the window fill per window, resolved with the selection colours (outside render, layout and paint), and re-resolves them when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. A change re-reads every paragraph and input: their run colours change and they repaint in the same frame as the fill, with no relayout and no JS involvement. The inks and their measured values are in [appearance](gpui/components/appearance.md#default-text-inks).
+- Surfaces JS picks by appearance change only when JS commits, so while JS is blocked an open opaque Modal shows the new ink on the old fill until that commit. They are `Modal`'s opaque fill (white in Light, `#1e1e1e` in Dark), `Sheet`'s Dark panel (`#2b2b2b`), Popover's default panel (white in Light, `#242424` in Dark; a Popover `style` that sets `backgroundColor` keeps that colour in both appearances), and Menu and Picker panels, faces, text and chevrons, which follow the appearance through `useColorScheme` (Dark panel #424242, Picker face white α20, label ink α216), as does any `useColorScheme` style. An app that paints a light Menu or Picker surface in Dark must set its text colours. ActivityIndicator keeps its own grey default. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on whatever the app draws and follow the label colour (DisclosureGroup's `markStyle` sets its marks' colour). Table, ComboBox, SearchField, SegmentedControl, DateCalendar, Toolbar and the native Stepper and date field declare or draw their own inks ([appearance](gpui/components/appearance.md#per-component-dark-choices)).
+- Opacity multiplies down the ancestor chain.
+- GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis and stretching absolute insets, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
+- Min greater than max is legal; renderer flex layout applies min precedence.
 
 ## Lists
-
-`scroll_list` requests one native main-axis movement without retaining state:
-`{"op":"scroll_list","id":65536,"index":120,"view_position":0.5,"view_offset":-8}`,
-`{"op":"scroll_list","id":65536,"offset":4400}`, or
-`{"op":"scroll_list","id":65536,"end":true}`.
-Exactly one target is required. Index is an integer in `0..2^24` (exclusive upper
-bound). Only index accepts optional finite `view_position` in `0..=1` (default 0)
-and finite signed `view_offset` with magnitude at most 2^24 (default 0).
-Absolute offset is finite in `0..=2^50`; end must be exactly true. Negative zero
-equals zero. Unknown keys (including animated), null and undefined fail decode.
-The list axis selects the direction; native clamps to the real content end.
-Requests carry no text/image bytes and count toward the op cap.
-
-At op time the target must exist and may receive only one request in the batch.
-After row and metadata totals are checked, every requested target must still be
-live, a View with a list, and any index must be below the final count (logical
-count in windowed mode, direct child count including hidden rows otherwise).
-Failures report `scroll_request` for the smallest failing ID at batch end.
-A list config may be patched later in the batch, and `list_rows` may precede or
-follow the request. Resetting the list or destroying the target later fails.
-Accepted requests appear once in `ChangeSet::list_scrolls`, in op order; rejected
-batches publish none. Core does not retain or journal them.
 
 `list` is a View-only optional prop. Its exact shape is
 `{"axis":"vertical","item_extent":40,"overscan":120}` (fixed) or
@@ -310,52 +805,28 @@ and at most 2^24 points; absence selects the native default. Null, undefined,
 missing required fields and unknown keys fail decode. Text has no `list` field.
 A Rust-built Text with a list, or a non-keep list patch on Text, fails apply
 with `kind`. Omitted list means ordinary View; patches use `keep`, `reset`
-(removes the list) or `{"set":CONFIG}`. A real retained change sets the `list`
-change-set flag.
+(removes the list) or `{"set":CONFIG}`. A patch replaces the whole config. A real
+retained change sets the `list` change-set flag.
 
-Version 36 adds optional `outline: true` to both fixed and estimated declarations;
-see Version 36 for the mounted `outline_row` shape and disclosure contract.
+Both fixed and estimated declarations, all-children or windowed, also accept these
+optional fields, each described in its own section:
 
-Version 23 adds optional `row_metadata` to both fixed and estimated declarations,
-in mounted and windowed mode. Entries are exact `{index,kind,sticky?}` objects:
-`index` is a u32 below `MAX_LIST_COUNT` (2^24), and entries must be strictly
-increasing and unique. `kind` is `item`, `header` or `decoration`. Present `sticky`
-must be exactly `true`; absence means false. An explicit `item` must stick;
-`decoration` cannot stick; `header` may be nonsticky. Unknown keys and explicit
-null/undefined are rejected. Unspecified rows are ordinary nonsticky items.
-An empty array canonicalizes to absence. A list patch replaces the whole table;
-leaving `row_metadata` out removes it. JS suppresses canonically unchanged tables.
-
-A table has at most 65,536 entries. A batch may submit at most 262,144 entries,
-counting repeated replacements. Live decoding checks both caps before accessing
-entries or allocating their native table. Core stores compact immutable shared
-entries so undo-journal config clones do not duplicate the table.
-
-Core charges at most 262,144 entries across all live lists, including detached
-lists. Replacement, table omission, list reset and subtree destruction release
-previous entries; rollback restores the exact total and shared declarations.
-The retained cap is checked at each create/replacement in operation order.
-
-At batch end, core validates affected surviving lists against their final mounted
-child count or windowed logical count. Config patches and row edits may appear in
-either order. Child edits and `list_rows` trigger validation even without a config
-patch; switching out of windowed mode uses the final mounted count. Every index
-must be strictly below that count. Failure rejects the whole batch with batch-level
-`list_metadata {id}`, choosing the smallest offending list ID. Existing `list_rows`
-run/child mismatch validation takes precedence. Validation visits only affected
-lists and uses the maximum sorted index and maintained child counts, with no
-metadata or sibling scan per operation.
-Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
-It is not automatically splice-remapped. The renderer uses it for sticky header
-placement, painting, hit testing, focus reveal and accessibility (header role, item
-ranks); see the SectionList paragraphs below.
+| Field          | Shape                            | Section                           |
+| -------------- | -------------------------------- | --------------------------------- |
+| `windowed`     | exactly `true`                   | [Windowed lists](#windowed-lists) |
+| `row_metadata` | array of `{index,kind,sticky?}`  | [Row metadata](#row-metadata)     |
+| `reorder`      | exactly `true`                   | [Reordering](#reordering)         |
+| `selection`    | `{mode,allow_empty?,highlight?}` | [Selection](#selection)           |
+| `outline`      | exactly `true`                   | [Outlines](#outlines)             |
 
 A list View is itself the scroll container along `axis`. Combining it with
 `scroll` other than `"none"` is an apply `conflict` error with payload `{id}`.
 The check runs after all fields of each create or patch, so replacing one
 mode with the other in one patch is legal. Separate ops cannot temporarily
 violate this rule, even if a later op would fix it. Failure rolls back the
-whole batch.
+whole batch. `split` and `table` also conflict with `list` at the same position
+(see [Split views](#split-views) and [Tables](#tables)), as do some `outline`
+combinations (see [Outlines](#outlines)).
 
 The native windowing contract is:
 
@@ -432,55 +903,11 @@ focus and a held press survive, but release can complete a press only on a
 currently hit-tested target. Nested native scroll offsets survive window eviction;
 layout and shaped text are released and rebuilt on re-entry. Rows in a zero-sized
 viewport remain in Tab order and may hold focus, but cannot be revealed or draw a
-focus ring.
-JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
-exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
-one list View with scroll none and one keyed host View wrapper per item. A wrapper
-lays its children out along the list's axis, as React Native's horizontal cells do: in
-a horizontal list every wrapper carries the one shared style `flexDirection: "row"`,
-and in a vertical list wrappers carry no style and keep the default column. Inside a
-row, children therefore take their own main-axis size and, unless they set
-`alignSelf`, stretch across the list, on either axis (`flexGrow: 1` fills a fixed
-row). Switching `horizontal` patches each mounted wrapper's style once, together with
-the `list` patch, and creates no node.
-`List.stickyHeaderIndices` declares sorted unique sticky item indices. `SectionList`
-accepts immutable keyed sections and emits header boundaries, items, optional footers
-and leading/trailing section separator decoration rows. Item separators share the
-preceding item wrapper, so a separator follows its item along the list's axis (below
-it in a vertical list, after it in a horizontal one) without an extra host node per
-row. The wrapper is the row: a fixed `itemExtent` covers the item and its separator
-together, and a measured list measures the wrapper, so the separator's extent is part
-of its item's row on both axes. Headers default to sticky and carry the header
-accessibility role, including null-rendered boundaries. Fixed `itemExtent` sizes
-every logical row, including decorations; use `estimatedItemExtent` for mixed
-heights. A windowed list
-(SectionList or `List.stickyHeaderIndices`) also mounts, as one extra one-row run, the
-row that governs the leading edge at the start of each nonempty mounted range: the
-last header or sticky item at or before that start, none when it is a nonsticky
-header. The range, focus pin and this sticky pin form at most three ascending runs,
-each row once. The pin is derived in the same commit from the final range and the
-committed `row_metadata` (a binary search, no per-request scan), so section edits,
-removals and stickiness changes re-derive it; it never adds a batch or wire field, and
-a request whose runs equal the committed ones sends nothing. Native still decides
-which mounted row draws as the sticky header.
+focus ring. Native implementation: [List](gpui/components/list.md).
 
-Usage: `SectionList` takes `sections` (each `{key, data}`, optionally with its own
-`renderItem`, `keyExtractor` and `ItemSeparatorComponent`), `renderItem({item, index,
-section})` with `index` local to the section, `keyExtractor`, and optional
-`renderSectionHeader`, `renderSectionFooter`, `ItemSeparatorComponent` and
-`SectionSeparatorComponent`; a header, footer or section separator row exists only when
-its prop is given. Headers stick unless `stickySectionHeadersEnabled={false}`, which
-keeps them as boundaries and header roles. It takes List's other props unchanged:
-exactly one of `itemExtent` (every row, headers and decorations included, has that
-extent) or `estimatedItemExtent` (rows are measured; the natural choice when headers
-and items differ in size), `windowed`, `initialNumToRender`, `horizontal` (headers hold
-the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiving the
-section item info. Sections are immutable: `SectionList` memoizes on the `sections`
-array reference and does not observe entries replaced or changed in place, so pass a new
-array to change them. The
-gallery's card 17 is a windowed 200-section example.
+### Measured rows
 
-In measured mode, `estimated_item_extent` is a provisional border-box main-axis
+In measured mode (v15), `estimated_item_extent` is a provisional border-box main-axis
 hint, excluding gap, for never-measured rows. Native Taffy layout uses definite
 cross space and intrinsic main space, respecting the row's main size/min/max;
 main margins and sibling flex grow/shrink/basis do not participate. Actual row
@@ -490,12 +917,13 @@ updates only never-measured rows; same-axis edits preserve measured hints.
 Mode changes discard all measurements. Axis changes retain the index but reset
 every row's hint, measured or not, to the declared estimate. An estimate edit is a
 commit like any other: the keyed anchor absorbs the change of never-measured rows
-above it, so rows on screen do not move.
+above it, so rows on screen do not move. Both modes use keyed commit anchoring;
+changing mode or axis resets to the new mode's clamped start.
 
 Estimated lists share a surface budget of 32 row-island computations per native
 frame, including nested lists, re-entry after eviction and focus retries. A row
 whose island is already ready and clean costs nothing. Fixed lists take no
-tokens: they lay out their whole window in every frame, as before. Each estimated
+tokens: they lay out their whole window in every frame. Each estimated
 list considers at most 512 distinct candidate rows per frame and keeps at most
 that many ready islands; the rest of its window stays placeholders. Focus
 destinations come first, then visible anchors, viewport rows and overscan; lists share work
@@ -517,7 +945,7 @@ viewport, or zero cross extent in an estimated list) drops the reveal while
 keeping focus. Native window selection uses logical visible/overscan intervals independently
 of which rows have ready islands. Accessibility uses logical viewport rows
 plus one neighbour on each side and the row holding focus wherever it is,
-including placeholders (see Accessibility).
+including placeholders (see [Accessibility](#accessibility)).
 
 Invalid measured geometry keeps the prior hint and reports the native-only
 `RenderDiagnostic::InvalidExtent { list, row }`, at most once per row/signature,
@@ -532,14 +960,56 @@ remainders are f64 logical points; a row's viewport-relative position is
 `(start - offset) * scale`, computed in f64 and only then narrowed to f32 device
 pixels, so sub-point wheel steps move rows at any prefix.
 
-List and SectionList refs expose `scrollToIndex`, `scrollToOffset` and `scrollToEnd`;
-calls during render are unsupported and undetected, and `animated: true` throws
-`TypeError`. SectionList also exposes `scrollToLocation({sectionIndex, itemIndex?})`:
-`itemIndex` defaults to 0 and addresses data items, unlike React Native's header-counting
-coordinate; empty sections target their first decoration row or throw `RangeError` if
-none exists. Both lists accept `initialScrollIndex` in flattened logical rows, consumed
-once at the first nonempty commit (including its creating batch); windowed lists mount
-the initial reservoir at that row. Later prop changes preserve the list and do not scroll.
+### Row metadata
+
+`row_metadata` (v23) is optional on both fixed and estimated declarations,
+in mounted and windowed mode. Entries are exact `{index,kind,sticky?}` objects:
+`index` is a u32 below `MAX_LIST_COUNT` (2^24), and entries must be strictly
+increasing and unique. `kind` is `item`, `header` or `decoration`. Present `sticky`
+must be exactly `true`; absence means false. An explicit `item` must stick;
+`decoration` cannot stick; `header` may be nonsticky. Unknown keys and explicit
+null/undefined are rejected. Unspecified rows are ordinary nonsticky items.
+An empty array canonicalizes to absence. A list patch replaces the whole table;
+leaving `row_metadata` out removes it. JS suppresses canonically unchanged tables.
+
+A table has at most 65,536 entries. A batch may submit at most 262,144 entries,
+counting repeated replacements. Live decoding checks both caps before accessing
+entries or allocating their native table. Core stores compact immutable shared
+entries so undo-journal config clones do not duplicate the table.
+
+Core charges at most 262,144 entries across all live lists, including detached
+lists. Replacement, table omission, list reset and subtree destruction release
+previous entries; rollback restores the exact total and shared declarations.
+The retained cap is checked at each create/replacement in operation order.
+
+At batch end, core validates affected surviving lists against their final mounted
+child count or windowed logical count. Config patches and row edits may appear in
+either order. Child edits and `list_rows` trigger validation even without a config
+patch; switching out of windowed mode uses the final mounted count. Every index
+must be strictly below that count. Failure rejects the whole batch with batch-level
+`list_metadata {id}`, choosing the smallest offending list ID. Existing `list_rows`
+run/child mismatch validation takes precedence. Validation visits only affected
+lists and uses the maximum sorted index and maintained child counts, with no
+metadata or sibling scan per operation.
+Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
+It is not automatically splice-remapped. The renderer uses it for sticky header
+placement, painting, hit testing, focus reveal and accessibility (header role, item
+ranks); see the SectionList paragraphs below and
+[Sticky section headers](gpui/components/sticky.md). No op or event carries
+metadata.
+
+### JS List and SectionList
+
+JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
+exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
+one list View with scroll none and one keyed host View wrapper per item. A wrapper
+lays its children out along the list's axis, as React Native's horizontal cells do: in
+a horizontal list every wrapper carries the one shared style `flexDirection: "row"`,
+and in a vertical list wrappers carry no style and keep the default column. Inside a
+row, children therefore take their own main-axis size and, unless they set
+`alignSelf`, stretch across the list, on either axis (`flexGrow: 1` fills a fixed
+row). Switching `horizontal` patches each mounted wrapper's style once, together with
+the `list` patch, and creates no node.
 
 The JS `List` guarantees: the config it emits is exactly one of the two wire
 shapes; it throws a `TypeError` before rendering when both or neither of
@@ -557,14 +1027,94 @@ is a new row), measurement or scroll callbacks, follow-tail
 frame-time bound for a single expensive row, or that all rows
 of a window are ready in the first frame.
 
+`List.stickyHeaderIndices` declares sorted unique sticky item indices. `SectionList`
+accepts immutable keyed sections and emits header boundaries, items, optional footers
+and leading/trailing section separator decoration rows. Item separators share the
+preceding item wrapper, so a separator follows its item along the list's axis (below
+it in a vertical list, after it in a horizontal one) without an extra host node per
+row. The wrapper is the row: a fixed `itemExtent` covers the item and its separator
+together, and a measured list measures the wrapper, so the separator's extent is part
+of its item's row on both axes. Headers default to sticky and carry the header
+accessibility role, including null-rendered boundaries. Fixed `itemExtent` sizes
+every logical row, including decorations; use `estimatedItemExtent` for mixed
+heights. A windowed list
+(SectionList or `List.stickyHeaderIndices`) also mounts, as one extra one-row run, the
+row that governs the leading edge at the start of each nonempty mounted range: the
+last header or sticky item at or before that start, none when it is a nonsticky
+header. The pin is derived in the same commit from the final range and the
+committed `row_metadata` (a binary search, no per-request scan), so section edits,
+removals and stickiness changes re-derive it; it never adds a batch or wire field, and
+a request whose runs equal the committed ones sends nothing. Native still decides
+which mounted row draws as the sticky header. The run limit is under
+[JS `List`](#js-list).
+
+Usage: `SectionList` takes `sections` (each `{key, data}`, optionally with its own
+`renderItem`, `keyExtractor` and `ItemSeparatorComponent`), `renderItem({item, index,
+section})` with `index` local to the section, `keyExtractor`, and optional
+`renderSectionHeader`, `renderSectionFooter`, `ItemSeparatorComponent` and
+`SectionSeparatorComponent`; a header, footer or section separator row exists only when
+its prop is given. Headers stick unless `stickySectionHeadersEnabled={false}`, which
+keeps them as boundaries and header roles. It takes List's other props unchanged:
+exactly one of `itemExtent` (every row, headers and decorations included, has that
+extent) or `estimatedItemExtent` (rows are measured; the natural choice when headers
+and items differ in size), `windowed`, `initialNumToRender`, `horizontal` (headers hold
+the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiving the
+section item info. Sections are immutable: `SectionList` memoizes on the `sections`
+array reference and does not observe entries replaced or changed in place, so pass a new
+array to change them. The
+gallery's card 17 is a windowed 200-section example.
+
+### Scroll requests
+
+`scroll_list` (v29) requests one native main-axis movement without retaining state:
+`{"op":"scroll_list","id":65536,"index":120,"view_position":0.5,"view_offset":-8}`,
+`{"op":"scroll_list","id":65536,"offset":4400}`, or
+`{"op":"scroll_list","id":65536,"end":true}`.
+Exactly one target is required. Index is an integer in `0..2^24` (exclusive upper
+bound). Only index accepts optional finite `view_position` in `0..=1` (default 0)
+and finite signed `view_offset` with magnitude at most 2^24 (default 0).
+Absolute offset is finite in `0..=2^50`; end must be exactly true. Negative zero
+equals zero. Unknown keys (including animated), null and undefined fail decode.
+The list axis selects the direction; native clamps to the real content end.
+Requests carry no text/image bytes and count toward the op cap. There is no
+animation.
+
+At op time the target must exist and may receive only one request in the batch.
+After row and metadata totals are checked, every requested target must still be
+live, a View with a list, and any index must be below the final count (logical
+count in windowed mode, direct child count including hidden rows otherwise).
+Failures report `scroll_request` for the smallest failing ID at batch end.
+A list config may be patched later in the batch, and `list_rows` may precede or
+follow the request. Resetting the list or destroying the target later fails.
+Accepted requests appear once in `ChangeSet::list_scrolls`, in op order; rejected
+batches publish none. Core does not retain or journal them. A requested scroll is a
+native effect, so a commit whose only content is a `scroll_list` still sends a
+batch. The op's place among the others is under
+[Ordered operations](#ordered-operations).
+
+List and SectionList refs expose `scrollToIndex`, `scrollToOffset` and `scrollToEnd`;
+calls during render are unsupported and undetected, and `animated: true` throws
+`TypeError`. SectionList also exposes `scrollToLocation({sectionIndex, itemIndex?})`:
+`itemIndex` defaults to 0 and addresses data items, unlike React Native's header-counting
+coordinate; empty sections target their first decoration row or throw `RangeError` if
+none exists. Both lists accept `initialScrollIndex` in flattened logical rows, consumed
+once at the first nonempty commit (including its creating batch); windowed lists mount
+the initial reservoir at that row. Later prop changes preserve the list and do not scroll.
+
 ### Windowed lists
 
-A list config optionally carries `"windowed": true`. Absence selects the existing
+A list config optionally carries `"windowed": true` (v19). Absence selects the
 all-children mode; explicit false, null and unknown fields fail decode. Fixed and
-estimated sizing retain their existing exclusive shapes. Adding or removing this
-flag resets the logical declaration to count 0, revision 0 and no mounted runs; native
-also resets the scroll offset and discards remembered row extents, as it does when a
-windowed list switches between fixed and estimated sizing or changes axis.
+estimated sizing retain their exclusive shapes. Native windowed rendering is
+described in [List](gpui/components/list.md).
+
+A list has a logical row declaration while it is windowed or declares `selection`
+(see [Selection](#selection)). A config change that gives a list a declaration, or
+takes it away, resets the declaration to count 0, revision 0 and no mounted runs.
+Adding or removing `windowed` on a list that keeps `selection` keeps its
+declaration. Native resets the scroll offset and discards remembered row extents
+when the `windowed` flag changes, as it does when a windowed list switches between
+fixed and estimated sizing or changes axis.
 
 `{"op":"list_rows","id":65536,"revision":1,"count":16777216,"mounted":[],"splices":[{"at":0,"remove":0,"insert":16777216}]}`
 declares 2^24 logical rows, none mounted, for a View with a windowed list. Its
@@ -586,11 +1136,12 @@ N rows require revision 1 and one insert splice at 0. Splices are processed in o
 pass against the running count: `at + remove` cannot exceed it; `at` must be at
 least the preceding `at + insert` in final coordinates; the resulting count must
 finish equal to the declared bounded count. Runs must be
-ascending, nonoverlapping, and end within that count.
+ascending, nonoverlapping, and end within that count. A non-windowed selectable
+list has one more run rule (see [Selection](#selection)).
 
-Check order is target existence → View with windowed list (`kind`) → second
-`list_rows` for that list in the batch (`list_rows`) → revision → splices → runs.
-After ordered ops, touched surviving windowed lists must have summed run lengths
+Check order is target existence → View with a windowed or selectable list (`kind`) →
+second `list_rows` for that list in the batch (`list_rows`) → revision → splices → runs.
+After ordered ops, touched surviving lists with a declaration must have summed run lengths
 equal to their direct child count, checked in O(runs) using maintained child counts.
 A mismatch is batch-level `list_rows`; if multiple lists mismatch the smallest ID
 is reported. All failures restore logical declarations, revisions and child counts.
@@ -606,17 +1157,25 @@ when final props are unchanged. A surviving windowed list marked by both `list` 
 offset before reading the final declaration.
 
 Native requests rows through the exact event
-`{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"priority":"continuous"}`.
+`{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"drag":null,"priority":"continuous"}`.
 All fields are required; extra fields and contradictory priorities fail decode.
 Revision is a safe integer in 0..=2^53-1, `start <= end <= MAX_LIST_COUNT`
 (2^24), and `end - start <= MAX_REQUEST_ROWS` (512). `focus` is null or an
-integer in 0..<2^24, and may lie outside the requested range. Native additionally
-bounds the range and pin by its current logical count. JS ignores requests whose
+integer in 0..<2^24, and may lie outside the requested range. `drag` (v33) is null
+or a logical row index below 16777216; it pins a reorder source (see
+[Reordering](#reordering)). Native additionally
+bounds the range and pins by its current logical count. JS ignores requests whose
 revision differs from its committed rows revision. Delivery is latest on `range`:
 a newer pending request replaces the older one in place, while a later ordered
 event seals the preceding request. The fixed-size payload costs zero variable bytes.
-A windowed list View owns only this latest channel. Destruction or leaving windowed
-mode includes it in `ChangeSet::retired_channels`; `Handle::retire` drops its pending requests.
+
+A windowed list View owns the latest `range` channel, a selectable list owns the
+latest `selection` channel, and a windowed selectable list owns both. The event log
+is keyed by (node, channel); tail key accounting allows two keys per list. Destroying
+the list, a reset of its logical rows declaration and a reset of its selection
+(removing `selection` or changing `mode`) include the list in
+`ChangeSet::retired_channels`; `Handle::retire` drops its pending events on both
+channels.
 JS dispatches a request to the windowed List at continuous priority, also while the
 list or an ancestor is hidden (including a hidden React Activity), so a request posted
 just before hiding remains usable. An identical or stale request produces no batch, so
@@ -648,14 +1207,15 @@ than a viewport past the reservoir. The request covers the viewport first, then
 a reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)),
 or 2.25V on each side before any wheel input, at most 512 rows in all; V is the
 viewport length. When the mounted row holding focus lies outside that range, it
-is sent as `focus`.
+is sent as `focus`. When the mounted source row of a reorder drag lies outside it,
+it is sent as `drag`.
 
 Requests are coarse. A request identical to the last one posted is never posted
-again. One with the same revision and focus pin is posted only after both the
+again. One with the same revision, focus pin and drag pin is posted only after both the
 scroll offset and the reservoir's leading edge have moved at least one viewport
 since the last post, so a fling posts at most once per viewport of travel and a
-stalled JS thread receives only the newest. A request with a new rows revision
-or focus pin skips this travel rule. Showing the list again, a viewport change of
+stalled JS thread receives only the newest. A request with a new rows revision,
+focus pin or drag pin skips this travel rule. Showing the list again, a viewport change of
 more than half, a config patch and the start of a pending Tab traversal clear
 this history. JS
 answers with `list_rows` or not at all, and native never waits for a reply: a
@@ -679,17 +1239,25 @@ to the key-down target, as for every key). A primary pointer press, wheel input,
 any other focus change, opening a modal, hiding or destroying the list, or a
 count change that removes the destination cancels the wait; pointer motion alone
 does not, so hovering never abandons a keyboard traversal. At the last logical
-row Tab leaves the list as usual. A step between two mounted rows whose logical
-indices are not adjacent (a distant sticky-header or focus pin beside the mounted
-window) waits the same way on the adjacent logical row, so Tab never skips
-unmounted rows inside the list.
+row Tab leaves the list as usual.
 
-#### Accessibility
+A step between two mounted rows whose logical indices are not adjacent (a distant
+sticky-header or focus pin beside the mounted window) waits the same way, so Tab
+never skips unmounted rows inside the list. The destination is the logical row next
+to the mounted row the step leaves, in the direction of travel: the row after it for
+Tab, the row before it for Shift+Tab. A step within one row or into the logically
+adjacent row does not wait. These rules apply only while focus is inside the list. With
+nested windowed lists the innermost list with a row to wait on wins; a list that
+Tab leaves at its real edge (no logical row beyond its mounted runs) defers to the
+lists enclosing it, which apply the same rules to the rows holding it and the
+destination (`Renderer::traversal_at_edge`).
+
+#### Windowed-list accessibility
 
 `size_of_set` is the logical visible count and `position_in_set` the logical
-visible rank plus one. The published rows follow the Accessibility list rules in
-logical rows: rows intersecting the viewport, one neighbour on each side and the
-mounted row holding focus wherever it is. A mounted row without layout is
+visible rank plus one. The published rows follow the [Accessibility](#accessibility)
+list rules in logical rows: rows intersecting the viewport, one neighbour on each
+side and the mounted row holding focus wherever it is. A mounted row without layout is
 published as in any list, at its own extent. An unmounted published row is a
 childless, unnamed `ListItem` marked busy, at its own extent. It advertises only
 ScrollIntoView, which scrolls the list to it without moving focus; the next frame
@@ -699,9 +1267,12 @@ may post a `list_range`. Focus and Click on a placeholder do nothing.
 
 `windowed` (default false) opts a `List` into this mode; changing it remounts the
 list. The list first mounts `initialNumToRender` rows from index 0 (default 10)
-and then mounts exactly what native asks for: `start..end` plus the `focus` pin,
-as at most two runs in one commit at continuous priority. It ignores a request
-whose revision is not the committed one, whose range or pin lies past the
+and then mounts exactly what native asks for: `start..end` plus the `focus` and
+`drag` pins, in one commit at continuous priority. With the sticky pin (see
+[JS List and SectionList](#js-list-and-sectionlist)) the range and pins form at
+most four ascending, nonoverlapping runs, each row once, within `MAX_LIST_RUNS`; a
+pin that another run already mounts adds no run. It ignores a request
+whose revision is not the committed one, whose range or pins lie past the
 committed count, or that equals the committed window. A data change that inserts,
 removes or reorders rows commits new splices and a new revision, and maps the
 mounted window through them. When that mapping would hold fewer rows than
@@ -737,61 +1308,680 @@ reference and one number.
 
 #### Default
 
-`windowed` stays opt-in; flipping the default is a later decision. Windowed mode
+`windowed` is opt-in. Windowed mode
 bounds JS memory and commit work by the viewport instead of the item count, but
 rows far off-screen unmount and lose local React state such as an expanded toggle
 or a half-typed reply unless the app stores it, and rows JS has not mounted yet
 show as placeholders while JS is busy.
 
-## Layers (v20)
+### Selection
+
+Every list config (fixed or estimated, all-children or windowed) accepts optional
+`selection` (v34):
+
+```json
+"list": {"axis":"vertical","item_extent":28,
+         "selection":{"mode":"multiple","allow_empty":true,"highlight":"native"}}
+```
+
+- Exact object. `mode` is required, `"single"` or `"multiple"`. `allow_empty` is a
+  boolean, default true. `highlight` is `"native"` (default) or `"none"`. Absence of
+  `selection` means the list is not selectable. Null, `{}`, unknown keys, wrong types
+  and unknown enums fail decode in both languages.
+- A real change sets the `list` flag. Adding or removing `selection`, or changing
+  `mode`, clears the live selection and resets its revision to 0. Changing only
+  `allow_empty` or `highlight` keeps it.
+- Header and decoration rows (`row_metadata`) are never selectable.
+
+Native selection behaviour is described in
+[List selection](gpui/components/list-selection.md).
+
+#### Row space of a non-windowed list
+
+A non-windowed list that declares `selection` needs a revisioned row space too, so
+`list_rows` is accepted on it (see [Windowed lists](#windowed-lists) for the op).
+
+- On a non-windowed list, `mounted` must be `[]` when count is 0 and exactly
+  `[{"start":0,"count":COUNT}]` otherwise. Anything else fails with the op-level
+  `list_rows` code. Revision and splice rules are unchanged.
+- The batch-end rule (summed run lengths equal the direct child count) applies. A
+  surviving non-windowed selectable list whose direct children changed in
+  the batch (`NodeChange::children`) and that received no `list_rows` op in that batch
+  fails with batch-level `list_rows {id}`. Without it, a move (same count) would shift
+  indices without a splice and native and JS would disagree.
+- Making a non-windowed list selectable starts it at revision 0 and count 0, so the
+  creating batch (or the patch batch) must also carry `list_rows` with revision 1 and
+  one insert splice when it has rows. Removing `selection` from a non-windowed list
+  drops its logical declaration. Neither gives the list a `range` channel;
+  non-windowed lists never post range requests.
+
+#### Selection requests
+
+```json
+{
+  "op": "set_list_selection",
+  "id": 65536,
+  "expected_revision": 4,
+  "ranges": [{ "start": 2, "count": 1 }, { "start": 10, "count": 5 }],
+  "anchor": 10,
+  "cursor": 14
+}
+```
+
+- Exact object. `id`, `expected_revision` and `ranges` are required; `anchor` and
+  `cursor` are optional (absence means none), never null, following the
+  [Decode rules](#decode-rules).
+- `expected_revision` is an integer in 0..=2^53−1. `ranges` holds 0..4096
+  (`MAX_SELECTION_RANGES`) exact `{start, count}` u32 objects with `count > 0`, strictly
+  ascending, non-overlapping and non-adjacent (canonical: `start` is greater than the
+  previous `start + count`). Decode checks the length cap before allocating and the
+  canonical order while reading. `anchor` and `cursor` are u32 below 2^24.
+- Check order at op time: target exists (`missing`), View with a selectable list
+  (`kind`), second request for that list in the batch (`list_selection`), revision ahead
+  of the live revision (`list_selection`).
+- At batch end, after `list_rows` checks: the list still declares `selection`, every
+  range ends at or below the final logical count, `anchor` and `cursor` are below it,
+  and in `single` mode there is at most one range with count 1 (`list_selection {id}`,
+  smallest failing ID). Ranges may cover header and decoration rows; those rows stay
+  unselected.
+- Semantics follow `set_slider_value`: a stale `expected_revision` is a successful no-op
+  flagged `Resync`; a current one sets the selection, advances the revision once and
+  flags `Ack`; an exact echo of the live value changes nothing and replies nothing.
+  Rollback restores selection, revision and flags. The request is applied in the
+  batch's final row space: core applies the batch's splices to the live selection
+  first, then the request. Requests apply after every other batch-end check,
+  including the outline row and table shape checks. Retained selections across all
+  lists (attached and
+  detached) share a 262,144-range budget (2 MiB of range payload), maintained in
+  O(1) per replacement and restored by rollback. A current request exceeding it
+  fails atomically with `list_selection {id}`; a native replacement is refused
+  with that same typed error.
+- Row edits never fail because of selection fragmentation. Normally inserted rows
+  stay unselected. If splitting would exceed 4,096 ranges or the remaining
+  aggregate budget, extend over insertion gaps within an original selected range
+  instead: those inserted rows become selected and every selected survivor stays
+  selected. Reserve all surviving canonical ranges first, then bridge the
+  rightmost such gaps until the result fits. Removal can only merge or eliminate
+  ranges; remaps leave selection revision unchanged.
+  Under the aggregate budget the JS mirror (which applies the same rule with
+  the per-list cap only) may differ until the next authoritative native snapshot.
+- Counts toward the op cap; carries no text bytes.
+- Errors use the stable code `list_selection` with payload `{id}` at op or batch level.
+
+#### Selection snapshots
+
+```json
+{
+  "node": 65536,
+  "kind": "selection_change",
+  "revision": 5,
+  "rows_revision": 12,
+  "ranges": [{ "start": 2, "count": 1 }],
+  "anchor": 2,
+  "cursor": 2,
+  "sync": false,
+  "priority": "discrete"
+}
+```
+
+- Targets the list View. All fields required. `anchor` and `cursor` are null or a u32
+  below 2^24; null is allowed for them by the [Decode rules](#decode-rules). `ranges`
+  has the op's bounds and canonical form. `revision` is the selection revision;
+  `rows_revision` is the list's row-space revision when native computed the snapshot.
+- After a successful batch, every surviving selectable list whose selection,
+  anchor, cursor, selection revision or rows revision changed receives one final
+  snapshot. A selection revision reset (adding `selection` or changing mode) always
+  receives a snapshot, even when the selection remains empty or multiple mode
+  patches return to the original empty declaration. This replaces pre-reset JS
+  bookkeeping with revision 0. Controlled replies come first and carry `sync: true`;
+  other batch snapshots carry `sync: false`.
+- Latest delivery on the `selection` channel of the list node (see
+  [Windowed lists](#windowed-lists) for channel ownership and retirement). `ranges`
+  is variable payload, charged 8 bytes per range plus the 128-byte entry overhead.
+- `SelectionChange::coalesce` keeps the newest payload and ANDs `sync`, as
+  `ValueChange` does.
+
+#### Row actions
+
+```json
+{
+  "node": 65536,
+  "kind": "row_action",
+  "row": 65601,
+  "index": 3,
+  "priority": "discrete"
+}
+```
+
+Ordered and discrete. Posted on a primary double-click on a selectable item row (the
+NSTableView `doubleAction`). `row` is the wrapper node; `index` its logical index, which
+JS checks against its committed index of that row, as `reorder` does. Missing or extra
+fields, wrong types and contradictory priority fail decode.
+
+#### Selected rows
+
+`selected_style` applies while the node's nearest enclosing list row is
+selected and that list is emphasized. Its shape, validation and place in the overlay
+merge order are under [Style overlays](#style-overlays); a focus group's selected
+cell can also be the nearest row (see [Focus groups](#focus-groups)).
+List and OutlineList apps style selected-row text through `selectedStyle`; native
+does not flip label colours.
+
+### Reordering
+
+Every fixed/estimated, all-children/windowed list config accepts optional
+`reorder:true` (v33). Absence disables it; false, null and wrong types fail decode.
+Header and decoration rows cannot be sources. Removing it cancels native drags.
+Native drag behaviour is described in [Reorder](gpui/components/reorder-dnd.md).
+
+In a windowed list, `list_range.drag` independently pins the source, beside the
+range, focus and sticky pins (see [Windowed lists](#windowed-lists)).
+
+The outcome is one ordered `reorder` event on the list View (exact shape and decode
+rules under [Events](#events)). `row` is the source wrapper's node ID. `from` and
+`to` are distinct logical indices below 16777216. `to` is the index after the move:
+for insertion boundary b, use b when b <= from, otherwise b - 1. `input` is exactly
+`pointer` or `keyboard`. Native emits no event for unchanged order and does not
+move nodes; JS commits the resulting tree.
+
+### Outlines
+
+Every fixed or estimated list config, windowed or all-children, accepts optional
+`outline` (v36), absent or exactly `true`. False, null, explicit undefined, arrays and
+other types fail decode. Patches replace the entire list config.
+The flag adds no per-logical-row allocation or metadata table.
+
+Outline is valid only on vertical selectable lists. A View create or patch whose
+final list config has `outline` together with a horizontal axis, no `selection`,
+`reorder`, or any `row_metadata` entry (sticky item, header or decoration) fails
+with op-level `conflict {id}`, at the existing `conflict` position of the create
+and patch check orders. Decode still accepts these combinations. Because metadata is
+the only way to mark header and decoration rows, every direct child of an outline
+list is an item row. Outline mode alone does not reset selection beyond the
+[Selection](#selection) rules. A real change of the flag is a list config change and is reported
+through `NodeChange::list`; an equal config reports nothing.
+
+Native outline behaviour is described in [Outline](gpui/components/outline.md).
+
+#### Outline rows
+
+```json
+{ "outline_row": { "level": 2, "expandable": true, "expanded": false } }
+```
+
+Exact object, all fields required. `level` is an integer in 1..=4096, a one-based
+logical outline depth independent of host-tree depth. `expandable` and `expanded`
+are booleans; expanded true with expandable false fails decode. Null, arrays,
+extra/missing fields, fractional/unsafe numbers and wrong types fail in both
+Rust decoders and TypeScript. Only View creates accept the key. The whole object
+supports the usual `keep`, `reset`, or `{"set":OBJECT}` patch. Non-keep patches on
+non-Views, Raw or roots fail with `kind`.
+
+Only mounted wrappers carry declarations: storage
+is O(mounted rows), never O(logical count). The 65,536-entry row metadata limit
+is unchanged. Missing placeholder structure is unknown, not a collapsed leaf.
+
+At batch end, after the list row, selection, metadata and scroll request checks
+and before selection requests apply, every live View carrying `outline_row` must
+be a direct child of a View whose list has `outline` (hence an item row). Otherwise
+the batch fails with batch-level `outline_row {id}`, naming the smallest failing ID,
+and rolls back entirely. Only the final state counts: a row may be removed and
+reattached, moved to another outline list, removed and reset, or removed and
+destroyed in the same batch; a detached declared View, one under a plain View, a
+root or a list without `outline`, or one nested below a row, fails. Removing a list's
+`outline` flag, by a list set without it or a list reset, requires resetting the
+declaration of, or removing, every declared child in the same batch, including
+children removed after the flag went away. Rows without a declaration are allowed
+in outline lists.
+
+Validation touches only declared Views created or set in the batch, children
+detached from an outline list (or from a list whose flag the batch removed), and
+the children of lists whose flag the batch removed, each once. Ordinary creates,
+attaches and patches, and every edit to lists without the flag, do no outline work.
+
+A real change of a row's `outline_row` (set, replace or reset, net over the batch)
+sets the shared change bit that `NodeChange::outline_row()` reads (see
+[Split views](#split-views)). Equal re-declarations and
+changes reverted within the batch report nothing; created rows report `created`.
+
+#### Disclosure intents
+
+```json
+{
+  "node": 65536,
+  "kind": "disclosure",
+  "rows_revision": 12,
+  "index": 700000,
+  "action": "right",
+  "recursive": false,
+  "input": "keyboard",
+  "priority": "discrete"
+}
+```
+
+Exact object, every field required. `node` is the list ID (a safe node ID),
+`rows_revision` an integer in 0..=2^53−1, `index` a u32 below 2^24,
+`action` exactly `right`, `left`, `expand` or `collapse`, `recursive` a boolean,
+and `input` exactly `keyboard`, `pointer` or `accessibility`. Priority must be
+`discrete`. No wrapper `row` field is accepted: revision plus index establishes
+identity even when that row is unmounted. Native producers must additionally
+validate the current logical count and active configuration/scope; JS consumers
+must check the revision and range against their committed source before reading.
+
+Delivery is ordered FIFO, discrete, never coalesced. It uses the ordered
+capacity/refusal rules and zero variable payload bytes; there is no latest channel
+for it. Selection snapshots posted before an intent are sealed
+before it by the transport (see [Event delivery](#event-delivery)). Right expands or
+enters a first child; Left collapses or goes to a parent. Explicit expand/collapse
+request idempotent desired states. Recursive directional commands expand/collapse
+the subtree rather than navigating.
+
+Expansion/collapse and structural parent/child navigation **may wait for JS**.
+Rust continues hover, pressed/focus styles, animation, scrolling, virtualization
+and native cursor/selection without waiting; it posts owned disclosure intents
+without blocking the main thread. Mounted triangles keep their committed state
+until JS commits. An expansion commit changes rows revision: a second queued
+intent naming the previous revision must be discarded, so rapid gestures during
+JS delay can lose later intents. Do not reinterpret stale indices against the
+new row space; sequence numbers alone do not restore row identity. Bounded splice
+history or stable full-tree IDs would require another protocol decision.
+
+List rows, mounted wrapper changes, outline declarations and selection adjustment
+belong to the single atomic batch for their React commit. Stale intents, duplicate
+explicit expansion and leaf/root no-ops emit no batch or manufactured revision.
+Callback-only changes emit nothing. The pinned AccessKit macOS adapter maps no
+expanded state or level, so VoiceOver announces neither.
+
+#### OutlineList
+
+`OutlineList` is the package component for this wire. It takes immutable nested
+`items` (`{key, value, children?}`, keys globally unique and stable), `renderItem`
+(`{item, key, level, expandable, expanded, selected}`), a fixed `itemExtent`, a
+required `accessibilityLabel`, List's selection props keyed by item key (single by
+default) and `onRowAction({item, key})`. It is windowed by default; `windowed` is
+fixed at mount. Expansion is uncontrolled (`defaultExpandedKeys`, read at mount)
+or controlled (`expandedKeys` with `onExpandedKeysChange(keys, {key, expanded,
+recursive})`); passing both is a TypeError and the mode is fixed at mount.
+Default keys are copied once at mount, so a one-shot iterable survives a retried
+mount render. A controlled or default key that names a deleted or childless item
+is ignored, never thrown: the item is shown collapsed, and a controlled key still
+present when the item has children again expands it. Development builds warn once
+per distinct ignored key per list, for at most 32 keys; production builds carry no
+warning. Uncontrolled expansion forgets such keys at its next change.
+
+The component consumes `disclosure` itself and applies it to the committed rows:
+an intent whose `rows_revision` or index does not match is dropped before any item
+is read. Right expands a collapsed branch and selects the first child of an
+expanded one; Left collapses an expanded branch and otherwise selects the parent;
+leaf Right, root Left and repeated explicit states change nothing and emit no
+batch. Recursive commands expand or clear the whole subtree (recursive Left never
+navigates) with one callback and one commit. A controlled list calls the callback
+and changes only when the owner passes keys back; a refusal emits nothing. Passing
+back the given set keeps a toggle on the recorded splice path, O(log rows + changed
+rows); any other set or new `items` array rebuilds in O(items). A collapse that
+removes the native cursor selects the collapsed item in the same batch (multiple
+mode keeps surviving selected rows). Selection moves an intent makes are reported
+through `onSelectionChange` when native acknowledges them.
+
+There is no type-select: native has no list type-select, and searching in JS
+would wait on JS and see only mounted rows. `OutlineList` has no lazy children, no
+reorder, no sticky rows and no estimated row heights.
+
+## Split views
+
+A split view (v35) is a View declaring `split`; its children may declare
+`split_pane` (see [Panes](#panes)). The wire adds the `set_split_pane` command and
+the `split_change` event on the `split` latest channel. Native layout, dividers,
+drags and accessibility are described in [SplitView](gpui/components/split.md).
+Every split object is exact and decodes from an object only: an array in its place,
+`null`, an unknown key or a nonfinite number fails decode in both languages.
+
+```json
+"split": {"direction": "row", "thickness": 1, "divider_color": [0, 0, 0, 25], "split_change": true, "drag": "last", "divider_inset": 6}
+```
+
+| `split` field         | Values                    | Default      |
+| --------------------- | ------------------------- | ------------ |
+| `direction`           | `"row"`, `"column"`       | `"row"`      |
+| `thickness`           | finite points in `0..=64` | 1            |
+| `divider_color`       | RGBA channels `0..=255`   | `[0,0,0,38]` |
+| `split_change`        | boolean                   | false        |
+| `drag` (v42)          | `"adjacent"`, `"last"`    | `"adjacent"` |
+| `divider_inset` (v42) | points in `0..=16777216`  | 0            |
+
+- `direction`: a row split places panes side by side with vertical dividers.
+- `thickness` is the divider thickness in points.
+- `split_change` subscribes to `split_change`.
+- `drag` accepts only the two lowercase strings. It chooses which panes a user
+  divider drag resizes (see [Dividers](#dividers)).
+- `divider_inset` uses the non-negative point type and its errors (negative,
+  non-finite, above 2^24, `null` and non-numbers fail). It is removed from both
+  cross-axis ends of each painted divider.
+- Every field is optional; `{}` is the all-default split. Serialization writes every
+  field, so a retained split always reads back in full, with all six.
+- View only. Text and the leaf kinds have no `split` key, so naming it there fails
+  decode; a Rust-built create on another kind, or a non-keep patch on a non-View, a
+  Raw or a root, fails apply with `kind`. Retained and patchable like `focus_group`:
+  keep, reset, or set the whole object.
+- `split` with `list`, or with a non-none `scroll`, fails with `conflict` at create
+  and at the end of each patch (the same check position as list/scroll).
+- A split View lays its children along `direction` and overrides its own
+  `style.direction` and `gap`; its other style fields apply as usual.
+
+```json
+"split_pane": {"min": 180, "max": 400, "priority": 260, "collapsible": true, "default_size": 240, "default_collapsed": false}
+```
+
+- `min`: points in `0..=16777216`, default 0.
+- `max`: points in `0..=16777216`; absent means unbounded.
+- `priority`: integer in `1..=999`, default 250. Lower values absorb container resizes
+  first.
+- `collapsible`: default false. It governs user collapse only; commands ignore it.
+- `default_size`: points in `0..=16777216`, optional.
+- `default_collapsed`: default false.
+- Serialization writes `min`, `priority`, `collapsible` and `default_collapsed`
+  always, and `max` and `default_size` only when present.
+- View only, with the same decode and `kind` rules as `split`.
+- `max < min` decodes, then fails apply with `split_range {id}` at create and at the
+  end of each patch, and rolls the batch back.
+- `default_size` and `default_collapsed` initialize the pane's live state once, when
+  the declaration first appears (a create, or a set over none). A set over an
+  existing declaration replaces `min`, `max`, `priority` and `collapsible` and keeps
+  the retained `default_size` and `default_collapsed`; a reset followed by a set
+  takes the new ones.
+- The declaration is inert unless the node's parent declares `split`.
+
+`NodeChange::split()` reports a net change of either declaration on that node. An
+equal set (including `{}` against `{"drag":"adjacent","divider_inset":0}`), a keep, a
+set that differs only in ignored defaults, and a change undone later in the same
+batch report nothing. The same bit also reports `outline_row`, `table` and
+`table_cell` changes: `NodeChange::split()`, `outline_row()` and `table()` read one
+bit, and a consumer re-reads `split`, `split_pane`, `outline_row`, `table` and
+`table_cell`, which costs O(1).
+
+### Panes
+
+The panes of a split View are its children that are in flow, in child order: not
+`hidden`, not `position: absolute` and not collapsed. Dividers sit between
+consecutive panes. A collapsed pane is a pane for events but takes no space and has
+no divider. A child without `split_pane`, including a non-View child, is a pane with
+the defaults. A split View has at most 256 children (`MAX_SPLIT_PANES`). Core checks
+the child count of every touched split at batch end, before the list row checks;
+the limit is reported as
+`{"code":"limit","resource":"split_panes","limit":256,"value":N}`.
+
+### Pane commands
+
+```json
+{"op":"set_split_pane","id":65540,"collapsed":true}
+{"op":"set_split_pane","id":65540,"size":320}
+{"op":"set_split_pane","id":65540,"size":320,"collapsed":false}
+```
+
+- Exact object. At least one of `size` (points in `0..=16777216`) and `collapsed`
+  (boolean) is present; neither is a decode error.
+- Check order: target existence (`missing`) → a View carrying `split_pane` at this op
+  (`kind`) → a second request for that pane in the batch (`split_request {id}`) →
+  record. A later op in the same batch may remove the declaration; the check is
+  not repeated at batch end. A failing later op rolls the request back with the rest
+  of the batch.
+- It is a command, like `scroll_list`: there is no revision, and a JS commit whose
+  only content is this op still sends a batch. Application sets the pane's live
+  state and pins the pane for the next resolution; clamping to `min`/`max` happens at
+  layout.
+
+### Pane snapshots
+
+```json
+{
+  "node": 65536,
+  "kind": "split_change",
+  "panes": [
+    { "node": 65537, "size": 240, "collapsed": false },
+    { "node": 65538, "size": 760, "collapsed": false }
+  ],
+  "active": false,
+  "priority": "continuous"
+}
+```
+
+- `node` is the split View. `panes` lists every pane in child order: 1 to 256 exact
+  objects `{node, size, collapsed}`, with `node` a safe ID, `size` points in
+  `0..=16777216` (for a collapsed pane, the size it returns to) and `collapsed` a
+  boolean.
+- `active` is true while a divider drag on this split is in progress. A drag's
+  release posts a final snapshot with `active: false`.
+- Decoders reject a missing or extra field (in the event or a pane), an array in
+  place of a pane, `null`, zero or more than 256 panes, an out-of-range size and a
+  priority other than `continuous`.
+- Delivery is latest, keyed by (node, `split`); priority is
+  `continuous`. The transport charges 24 bytes per pane (one in-memory pane record)
+  plus its per-entry overhead.
+- Destroying a split View or resetting its `split` declaration retires its pending
+  latest channel in the same batch, including a reset followed by a set.
+- Native posts only for a subscribed split, when a pane's size changes by more than
+  0.01 pt or its collapsed state changes, or the list of panes changes, after the
+  split's first resolution; the first resolution posts nothing.
+
+### Dividers
+
+Under `drag: "adjacent"` a user drag of a divider trades size between the panes
+either side. Under `"last"` it trades between the pane before the divider and the
+split's last in-flow pane (not hidden, not absolutely positioned, not collapsed), as
+`NSTableView` column resizing does. Panes between them keep their exact sizes. Each
+pane of the pair clamps to its own `min`/`max`; when either reaches a limit the
+divider stops, and nothing cascades into other panes. A `"last"` drag never
+collapses a pane, collapsible or not; a collapsed edge pane's grip still restores
+it. When the pane after the divider is the last pane, a `"last"` drag equals an
+`"adjacent"` one apart from collapse. The resize cursor's one-way arrows, the
+Splitter value range, and accessibility Increment, Decrement and `SetValue` follow
+the same pair. `split_change`, `set_split_pane` and container resizes (holding
+priority) are the same under both values.
+
+The painted divider fill is shortened by `divider_inset` at both ends of the cross
+axis (top and bottom for a row split). When twice the inset is at least the cross
+extent, nothing is painted. The 7-point pointer band keeps the full cross extent.
+JS `Table` declares `drag: "last"` and `divider_inset: 6` on its header split;
+`SplitView` has no public prop for either.
+
+Each visible divider is a synthetic `Splitter`, interleaved with the pane nodes.
+Its numeric value is its position in points from the content-box start; numeric
+minimum and maximum are the non-collapsed drag clamps of the pair a drag of that
+divider resizes. Orientation is vertical
+for a row split and horizontal for a column split. `Increment` and `Decrement`
+move by 10 points, and `SetValue` requests an absolute position. All three clamp
+to the allowed range and never collapse a pane. Dividers are not Tab stops;
+collapsed edge grips are not accessibility nodes.
+
+## Tables
+
+A table (v39) is a composition, not a node kind. It adds two View-only declarations,
+`table` and `table_cell`, and the batch-level `table {id}` apply error, but no op,
+event or channel: column widths are the header split's pane sizes, so
+`split_change`, `set_split_pane` and the split accessibility apply unchanged (see
+[Split views](#split-views)). Native cell geometry, stripes and accessibility, and
+the JS `Table` component, are described in [Table](gpui/components/table.md).
+
+```
+View  table={alternating}                         container
+├─ View  split={direction:"row", …}               header; its panes are the columns
+│   └─ View  split_pane={…}                       one per column
+└─ View  list={axis:"vertical", item_extent, …}   body
+    └─ View                                       row
+        └─ View  table_cell={column}              cell under header pane `column`
+```
+
+### Table declaration
+
+```json
+{ "table": { "alternating": true } }
+```
+
+An exact object. `alternating` is an optional boolean, default false: native
+paints alternating row backgrounds under the body. `{}` is the all-default table,
+and serialization writes every field (`{"alternating":false}`). Null, explicit
+undefined, arrays, unknown keys and wrong types fail decode in both Rust decoders
+and TypeScript. Only View creates accept the key; Text and leaf shapes have no
+`table` key. A Rust-built create of another kind carrying it, or a non-keep patch
+on a non-View, a Raw or a root, fails with `kind`. The whole object supports
+`keep`, `reset` or `{"set":OBJECT}`, like `split`.
+
+A View whose final props carry `table` together with `list`, a non-none `scroll`
+or `split` fails with op-level `conflict {id}`, at the existing `conflict`
+position after all fields of a create or patch apply. Replacing one of those with
+`table` in a single patch (`{"list":"reset","table":{"set":{}}}`) is no conflict.
+
+**Shape rule.** At batch end, after the outline row check and before selection
+requests apply, every live View carrying `table`, attached or detached, must have
+among its direct children:
+
+- exactly one View carrying `split`, and that split has direction `row` (the
+  _header_); and
+- exactly one View carrying `list`, and that list is vertical, has a fixed
+  `item_extent` and has no `outline` (the _body_).
+
+Other children are allowed if they carry neither `split` nor `list` (overlays,
+an empty-state view, Text). A second split of any direction, a column split, a
+second list, or a horizontal, estimated or outline list among the children fails.
+So does a table with no header or no body. Failure is batch-level `table {id}`,
+naming the smallest failing ID; the whole batch rolls back. Only the final state
+counts: a header may be removed and replaced, children may move between tables,
+and a table may be reset and set again in one batch. A table destroyed in the
+batch is not checked.
+
+The rule visits only tables created or set with the declaration in the batch,
+tables whose children changed (append, insert, remove), and the parents of nodes
+whose `split` or `list` changed. Each visit reads that table's direct children
+once and stops at the first child that makes the shape invalid. Edits to body
+rows, cells and every node outside a table do no table work, so a commit to a
+20,000-row body costs nothing beyond the affected tables.
+
+### Cells
+
+```json
+{ "table_cell": { "column": 2 } }
+```
+
+An exact object with one required integer field, `column`, in `0..=255`
+(`MAX_TABLE_COLUMN`, one below the 256-pane split limit). Fractional, negative,
+larger, string and null values fail decode. View only, with the same `kind` and
+patch rules as `table`.
+
+The declaration is inert unless its View is a direct child of a body row: its
+parent is a direct child of the body list of a valid table (cell → row → list →
+table, three parent steps). Elsewhere (under a plain View, a list that is not a
+body, nested below another cell, detached) it is stored without effect. It has no
+batch-end check, so cells of a row being detached never fail a batch. `column`
+names the header's in-flow pane at that ordinal: not hidden, not absolutely
+positioned, collapsed panes included. A column at or beyond the in-flow pane
+count, or naming a collapsed pane, lays the cell out with zero width.
+
+### Change reporting and bounds
+
+A real change of `table` or `table_cell` (set, replace or reset, net over the batch)
+sets the shared bit read by `NodeChange::table()` (see [Split views](#split-views)).
+Equal re-declarations (including `{}` against `{"alternating":false}`) and
+changes reverted within the batch report nothing. Created nodes with a final
+declaration report the bit, allowing flag-only discovery. A change of a table's
+children reports through `children` as before.
+
+| Bound               | Value                                     |
+| ------------------- | ----------------------------------------- |
+| Columns             | ≤ 256, the existing `split_panes` limit   |
+| Rows                | the body list's bounds (`MAX_LIST_COUNT`) |
+| `table_cell.column` | `0..=255`                                 |
+
+Neither declaration carries text or a variable payload. Wire cost per row is the
+cells JS mounts.
+
+## Layers
 
 ```json
 "layer": { "modal": { "animation": "fade", "open": true } }
 ```
 
-`layer` is a View-only optional prop that makes the View an overlay layer of its
+`layer` (v20) is a View-only optional prop that makes the View an overlay layer of its
 window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
-`{"set":LAYER}`, like `list`, and stored out of line.
+`{"set":LAYER}`, like `list`.
 
-- The outer object has exactly one key naming the variant. `modal`, `popover` (v24) and `sheet` (v37) are the supported variants; later variants add keys without reshaping.
-- `modal` is an exact object. `animation` is `"none"`, `"fade"` or `"slide"`, default
-  `"none"`. `open` is a boolean, default `true`; `false` means the modal is closing or
-  closed.
-- `null`, an empty outer object, an unknown variant key, two variant keys, unknown
-  fields inside `modal`, an array in place of either object, an unknown animation and
-  non-boolean `open` (including `null`) fail decode in both languages.
-- Text, TextInput, Image, ActivityIndicator and Slider have no `layer` field, so
-  decoding one there is an unknown-field error. A Rust-built non-View carrying a layer
-  fails create with `kind`, and a non-keep `layer` patch on any non-View (or a root or
-  Raw) fails with `kind`.
+- The outer object has exactly one key naming the variant. `modal`, `popover` (v24) and
+  `sheet` (v37) are the supported variants ([Modal](#modal), [Popover](#popover),
+  [Sheet](#sheet)); later variants add keys without reshaping.
+- `null`, an empty outer object, an unknown variant key, two variant keys and an array in
+  place of the outer object fail decode in both languages. Each variant's own decode
+  rules are under its heading.
+- Text, TextInput, Image, ActivityIndicator, Slider and Stepper have no `layer` field,
+  so decoding one there is an unknown-field error. A Rust-built non-View carrying a
+  layer fails create with `kind`, and a non-keep `layer` patch on any non-View (or a
+  root or Raw) fails with `kind`.
 - A layer View must be a direct child of a root. Attaching it (append or insert)
   under anything else fails with `child_kind {parent, child}`. A patch that leaves a
   layer on a View attached under a non-root fails with `child_kind`, payload
   `{parent: current parent, child: id}`. A detached layer View is legal until it is
   attached. Attached nodes never change parent, so these two O(1) checks are the only
   ones. Every failure rolls back the whole batch.
-- A real retained change, including one of `open` or `animation` alone, sets
-  `NodeChange::layer`. Setting an equal value or resetting an absent layer does not.
-- The events `request_close`, `show` and `dismiss` (see Events) belong to layers.
-- Native modal layout: a modal layer fills the window, as an absolutely positioned box with zero
-  insets against the root. Its own size, min/max sizes, margin and flex-item fields
-  are stored without effect; padding, direction, alignment, gap and decorations apply.
+- A real retained change sets `NodeChange::layer`. That includes a change of one field
+  alone (`open` or `animation` of a modal, `open` of a sheet, any popover field) and a
+  switch between modal, sheet and popover. Setting an equal value or resetting an absent
+  layer does not.
+- The events `request_close`, `show` and `dismiss` (see [Events](#events)) belong to
+  layers. `show` and `dismiss` belong to modals and sheets only; popovers have no
+  animation.
 - Paint order: a root's ordinary children paint in child order, then its layers in
   child order, whatever their position among the root's children. Later layers are on
   top.
-- The topmost modal is the last layer in that order that is open and not hidden. It
+- A hidden layer paints nothing and occludes nothing.
+- The topmost blocking layer is the last layer in paint order that is shown and is an
+  open modal, an open sheet, or a valid, undismissed popover whose `navigation` is not
+  `"none"`. Invalid and passive popovers never block. The same identity scopes native
+  focus (see [Focus and keyboard](#focus-and-keyboard)), the cancel keys and
+  accessibility.
+- Before a newly committed topmost blocking layer (popover, modal or sheet) has a
+  painted hit frame representing that scope, pointer-down and its matching release are
+  consumed without Press, pressed state, focus change or `request_close`: inside/outside
+  is not yet known. Release also revalidates the current blocking scope, so a press
+  begun before opening cannot activate the content it now blocks.
+- Cancel keys: a non-repeat Escape key-down with no control, alt, platform or function
+  modifier posts `request_close` to the topmost blocking layer only, after the focused
+  node's key-down event. A non-repeat `.` key-down with the platform modifier alone also
+  cancels. Shift is allowed for either key; repeats and key-up post nothing. This also
+  works with no focus. While a blocking layer is up, platform-period takes precedence
+  over a JS menu shortcut; it remains available to menus otherwise.
+- Window deactivation posts one `request_close` only if the topmost blocking layer is a
+  popover; modals and sheets remain open. Passive popovers have their own rule under
+  [Popover](#popover).
+- Accessibility: while a topmost blocking layer exists, the accessibility root
+  publishes only that layer and shown layers after it in paint order. Nothing below it
+  is published. Closing (`open: false`) removes the layer immediately; scope changes
+  invalidate the accessibility cache. AccessKit focus remains the Tansy focus target
+  (the macOS adapter caveat in `docs/gpui/workarounds.md` §13 still applies). Popover
+  roles and bounds are under [Accessibility](#accessibility).
+
+### Modal
+
+- `modal` is an exact object. `animation` is `"none"`, `"fade"` or `"slide"`, default
+  `"none"`. `open` is a boolean, default `true`; `false` means the modal is closing or
+  closed.
+- Unknown fields inside `modal`, an array in place of `modal`, an unknown animation and
+  non-boolean `open` (including `null`) fail decode in both languages.
+- Native modal layout: a modal layer fills the window, as an absolutely positioned box
+  with zero insets against the root. Its own size, min/max sizes, margin and flex-item
+  fields are stored without effect; padding, direction, alignment, gap and decorations
+  apply.
+- The topmost modal is the last modal in paint order that is open and not hidden. It
   occludes the pointer: nothing painted below it receives hover, press or wheel input,
   even where the modal has no interactive content. Content inside it behaves normally.
   A press held when a modal opens stays held, but its release cannot complete below.
-- A hidden layer paints nothing and occludes nothing. A closing layer continues to
-  paint and block pointer input across the window until its exit deadline; after
-  that deadline it paints and occludes nothing. Focus and accessibility close at apply.
+- A closing layer continues to paint and block pointer input across the window until
+  its exit deadline; after that deadline it paints and occludes nothing. Focus and
+  accessibility close at apply.
 - Native animation uses the shared executor clock without JS or per-frame layout:
   `fade` multiplies accumulated opacity from 0 to 1 over 200 ms ease-out on enter,
   and from the displayed value to 0 over 200 ms ease-in on exit. `slide` translates
   paint and hit regions downward by window height × (1 − progress): 300 ms ease-out
   in and 250 ms ease-in out. Accessibility bounds retain their unanimated layout.
-  The easing curves are the native style transition curves below.
+  The easing curves are the native style transition curves (see
+  [Style values](#style-values)).
 - Enter starts at the first frame that draws the layer. Native posts `show` when
   enter completes in a drawn frame (the first drawn frame for `none`). Interruptions
   continue from the last displayed value. Reopening cancels a pending dismissal.
@@ -800,73 +1990,59 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   if no frames are drawn. Destroying or detaching a layer cancels its deadline.
   `none` and reduce motion snap: `show` at first draw, `dismiss` right after apply.
   Mounting closed posts neither event.
-- A non-repeat Escape key-down with no control, alt, platform or function modifier
-  posts `request_close` to the topmost blocking layer, after the focused node's key-down
-  event. A non-repeat `.` key-down with the platform modifier alone also cancels
-  (v37). Shift is allowed for either key; repeats and key-up post nothing. This
-  also works with no focus. While a blocking layer is up, platform-period takes
-  precedence over a JS menu shortcut; it remains available to menus otherwise.
 - A modal layer has the implicit accessibility role Dialog and the modal flag;
   declared roles still win, including `dialog` and `alertdialog` (on macOS the pinned
   AccessKit adapter publishes both as AXWindow/AXDialog, so assistive tech cannot tell
   them apart there; checked on screen at c56e36d). Its declared label
-  is its name, and its bounds are the layer's window-filling box. While a topmost
-  blocking layer exists (an open modal, open sheet or a valid popover, see Popover layers under
-  Accessibility), the accessibility root publishes only that layer and shown layers
-  after it in paint order. Nothing below it is published. Closing (`open: false`)
-  removes the layer immediately; scope changes invalidate the accessibility cache.
-  AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
-  `docs/gpui/workarounds.md` §13 still applies).
+  is its name, and its bounds are the layer's window-filling box.
 
-### Sheet wire declaration (v37)
+### Sheet
 
 ```json
 "layer": {"sheet": {"open": true}}
 ```
 
 `sheet` is an exact object with only optional boolean `open`, default true; false
-means closing or closed. Null, arrays, unknown fields (including `animation`),
-non-boolean `open` (including null), and multiple variant keys fail decode in both
-languages. The View-only and direct-root-child rules, `kind`/`child_kind` errors,
-and atomic rollback above apply unchanged. A real change, including `open` alone
-or switching between modal, sheet and popover, sets `NodeChange::layer`; an equal
-value does not. No new op, event, error code, budget or change-set flag is added.
+means closing or closed. Null, arrays, unknown fields (including `animation`) and
+non-boolean `open` (including null) fail decode in both languages. The View-only and
+direct-root-child rules, `kind`/`child_kind` errors and atomic rollback under
+[Layers](#layers) apply unchanged. The public JS component is `Sheet`; native behaviour
+is in [the sheet component doc](gpui/components/sheet.md).
 
-Native semantics (implemented in the later sheet stages): the layer View is the
-content-sized, absolutely positioned panel. Its size, min/max sizes, padding,
-direction, alignment, gap and decorations apply; its margin, insets and flex-item
-fields are stored without effect. Native caps its maximum size to the window
-minus fixed margins and clips overflow. The panel is centred in the window on
-both axes from its laid-out size, rounded to device pixels, and recentred in the
-same frame on resize. There is no fixed top-edge placement.
-The panel caps at window − 2 × 20 pt and clips; put tall content in a ScrollView.
+The layer View is the content-sized, absolutely positioned panel. Its size, min/max
+sizes, padding, direction, alignment, gap and decorations apply; its margin, insets and
+flex-item fields are stored without effect. The panel caps at window − 2 × 20 pt and
+clips overflow; put tall content in a ScrollView. The panel is centred in the window on
+both axes from its laid-out size, rounded to device pixels, and recentred in the same
+frame on resize. There is no fixed top-edge placement.
 
-Sheets use the modal lifecycle and native executor clock: entry is a fade and
-slight scale around the final centre over approximately 250 ms, rather than a
-slide; closing fades/scales out over 200 ms. Reduce motion snaps both. There is
-no animation choice on the wire and no per-frame JS. Enter starts on first draw,
-`show` follows completed entry in a drawn frame, `open: false` arms the exit
+Sheets use the modal lifecycle (see [Modal](#modal)) and the native executor clock:
+entry is a fade over 250 ms ease-out and closing a fade over 200 ms ease-in, with no
+slide and no scale. The wash below fades with the panel. Reduce motion snaps both.
+There is no animation choice on the wire and no per-frame JS. Enter starts on first
+draw, `show` follows completed entry in a drawn frame, `open: false` arms the exit
 deadline, and `dismiss` posts once at the deadline even without drawn frames.
 Reopening cancels dismissal; destroying/detaching cancels the deadline; mounting
 closed posts neither event. Accessibility bounds use the unanimated panel.
 
-A native full-window wash (Light: #aaaaaa at alpha 0.6; Dark: black at alpha 0.55) sits under
-the panel; the panel's style supplies its background, padding and radius (the
+A native full-window wash (Light: #aaaaaa at alpha 0.6; Dark: black at alpha 0.55) sits
+under the panel; the panel's style supplies its background, padding and radius (the
 measured reference is approximately 26 pt). No exterior shadow is required.
-The topmost blocking layer is the last shown open modal, open sheet or valid
-popover in paint order. Sheets inherit modal pointer and wheel occlusion,
-consumption of the first press before a scope has a painted hit frame, focus
-scope/initial focus/return chain, accessibility scoping and exit-deadline painting.
-A press outside the panel is consumed without `request_close`. Window deactivation
-keeps sheets open. Anchors inside closed sheets are invalid. Escape and
-platform-period use the cancel-key rules above for every blocking layer.
+Sheets inherit modal pointer and wheel occlusion, consumption of the first press before
+a scope has a painted hit frame, focus scope/initial focus/return chain, accessibility
+scoping and exit-deadline painting. A sheet's initial focus on a TextInput is
+focus-visible even when the sheet opened from a pointer press. A press outside the
+panel is consumed without `request_close`. Window deactivation keeps sheets open.
+Anchors inside closed sheets are invalid. Escape and platform-period use the cancel-key
+rules under [Layers](#layers).
 
 Sheets stack by root child order, without native queueing. A sheet has implicit
 Dialog role and modal flag; declared roles, including `alertdialog`, win. Its
 accessibility bounds are the placed panel. The pinned AccessKit adapter exposes
-a dialog, not the native AXSheet role. Default-button Return routing is deferred.
+a dialog, not the native AXSheet role. Native routes no Return key to a default
+button.
 
-### Popover wire declaration (v24)
+### Popover
 
 ```json
 "layer": {"popover": {"anchor": {"node": 65540}, "side": "bottom", "align": "start", "offset": 4, "match_width": false, "navigation": "tab"}}
@@ -874,59 +2050,62 @@ a dialog, not the native AXSheet role. Default-button Return routing is deferred
 
 `popover` is an exact object. `anchor` is required: an exact one-key object,
 either `{"node":ID}` or `{"point":[x,y]}`. Node IDs decode by range only; apply
-accepts dangling IDs, including self references. Native anchor resolution is a
-later stage. Points have exactly two finite signed numbers, each of magnitude at
-most 2^24, in window logical points.
+accepts dangling IDs, including self references. Points have exactly two finite
+signed numbers, each of magnitude at most 2^24, in window logical points.
 
 Optional fields (absence selects the default):
 
 - `side`: `top`, `bottom` (default), `left`, `right`.
 - `align`: `start` (default), `center`, `end`, on the side's cross axis.
 - `offset`: finite nonnegative points, at most 2^24, default 0.
-- `match_width`: boolean, default false; intended to match anchor width for top/bottom only.
-- `navigation`: `menu`, `tab` (default), or `none` (v44). In this wire-only stage, `none` behaves like `tab`; passive native behavior follows in CB-2.
+- `match_width`: boolean, default false. With side `top` or `bottom` and a node
+  anchor, the box's minimum width is the anchor's latest painted width. It has no
+  effect for `left`, `right` or a point anchor.
+- `navigation`: `menu`, `tab` (default), or `none` (v44). `menu` and `tab` select the
+  focus models under [Focus and keyboard](#focus-and-keyboard); `none` makes the
+  popover passive (below).
 - `initial_focus` (v25): `first` (default) or `checked`. With `checked`, a
   `navigation: "menu"` popover opens focused on its first focusable, shown node whose
   declared `state.checked` is `true`, after a keyboard or a pointer open, and falls back
   to the `first` rules when there is none; `first` keeps the menu's own open rules.
-  With `navigation: "tab"` or `"none"` it decodes and is stored without effect, so the decoder has
-  no cross-field rule. Native applies it when the menu becomes the topmost blocking
-  layer: the first such node in pre-order inside the layer (hidden and unfocusable
-  items are skipped; `mixed` is not `true`) takes focus, with focus-visible after a
-  keyboard open and without it after a pointer open, and is revealed in its scroll
-  ancestors as Tab reveals; Up/Down then move from it.
+  With `navigation: "tab"` or `"none"` it decodes and is stored without effect, so the
+  decoder has no cross-field rule. Native applies it when the menu becomes the topmost
+  blocking layer: the first such node in pre-order inside the layer (hidden and
+  unfocusable items are skipped; `mixed` is not `true`) takes focus, with focus-visible
+  after a keyboard open and without it after a pointer open, and is revealed in its
+  scroll ancestors as Tab reveals; Up/Down then move from it.
 
 Null anywhere, missing anchor, empty/multiple/unknown anchor keys, malformed point
 tuples, nonfinite or out-of-range coordinates/offset, negative offset, unknown enum
-strings (including `initial_focus`), non-boolean match_width, and unknown keys all fail decode. The existing
-View-only, direct-root-child rules and atomic rollback apply to popovers too.
-An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
-No new op, error code or Startup shape is introduced. Popovers have no animation;
-`show` and `dismiss` belong to modals and sheets only. Native places the content-sized box against
-its anchor, flipping and snapping inside the window. Missing, detached, foreign-root,
-root, hidden, self/subtree anchors and anchors inside a closed (`open: false`) modal or sheet
-are invalid. Anchors inside the same or a later popover layer are invalid too;
-anchors inside an earlier invalid popover are invalid. A later popover may anchor
-inside an earlier valid one. Native checks at most 256 ancestor steps per popover per relevant
-batch. Invalid anchors paint and block nothing and request close once per new/valid-to-invalid transition.
+strings (including `navigation` and `initial_focus`), non-boolean match_width, and
+unknown keys all fail decode. The View-only and direct-root-child rules and atomic
+rollback under [Layers](#layers) apply to popovers too.
 
-The topmost blocking layer is the last shown open modal, open sheet or valid popover in layer
-paint order. Only that popover blocks pointer and wheel input across the window,
+Native places the content-sized box against its anchor, flipping and snapping inside
+the window. Missing, detached, foreign-root, root, hidden, self/subtree anchors and
+anchors inside a closed (`open: false`) modal or sheet are invalid. Anchors inside the
+same or a later popover layer are invalid too; anchors inside an earlier invalid
+popover are invalid. A later popover may anchor inside an earlier valid one. Native
+checks at most 256 ancestor steps per popover per relevant batch. Invalid anchors paint
+and block nothing and request close once per new/valid-to-invalid transition.
+
+Only the topmost blocking popover blocks pointer and wheel input across the window,
 including when its valid anchor has never painted and no box can yet be placed.
-Before a newly committed topmost blocking layer (popover, modal or sheet) has a painted
-hit frame representing that scope, pointer-down and its matching release are
-consumed without Press, pressed state, focus change or `request_close`: inside/outside
-is not yet known. Release also revalidates the current blocking scope, so a press
-begun before opening cannot activate the content it now blocks.
 Any button press-down outside its placed box posts one `request_close` and is
 consumed before composition, focus or pressed-state handling; release activates
 nothing below, including the trigger. Pressing padding does nothing. Outside hover
 clears background hover and uses the arrow cursor; outside wheel reaches no
-underlying ScrollView or List. Escape follows the modal modifier/repeat rule above
-but targets only the topmost blocking layer. Window deactivation posts one
-`request_close` only if that layer is a popover; modals and sheets remain open. JS owns closing:
-a popover remains blocking until removed or made invalid/hidden, and each later
-outside press or Escape may request close again.
+underlying ScrollView or List. JS owns closing: a popover remains blocking until
+removed or made invalid/hidden, and each later outside press, Escape or window
+deactivation may request close again.
+
+A passive popover (`navigation: "none"`) never blocks or scopes focus, and Tab skips
+its subtree; `initial_focus` is stored without effect, as on `"tab"`. Presses inside
+preserve focus and focus-visible, while an outside button press (excluding the anchor
+subtree) dismisses it and posts one `request_close` without consuming the press. Window
+deactivation also dismisses it and posts one `request_close`. Dismissal suppresses
+paint, hits and accessibility across commits until removal from the root; reopening
+requires a new node.
 
 #### JS `Menu` and `onContextMenu`
 
@@ -972,8 +2151,8 @@ Shift and repeats participate. Keys at most 1 s apart on the host's monotonic
 characters cycle; longer prefixes keep the current enabled item if it still matches.
 No match or a match of the current selection calls no callback. Space extends a
 non-empty, unexpired prefix, otherwise opens as above. Blur or opening clears the
-closed prefix. Other closed-trigger keys do nothing. Native Menu handles open-menu navigation,
-dismissal and focus restoration; opening always sets true, never toggles.
+closed prefix. Other closed-trigger keys do nothing. Native Menu handles open-menu
+navigation, dismissal and focus restoration; opening always sets true, never toggles.
 `accessibilityLabel` (or `aria-label`, which wins) names both the trigger and the
 menu. The trigger declares role `combobox`, that plain label, `accessibilityHint`,
 disabled and `expanded` (true while open) state, and `value: {text}` holding the
@@ -987,28 +2166,34 @@ children and Item outside Picker throw TypeError.
 
 ## Focus and keyboard
 
-Version 7 adds retained `focusable` (boolean, default false) and `focus_style`
-(partial Style, default empty) to View and Text. Both are patchable and resettable;
-empty focus overlays equal none. Inline Text stores `focusable` without effect.
-JS completes focus overlay padding, margin and flex from `style`, just as for hover.
-The effective order is `style`, `focus_style` while focus-visible, `hover_style`,
-then `pressed_style`. Pressable is focusable by default, with an explicit false opt-out.
+`focusable` (v7; boolean, default false) and `focus_style` (v7; partial Style, default
+empty) are retained on View and Text. Both are patchable and resettable; empty focus
+overlays equal none. A real change sets `NodeChange::focusable` or
+`NodeChange::focus_style`; equal values set neither. Inline Text stores `focusable`
+without effect. JS completes focus overlay padding, margin and flex from `style`, just
+as for hover. `focus_style` applies to the focus target of an active window while it is
+focus-visible, or while it is a focused text field (see the Focus-visible rule below); its
+place among the other overlays is under [Style overlays](#style-overlays). Pressable is
+focusable by default, with an explicit false opt-out.
 
 Native focus and keyboard behavior follows these rules.
 
 - **Focus target:** at most one focused node per window: a live, attached,
-  non-hidden View or non-inline Text with `focusable`.
-- **Pointer:** primary press-down without Control focuses the innermost focusable node containing
-  the hit target, including its nearest focusable ancestor. With no eligible destination,
-  it preserves the current focus and focus-visible state, without Blur/Focus events.
-  A valid selectable-Text gesture with no eligible hit ancestor explicitly clears focus
-  to take the responder. A selectable-list row or background resolved only by geometry
-  focuses its eligible list when no hit ancestor accepts focus; an ineligible list keeps
-  the prior focus. Presses still cancel pending Tab traversal and focus reveal.
+  non-hidden node with `focusable` that is a View, a non-inline Text or a leaf kind
+  (TextInput, Slider and Stepper among them; a disabled Stepper is never a target).
+- **Pointer:** primary press-down without Control focuses the innermost focusable node
+  containing the hit target, including its nearest focusable ancestor. With no eligible
+  destination, it preserves the current focus and focus-visible state, without
+  Blur/Focus events. A valid selectable-Text gesture with no eligible hit ancestor
+  explicitly clears focus to take the responder. A selectable-list row or background
+  resolved only by geometry focuses its eligible list when no hit ancestor accepts
+  focus; an ineligible list keeps the prior focus. Presses still cancel pending Tab
+  traversal and focus reveal.
 - **Tab order:** Tab and Shift+Tab traverse tree pre-order across the window's
   roots, skip hidden subtrees and wrap. There is no tab-index prop. Traversal
   scrolls the target into view in every scroll ancestor using the minimal offset
-  change, clamped to the available range.
+  change, clamped to the available range. A [focus group](#focus-groups) is one Tab
+  stop.
 - **Modal scope:** while a modal is topmost, focus is inside its subtree or absent.
   Tab and Shift+Tab traverse and wrap within that subtree, skipping hidden and
   closed layers. Opening cancels pending background list traversal. Initial focus
@@ -1020,14 +2205,14 @@ Native focus and keyboard behavior follows these rules.
   in the next modal, or clear focus when no modal remains. Closing a lower modal
   splices return targets through its saved target, preserving page restoration.
   Blur precedes focus, after the batch's input replies and slider events.
-- **Popover scope and menu navigation:** the topmost blocking layer (open modal
-  or valid popover) owns focus and the saved return chain described above. A
-  `navigation: "tab"` popover uses modal initial focus and Tab wrapping exactly.
-  Native records the last input per surface: primary/secondary press-down selects
-  Pointer, every key-down selects Keyboard. A newly topmost `"menu"` popover opened
-  by keyboard focuses its first focusable descendant with focus-visible. Pointer
-  opening focuses the layer itself if focusable, without focus-visible; absent an
-  eligible target, focus clears. Up/Down move among focusable descendants in
+- **Popover scope and menu navigation:** the topmost blocking layer (open modal, open
+  sheet or blocking popover, see [Layers](#layers)) owns focus and the saved return
+  chain described above. A `navigation: "tab"` popover uses modal initial focus and Tab
+  wrapping exactly. Native records the last input per surface: primary/secondary
+  press-down selects Pointer, every key-down selects Keyboard. A newly topmost `"menu"`
+  popover opened by keyboard focuses its first focusable descendant with focus-visible.
+  Pointer opening focuses the layer itself if focusable, without focus-visible; absent
+  an eligible target, focus clears. Up/Down move among focusable descendants in
   pre-order, skipping hidden subtrees and wrapping; from the layer Down goes first
   and Up last. Home/End select first/last. If no item is focusable, these keys keep
   the current focus without Blur. Repeats move too. These keys make focus
@@ -1046,17 +2231,18 @@ Native focus and keyboard behavior follows these rules.
   cycles matches. Single-character search starts after focus and wraps; a longer
   prefix tests the focused item first and keeps it if it still matches, otherwise
   searches forward and wraps, choosing the first focusable item whose declared label,
-  else bounded subtree text (512 nodes, 4096 bytes), has the case-insensitive prefix; no match preserves focus. Space
-  extends a non-empty, unexpired buffer, otherwise activates as below; Enter retains
-  activation below. A pointer move at the last stored position does nothing: it
-  recomputes neither hover nor menu focus. Real pointer movement inside the placed
-  box changes highlight only when the actual topmost hit belongs to that menu's
-  layer: it focuses the innermost focusable hit ancestor with focus-visible, or the
-  focusable layer over padding/separators. An occluding layer preserves the menu's
-  current highlight, including during modal exit. Leaving preserves focus. Layout re-hover does not
-  move focus. One item boundary crossing emits at most one blur/focus pair. Closing
-  restores the saved trigger through the return chain; a menu above a dialog
-  returns focus scope to that dialog. All navigation works while JS is blocked.
+  else bounded subtree text (512 nodes, 4096 bytes), has the case-insensitive prefix;
+  no match preserves focus. Space extends a non-empty, unexpired buffer, otherwise
+  activates as below; Enter retains activation below. A pointer move at the last
+  stored position does nothing: it recomputes neither hover nor menu focus. Real
+  pointer movement inside the placed box changes highlight only when the actual
+  topmost hit belongs to that menu's layer: it focuses the innermost focusable hit
+  ancestor with focus-visible, or the focusable layer over padding/separators. An
+  occluding layer preserves the menu's current highlight, including during modal exit.
+  Leaving preserves focus. Layout re-hover does not move focus. One item boundary
+  crossing emits at most one blur/focus pair. Closing restores the saved trigger
+  through the return chain; a menu above a dialog returns focus scope to that dialog.
+  All navigation works while JS is blocked.
 - **Activation:** on a focused node with `press`, Enter delivers press
   on a non-repeat key-down.
   Space applies pressed state on key-down and delivers press on key-up only if
@@ -1067,9 +2253,9 @@ Native focus and keyboard behavior follows these rules.
   with pointer focus also makes it focus-visible. Pointer focus alone does not, except
   that an editable, single-line, not disabled TextInput shows its `focus_style` (or,
   without one, the native text-field ring) whenever it holds focus in an active window,
-  as AppKit rings a text field after a click (TI-1; no wire change). That exception is
-  not keyboard modality: a modal or menu opened afterwards still takes its initial
-  focus without focus-visible.
+  as AppKit rings a text field after a click. That exception is not keyboard modality:
+  a modal or menu opened afterwards still takes its initial focus without
+  focus-visible. The sheet initial-focus exception is under [Sheet](#sheet).
 - **Focus loss:** hiding the node or an ancestor, detachment, destruction, or loss
   of `focusable` clears focus. The target receives blur if it still lives.
 - **Events:** focus and blur fire for every change. Key events go only to the
@@ -1077,8 +2263,8 @@ Native focus and keyboard behavior follows these rules.
   defaults because the main thread never waits on JS. A key name exceeding
   `MAX_KEY_BYTES` omits only the JS key event; native focus-visible, navigation
   and activation handling still runs. Focus and key events are ordered and
-  follow the refusal rule in Event delivery; repeat key-down events are also
-  dropped when the event queue is full.
+  follow the refusal rule in [Event delivery](#event-delivery); repeat key-down events
+  are also dropped when the event queue is full.
 - **Key-up routing:** each initial key-down records its target. Key-up goes to that
   target if it is still live, shown, attached, focusable and in the active modal
   scope, even if focus moved.
@@ -1105,48 +2291,175 @@ The JS API exposes `onFocus`, `onBlur`, `onKeyDown(KeyEvent)` and
 `onKeyUp(KeyUpEvent)` on View, Text and Pressable. Dispatch uses the latest
 committed handler and discards absent handlers and unmounted targets.
 
-## Ordered operations
-
-A Batch is `{"version":44,"ops":[]}`. Both fields are required.
-
-| Op                 | Exact example                                                                                              | Semantics                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| create             | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
-| patch              | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
-| text               | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
-| append             | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
-| insert             | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
-| remove             | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
-| destroy            | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
-| menu_bar           | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see Menu bars)                         |
-| window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration                                                           |
-| scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see Lists)                                                  |
-| list_rows          | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed or selectable list (see Version 34)    |
-| set_list_selection | `{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[]}`                                 | Conditionally replace selection in the final logical row space (see Version 34)               |
-| set_split_pane     | `{"op":"set_split_pane","id":65540,"size":320}`                                                            | Command a pane's live size, collapsed state or both (see Version 35)                          |
-| set_stepper_value  | `{"op":"set_stepper_value","id":65536,"expected_revision":3,"value":7}`                                    | Conditionally replace a controlled Stepper value (see Stepper)                                |
-| set_slider_value   | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
-| set_input_state    | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
-
-- Execute in array order; referenced nodes must already exist at that point.
-- Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
-- Later references to destroyed descendants fail.
-
-Initial mount example:
+### Focus groups
 
 ```json
 {
-  "version": 44,
-  "ops": [
-    { "op": "create", "id": 65536, "kind": { "text": {} } },
-    { "op": "create", "id": 65537, "kind": { "raw": "0" } },
-    { "op": "append", "parent": 65536, "child": 65537 },
-    { "op": "append", "parent": 0, "child": 65536 }
-  ]
+  "focus_group": {
+    "orientation": "both",
+    "wrap": false,
+    "activation": "automatic",
+    "columns": 7
+  },
+  "focus_entry": 2
 }
 ```
 
-## Menu bars and window declarations (v30)
+`focus_group` (v32) is a retained, patchable View-only declaration. Its exact object
+has optional `orientation` (`horizontal`, `vertical`, `both`; default `both`), `wrap`
+(boolean; default true), `activation` (`manual`, `automatic`; default `manual`) and
+`columns` (v47). `{}` declares a group with all defaults; absence declares no group.
+
+- `columns` is an optional integer in 1..=1024
+  (`MAX_FOCUS_GROUP_COLUMNS`). Its presence makes the group a grid, and the orientation
+  must then be `both`. Absent orientation defaults to `both`, so `{"columns":7}` is
+  valid. This is the declaration's only cross-field rule. Without `columns` the group is
+  not a grid.
+- **Decode.** Null, arrays, unknown keys, wrong types and unknown enum values fail
+  decode. `columns` with `horizontal` or `vertical`, 0, 1025 and larger, non-integers,
+  null and wrong types fail decode in both languages, through the same `focus_group`
+  decode path, with no new error code.
+- **Kinds.** Non-View create shapes have no such key; Rust-built non-Views carrying a
+  declaration fail with `kind`. Non-keep patches on non-Views, roots or Raw also fail
+  with `kind`.
+- **Patches and equality.** Patches use `keep`, `reset` or `{"set":FOCUS_GROUP}`; reset
+  removes the group. A `set` replaces the whole declaration, so `{"set":{}}` removes
+  `columns`. Real changes, including one to `columns` alone, set
+  `NodeChange::focus_group`, with no layout or paint invalidation; equal values and
+  net-zero changes leave it clear. Consumers of orientation must rebuild their
+  accessibility snapshot on this flag. Atomic rollback restores the previous
+  declaration and flags. Serialized declarations omit `columns` when absent.
+- **JS.** `View.focusGroup` (also forwarded by Pressable) accepts the same optional
+  fields, and `View.focusGroup.columns` has the same rules. The type allows `columns`
+  only with orientation `both` or absent. The runtime check throws `Invalid focusGroup declaration` before any batch. The emitter fills
+  orientation, wrap and activation before comparing and sending. It never defaults
+  `columns`: it sends `columns` only when declared, and compares it with the other
+  fields. Removal sends reset, and an equal canonical declaration sends nothing. Text
+  rejects this prop at both the type and runtime boundaries.
+- **Shared fixture.** `fixtures/protocol/focus-group-columns.json` holds accept cases
+  (`{"columns":7}`, `{"orientation":"both","columns":1}`, 1024, 257) and reject cases (0,
+  1025, 65536, -1, 7.5, "7", null, true, and `columns` with `horizontal` or `vertical`).
+  Each reject case appears both in a create and in a patch `set`. Rust serde, QuickJS and
+  the TypeScript schema all run it.
+
+Native behaviour runs with no JS responder; see
+[the focus component doc](gpui/components/focus.md).
+
+- A group is one Tab stop. On entry into a group (Tab, Shift+Tab, a blocking scope that is itself a group, modal initial focus, an arrow onto
+  a nested group), native tries the declared `focus_entry` cell first, then the first
+  focusable member that declares `checked` or `selected` true in forward order (for
+  Shift+Tab too), else the first stop (Shift+Tab: the last).
+- Arrow keys along its orientation, Home and End move within the group
+  (wrapping when declared). `activation: "automatic"` presses the newly focused member;
+  a key that does not move focus presses nothing. Keys the group does not take bubble to
+  outer groups.
+- A `horizontal` or `vertical` group publishes that orientation to
+  accessibility; `both`, and so every grid, publishes none.
+
+#### Grid navigation
+
+The cells are the group's direct children, in order. Hidden cells and cells with no
+stop still count as positions. The current cell is the child of the group on the focused
+target's ancestor path. Left/Right target the cell ±1 away; Up/Down target the cell
+±`columns` away. A cell is eligible when it yields a focus stop: the cell itself, a
+nested group's entry, or the first stop in its subtree in forward pre-order (that stop is
+focused).
+
+- If the target cell exists and is eligible, it is focused.
+- When the target is missing (past either end of the group), the key is consumed with
+  no move: the grid's outer edges never move sideways within a row.
+- When the target exists but is ineligible, focus moves to the eligible cell nearest
+  the target among the cells strictly between the current cell and the target. If
+  there is no such cell, the key is consumed with no move.
+- Up/Down never wrap. For Left/Right there are no cells between, so a missing or
+  ineligible neighbour means no move. **Wrap choice.** When `wrap` is true and the
+  current cell is the group's first cell (Left) or last cell (Right), the walk continues
+  cell by cell from the opposite end, stopping before the current cell. With at most one
+  stop per cell, this reaches the same stop as a non-grid group's wrapping pre-order
+  walk.
+- Home/End, entry, Tab, bubbling to outer groups and automatic activation are as for
+  any group. A grid consumes all four arrows (orientation `both`).
+- **Cost.** Every step is a `next_sibling`/`previous_sibling` link: at most `columns`
+  steps toward the target and `columns` back. A key therefore costs O(`columns`) visits
+  plus the existing ancestor walk, and never scans the group. The exceptions are nested
+  stops inside a cell, which cost that cell's subtree, and the edge wrap, which is
+  bounded like a non-grid group's walk.
+
+#### Entry cell
+
+- **Shape.** View-only `focus_entry` (v52) is an integer in `0..=4294967295` (a u32):
+  the position, among the View's direct children, of the cell where Tab and Shift+Tab
+  enter the group the View declares. Hidden children and children with no focus stop
+  count as positions, as grid cells do. Without `focus_group` it is inert. Absence keeps
+  the checked-or-selected entry rule above.
+- **Decode.** Negative, too large, fractional, string, `null`, boolean, array and
+  object values fail decode in create props and in a patch `set`, in both languages,
+  through the existing decode path. The patch is `"keep"`, `"reset"` (no entry) or
+  `{"set": N}`; a bare number, `null` and other strings fail decode.
+- **Kinds.** Text and the leaf kinds have no `focus_entry` key, so a create naming it
+  fails decode, and a Rust-built non-View carrying one fails with `kind`. A non-keep
+  patch on any kind but View, on a root or on Raw is an apply `kind` error.
+- **Changes.** A real change sets `NodeChange::focus_group`, which reports both
+  declarations; equal values, keep and net-zero changes set nothing. It is no layout,
+  paint or accessibility change: nothing is published. Atomic rollback restores the
+  previous value.
+- **Native rule.** On entry into a group, the cell at the declared position is tried
+  first, for both directions alike. Its stop is a grid cell's: the cell itself, a nested
+  group's entry, or the first stop inside it in forward pre-order. A nested group's own
+  `focus_entry` applies only when that group is entered; positions count the declaring
+  View's children only. A position past the last child, or a cell with no stop (hidden,
+  unfocusable, closed, passive), yields nothing, and the rest of the entry order under
+  [Focus groups](#focus-groups) decides unchanged.
+- **Cost.** A group without the declaration costs exactly the undeclared entry walks,
+  with no extra visit. A declared one costs one sibling hop per position plus the cell's
+  stop, bounded by the number of children whatever the position, and never a scan of
+  the group. Nothing runs outside entry.
+- **JS.** `View.focusEntry` (also forwarded by Pressable) has the same rules. Text has
+  no such prop at the type boundary; at runtime a non-View, or a value that is not a
+  u32, throws `Invalid focusEntry on <type>`: in the render phase for a new node, so
+  before any batch, and at commit for an update. The emitter sends the
+  value when declared, `"reset"` when removed, and nothing when unchanged.
+  `DateCalendar` declares it on its grid only while the grid is paged away from the
+  value's month: the shown month's first day in range. The value's cell keeps
+  `selected` (and its accent from `selected_style`, below) throughout.
+- **Shared fixture.** `fixtures/protocol/focus-entry.json` holds the accept cases
+  (create with and without a group, set to 4294967295, keep, reset), a Text patch that
+  fails with `kind` and rolls back an earlier op, and the reject cases, each in a create
+  and in a patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
+
+#### `selected_style` on a selected cell
+
+`selected_style` keeps its wire shape (see [Style overlays](#style-overlays) for the
+overlay and its merge order, and [Selection](#selection) for list rows). A node's
+nearest row is the nearest node at or above it whose parent is a list (a list row) or
+declares `focus_group` (a cell), whichever is nearer. Ownership stops at nested lists
+and nested focus groups. A cell-owned overlay applies while:
+
+- the cell declares accessibility `state.selected: true`, and
+- retained focus is on the focus group or a descendant, the window is active, and the
+  surface holds GPUI focus.
+
+List-owned rows keep the list rule. Native applies and removes the overlay on focus
+moves, window activation and surface focus changes without any batch. This is AppKit's
+emphasized versus unemphasized selection, as a calendar's selected day shows it. A grid
+that focus never enters, such as a `focusable: false` overlay calendar, always shows the
+unemphasized base style.
+
+**Cost.** Native keeps nodes that declare the overlay in a side table, as for list
+rows. Before any commit has declared `selected_style`, each commit costs one flag test
+per change, plus one props lookup per created node, and no table exists. A commit
+rebuilds ownership only for rows it touched: a change of the cell's `accessibility`
+(where `selected` lives), its parent, `hidden` or the overlay, or of the group's
+`focus_group`, which re-owns the group's children. A rebuilt row invalidates only its
+owner's stamp. Per frame, each owning group costs one walk up from the focus target. The
+walk compares a stamp, so a frame whose stamps are unchanged visits no row. A stamp
+change restyles only the rows of that group whose state flipped, which is O(cells of
+that group) at most.
+
+**Nesting.** The nearer owner wins. A `selected_style` node inside a focus group's cell
+inside a list row follows the cell, not the row. No shipped component nests these.
+
+## Menu bars and window declarations
 
 ```json
 {"op":"menu_bar","root":0,"menu":null}
@@ -1155,21 +2468,25 @@ Initial mount example:
 {"op":"window","root":0,"title":null,"edited":false}
 ```
 
-Both targets must exist and be native roots (`missing` or `kind`, with `id`).
+`menu_bar` and `window` (v30) are root-scoped replacement declarations. Both targets
+must exist and be native roots (`missing` or `kind`, with `id`).
 Declarations replace whole values atomically with host changes; null restores the
 native default menu. `title: null` removes the retained window declaration and restores
 the native launch title and unedited indicator; `edited` is required and must be false
 with null. A string title also requires boolean `edited`. An explicitly empty title
-`""` declares an empty title. An absent window declaration preserves the native initial title.
-Storage is root-scoped; node records do not grow. Flags compare the final declaration
+`""` declares an empty title. An absent window declaration preserves the native initial
+title. Storage is root-scoped; node records do not grow. A change sets
+`ChangeSet::menu_bar` or `ChangeSet::window`. Flags compare the final declaration
 to its pre-commit value, so equal sets or changes reverted in a batch set no flag.
-Rollback restores declarations and their budgets.
+Rollback restores declarations and their budgets. A declaration-only change sends one
+commit batch.
 
 All objects are exact. `app_items` and `menus` are required arrays. Commands require
 safe-integer `item` and string `label`; `shortcut`, `checked` and `disabled` are optional
 (absence means no binding/false). Roles accept only `about`, `hide`, `hideOthers`,
 `showAll`, `quit`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `minimize`,
-`zoom`, `close`, `services`, with no overrides. Standard names are `edit` or `window`.
+`zoom`, `close`, `services`, with no overrides. Quit always quits without a JS veto or
+notification. Standard names are `edit` or `window`.
 If the declaration omits `edit`, native inserts standard Edit first after the App
 menu; if it omits `window`, native appends standard Window last. An empty `menus`
 array therefore preserves both standard menus. Explicit placements keep their order.
@@ -1184,22 +2501,24 @@ Decoders check depth before nested traversal; core validation walks iteratively.
 Shortcuts have exact `key` and `mods` fields. Keys are lowercase `a`–`z`, `0`–`9`,
 `-=[]\\;',./` and backtick, `f1`–`f20`, or `up down left right home end pageup
 pagedown escape space backspace delete`. Mods are a unique sorted subset
-in `cmd ctrl alt shift` order. Printable keys, including `space`, require cmd or ctrl. Bindings must be
-limited to 128 custom shortcuts across the whole declaration (including disabled
-commands), and unique across the declaration and the reserved native set: cmd-q, cmd-h, cmd-alt-h,
-cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c, cmd-v, cmd-a.
+in `cmd ctrl alt shift` order. Printable keys, including `space`, require cmd or ctrl.
+Bindings must be limited to 128 custom shortcuts across the whole declaration
+(including disabled commands), and unique across the declaration and the reserved
+native set: cmd-q, cmd-h, cmd-alt-h, cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c,
+cmd-v, cmd-a.
 
 Typed op errors are `{"code":"menu_bar","root":ID,"reason":REASON}` where reason is
-`count`, `depth`, `label`, `label_budget`, `shortcut`, `shortcut_count`, `duplicate_shortcut` or
-`duplicate_item`, and `{"code":"window_title","root":ID}`. Unknown names, keys and
-wrong types fail decode. A null title with `edited: true` is invalid (`window_title`).
-Bounded decoders may reject budget violations before apply.
+`count`, `depth`, `label`, `label_budget`, `shortcut`, `shortcut_count`,
+`duplicate_shortcut` or `duplicate_item`, and `{"code":"window_title","root":ID}`.
+Unknown names, keys and wrong types fail decode. A null title with `edited: true` is
+invalid (`window_title`). Bounded decoders may reject budget violations before apply.
 
 Selection is `{"node":0,"kind":"menu_select","item":17,"priority":"discrete"}`:
 ordered, targeted at the root, no JS on the native frame path. Tokens are safe integers,
 unique within each declaration and never reused during the session by JS. Each new
 send assigns fresh tokens; JS discards selections of stale tokens. Core does not
-retain a session history of tokens.
+retain a session history of tokens. Native mapping is in
+[the menu bar component doc](gpui/components/menu-bar.md).
 
 ### Menu bar from JS
 
@@ -1223,67 +2542,13 @@ rules, with `edited` defaulting to false. Before any title owner mounts, the
 launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
 to restore the launch title and clear the edited dot.
 
-## Style values
+## Leaf kinds
 
-| Type                       | Wire examples                                  | Constraints                                            |
-| -------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
-| Length                     | `"auto"`, `{"points":12}`, `{"percent":150}`   | Finite nonnegative numbers; magnitude at most 16777216 |
-| SignedLength               | `"auto"`, `{"points":-4}`, `{"percent":-50}`   | Finite signed numbers; magnitude at most 16777216      |
-| Color                      | `[255,0,0,255]`                                | Four integer channels in 0..255, straight RGBA         |
-| Padding                    | `[1,2,3,4]`                                    | Top/right/bottom/left, finite nonnegative points       |
-| Margin                     | `[-1,0,0,0]`                                   | Top/right/bottom/left, finite signed points            |
-| Inset                      | `[{"points":0},"auto","auto",{"percent":-10}]` | Top/right/bottom/left, each a SignedLength             |
-| Opacity                    | `0.5`                                          | Finite in inclusive 0..1                               |
-| Other numeric style values | `12`                                           | Finite nonnegative                                     |
-
-- Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
-- Measurements are logical points, independent of device scale.
-- Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
-- Auto min/max denotes unconstrained intrinsic/default bounds.
-- JS parses color strings. Core accepts only numeric channels; renderers normalize/premultiply as needed.
-- Every Style field is optional; absence selects these defaults.
-
-| Fields                                       | Type                                                                                  | Default                                   |
-| -------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------- |
-| direction                                    | `"row"` or `"column"`                                                                 | column                                    |
-| justify                                      | `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"` | start                                     |
-| align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
-| gap                                          | nonnegative number                                                                    | 0                                         |
-| padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
-| position                                     | `"relative"`, `"absolute"`                                                            | relative                                  |
-| inset                                        | Inset                                                                                 | ["auto","auto","auto","auto"]             |
-| width, height                                | Length                                                                                | auto                                      |
-| min_width, min_height, max_width, max_height | Length                                                                                | auto                                      |
-| grow, shrink                                 | nonnegative number                                                                    | 0, 1 respectively                         |
-| basis                                        | Length                                                                                | auto                                      |
-| background                                   | Color                                                                                 | transparent [0,0,0,0]                     |
-| border_width, border_radius                  | nonnegative number                                                                    | 0                                         |
-| border_color                                 | Color                                                                                 | transparent [0,0,0,0]                     |
-| transition_duration                          | integer milliseconds in 0..=10000                                                     | 0 (no transition)                         |
-| transition_easing                            | `"linear"`, `"ease_in"`, `"ease_out"`, `"ease_in_out"`                                | ease_in_out                               |
-| opacity                                      | number in 0..1                                                                        | 1                                         |
-| color                                        | Color                                                                                 | inherited or the system label colour      |
-| font_size                                    | nonnegative points                                                                    | inherited or 14                           |
-| font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
-| line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
-| text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
-| overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
-| cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
-
-- Transition fields are ordinary Style fields, including in focus, hover and pressed overlays. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
-- Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
-- Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Only point-to-point edges animate. Protocol v17 Edges accept finite point values only; auto and percentage margins are not representable (unsupported units fail validation rather than transitioning).
-- Text-only fields on Views are stored without effect, and so is `overflow` on Text.
-- JS rejects a style key it does not map, at commit and whatever its value: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View and `unsupported on Text` for `overflow` on Text. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Tansy does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
-- `position` and `inset` (v22) are layout fields on View and Text, including in overlays. `relative` keeps the box in flow and `inset` offsets it after flow layout without moving siblings; `absolute` takes it out of flow and places it by `inset` against its parent's padding box. Paint and hit order stay tree order; there is no `zIndex`. A list's direct children (rows) store both without effect, like their main-axis sizes. They are not animatable: a declared transition never animates them and they change instantly like every non-animatable field (there is no per-field transition list, so there is nothing to reject). Every node that is not absolute is the containing block of its absolute children, so an absolute box is always placed against its own parent. Absolute descendants of a list row take no part in the row's measured extent. A modal layer keeps its window-filling layout whatever `position` and `inset` it declares.
-- Decode rejects a non-finite inset value or one with magnitude above 2^24 in either unit, a tuple without exactly four entries, `null` anywhere, an object with zero, two or unknown keys, and any `position` other than the two names. Unlike width percentages, inset percentages can grow a box: an absolute box with both opposing insets set and an auto size in that axis is as large as its containing block minus both insets, so negative percentages multiply size along an ancestor path. The renderer's percentage growth bound counts them: in each axis where both insets are set and the size is auto, the factor is `1 - (start + end) / 100`, with point insets counting as 0%; past the 2^24 path bound, that axis's inset percentages become 0%.
-- `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
-- Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
-- Text fields inherit through nested Text only.
-- An absent `color` (v51) is not black. A Text whose own style and every enclosing Text leave it unset draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. A TextInput without `color` draws its value, caret and marked-text underline in the same label colour, as an editable `NSTextField` does on screen, and its placeholder in `NSColor.placeholderTextColor` (black at 0.5 in Light, white at 140/255 in Dark); a TextInput with an explicit `color` draws its placeholder in that colour at half its alpha. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. Native re-resolves both inks when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.** The window itself, unless the native host sets `Options.background`, is painted in the system window colour of its appearance (white in Light, `[30, 30, 30]` in Dark) and repaints with the inks, so an app with no background of its own needs no text colour; see the version 51 notes.
-- Opacity multiplies down the ancestor chain.
-- GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis and stretching absolute insets, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
-- Min greater than max is legal; renderer flex layout applies min precedence.
+Image, ActivityIndicator, Slider, Stepper and TextInput are leaves: Root and View are
+their only parents, and none of them takes children. The parent table, and the common
+props each leaf shares with View and Text, are in
+[Identities and content](#identities-and-content). This section states each leaf's own
+fields, native state, requests and events.
 
 ### Image
 
@@ -1300,22 +2565,27 @@ to restore the launch title and clear the edited dot.
 }
 ```
 
-Image is a leaf accepted by Root and View. It accepts no children; Text, Raw and
-TextInput cannot parent it. It shares the common style, hidden, hover/pressed/focus
-styles, press and focusable fields. All common defaults match View, including
-`focusable: false`. Scroll and list are View-only and fail Image decoding. Any
-padding field in Image's base style or any overlay (even zero padding) is an apply
-`kind` error. Use a wrapper View for padding. A patch changing scroll/list or
-input-only fields on an Image is also a `kind` error. Image-only patches on any
-other kind are `kind` errors; explicit `keep` is harmless.
+Image (v11) is a leaf accepted by Root and View. It accepts no children; Text, Raw and
+TextInput cannot parent it. It shares the common props the props table in
+[Identities and content](#identities-and-content) marks for Image. All common defaults
+match View, including `focusable: false`. Scroll and list are View-only and fail Image
+decoding. Any padding field in Image's base style or its `hover_style`, `focus_style` or
+`pressed_style` (even zero padding) is an apply `kind` error (`validate_image`). Core does
+not check `inactive_style` padding; JS rejects it. Use a wrapper View for padding. A
+patch changing scroll/list or input-only fields on an Image is also a `kind` error.
+Image-only patches on any other kind are `kind` errors; explicit `keep` is harmless.
 
 `source` is required on creation. Its exact shape is `{request, value}`. Request
 is an integer in 0..9007199254740991, independent of the node-ID allocation space.
-Value is exactly one of `{bundle: string}`, `{file: string}`, `{data: string}`;
-unknown, multiple or missing keys fail decoding. Bundle and file paths are relative
-to native-configured roots; JS cannot supply roots or grant file authority. URI
-syntax, path containment and format checks belong to the asset loader, not tree
-application. Only a successful commit schedules loading; failed batches start no I/O.
+Value is exactly one of `{bundle: string}`, `{file: string}`, `{data: string}`,
+`{"dropped":HANDLE}`; unknown, multiple or missing keys fail decoding. HANDLE (v33) is an
+integer in 1..4294967295, the opaque `handle` of a `drop_files` entry
+([File drops](#file-drops)); it contains no source-string bytes. Bundle and file paths
+are relative to native-configured roots; JS cannot supply roots or grant file authority.
+URI syntax, path containment and format checks belong to the asset loader, not tree
+application. Source strings use their own byte budgets
+([Atomicity and limits](#atomicity-and-limits)). Only a successful commit schedules
+loading; failed batches start no I/O.
 
 Patch `source` with `{"set":{"request":2,"value":{"file":"photo.jpg"}}}`
 as one unit. Omission or `keep` preserves it; `reset` is an apply `image_source`
@@ -1366,8 +2636,8 @@ Image pixels obey the recorded rectangular ancestor clips and accumulated ancest
 and own opacity. Radius is the box border radius minus the border width, clamped
 to zero and then to half the visible image's smaller dimension. GPUI rounds the
 intersection of the fitted image and content box: contain/center round the visible
-image rectangle, including letterboxed images. This is GPUI behaviour for v1,
-not a general rounded viewport mask. Rounded ancestors still clip rectangularly.
+image rectangle, including letterboxed images. This is GPUI behaviour, not a general
+rounded viewport mask. Rounded ancestors still clip rectangularly.
 
 Without a ready bitmap only the styled box paints. An atlas paint failure is retained
 as a typed native error and also paints only the box; that bitmap is not retried on
@@ -1390,6 +2660,10 @@ directory does not prevent startup: the runner supplies roots with no bundle gra
 and bundle sources emit `image_error` with code `denied`. The runner grants no file
 root. Embedders without configured roots also deny bundle and file sources. Data
 URIs always use the bounded PNG/JPEG loader, even without any roots or grants.
+A dropped handle resolves only through the window's native drop session
+([file drop](gpui/components/file-drop.md#handles-and-images)). Unknown or evicted
+handles fail loading with the sanitized `not_found` image code; image request
+identities and budgets are the same as for the other source variants.
 The native surface owns an equality-checked cache keyed by the exact tagged source
 value, under its fixed native root grants (no path normalization, timestamp or file
 content revalidation). Equal concurrent sources share one decode, including A→B→A
@@ -1449,14 +2723,17 @@ when the mounted Image's latest committed request matches the event. Destroyed,
 hidden, superseded requests and absent handlers are discarded. Handler changes
 alone emit nothing when event interest stays the same.
 
-### ActivityIndicator (v14)
+A real change of `source`, `resize_mode`, `load_start`, `load` or `error` sets
+`NodeChange::image`.
+
+### ActivityIndicator
 
 `{"activity_indicator":{"animating":true,"style":{"width":{"points":20},"height":{"points":20},"color":[153,153,153,255]}}}`
 
-A leaf accepted by Root and View only; it cannot contain children. It accepts common
-`style`, `hover_style`, `pressed_style`, `focus_style`, `hidden`, `press`, `focusable`
-(default false) and `accessibility` props. `scroll` and `list` fail decode. Rust-built
-declarations carrying either fail apply with `kind`.
+ActivityIndicator (v14) is a leaf accepted by Root and View only; it cannot contain
+children. It accepts common `style`, `hover_style`, `pressed_style`, `focus_style`,
+`hidden`, `press`, `focusable` (default false) and `accessibility` props. `scroll` and
+`list` fail decode. Rust-built declarations carrying either fail apply with `kind`.
 
 `animating` is boolean, defaults to true, and patches with `"keep"`, `"reset"`
 (restores true), or `{"set":BOOLEAN}`. A non-keep `animating` patch on another kind
@@ -1482,8 +2759,8 @@ Animation never calls JS. Only painted, visible, nontransparent running arcs req
 a next frame, coalesced to one request per surface. Stopping paints no arc and
 requests no further frames; background and border remain. Hidden nodes have no box.
 GPUI reduce motion paints a static arc at angle zero without frame requests;
-resuming restores the shared phase. The pinned GPUI reduce-motion flag is not wired
-to the platform preference.
+resuming restores the shared phase. GPUI's reduce-motion flag follows the platform
+Reduce motion preference ([appearance](gpui/components/appearance.md#reduce-motion)).
 
 While animating, the implicit accessibility role is ProgressIndicator with no numeric
 value (indeterminate). A stopped indicator publishes nothing unless it declares a
@@ -1491,7 +2768,7 @@ role or label; a label alone publishes a named Group, preserving explicit author
 intent without announcing ongoing progress. Declared roles always win, including
 `none`; accessibility-hidden nodes remain omitted. There is no default label.
 
-### Slider (v17; controlled mode v18)
+### Slider
 
 ```json
 {
@@ -1510,12 +2787,12 @@ intent without announcing ongoing progress. Declared roles always win, including
 }
 ```
 
-Slider is a leaf accepted by Root and View only, with no children. Common props are
-those of Image: style, hover/focus/pressed overlays, hidden, press, accessibility and
+Slider (v17) is a leaf accepted by Root and View only, with no children. Its common
+props are style, hover/focus/pressed overlays, hidden, press, accessibility and
 focusable (default **true**). Scroll and list keys fail decode; Rust declarations
 carrying them fail apply with `kind`. A non-keep slider-only patch on another kind
 fails apply with `kind`. Native paint, pointer, keyboard and accessibility behaviour
-is described after the event shapes below.
+is described after the event shapes below and in [slider](gpui/components/slider.md).
 
 - `min`, `max`, `step`, `default_value`, `value`: finite numbers of magnitude at most
   9007199254740991 (2^53−1), including fractions. `step` must be nonnegative.
@@ -1564,13 +2841,13 @@ accessibility changes produce only value snapshots. Missing/extra fields and a
 contradictory priority fail decode. Slide events require the `slide` subscription;
 value changes require `value_change` or controlled mode; sync replies always post. The transport must deliver the newest value
 before a later slide_end, allowing completion callbacks to use that value.
-Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. Controlled requests follow the revision rules below.
+Events reach JS over each slider's `value` channel ([host](host.md)). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. Controlled requests follow the revision rules below.
 
 While a slider that is not disabled is focus-visible (the rule that applies `focus_style`: Tab, or a key on a pointer-focused slider, never a click alone, and never in an inactive window), the renderer draws a 2-point ring in the fill colour just outside the thumb. The ring is paint only: thumb, track, layout and hit area keep their geometry. A slider that declares a non-empty `focus_style` gets no native ring; its overlay is the indicator.
 
-#### Controlled Slider (v18)
+#### Controlled Slider
 
-A numeric `value` on create fixes controlled mode and initializes the native state
+A numeric `value` on create (v18) fixes controlled mode and initializes the native state
 with the same clamp/snap rule as `default_value`. The declaration is historical,
 never the live value. `value` together with any explicit `default_value` (including
 zero) returns `slider_mode`. Every non-keep `value` patch on a mounted slider, in
@@ -1611,15 +2888,17 @@ by both wire decoders before application.
   predicted revision, and sends at most one request against that revision. A sync
   snapshot updates its observed value/revision and never calls `onValueChange`.
 
-### Stepper (v38)
+### Stepper
 
 `{"stepper": {"min": 0, "max": 59, "step": 1, "wraps": true, "autorepeat": true}}`
 
-Stepper is an **arrows-only** numeric leaf, with no native numeric readout and no
-children. Root and View are its only valid parents. Common fields are `style`,
-`hover_style`, `pressed_style`, `focus_style`, `hidden`, `focusable` (default true)
-and `accessibility`. Press, scroll, list, layer, container fields and Slider-only
-fields are forbidden, even when explicitly set to their defaults.
+Stepper (v38) is a leaf with no children. Root and View are its only valid parents. A
+numeric Stepper is **arrows-only**, with no native numeric readout
+([stepper](gpui/components/stepper.md)); a date Stepper is a native date field
+([Date mode](#date-mode)). Common fields are `style`, `hover_style`, `pressed_style`,
+`focus_style`, `hidden`, `focusable` (default true) and `accessibility`. Press, scroll,
+list, layer, container fields and Slider-only fields are forbidden, even when explicitly
+set to their defaults.
 
 - `min`, `max`, `step`, `value`, `default_value` are finite numbers with magnitude
   at most 9007199254740991, including fractions. `step` is strictly positive;
@@ -1637,8 +2916,9 @@ fields are forbidden, even when explicitly set to their defaults.
 - The flat patch envelope shares min/max/step/value/default_value/disabled/value_change
   with Slider (and string value/default_value with TextInput). Consequently a zero
   step patch can decode for Slider; applying it to Stepper returns `stepper_range`.
-  Stepper adds keep/reset/set `wraps` and `autorepeat` fields. Other target kinds
-  reject non-keep Stepper-only flags with `kind`.
+  Stepper adds keep/reset/set `wraps` and `autorepeat` fields, and a `date` field
+  whose patch rules are under [Date mode](#date-mode). Other target kinds reject
+  non-keep Stepper-only flags with `kind`.
 
 `{"op":"set_stepper_value","id":65536,"expected_revision":3,"value":7}`
 
@@ -1710,18 +2990,71 @@ requests preserve an active hold and its cadence; stale requests leave it unchan
 Native revision exhaustion reports a rendering diagnostic once and ends repetition,
 keeping the value.
 
-### TextInput (v10; controlled mode v13; multiline v21)
+#### Date mode
 
-`{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.
+```json
+{
+  "stepper": {
+    "min": -719162,
+    "max": 2932896,
+    "value": 20772,
+    "date": { "arrows": true },
+    "value_change": true
+  }
+}
+```
+
+A Stepper with `date` (v46) is a Gregorian date field whose value is an epoch day.
+Native draws and drives it ([date picker](gpui/components/date-picker.md)).
+
+- `date` is an optional exact object. Its one optional field is `arrows` (boolean, default
+  true). `{}` is valid. Null, unknown keys and wrong types fail decode in both languages.
+  `date` is Stepper-only: other kinds' create props fail decode on it, and a non-keep
+  `date` patch on another kind returns `kind`, like the other Stepper-only flags.
+- **Presence fixes the mode at creation**, as TextInput `multiline` does. On a date
+  Stepper, `{"set": DATE}` replaces the config. `reset`, or any non-keep `date` patch on
+  a numeric Stepper, fails with `stepper_mode`.
+- **Numbers.** In date mode, min, max, value, default_value and every requested value must
+  be integers in **[-719162, 2932896]** (0001-01-01..9999-12-31). Anything else fails apply
+  with `stepper_range`. Ignored default values are still validated. Defaults in date mode,
+  including for a reset of min or max: min -719162 and max 2932896. Absent value and
+  default_value start at clamp(**0**) = 1970-01-01. JS always sends one, so this only fixes
+  the wire. `step`, `wraps` and `autorepeat` are stored. Step and wraps remain validated and
+  stored for wire compatibility, but date mode never reads `step` or `wraps`; `autorepeat`
+  still governs held arrows.
+- **Requests** use `set_stepper_value` unchanged, with the same check order and replies, and
+  clamp to [min, max]. Stale requests resync before date validation; current requests
+  validate date range and integrality before clamping. **Events** use `value_change`
+  unchanged: the value is the epoch day and `sync` keeps its meaning.
+- **Check order.** The date steps are part of the Stepper create, patch and
+  `set_stepper_value` orders under [Check order](#check-order).
+- **Shared fixture.** `fixtures/protocol/stepper-date.json` holds the civil-date arithmetic:
+  days↔civil conversion at the range ends, leap years, carry and clamp, plus digit-typing
+  rows (pending, complete, rejected outcomes) that only Rust checks. Rust and TS (the JS ISO
+  helpers) both run the arithmetic.
+
+Typed input validates each append against the current other segments. A
+rejected append leaves the previous buffer and asks the renderer to commit it.
+Leading zero prefixes are allowed; committing an all-zero prefix leaves the
+stored value unchanged (month/day zero is never stored). An empty buffer also
+leaves the stored value unchanged. Commit sets a literal year (99 means
+0099), truncates the day after a year/month change, then clamps min/max.
+Backspace removes a digit, including to an empty buffer. The segment cursor and the
+pending digit buffer live on the focused Stepper's state in the renderer, not in core.
+Timers and separators are renderer concerns; core contains neither.
+
+### TextInput
+
+`{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf (v10). Root and View accept TextInput children; Text and TextInput do not. Inputs share the common props the props table in [Identities and content](#identities-and-content) marks for TextInput. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip. The field's look is in [text input](gpui/components/text-input.md).
 
 - `default_value`: string, default empty. Initializes the core node's owned `editing::EditState` once, with a caret at EOF and edit revision zero. Later patches are validated but ignored, including reset. The prop is never the live buffer. Remount to reinitialize.
-- `value`: string, optional. Present on create, it makes the input **controlled** (see Controlled TextInput) and initializes the edit state exactly as `default_value` would: that text, a caret at EOF, edit revision zero. It obeys the same string rules as `default_value` and is retained, like it, as historical declaration data that is never the live buffer.
+- `value`: string, optional. Present on create, it makes the input **controlled** (v13; see [Controlled TextInput](#controlled-textinput)) and initializes the edit state exactly as `default_value` would: that text, a caret at EOF, edit revision zero. It obeys the same string rules as `default_value` and is retained, like it, as historical declaration data that is never the live buffer.
 - `placeholder`: string, default empty; patchable. Initial text (`default_value` or `value`) and placeholder reject CR, U+2028 and U+2029, and also LF in single-line mode, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
-- `multiline`: optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000; minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit.
-- `combobox` (v44): optional exact object `{list?: NodeId, button?: NodeId}`. Both IDs decode by range only; dangling and self links and `{}` are legal. Null, arrays, unknown keys and wrong types fail decode. Single-line only: a create with `multiline`, or any non-keep combobox patch on a multiline input, returns `input_mode`. Keep preserves it, reset removes it, set replaces it. A real change sets `NodeChange::input`; equal values set nothing. Rollback restores the declaration. Native behavior follows in later stages.
+- `multiline` (v21): optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000; minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit. Controlled revisions, selections, events and byte budgets are the same in both modes.
+- `combobox` (v44): optional exact object `{list?: NodeId, button?: NodeId}`. Both IDs decode by range only; dangling and self links and `{}` are legal. Null, arrays, unknown keys and wrong types fail decode. Single-line only: a create with `multiline`, or any non-keep combobox patch on a multiline input, returns `input_mode`. Keep preserves it, reset removes it, set replaces it. A real change sets `NodeChange::input`; equal values set nothing. Rollback restores the declaration. Native behaviour of the links is in [combobox](gpui/components/combobox.md).
 - `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
 - `max_length_utf16`: optional integer in 0..=1,048,576, counted in UTF-16 code units (a surrogate pair is two). Like a browser `maxlength`, it bounds what is _added_: native insertions, initial text and `set_input_state` text. A patch that lowers it below the live text succeeds and keeps that text unchanged (no truncation, no error, no edit revision), because the user may have typed past the new limit before JS saw the edit; deletions are then always allowed, and an edit that inserts text is refused unless its result fits the limit. Reset removes the limit. An oversized limit, initial text over the limit at creation and request text over it return `input_text`.
-- `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. JS dispatch wiring comes in D6.
+- `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. The `change_text` and `submit` event shapes and their delivery are in [Events](#events).
 - **Mode is fixed at creation.** A create with `value` and a non-empty `default_value` returns `input_mode`; an empty `default_value` is its default and equals absence, so it never conflicts (serialized declarations always carry `default_value`, possibly empty). On a mounted input any `value` patch other than `"keep"` returns `input_mode`, in either mode, and so does a `default_value` set to a non-empty string on a controlled input. Later controlled values travel only as `set_input_state`. Remount to switch modes.
 - Input props use the normal keep/reset/set patch format. Input-only fields on other kinds return `kind`. The reserved `secure` field remains a decode failure. A malformed later op restores input props, edit constraints, byte accounting and all earlier mutations.
 - `Tree::edit_state(id)` borrows the live native buffer for an input or returns None for other/missing nodes, including after destruction. `Tree::edit_input(id, EditCommand)` is the single native edit path (keys, the platform text handler and pointer selection all use it or `Tree::set_selection`); it is not reachable from the protocol and never changes the tree revision.
@@ -1738,7 +3071,7 @@ keeping the value.
 - **Marked text** is underlined: one logical pixel in the text colour along the bottom of the line box, exactly under the marked range.
 - `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations. `NodeChange::input_reply` reports a `set_input_state` reply (see below); it is the only flag that marks a change of live edit state made by a batch.
 
-### Controlled TextInput (v13)
+### Controlled TextInput
 
 A controlled input's live text is still native: Rust edits it, echoes keystrokes immediately and never waits for JS. JS's `value` is a _request_ computed against the last native state JS observed, identified by the field's edit revision (the `revision` of `change_text`, never the tree revision).
 
@@ -1759,6 +3092,193 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 - **JS contract (wrapper).** For multiline inputs, normalize the value before comparison or requests: CRLF becomes one LF; CR, U+2028 and U+2029 each become LF. Memoize by string identity so unchanged values incur no normalization scan. A `sync: true` snapshot updates the wrapper's native text and revision and never calls `onChangeText`. After any snapshot and in every commit the wrapper compares its `value` prop with the native text and, if they differ and no composition is reported, sends one `set_input_state` against the last reported revision, unless it already sent one against that revision: every request that changes state is answered by a snapshot with a later revision, so a second request against the same revision could only be stale. It never predicts a revision a snapshot has not reported. The request carries `value` as `text` and a `selection` mapped from the last reported native selection, so a transform or a rejected keystroke does not move the caret to the end: the wrapper finds the common UTF-16 prefix and suffix of native text and `value`, without overlap (their combined length is at most the shorter text length). An endpoint at or after the native suffix boundary keeps its distance from the end; otherwise, an endpoint within the nonempty prefix (including its end boundary) keeps its offset; any endpoint in the changed middle maps to the end of the new middle. The suffix takes precedence at an empty middle, so a rejected deletion restores the caret after the restored text. This also maps an empty native text to the end of `value`. Each mapped endpoint moves back to the start of a surrogate pair it would split. Direction is kept. The request travels in a React commit's batch: when the application's state did not change (the parent ignored the keystroke), the `TextInput` component re-renders itself so the commit exists. Within that batch the request precedes a patch that lowers `max_length_utf16` and follows one that raises or removes it, so it is checked against the limit that admits it.
 - **Replies in post order.** Native posts the replies of a batch right after applying it, before the focus events (a blur of a now hidden input) that batch causes and before any composition commit it forces.
 
+## File drops
+
+Native resolves the drop target, applies its overlay and builds the payload. The
+native behaviour is in [file drop](gpui/components/file-drop.md).
+
+- View-only `drop` is exactly `{"files":true}`. Empty objects, false, null,
+  arrays and unknown keys fail decode. It uses keep/reset/set patches; reset
+  removes interest. A real change sets `NodeChange::press` (hit regions).
+  Non-View creates reject the key; non-keep patches on non-Views, Raw or roots fail
+  with `kind`. Equal and net-zero updates leave flags clear; failed batches restore
+  declarations and flags atomically.
+- View-only `drop_style` styles the resolved target (see [Style overlays](#style-overlays)).
+- An Image can show a dropped file through its `{"dropped":HANDLE}` source (see [Image](#image)).
+- List reordering is the other drag-and-drop outcome (see [Reordering](#reordering)).
+
+A drop posts one ordered, discrete `drop_files` event to the receiving View:
+
+```json
+{
+  "node": 65536,
+  "kind": "drop_files",
+  "x": 120,
+  "y": 44,
+  "files": [{ "name": "photo.jpg", "handle": 7, "path": null }],
+  "total": 1,
+  "priority": "discrete"
+}
+```
+
+Coordinates have the context-menu point bounds (finite, magnitude <= 16777216). There
+are 0..256 entries (`MAX_DROP_FILES`); each name is 1..1024 UTF-8 bytes
+(`MAX_DROP_NAME_BYTES`), without slash or NUL. Handles are integers in 1..4294967295.
+Each required `path` is null or an absolute, NUL-free path of at most 4096 UTF-8 bytes
+(`MAX_DROP_PATH_BYTES`). The sum of name and non-null path bytes is at most 262144
+(`MAX_DROP_BYTES`). `total` is a u32 at least the entry count, including files omitted
+by native caps. Native admits entries in pasteboard order until the next would exceed a
+cap; empty entries with a positive total are legal. Event payload byte accounting
+charges all name and path bytes. Decode and queue rules are under [Events](#events).
+
+The native packager policy (`HostApiPolicy`, see
+[Policy, rates and errors](#policy-rates-and-errors)) has `file_drops=true` and
+`reveal_dropped_paths=false` by default. The first gates file-drop targets,
+styles and events; the second alone permits non-null paths. OTA bundles cannot
+change these grants. Only names and opaque handles reach JS by default; no size,
+kind or bytes are exposed. A native session holds at most 4096 live handles
+(`MAX_DROP_HANDLES`), evicting whole drops oldest-first.
+
+## Host services
+
+Alert, Clipboard and Linking are imperative host services, independent of Batch, Op,
+Event and tree revision. They emit no commit, batch, revision or node event. Every
+request names the sole native startup root as `root`. Native rejects a request with any
+other root, or when more than one native root exists. Exact-object/key policy follows batches. Undefined is
+never a request payload. No request IDs cross JS: native `AlertRequestId`,
+`ClipboardRequestId` and `LinkRequestId` tokens are monotonic, never wrap, and have
+distinct identity spaces, separate from each other and from node IDs. Each service
+family has one outstanding operation, including completion waiting for JS. The host
+functions, admission, slots, Promise scheduling and ordering against node events are in
+[host.md](host.md); the app-facing `Alert`, `Clipboard` and `Linking` APIs are in
+[host-apis.md](host-apis.md).
+
+### Alert
+
+The Alert service is `__tansy.alert`, present since host interface 2. The exact request is
+`{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"}],level:"info"|"warning"|"critical"}`.
+It has 1–3 buttons (at most one cancel); destructive is rejected. Title/message/label
+limits are 4096/16384/256 UTF-8 bytes, and the combined payload is bounded at 21248
+bytes before display-string copying. Empty message is absent; title or message must be
+nonempty. NUL/lone surrogates and CR/LF in labels are rejected.
+
+A second alert while one is outstanding throws Busy synchronously. Owned AlertResult is
+button(index) or dismissed(window_closed/native_cancelled); AlertServiceError is
+invalid_button/submission, represented by a rejected JS Error's stable code. Alert
+replies occupy a dedicated reliable slot outside EventLog. Fatal/shutdown wins.
+Completion runs as a later JS task and can overtake queued input, but it has no ordering
+fence against node events: an Event posted after a ready completion may run first
+([host.md](host.md), Tasks and ordering). Ordering within EventLog is unchanged.
+
+### Clipboard
+
+Clipboard requests are exactly `{root,op:"get_string"}` or
+`{root,op:"set_string",text}`. Get resolves a string and set resolves undefined.
+
+Clipboard text is at most 1048576 UTF-8 bytes, permits NUL/CR/LF and valid Unicode,
+and rejects lone surrogates before copying. No coercion, truncation, rich text,
+image or synthesized path support. Read remains unavailable even with a native grant:
+no bounded AppKit read was established, so a granted get rejects `unavailable`. A future
+bounded backend must reject invalid UTF-8 rather than replace it. Native Edit commands
+remain independent of these grants.
+
+### Linking
+
+Linking requests are exactly `{root,op:"open_url"|"can_open_url",url}`. Open resolves
+undefined and can-open resolves boolean.
+
+URLs are primitive strings of 1..8192 UTF-8 bytes, with no lone surrogates,
+NUL, literal whitespace, C0/C1 controls, backslashes, malformed percent escapes or
+percent-encoded C0/DEL. No double decoding. Require an absolute scheme; HTTP(S)
+requires a nonempty host and forbids credentials. Mailto is address-only, nonempty,
+without query or fragment. The core wire validator (`validate_url`) is a lexical
+admission check; `check_url` then applies the closed grammar below and the policy.
+
+The closed grammar accepts ASCII DNS labels (1..63 alphanumeric/hyphen
+bytes, no edge hyphens, at most 253 bytes excluding an optional trailing dot),
+canonical dotted IPv4 or bracketed IPv6 without a zone identifier. Numeric-ending
+(including hexadecimal) hosts must parse as canonical IPv4. An explicit port is decimal
+in 0..65535 and cannot be empty. HTTP(S) tails use RFC 3986 ASCII
+unreserved/sub-delimiter characters, plus `:`, `@`, `/`, `%`, `?` and at most one `#`;
+escapes remain encoded. Unicode hosts/paths must be supplied as ASCII IDNA/percent-encoded
+URI text. Mailto accepts one ASCII dot-atom local part and a DNS/IPv4 domain, with no
+percent escapes, address lists, quoted local parts, headers, query or fragment. The local
+part uses ASCII letters, digits and `!$&'*+-/=_~.` only (no `` ` { | } ^ ``) and cannot
+start with `//`, so the platform URL parser never rewrites an accepted address. Scheme
+matching is ASCII case-insensitive; host case and the exact checked input are preserved.
+
+The macOS adapter parses the exact checked string into the `NSURL` it dispatches, and
+rejects it with `invalid_argument` when Foundation reads its string, scheme, host or
+port differently, or finds credentials or a base URL.
+
+### Policy, rates and errors
+
+Native `HostApiPolicy` is launcher configuration, never a commit prop or a JS API. It
+defaults to read_clipboard=false, write_clipboard=true and HTTPS only; HTTP/mailto need
+explicit native grants. Its `file_drops` and `reveal_dropped_paths` grants are under
+[File drops](#file-drops). File/javascript/data/custom schemes are always denied.
+Syntactically valid denied can-open resolves false without OS probing; open rejects
+denied. Invalid syntax/type/size rejects. A missing backend rejects with unavailable;
+OS refusal rejects open_failed. Open success means OS acceptance, never page load.
+Clipboard write success means best-effort submission, never persistence.
+
+Stable own Error.code values are invalid_argument, too_large, invalid_utf8, busy,
+rate_limited, not_ready, invalid_root, reentrant, stopped, window_closed, unavailable,
+permission_denied, submission, open_failed, token_exhausted and denied
+(`HostApiError::code`; meanings in [host-apis.md](host-apis.md)). Messages are bounded
+and generic and never include URL or clipboard contents. Native completion rejects
+stale/duplicate IDs, mismatched result kinds and oversize text with typed reply errors
+(`HostApiReplyError`).
+
+Policy and rate checks precede native copies/OS work. Clipboard and can-open each allow
+10 admissions/second, burst 2 (`HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`); open
+allows 1/second, burst 1 (`HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`), at most 60
+accepted opens/session (`MAX_SESSION_URL_OPENS`). Busy, invalid, denied and lifecycle
+failures consume no admission tokens; admitted OS failures do. Native clocks own token
+buckets; open session caps are rechecked at execution.
+
+## Ordered operations
+
+A Batch is `{"version":53,"ops":[]}`. Both fields are required.
+
+| Op                 | Exact example                                                                                              | Semantics                                                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| create             | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                                              |
+| patch              | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                                                  |
+| text               | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                                                   |
+| append             | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                                           |
+| insert             | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                                                   |
+| remove             | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                                           |
+| destroy            | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                                           |
+| menu_bar           | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see [Menu bars](#menu-bars-and-window-declarations))            |
+| window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration (see [Menu bars](#menu-bars-and-window-declarations))                              |
+| scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see [Lists](#lists))                                                                 |
+| list_rows          | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed or selectable list (see [Windowed lists](#windowed-lists))      |
+| set_list_selection | `{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[]}`                                 | Conditionally replace selection in the final logical row space (see [Selection](#selection))                           |
+| set_split_pane     | `{"op":"set_split_pane","id":65540,"size":320}`                                                            | Command a pane's live size, collapsed state or both (see [Split views](#split-views))                                  |
+| set_stepper_value  | `{"op":"set_stepper_value","id":65536,"expected_revision":3,"value":7}`                                    | Conditionally replace a controlled Stepper value (see [Stepper](#stepper))                                             |
+| set_slider_value   | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see [Controlled Slider](#controlled-slider))                   |
+| set_input_state    | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see [Controlled TextInput](#controlled-textinput)) |
+
+- Execute in array order; referenced nodes must already exist at that point.
+- Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
+- Later references to destroyed descendants fail.
+- `scroll_list` is a one-shot request, at most one per list per batch. It is validated against the final tree of the batch and reported through `ChangeSet::list_scrolls`, never retained.
+
+Initial mount example:
+
+```json
+{
+  "version": 53,
+  "ops": [
+    { "op": "create", "id": 65536, "kind": { "text": {} } },
+    { "op": "create", "id": 65537, "kind": { "raw": "0" } },
+    { "op": "append", "parent": 65536, "child": 65537 },
+    { "op": "append", "parent": 0, "child": 65536 }
+  ]
+}
+```
+
 ## Events
 
 | Message     | Exact example                                                                                                                                                                   |
@@ -1773,31 +3293,63 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
 | Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
-| List range  | `{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"priority":"continuous"}`                                                                      |
+| List range  | `{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"drag":null,"priority":"continuous"}`                                                          |
 | Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false,"priority":"discrete"}`            |
+| Reorder     | `{"node":65536,"kind":"reorder","row":65601,"from":3,"to":7,"input":"pointer","priority":"discrete"}`                                                                           |
+
+Every event is `{node, kind, ...payload, priority}`. The kinds, with the section that
+specifies each one:
+
+| Kind                               | Payload fields                                                    | Specified in                                                            |
+| ---------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `press`                            | none                                                              | [Events](#events)                                                       |
+| `focus`, `blur`                    | none                                                              | [Focus and keyboard](#focus-and-keyboard)                               |
+| `key_down`                         | `key`, `modifiers`, `repeat`                                      | [Focus and keyboard](#focus-and-keyboard)                               |
+| `key_up`                           | `key`, `modifiers`                                                | [Focus and keyboard](#focus-and-keyboard)                               |
+| `submit`                           | none                                                              | [Events](#events), [TextInput](#textinput)                              |
+| `change_text`                      | `text`, `revision`, `selection`, `composing`, `sync`              | [Events](#events), [Controlled TextInput](#controlled-textinput)        |
+| `request_close`, `show`, `dismiss` | none                                                              | [Events](#events), [Layers](#layers)                                    |
+| `context_menu`                     | `x`, `y`                                                          | [Events](#events)                                                       |
+| `menu_select`                      | `item`                                                            | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
+| `list_range`                       | `revision`, `start`, `end`, `focus`, `drag`                       | [Windowed lists](#windowed-lists)                                       |
+| `selection_change`                 | `revision`, `rows_revision`, `ranges`, `anchor`, `cursor`, `sync` | [Selection](#selection)                                                 |
+| `row_action`                       | `row`, `index`                                                    | [Selection](#selection)                                                 |
+| `reorder`                          | `row`, `from`, `to`, `input`                                      | [Events](#events), [Reordering](#reordering)                            |
+| `disclosure`                       | `rows_revision`, `index`, `action`, `recursive`, `input`          | [Outlines](#outlines)                                                   |
+| `split_change`                     | `panes`, `active`                                                 | [Split views](#split-views)                                             |
+| `value_change`                     | `value`, `revision`, `sync`                                       | [Slider](#slider), [Stepper](#stepper)                                  |
+| `slide_start`, `slide_end`         | none                                                              | [Slider](#slider)                                                       |
+| `image_load_start`                 | `request`                                                         | [Image](#image)                                                         |
+| `image_load`                       | `request`, `width`, `height`                                      | [Image](#image)                                                         |
+| `image_error`                      | `request`, `code`                                                 | [Image](#image)                                                         |
+| `drop_files`                       | `x`, `y`, `files`, `total`                                        | [File drops](#file-drops)                                               |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text, slider, layer and context_menu events use discrete only.
+- Priority classes are discrete, continuous and default. The [Event delivery](#event-delivery) table gives each kind's class.
 - Future event variants own their payload data; press has no payload field.
 - `change_text` is a full snapshot of a native editable field after a text, selection or composition change, or a reply to `set_input_state`. All five payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
   - `revision`: the field's edit-state revision, an integer in 0..=2^53−1 (`MAX_EDIT_REVISION`). It is not the tree revision. Snapshots of one node never arrive with a decreasing revision.
   - `selection`: `{anchor, head}` in UTF-16 code units of `text`. `anchor == head` is a caret; `head < anchor` is a backward selection. Each endpoint is an integer no greater than the UTF-16 length of `text` and never falls inside a surrogate pair.
   - `composing`: the marked (input-method composition) range `{start, end}` in UTF-16 code units of `text`, or `null` when no composition is in progress. The field is required even when `null`. `start <= end`, `start == end` is an empty mark, and both ends obey the selection endpoint rules.
-  - `sync`: boolean. `true` only for a `set_input_state` reply (acknowledgement or resync) that carries no native edit JS has not already been sent; JS then updates its revision bookkeeping and never calls the user's handler. Every native edit snapshot is `false`. A field is needed because JS cannot tell a reply from an edit by revision alone: a resync re-publishes a revision that may also be an undelivered native edit, and latest-value delivery may merge the two (see Event delivery).
+  - `sync`: boolean. `true` only for a `set_input_state` reply (acknowledgement or resync) that carries no native edit JS has not already been sent; JS then updates its revision bookkeeping and never calls the user's handler. Every native edit snapshot is `false`. A field is needed because JS cannot tell a reply from an edit by revision alone: a resync re-publishes a revision that may also be an undelivered native edit, and latest-value delivery may merge the two (see [Event delivery](#event-delivery)).
 - Decoders in both languages reject a `change_text` with a missing or wrongly typed field (including a non-boolean `sync`), a `null` field other than `composing`, an extra field (including in `selection` or `composing`), an array in place of `selection` or `composing`, a fractional, negative or unsafe revision, oversize text, an unpaired surrogate, an out-of-range or pair-splitting selection endpoint, or a reversed, out-of-range or pair-splitting composing range.
-- `change_text` is latest-value (see Event delivery), so a handler may see revision 3 and then revision 7. The skipped states are not recoverable and need not be, because each snapshot is complete.
+- `change_text` is latest-value (see [Event delivery](#event-delivery)), so a handler may see revision 3 and then revision 7. The skipped states are not recoverable and need not be, because each snapshot is complete.
 - Native emits press for a live interested View/Text on keyboard/pointer activation, and for a live interested TextInput on pointer activation only; no native bubbling.
-- JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers. TextInput `change_text` calls `onChangeText(text, {revision, selection, composing})` with the received metadata unchanged (from v13 the controlled-input wrapper skips the call for `sync: true`); `submit` calls `onSubmit()`. Discrete handlers run with `flushSync` semantics, so their state updates commit before any later discrete handler runs, including when default-priority work is pending.
+- JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers. TextInput `change_text` calls `onChangeText(text, {revision, selection, composing})` with the received metadata unchanged (the controlled-input wrapper skips the call for `sync: true`; see [Controlled TextInput](#controlled-textinput)); `submit` calls `onSubmit()`. Discrete handlers run with `flushSync` semantics, so their state updates commit before any later discrete handler runs, including when default-priority work is pending.
 - JS discards events for destroyed/unmounted targets or absent handlers.
-- Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see Hover, pressed and cursor).
-- Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding (it needs animation, a later stage). A static indicator bar is drawn along each scroll axis whose content overflows; it does not fade and cannot be dragged yet.
-- Future measure APIs read a published layout snapshot on JS, never synchronously enter the main thread.
+- Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see [Hover, pressed and cursor](#hover-pressed-and-cursor)).
+- Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding. An indicator bar is drawn along each scroll axis whose content overflows; it has no hit region, so it cannot be dragged ([scroll indicators](gpui/components/scroll-indicator.md)).
+- Future measure APIs read a published layout snapshot on JS, never synchronously enter the main thread. There is no native frame callback into JS.
 
-`menu_select` (v30) is `{node:ROOT,kind:"menu_select",item:TOKEN,priority:"discrete"}`,
-an ordered custom-menu selection. Root and token are safe integers; stale tokens are
-ignored by JS. There is no native frame callback into JS.
+Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules below require preceding latest text snapshots to arrive before submit.
+
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost blocking layer to close (the cancel keys under [Layers](#layers)). `show` reports that a modal or sheet finished appearing. `dismiss` reports that a modal or sheet whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under [Layers](#layers); `request_close` follows the cancel-key rule under [Layers](#layers).
+
+`context_menu` (v24) is an ordered, discrete event whose node is a View or Text (inline spans included) with `context_menu: true`. Its payload is exactly `x` and `y`, the request point in window logical points: finite numbers of magnitude at most 2^24 (16,777,216), integral or fractional. Decoders in both languages reject a missing, `null`, non-numeric, non-finite or out-of-range coordinate, any extra field (including a `point` array in place of `x` and `y`) and a contradictory or missing priority. Native posts it on secondary-button press-down and on Control + primary press-down (the macOS secondary click). The target is the topmost hit region under the pointer with `context_menu`, walking down through regions without it (a pressable or hover-only node included) and stopping at an occluder, such as an open modal or a sticky header; within a paragraph the innermost interested span under the pointer comes before the paragraph itself. A node a commit has destroyed or stripped of `context_menu` since the last frame is passed over. The point is the pointer's window position. Such a press-down marks no press, so its release delivers nothing; it changes no pressed state, focus, caret or selection (a TextInput has no `context_menu` and passes the request to an interested ancestor), and commits no composition. With no interested target nothing is posted. While a popover is the topmost blocking layer its rules run first: a press-down outside its box posts `request_close` only and padding consumes it, while an interested node inside the layer, as inside a modal, gets `context_menu`. The AccessKit ShowContextMenu action is advertised and listened for only on nodes with `context_menu`, revalidated like every action (see [Accessibility](#accessibility)), and posts `context_menu` at the bottom-left corner of the box the latest frame painted the node with; a stale target, or one that frame did not paint, is a no-op.
+
+`reorder` (v33) is an ordered, discrete event on the list View; its fields are specified under [Reordering](#reordering). `drop_files` (v33, see [File drops](#file-drops)) and `reorder` reject missing/extra fields, wrong types, unsafe/fractional numbers and contradictory priority. Neither event coalesces; a full ordered queue rejects it with `QueueFull` like press.
 
 ### Event delivery
 
@@ -1833,13 +3385,7 @@ The following rules are normative for every transport between native and JS. Her
 
 Rule 2 makes text typed before a later ordered event (blur, press, or a later submit) arrive before it, for every field, not only the event's own node, and it does so without sequence numbers on the wire. `change_text` is discrete so that React commits its state before the handler of any later discrete event runs. Delivery semantics are implemented and tested in Rust only; the shared fixtures cover payload decoding, not delivery order.
 
-Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Latest values are never refused for that capacity; their budgets and refusal reasons are in `docs/host.md`.
-
-Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
-
-`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost blocking layer to close (the cancel keys under Layers). `show` reports that a modal or sheet finished appearing. `dismiss` reports that a modal or sheet whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` follows the cancel-key rule under Layers.
-
-`context_menu` (v24) is an ordered, discrete event whose node is a View or Text (inline spans included) with `context_menu: true`. Its payload is exactly `x` and `y`, the request point in window logical points: finite numbers of magnitude at most 2^24 (16,777,216), integral or fractional. Decoders in both languages reject a missing, `null`, non-numeric, non-finite or out-of-range coordinate, any extra field (including a `point` array in place of `x` and `y`) and a contradictory or missing priority. Native posts it on secondary-button press-down and on Control + primary press-down (the macOS secondary click). The target is the topmost hit region under the pointer with `context_menu`, walking down through regions without it (a pressable or hover-only node included) and stopping at an occluder, such as an open modal or a sticky header; within a paragraph the innermost interested span under the pointer comes before the paragraph itself. A node a commit has destroyed or stripped of `context_menu` since the last frame is passed over. The point is the pointer's window position. Such a press-down marks no press, so its release delivers nothing; it changes no pressed state, focus, caret or selection (a TextInput has no `context_menu` and passes the request to an interested ancestor), and commits no composition. With no interested target nothing is posted. While a popover is the topmost blocking layer its rules run first: a press-down outside its box posts `request_close` only and padding consumes it, while an interested node inside the layer, as inside a modal, gets `context_menu`. The AccessKit ShowContextMenu action is advertised and listened for only on nodes with `context_menu`, revalidated like every action (see Accessibility, Actions), and posts `context_menu` at the bottom-left corner of the box the latest frame painted the node with; a stale target, or one that frame did not paint, is a no-op.
+Ordered events are bounded by the runtime's queue capacity (1,024 by default, `Limits::message_capacity`); a post at the bound returns `QueueFull` and drops that event (see [host.md](host.md)). Latest values are never refused for that capacity; their budgets and refusal reasons are in [host.md](host.md).
 
 ## Atomicity and limits
 
@@ -1852,20 +3398,23 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name                 | Limit                     | Includes                                                                                                                                                                                   |
-| --------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| list_metadata_entries       | 65536                     | Entries in one sparse table                                                                                                                                                                |
-| batch_list_metadata_entries | 262144                    | Submitted entries across creates and replacements                                                                                                                                          |
-| total_list_metadata_entries | 262144                    | Entries retained across all live lists, including detached lists                                                                                                                           |
-| depth                       | 256                       | Ancestors between a reachable node and its window root                                                                                                                                     |
-| nodes                       | 100000                    | Roots, attached and detached nodes                                                                                                                                                         |
-| ops                         | 100000                    | All operations in one batch                                                                                                                                                                |
-| text_bytes                  | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                                           |
-| total_text_bytes            | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels, hints, tooltips and value texts                                                                          |
-| image_bytes                 | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                                           |
-| batch_image_bytes           | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                                                 |
-| total_image_bytes           | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                                                   |
-| batch_text_bytes            | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label, hint, tooltip and value text in creates/patches, once per op |
+Every `limit` resource (`Resource`):
+
+| Budget name                 | Constant                                       | Limit                     | Includes                                                                                                                                                                                   |
+| --------------------------- | ---------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| list_metadata_entries       | `MAX_LIST_METADATA_ENTRIES`                    | 65536                     | Entries in one sparse table                                                                                                                                                                |
+| batch_list_metadata_entries | `MAX_BATCH_LIST_METADATA_ENTRIES`              | 262144                    | Submitted entries across creates and replacements                                                                                                                                          |
+| total_list_metadata_entries | `MAX_TOTAL_LIST_METADATA_ENTRIES`              | 262144                    | Entries retained across all live lists, including detached lists                                                                                                                           |
+| depth                       | `MAX_DEPTH`                                    | 256                       | Ancestors between a reachable node and its window root                                                                                                                                     |
+| nodes                       | `MAX_NODES`                                    | 100000                    | Roots, attached and detached nodes                                                                                                                                                         |
+| ops                         | `MAX_OPS`                                      | 100000                    | All operations in one batch                                                                                                                                                                |
+| text_bytes                  | `MAX_TEXT_BYTES`                               | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                                           |
+| total_text_bytes            | `MAX_TOTAL_TEXT_BYTES`                         | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels, hints, tooltips and value texts                                                                          |
+| image_bytes                 | `MAX_IMAGE_PATH_BYTES`, `MAX_IMAGE_DATA_BYTES` | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                                           |
+| batch_image_bytes           | `MAX_BATCH_IMAGE_BYTES`                        | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                                                 |
+| total_image_bytes           | `MAX_TOTAL_IMAGE_BYTES`                        | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                                                   |
+| batch_text_bytes            | `MAX_BATCH_TEXT_BYTES`                         | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label, hint, tooltip and value text in creates/patches, once per op |
+| split_panes                 | `MAX_SPLIT_PANES`                              | 256                       | Children of one split View, checked at batch end for each touched split (see [Split views](#split-views))                                                                                  |
 
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
@@ -1874,69 +3423,100 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Per-op limits apply in sequence: free before allocating near capacity.
 - Batch text budget counts replacements even if they free earlier content.
 
+The other bounds are not `limit` resources. Each is specified in the section named:
+
+| Constant                                                                                                                       | Value                                      | Specified in                                         |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ | ---------------------------------------------------- |
+| `MAX_ID`                                                                                                                       | 2^53−1                                     | [Identities and content](#identities-and-content)    |
+| `FIRST_NODE_ID`                                                                                                                | 65536                                      | [Identities and content](#identities-and-content)    |
+| `MAX_ACCESSIBILITY_TEXT_BYTES`                                                                                                 | 4096                                       | [Accessibility](#accessibility)                      |
+| `MAX_MAGNITUDE` (TS `MAX_LAYOUT_POINTS`)                                                                                       | 2^24                                       | [Style values](#style-values)                        |
+| `MAX_TRANSITION_DURATION_MS`                                                                                                   | 10000                                      | [Style values](#style-values)                        |
+| `MAX_LIST_COUNT`                                                                                                               | 2^24                                       | [Lists](#lists)                                      |
+| `MAX_LIST_RUNS`, `MAX_LIST_SPLICES`, `MAX_REQUEST_ROWS`                                                                        | 16, 256, 512                               | [Windowed lists](#windowed-lists)                    |
+| `MAX_SELECTION_RANGES`                                                                                                         | 4096 per snapshot or request               | [Selection](#selection)                              |
+| `MAX_TOTAL_SELECTION_RANGES`                                                                                                   | 262144 retained; fails as `list_selection` | [Selection](#selection)                              |
+| `MAX_OUTLINE_LEVEL`                                                                                                            | 4096                                       | [Outlines](#outlines)                                |
+| `MAX_SPLIT_THICKNESS`, `MIN_SPLIT_PRIORITY`, `MAX_SPLIT_PRIORITY`                                                              | 64, 1, 999                                 | [Split views](#split-views)                          |
+| `MAX_TABLE_COLUMN`                                                                                                             | 255                                        | [Tables](#tables)                                    |
+| `MAX_KEY_BYTES`                                                                                                                | 32                                         | [Focus and keyboard](#focus-and-keyboard)            |
+| `MAX_FOCUS_GROUP_COLUMNS`                                                                                                      | 1024                                       | [Focus groups](#focus-groups)                        |
+| `MAX_SLIDER_NUMBER`                                                                                                            | 2^53−1                                     | [Slider](#slider)                                    |
+| `MIN_DAY`, `MAX_DAY`                                                                                                           | -719162, 2932896                           | [Stepper](#stepper)                                  |
+| `MAX_EDIT_REVISION`                                                                                                            | 2^53−1                                     | [Events](#events)                                    |
+| `MAX_DROP_FILES`, `MAX_DROP_NAME_BYTES`, `MAX_DROP_PATH_BYTES`, `MAX_DROP_BYTES`, `MAX_DROP_HANDLES`                           | 256, 1024, 4096, 262144, 4096              | [File drops](#file-drops)                            |
+| `MAX_ALERT_TITLE_BYTES`, `MAX_ALERT_MESSAGE_BYTES`, `MAX_ALERT_LABEL_BYTES`, `MAX_ALERT_PAYLOAD_BYTES`, `MAX_ALERT_BUTTONS`    | 4096, 16384, 256, 21248, 3                 | [Alert](#alert)                                      |
+| `MAX_CLIPBOARD_BYTES`                                                                                                          | 1048576                                    | [Clipboard](#clipboard)                              |
+| `MAX_URL_BYTES`                                                                                                                | 8192                                       | [Linking](#linking)                                  |
+| `HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`, `HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`, `MAX_SESSION_URL_OPENS`            | 10, 2, 1, 1, 60                            | [Policy, rates and errors](#policy-rates-and-errors) |
+| `MAX_LOCALE_TAG_BYTES`, `MAX_LOCALE_PATTERN_BYTES`, `MAX_LOCALE_DIGIT_BYTES`, `MAX_LOCALE_NAME_BYTES`, `MAX_LOCALE_WIRE_BYTES` | 64, 64, 8, 128, 8192                       | [Environment](#environment)                          |
+
+Menu declaration bounds are under [Menu bars and window declarations](#menu-bars-and-window-declarations).
+Event transport budgets (`Limits::message_capacity` and the latest-value budgets) are in
+[host.md](host.md).
+
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":44}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":53}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code             | Level           | Additional reason payload                                                                                                                                                                                                                 | Trigger                                                                                                                                   |
-| ---------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                     | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                        |
-| list_metadata    | batch           | id:ID                                                                                                                                                                                                                                     | Metadata index is outside final mounted/logical count; smallest offending list ID                                                         |
-| list_rows        | op/batch        | id:ID                                                                                                                                                                                                                                     | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                                        |
-| list_selection   | op/batch        | id:ID                                                                                                                                                                                                                                     | Duplicate or ahead selection request, or invalid final selection binding                                                                  |
-| split_range      | op              | id:ID                                                                                                                                                                                                                                     | `split_pane` with `max` below `min` after a create or patch                                                                               |
-| outline_row      | batch           | id:ID                                                                                                                                                                                                                                     | A live `outline_row` View is not a direct child of an outline list at batch end (smallest ID)                                             |
-| table            | batch           | id:ID                                                                                                                                                                                                                                     | A live `table` View lacks exactly one row-split header and one table body at batch end (smallest ID, v39)                                 |
-| split_request    | op              | id:ID                                                                                                                                                                                                                                     | Second `set_split_pane` for one pane in a batch                                                                                           |
-| image_request    | op              | id:ID                                                                                                                                                                                                                                     | Request decreased or changed source reused its request                                                                                    |
-| stepper_mode     | op              | id:ID                                                                                                                                                                                                                                     | Conflicting create values, mounted value patch, or request on uncontrolled Stepper                                                        |
-| stepper_revision | op              | id:ID                                                                                                                                                                                                                                     | Ahead, duplicate or exhausted controlled Stepper request                                                                                  |
-| stepper_range    | op/native       | id:ID                                                                                                                                                                                                                                     | Stepper maximum is below minimum, or a step patch is not positive                                                                         |
-| slider_mode      | op              | id:ID                                                                                                                                                                                                                                     | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                                         |
-| slider_revision  | op              | id:ID                                                                                                                                                                                                                                     | Ahead, duplicate or exhausted controlled Slider request                                                                                   |
-| slider_range     | op/native       | id:ID                                                                                                                                                                                                                                     | Slider maximum is below minimum; native invalid numeric input                                                                             |
-| image_source     | op              | id:ID                                                                                                                                                                                                                                     | Required Image source cannot be reset                                                                                                     |
-| version          | batch           | actual:u32, expected:u32                                                                                                                                                                                                                  | Unsupported batch version                                                                                                                 |
-| limit            | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes/split_panes, limit:usize, value:usize | Named resource exceeds cap                                                                                                                |
-| revision         | batch/native    | none                                                                                                                                                                                                                                      | Revision cannot increment                                                                                                                 |
-| id               | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                                     | Create reserved/not increasing; root registration non-root/duplicate                                                                      |
-| missing          | op              | id:ID                                                                                                                                                                                                                                     | Reference absent, including retired ID                                                                                                    |
-| kind             | op              | id:ID                                                                                                                                                                                                                                     | Patch root/raw, scroll/list on Text, layer/table/table_cell on non-View, text non-raw, destroy root, attach root child                    |
-| input_mode       | op              | id:ID                                                                                                                                                                                                                                     | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input                                         |
-| input_text       | op              | id:ID                                                                                                                                                                                                                                     | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints                                             |
-| input_revision   | op              | id:ID                                                                                                                                                                                                                                     | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision                                     |
-| conflict         | op              | id:ID                                                                                                                                                                                                                                     | List with non-none scroll, split with list or scroll, table with list, scroll or split, or a conflicting outline list, after create/patch |
-| attached         | op              | id:ID, parent:ID                                                                                                                                                                                                                          | Attach/destroy requires detached target                                                                                                   |
-| child_kind       | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Matrix violation, or a layer View attached or patched under a non-root                                                                    |
-| cycle            | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Attachment creates cycle                                                                                                                  |
-| not_child        | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Wrong removal parent or missing insertion anchor (child is anchor here)                                                                   |
-
-Menu declaration failures use `menu_bar` (op, `root:ID`, `reason` from `count`,
-`depth`, `label`, `label_budget`, `shortcut`, `shortcut_count`, `duplicate_shortcut`, `duplicate_item`).
-Invalid titles use `window_title` (op, `root:ID`). See Menu bars for all bounds.
+| code             | Level           | Additional reason payload                                                                                                                                                                                                                 | Trigger                                                                                                                                                               |
+| ---------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| menu_bar         | op              | root:ID, reason                                                                                                                                                                                                                           | Menu declaration violates a bound; reason codes under [Menu bars](#menu-bars-and-window-declarations)                                                                 |
+| window_title     | op              | root:ID                                                                                                                                                                                                                                   | Invalid window title (see [Menu bars](#menu-bars-and-window-declarations))                                                                                            |
+| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                     | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                                                    |
+| list_metadata    | batch           | id:ID                                                                                                                                                                                                                                     | Metadata index is outside final mounted/logical count; smallest offending list ID                                                                                     |
+| list_rows        | op/batch        | id:ID                                                                                                                                                                                                                                     | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                                                                    |
+| list_selection   | op/batch        | id:ID                                                                                                                                                                                                                                     | Duplicate or ahead selection request, invalid final selection binding, or a replacement past the retained selection range budget                                      |
+| split_range      | op              | id:ID                                                                                                                                                                                                                                     | `split_pane` with `max` below `min` after a create or patch                                                                                                           |
+| outline_row      | batch           | id:ID                                                                                                                                                                                                                                     | A live `outline_row` View is not a direct child of an outline list at batch end (smallest ID)                                                                         |
+| table            | batch           | id:ID                                                                                                                                                                                                                                     | A live `table` View lacks exactly one row-split header and one table body at batch end (smallest ID)                                                                  |
+| split_request    | op              | id:ID                                                                                                                                                                                                                                     | Second `set_split_pane` for one pane in a batch                                                                                                                       |
+| image_request    | op              | id:ID                                                                                                                                                                                                                                     | Request decreased or changed source reused its request                                                                                                                |
+| stepper_mode     | op              | id:ID                                                                                                                                                                                                                                     | Conflicting create values, mounted value patch, a `date` reset or a `date` set on a numeric Stepper, or request on uncontrolled Stepper                               |
+| stepper_revision | op              | id:ID                                                                                                                                                                                                                                     | Ahead, duplicate or exhausted controlled Stepper request                                                                                                              |
+| stepper_range    | op/native       | id:ID                                                                                                                                                                                                                                     | Stepper maximum is below minimum, a step patch is not positive, or a date-mode number is fractional or outside -719162..2932896                                       |
+| slider_mode      | op              | id:ID                                                                                                                                                                                                                                     | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                                                                     |
+| slider_revision  | op              | id:ID                                                                                                                                                                                                                                     | Ahead, duplicate or exhausted controlled Slider request                                                                                                               |
+| slider_range     | op/native       | id:ID                                                                                                                                                                                                                                     | Slider maximum is below minimum; native invalid numeric input                                                                                                         |
+| image_source     | op              | id:ID                                                                                                                                                                                                                                     | Required Image source cannot be reset                                                                                                                                 |
+| input_mode       | op              | id:ID                                                                                                                                                                                                                                     | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input                                                                     |
+| input_text       | op              | id:ID                                                                                                                                                                                                                                     | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints                                                                         |
+| input_revision   | op              | id:ID                                                                                                                                                                                                                                     | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision                                                                 |
+| version          | batch           | actual:u32, expected:u32                                                                                                                                                                                                                  | Unsupported batch version                                                                                                                                             |
+| limit            | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes/split_panes, limit:usize, value:usize | Named resource exceeds cap (see [Atomicity and limits](#atomicity-and-limits))                                                                                        |
+| revision         | batch/op/native | none                                                                                                                                                                                                                                      | Revision cannot increment: the tree revision (batch, native), or a Slider or Stepper value revision a range patch would advance (op)                                  |
+| id               | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                                     | Create reserved/not increasing; root registration non-root/duplicate                                                                                                  |
+| missing          | op              | id:ID                                                                                                                                                                                                                                     | Reference absent, including retired ID                                                                                                                                |
+| kind             | op              | id:ID                                                                                                                                                                                                                                     | Patch root/raw, scroll/list on Text, a View-only declaration on a non-View, text non-raw, a request op on a target of the wrong kind, destroy root, attach root child |
+| conflict         | op              | id:ID                                                                                                                                                                                                                                     | List with non-none scroll, split with list or scroll, table with list, scroll or split, or a conflicting outline list, after create/patch                             |
+| attached         | op              | id:ID, parent:ID                                                                                                                                                                                                                          | Attach/destroy requires detached target                                                                                                                               |
+| child_kind       | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Matrix violation, or a layer View attached or patched under a non-root                                                                                                |
+| cycle            | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Attachment creates cycle                                                                                                                                              |
+| not_child        | op              | parent:ID, child:ID                                                                                                                                                                                                                       | Wrong removal parent or missing insertion anchor (child is anchor here)                                                                                               |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
-`input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects line-separator, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
+Per-string/aggregate byte excesses retain the standard `limit` code.
 
 Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ### Check order
 
-- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops → touched windowed-list run/child totals → metadata totals → scroll requests → outline row ownership (`outline_row`) → table shape (`table`, v39).
+- Batch: version → op count → aggregate image-source bytes, list-metadata entries and text bytes, charged op by op in that order → revision → ordered ops → split pane counts (`limit`, `split_panes`) → touched windowed-list run/child totals (`list_rows`) → selection requests against the final row space (`list_selection`) → metadata totals → scroll requests → outline row ownership (`outline_row`) → table shape (`table`) → apply selection requests (`list_selection`).
 - Create: ID/range/high-water → non-View carrying a layer, `split`, `split_pane`, `outline_row`, `table` or `table_cell` (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, or an outline list that is horizontal, unselectable, reorderable or has row metadata (`conflict`) → `split_pane` with `max < min` (`split_range`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/line-separator checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value and multiline mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
 - Slider patch: target existence → common slider kind restrictions → any non-keep value (`slider_mode`) → next numeric/range bounds → ignored default validation → native range re-snap and revision advance.
 - set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
-- Stepper create: ID → node cap → numeric bounds, step > 0 and min ≤ max (`stepper_range`) → explicit value/default conflict (`stepper_mode`) → press/scroll/list (`kind`) → initialize clamped state.
-- Stepper patch: target existence → non-keep press or Slider-only field (`kind`) → string default_value set (`kind`; a default reset is ignored) → string value set or value reset (`stepper_mode`) → any non-keep numeric value (`stepper_mode`) → next numeric bounds, step > 0 and range (`stepper_range`) → ignored default validation (`stepper_range`) → min/max clamp and revision advance (`revision` when exhausted).
-- set_stepper_value: target existence → Stepper kind → controlled (`stepper_mode`) → one request per stepper (`stepper_revision`) → ahead (`stepper_revision`) → stale (resync, done) → clamp → exact echo (done) → revision exhaustion (`stepper_revision`) → replace (ack).
+- Stepper create: ID → node cap → numeric bounds, step > 0 and min ≤ max (`stepper_range`) → date mode's integrality and date range (`stepper_range`) → explicit value/default conflict (`stepper_mode`) → press/scroll/list (`kind`) → initialize clamped state.
+- Stepper patch: target existence → non-keep press or Slider-only field (`kind`) → string default_value set (`kind`; a default reset is ignored) → string value set or value reset (`stepper_mode`) → any non-keep numeric value (`stepper_mode`) → a `date` reset, or a `date` set on a numeric Stepper (`stepper_mode`) → next numeric bounds, step > 0 and range (`stepper_range`) → date mode's integrality and date range (`stepper_range`) → ignored default validation, date range included (`stepper_range`) → min/max clamp and revision advance (`revision` when exhausted).
+- set_stepper_value: target existence → Stepper kind → controlled (`stepper_mode`) → one request per stepper (`stepper_revision`) → ahead (`stepper_revision`) → stale (resync, done) → date mode's integrality and date range (`stepper_range`) → clamp → exact echo (done) → revision exhaustion (`stepper_revision`) → replace (ack).
 - scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → View with list → index below the final count (`scroll_request`, smallest ID).
 - set_split_pane: target existence (`missing`) → a View carrying `split_pane` at this op (`kind`) → second request for that pane in the batch (`split_request`) → record. No batch-end check.
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
+- list_rows and set_list_selection: see [Windowed lists](#windowed-lists) and [Selection](#selection). menu_bar and window: see [Menu bars and window declarations](#menu-bars-and-window-declarations).
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell patch on a non-View (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
@@ -1945,7 +3525,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Native add_root: range/duplicate → node cap → revision.
 - Within batch text counting, the first prefix exceeding the cap is reported; arithmetic overflow reports usize::MAX.
 
-## Read API and evolution
+## Read API
 
 - Slots are private and reusable; wire identities never reuse.
 - `Tree::get(NodeId)` is the explicit identity lookup, including detached content.
@@ -1955,1522 +3535,65 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - `NodeRef::walk()` performs pre-order DFS confined to that subtree, with constant auxiliary space, no allocation and no identity map lookups.
 - `Tree::nodes()` includes detached nodes in storage order for diagnostics; it is not a draw list.
 - Handles cannot outlive their immutable borrow; mutation therefore cannot invalidate a live handle.
-- Revision allows full cache invalidation; defer finer dirty tracking until renderer requirements exist.
+- Revision allows full cache invalidation. Finer invalidation comes from the `ChangeSet` each applied batch returns, whose `NodeChange` flags say what changed on each node.
+
+## Versions
+
 - Every wire change increments the version and updates both mirrors, schema, spec and fixtures. No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
-
-Version 4 changes add retained hidden props, a rooted depth budget of 256, and a numeric style magnitude bound of 2^24.
-
-Version 5 changes add the View-only `scroll` prop with native, Rust-owned scroll offsets, the `overflow` style field, and the `scroll` change-set flag.
-
-Version 6 changes add the `hover_style` and `pressed_style` overlays on View and Text with native hover and pressed state, the `cursor` style field, and the `hover_style` and `pressed_style` change-set flags.
-
-Version 7 changes add focusable and focus_style props and change-set flags, bounded owned key payloads, and discrete focus, blur and key events. Focus and keyboard behavior is native.
-
-Version 8 changes add the View-only `list` declaration and change-set flag, the `conflict` apply error, and the fixed-extent row/window contract.
-
-Version 9 changes add the discrete `change_text` event with its full-snapshot payload and the Event delivery contract (ordered and latest-value classes).
-
-Version 10 adds uncontrolled leaf TextInput, core-owned EditState and text accounting, typed input_mode/input_text errors, input declaration invalidations and ordered discrete submit events.
-
-Version 11 adds the Image leaf, dedicated source budgets, atomic source/request patches, image declaration invalidations and reserved ordered/default-priority image lifecycle events. Pixel loading and event production are later stages.
-
-Version 12 adds the retained, patchable `accessibility` declaration on View, Text, TextInput and Image, with a closed role catalogue, 4096-byte labels and hints charged to the text budgets, and the `accessibility` change-set flag. Native assistive-technology mapping is a later stage.
-
-Version 13 adds controlled TextInput: `value` on create selects controlled mode; the conditional `set_input_state` op with stale/echo/composition rules; the `input_revision` error; the required `sync` field of `change_text` with its coalescing rule; and the `NodeChange::input_reply` (ack/resync) change-set field. Native reply posting and the JS controlled wrapper are the next stage.
-
-Version 14 adds the ActivityIndicator leaf with the `animating` declaration, common props, and the `indicator` change-set flag. No new error codes or events.
-
-Version 15 adds exclusive `estimated_item_extent` / `estimatedItemExtent` sizing,
-native measured placeholders and budgeted convergence. Existing fixed declarations
-keep their wire shape; update version constants in bundles and native binaries
-together. Both modes use keyed commit anchoring; changing mode or axis resets to
-the new mode's clamped start. There is no version fallback or new host function.
-
-Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves.
-
-Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_range`, and discrete `value_change`, `slide_start` and `slide_end` wire events. Controlled Slider requests are reserved for v18.
-
-Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
-
-Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel. Native rendering over the logical count, `list_range` production and the JS `windowed` List shipped later with no wire change (see Windowed lists).
-
-Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` with `animation` and `open`), the root-only attachment rule for layer Views (`child_kind` on attach and patch, `kind` on non-Views), the `NodeChange::layer` flag, the ordered discrete payload-free `request_close`, `show` and `dismiss` events, and the `dialog` and `alertdialog` roles. Native modal behaviour is a later stage.
-
-Version 21 adds the creation-fixed optional `multiline` TextInput config, bounded visible line declarations, LF text in multiline mode and mode-aware native separator normalization. Controlled revisions, selections, events and byte budgets are unchanged. Renderer wrapping, multiline key handling and the public JS component API follow in later stages.
-
-Version 22 adds the `position` (`relative` or `absolute`) and `inset` Style fields, with the signed SignedLength value (points, percent or auto; finite, magnitude at most 2^24), in every style and overlay. JS adds `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. No new ops, errors, events or change-set flags: both fields set `NodeChange::layout_style`. The renderer maps both to Taffy (no wire change).
-
-Version 23 adds bounded sparse `row_metadata` on every list declaration, compact
-shared core storage, submitted-entry accounting and strict entry validation.
-It defines `list_metadata {id}` and the retained metadata budget for
-final-count and retained-tree validation. Renderer and public component support
-follow separately; no new op or event is introduced.
-
-Version 24 adds the View-only `popover` layer variant with bounded node/point anchors,
-side, alignment, offset, match-width and navigation declarations. It uses the existing
-layer placement rules and change flag; native rendering follows separately. It also adds
-the retained, patchable View-and-Text `context_menu` interest prop (a real change sets
-`NodeChange::press`; `kind` on every other kind), the ordered discrete `context_menu`
-event with a bounded `x`/`y` window point, and the `menuitemcheckbox` and
-`menuitemradio` roles, whose checked value is `state.checked`. There is no new op or
-error code; native context-menu input follows separately. Since MENU-S6, natives post
-`context_menu` from pointer input and the ShowContextMenu action, and a Control + primary
-press-down no longer presses or focuses anything: it is a context-menu request, which does
-nothing where no node declares `context_menu`.
-
-Version 25 adds the optional `tooltip` string to the `accessibility` declaration: at
-most 4096 UTF-8 bytes, empty equals absence, charged to both text budgets like labels
-and hints, patched with the whole declaration, and reported by the new
-`NodeChange::tooltip` flag, set with `accessibility` only when the retained tooltip text
-changes. JS adds the `tooltip` prop to every component that takes accessibility props.
-Natives publish tooltips to accessibility (TIP-T4); native tooltip display follows
-separately. For the
-Picker, v25 also adds the `combobox` role; the optional `value` object
-`{"text": STRING}` in the `accessibility` declaration, whose text has the label rules
-(4096-byte cap checked before copying, empty equals absence, both text budgets, restored
-on rollback) and whose changes set `NodeChange::accessibility` only; and the popover's
-closed `initial_focus` enum, `first` (default) or `checked`. There is no new op, event,
-error code, change flag, Props or PropsPatch field. Natives publish the role and value
-(PICK-P3a) and apply the `checked` initial focus (PICK-P3b).
-
-Version 26 adds the `progressbar` accessibility role and complete numeric
-`accessibility.value` ranges (`now`, `min`, `max`), with finite safe magnitudes,
-ordered bounds and canonical zeros. Text-only values retain their v25 behavior.
-
-Version 27 adds the retained Text-only `selectable` boolean and its three-way patch,
-with `kind` validation on other targets and the existing `NodeChange::press` flag
-for real changes. Nested spans store it without effect. This stage stores the
-flag only; native selection behavior follows separately. No new op, event,
-error code, budget or change-set flag is introduced.
-
-Version 28 adds the imperative Alert host service (host interface 2), independent of
-Batch/Op/Event and tree revision. The exact request is
-`{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"}],level:"info"|"warning"|"critical"}`.
-It requires the sole native startup root and 1–3 buttons (at most one cancel);
-destructive is rejected. Title/message/label limits are 4096/16384/256 UTF-8 bytes,
-and the combined payload is bounded at 21248 bytes before display-string copying.
-Empty message is absent; title or message must be nonempty. NUL/lone surrogates and
-CR/LF in labels are rejected. Exact-object/key policy follows batches.
-
-Native-owned monotonic AlertRequestId tokens have their own identity space. One
-outstanding operation includes completion waiting for JS; Busy throws synchronously.
-Owned AlertResult is button(index) or dismissed(window_closed/native_cancelled);
-AlertServiceError is invalid_button/submission, represented by a rejected JS Error's
-stable code. Alert replies occupy a dedicated reliable slot outside EventLog.
-Fatal/shutdown wins; completion runs as a later JS task before the next node Event
-and can overtake queued input, without changing ordering within EventLog.
-See `docs/host.md` for admission, lifecycle and Promise scheduling.
-
-Version 29 adds the `scroll_list` op: a one-shot request to move a list View to a
-logical row (`index` with optional `view_position` and `view_offset`), an absolute main
-offset, or the end. It is validated against the final tree of the batch, at most one per
-list per batch, and reported through `ChangeSet::list_scrolls`, never retained. It adds
-the `scroll_request` error. Invariant 2 now counts a requested native effect as a reason
-to send a batch. JS adds `List` and `SectionList` refs (`scrollToIndex`,
-`scrollToOffset`, `scrollToEnd`, `scrollToLocation`) and `initialScrollIndex`. There is
-no animation.
-
-Version 30 adds root-scoped `menu_bar` and `window` replacement declarations,
-`ChangeSet::menu_bar` and `ChangeSet::window`, and ordered discrete `menu_select`.
-A declaration-only change sends one commit batch. Native mapping and JS hooks follow
-in M2/M3; Quit always quits without a JS veto or notification.
-
-Version 31 requires host interface 3 and exactly one startup root. Startup now has
-required `environment` data, independent of Batch, Op, Event and tree revision:
-
-```json
-{
-  "version": 44,
-  "roots": [0],
-  "environment": {
-    "root": 0,
-    "revision": 0,
-    "color_scheme": "dark",
-    "titlebar": { "style": "standard", "height": 0, "leading": 0 },
-    "window": { "width": 1000, "height": 700, "scale": 2, "font_scale": 1 }
-  }
-}
-```
-
-Every object has exactly these keys. Environment `root` is the sole registered native
-root; revision is a session monotonic integer in 0..9007199254740991, incremented only
-on publication of changed values and never wrapped. At exhaustion retain the last
-snapshot and report a typed diagnostic once. `color_scheme` is `light`, `dark`, or
-explicit null when a backend cannot identify appearance. This is a v31 exception to
-the node no-null rule; missing color is invalid. Width and height are finite logical
-content units in 0..16777216; scale is finite in (0,16]; font_scale is exactly 1.
-Invalid initial samples fail startup; invalid later samples retain the last good value
-and report once per invalid episode. Additional-window environment semantics are deferred.
-
-Clipboard requests are exactly `{root,op:"get_string"}` or
-`{root,op:"set_string",text}`; linking requests are exactly
-`{root,op:"open_url"|"can_open_url",url}`. All require the sole matching native root.
-No request IDs cross JS: native ClipboardRequestId and LinkRequestId have distinct
-monotonic identity spaces, separate from Alert and node IDs. Native completion rejects
-stale/duplicate IDs, mismatched result kinds and oversize text with typed reply errors.
-Get resolves a string, set/open resolve undefined, and can-open resolves boolean.
-Undefined is never a request payload. These services emit no commit or node event.
-
-Clipboard text is at most 1048576 UTF-8 bytes, permits NUL/CR/LF and valid Unicode,
-and rejects lone surrogates before copying. No coercion, truncation, rich text,
-image or synthesized path support. Read remains unavailable even with a native grant:
-no bounded AppKit read was established. A future bounded backend must reject invalid
-UTF-8 rather than replace it. Native Edit commands remain independent of these grants.
-
-URLs are primitive strings of 1..8192 UTF-8 bytes, with no lone surrogates,
-NUL, literal whitespace, C0/C1 controls, backslashes, malformed percent escapes or
-percent-encoded C0/DEL. No double decoding. Require an absolute scheme; HTTP(S)
-requires a nonempty host and forbids credentials. Native code must validate the exact
-parsed URL subsequently opened. Mailto is address-only, nonempty, without query or
-fragment. The core wire validator is a lexical admission check; final platform URL
-parsing and closed policy enforcement belong to the native URL stage.
-
-The native v1 pure parser accepts ASCII DNS labels (1..63 alphanumeric/hyphen
-bytes, no edge hyphens, at most 253 bytes excluding an optional trailing dot),
-canonical dotted IPv4 or bracketed IPv6 without a zone identifier. Numeric-ending (including hexadecimal)
-hosts must parse as canonical IPv4. An explicit port is decimal in 0..65535 and
-cannot be empty. HTTP(S) tails use RFC 3986 ASCII unreserved/sub-delimiter characters,
-plus `:`, `@`, `/`, `%`, `?` and at most one `#`; escapes remain encoded. Unicode
-hosts/paths must be supplied as ASCII IDNA/percent-encoded URI text. Mailto accepts
-one ASCII dot-atom local part and a DNS/IPv4 domain, with no percent escapes,
-address lists, quoted local parts, headers, query or fragment. The local part uses
-ASCII letters, digits and `!$&'*+-/=_~.` only (no `` ` { | } ^ ``) and cannot
-start with `//`, so the platform URL parser never rewrites an accepted address. Scheme matching is
-ASCII case-insensitive; host case and the exact checked input are preserved. The
-platform adapter must still validate its parsed object before dispatch.
-
-Native HostApiPolicy defaults to read_clipboard=false, write_clipboard=true and HTTPS
-only; HTTP/mailto need explicit native grants. File/javascript/data/custom schemes are
-always denied. Syntactically valid denied can-open resolves false without OS probing;
-open rejects denied. Invalid syntax/type/size rejects. A missing backend rejects with unavailable;
-OS refusal rejects open_failed. Open success means OS acceptance, never page load.
-Clipboard write success means best-effort submission, never persistence.
-
-Stable own Error.code values are invalid_argument, too_large, invalid_utf8, busy,
-rate_limited, not_ready, invalid_root, reentrant, stopped, window_closed, unavailable,
-permission_denied, submission, open_failed, token_exhausted and denied. Messages are
-bounded and generic and never include URL or clipboard contents. Policy and rate checks
-precede native copies/OS work. Clipboard and can-open each allow 10 admissions/second,
-burst 2; open allows 1/second, burst 1, at most 60 accepted opens/session. Busy and
-invalid requests consume no admission tokens; admitted OS failures do. Native clocks
-own token buckets; open session caps are rechecked at execution.
-
-Version 32 adds the retained, patchable View-only `focus_group` declaration. Host
-interface remains 3. Its exact object has optional `orientation` (`horizontal`,
-`vertical`, `both`; default `both`), `wrap` (boolean; default true), and `activation`
-(`manual`, `automatic`; default `manual`). `{}` declares a group with all defaults;
-absence declares no group. Null, arrays, unknown keys, wrong types and unknown enum
-values fail decode. Non-View create shapes have no such key; Rust-built non-Views
-carrying a declaration fail with `kind`. Non-keep patches on non-Views, roots or Raw
-also fail with `kind`. Patches use `keep`, `reset` or `{"set":FOCUS_GROUP}`; reset
-removes the group. Real changes set `NodeChange::focus_group`, with no layout or
-paint invalidation; equal values and net-zero changes leave it clear. Consumers of
-orientation must rebuild their accessibility snapshot on this flag. Atomic rollback
-restores the previous declaration and flags.
-
-JS `View.focusGroup` (also forwarded by Pressable) accepts the same optional fields.
-The emitter fills all defaults before comparing and sending; removal sends reset,
-and an equal canonical declaration sends nothing. Text rejects this prop at both
-the type and runtime boundaries. Natively, a group is one Tab stop entered on its
-declared `focus_entry` cell (Version 52), else its checked, then selected, member
-(else first/last); arrow keys along its orientation,
-Home and End move within it (wrapping when declared); `activation: "automatic"`
-presses the newly focused member; its orientation is published to accessibility.
-See docs/gpui/components/focus.md (SEG-2, SEG-3, SEG-4).
-
-Version 33 adds drag-and-drop declarations and outcomes. Host interface remains 3.
-
-- View-only `drop` is exactly `{"files":true}`. Empty objects, false, null,
-  arrays and unknown keys fail decode. It uses keep/reset/set patches; reset
-  removes interest. A real change sets `NodeChange::press` (hit regions).
-- View-only `drop_style` is a Style overlay with the same validation, edge
-  completion and empty-equals-absence rules as `hover_style`. It uses keep/reset/set.
-  A real change sets `NodeChange::drop_style()`; layout-affecting changes also set
-  `layout_style`. Native applies it only to the resolved target, after style,
-  focus, hover and pressed overlays. Non-View creates reject both keys; non-keep
-  patches on non-Views, Raw or roots fail with `kind`. Equal and net-zero updates
-  leave flags clear; failed batches restore declarations and flags atomically.
-- Every fixed/estimated, all-children/windowed list config accepts optional
-  `reorder:true`. Absence disables it; false, null and wrong types fail decode.
-  Header and decoration rows cannot be sources. Removing it cancels native drags.
-- `list_range` requires `drag`: null or a logical row index below 16777216.
-  This independently pins the source, beside the range, focus and sticky pins.
-  JS mounts at most four ascending runs, each row once, within `MAX_LIST_RUNS`.
-  A changed drag pin bypasses the request travel rule like a changed focus pin.
-- Image's fourth exact source variant is `{"dropped":HANDLE}`, where HANDLE is
-  an integer in 1..4294967295. It contains no source-string bytes. Unknown or evicted
-  handles fail loading with the existing sanitized `not_found` image code; image
-  request identities and budgets are unchanged.
-- `accessibility.live` is optional `polite` or `assertive`; absence means off.
-  Null, wrong types and unknown values fail decode. A change sets the existing
-  accessibility flag. Native live regions announce `value.text`, not the label.
-
-The two new ordered, discrete events have exact shapes:
-
-```json
-{"node":65536,"kind":"drop_files","x":120,"y":44,"files":[{"name":"photo.jpg","handle":7,"path":null}],"total":1,"priority":"discrete"}
-{"node":65536,"kind":"reorder","row":65601,"from":3,"to":7,"input":"pointer","priority":"discrete"}
-```
-
-`drop_files` targets the receiving View. Coordinates have the context-menu point
-bounds (finite, magnitude <= 16777216). There are 0..256 entries
-(`MAX_DROP_FILES`); each name is 1..1024 UTF-8 bytes (`MAX_DROP_NAME_BYTES`), without
-slash or NUL. Handles are integers in 1..4294967295. Each required `path` is null or
-an absolute, NUL-free path of at most 4096 UTF-8 bytes (`MAX_DROP_PATH_BYTES`).
-The sum of name and non-null path bytes is at most 262144 (`MAX_DROP_BYTES`).
-`total` is a u32 at least the entry count, including files omitted by native caps.
-Native admits entries in pasteboard order until the next would exceed a cap;
-empty entries with a positive total are legal. Event payload byte accounting charges
-all name and path bytes. `drop_files` is boxed to preserve `EventKind` size.
-
-`reorder` targets the list View; `row` is the source wrapper's node ID. `from` and
-`to` are distinct logical indices below 16777216. `to` is the index after the move:
-for insertion boundary b, use b when b <= from, otherwise b - 1. `input` is exactly
-`pointer` or `keyboard`. Native emits no event for unchanged order and does not
-move nodes; JS commits the resulting tree. Both kinds reject missing/extra fields,
-wrong types, unsafe/fractional numbers and contradictory priority. Neither event
-coalesces; a full ordered queue rejects it with `QueueFull` like press.
-
-The native packager policy adds `file_drops=true` and
-`reveal_dropped_paths=false` by default. The first gates file-drop targets,
-styles and events; the second alone permits non-null paths. OTA bundles cannot
-change these grants. Only names and opaque handles reach JS by default; no size,
-kind or bytes are exposed. A native session holds at most 4096 live handles
-(`MAX_DROP_HANDLES`), evicting whole drops oldest-first. Native enforcement,
-handle resolution, drag gestures and public components follow the wire stage.
-
-Version 35 adds the View-only `split` and `split_pane` declarations with the shared
-`NodeChange::split` flag, the `set_split_pane` command, the continuous latest
-`split_change` event on the new `split` channel, the `split_range` and
-`split_request` apply errors and the `split_panes` limit resource (see Version 35).
-
-## Version 34: list selection wire
-
-Host interface remains 3. Version 34 adds native list row selection, selected-row
-style overlays, and the `tabpanel` role. Selection state and renderer behavior are
-implemented by the subsequent selection stages.
-
-### 3.1 List config `selection`
-
-Every list config (fixed or estimated, all-children or windowed) accepts optional
-`selection`:
-
-```json
-"list": {"axis":"vertical","item_extent":28,
-         "selection":{"mode":"multiple","allow_empty":true,"highlight":"native"}}
-```
-
-- Exact object. `mode` is required, `"single"` or `"multiple"`. `allow_empty` is a
-  boolean, default true. `highlight` is `"native"` (default) or `"none"`. Absence of
-  `selection` means the list is not selectable. Null, `{}`, unknown keys, wrong types
-  and unknown enums fail decode in both languages.
-- Patches replace the whole list config, as today. A real change sets the `list`
-  flag. Adding or removing `selection`, or changing `mode`, clears the live selection
-  and resets its revision to 0 (the native selection state contract). Changing only `allow_empty` or
-  `highlight` keeps it.
-- Header and decoration rows (`row_metadata`) are never selectable.
-
-### 3.2 `list_rows` on non-windowed selectable lists
-
-A non-windowed list that declares `selection` needs a revisioned row space too.
-
-- `list_rows` is accepted on a View whose list is windowed **or** declares
-  `selection`. The `kind` check in the existing check order becomes "View with a
-  windowed or selectable list".
-- On a non-windowed list, `mounted` must be `[]` when count is 0 and exactly
-  `[{"start":0,"count":COUNT}]` otherwise. Anything else fails with the op-level
-  `list_rows` code. Revision and splice rules are unchanged.
-- The existing batch-end rule (summed run lengths equal the direct child count) applies.
-  New rule: a surviving non-windowed selectable list whose direct children changed in
-  the batch (`NodeChange::children`) and that received no `list_rows` op in that batch
-  fails with batch-level `list_rows {id}`. Without it, a move (same count) would shift
-  indices without a splice and native and JS would disagree.
-- Making a non-windowed list selectable starts it at revision 0 and count 0, so the
-  creating batch (or the patch batch) must also carry `list_rows` with revision 1 and
-  one insert splice when it has rows. Removing `selection` from a non-windowed list
-  drops its logical declaration. Neither adds a latest channel for `list_range`;
-  non-windowed lists never post range requests.
-
-### 3.3 Op `set_list_selection`
-
-```json
-{
-  "op": "set_list_selection",
-  "id": 65536,
-  "expected_revision": 4,
-  "ranges": [{ "start": 2, "count": 1 }, { "start": 10, "count": 5 }],
-  "anchor": 10,
-  "cursor": 14
-}
-```
-
-- Exact object. `id`, `expected_revision` and `ranges` are required; `anchor` and
-  `cursor` are optional (absence means none), never null, following the decode rules.
-- `expected_revision` is an integer in 0..=2^53−1. `ranges` holds 0..4096
-  (`MAX_SELECTION_RANGES`) exact `{start, count}` u32 objects with `count > 0`, strictly
-  ascending, non-overlapping and non-adjacent (canonical: `start` is greater than the
-  previous `start + count`). Decode checks the length cap before allocating and the
-  canonical order while reading. `anchor` and `cursor` are u32 below 2^24.
-- Check order at op time: target exists (`missing`), View with a selectable list
-  (`kind`), second request for that list in the batch (`list_selection`), revision ahead
-  of the live revision (`list_selection`).
-- At batch end, after `list_rows` checks: the list still declares `selection`, every
-  range ends at or below the final logical count, `anchor` and `cursor` are below it,
-  and in `single` mode there is at most one range with count 1 (`list_selection {id}`,
-  smallest failing ID). Ranges may cover header and decoration rows; those rows stay
-  unselected (native selection semantics).
-- Semantics follow `set_slider_value`: a stale `expected_revision` is a successful no-op
-  flagged `Resync`; a current one sets the selection, advances the revision once and
-  flags `Ack`; an exact echo of the live value changes nothing and replies nothing.
-  Rollback restores selection, revision and flags. The request is applied in the
-  batch's final row space: core applies the batch's splices to the live selection
-  first, then the request. Retained selections across all lists (attached and
-  detached) share a 262,144-range budget (2 MiB of range payload), maintained in
-  O(1) per replacement and restored by rollback. A current request exceeding it
-  fails atomically with `list_selection {id}`; a native replacement is refused
-  with that same typed error.
-  Row edits never fail because of selection fragmentation. Normally inserted rows
-  stay unselected. If splitting would exceed 4,096 ranges or the remaining
-  aggregate budget, extend over insertion gaps within an original selected range
-  instead: those inserted rows become selected and every selected survivor stays
-  selected. Reserve all surviving canonical ranges first, then bridge the
-  rightmost such gaps until the result fits. Removal can only merge or eliminate
-  ranges; remaps leave selection revision unchanged.
-  Under the aggregate budget the JS mirror (which applies the same rule with
-  the per-list cap only) may differ until the next authoritative native snapshot.
-- Counts toward the op cap; carries no text bytes.
-- New stable error code `list_selection` with payload `{id}` at op or batch level.
-
-### 3.4 Event `selection_change`
-
-```json
-{
-  "node": 65536,
-  "kind": "selection_change",
-  "revision": 5,
-  "rows_revision": 12,
-  "ranges": [{ "start": 2, "count": 1 }],
-  "anchor": 2,
-  "cursor": 2,
-  "sync": false,
-  "priority": "discrete"
-}
-```
-
-- Targets the list View. All fields required. `anchor` and `cursor` are null or a u32
-  below 2^24; add them to the null allowlist next to `list_range.focus/drag`. `ranges`
-  has the op's bounds and canonical form. `revision` is the selection revision;
-  `rows_revision` is the list's row-space revision when native computed the snapshot.
-- After a successful batch, every surviving selectable list whose selection,
-  anchor, cursor, selection revision or rows revision changed receives one final
-  snapshot. A selection revision reset (adding `selection` or changing mode) always
-  receives a snapshot, even when the selection remains empty or multiple mode
-  patches return to the original empty declaration. This replaces pre-reset JS
-  bookkeeping with revision 0. Controlled replies come first and carry `sync: true`;
-  other batch snapshots carry `sync: false`.
-- Latest delivery on a new `selection` channel of the list node. `ranges` is variable
-  payload, charged 8 bytes per range plus the 128-byte entry overhead.
-- `SelectionChange::coalesce` keeps the newest payload and ANDs `sync`, as
-  `ValueChange` does.
-- A windowed selectable
-  list owns two (`range` and `selection`). The log is keyed by (node, channel); tail key accounting allows two keys per list, and `Handle::retire` drops both. `ChangeSet::retired_channels` already lists
-  the list node.
-
-### 3.5 Event `row_action`
-
-```json
-{
-  "node": 65536,
-  "kind": "row_action",
-  "row": 65601,
-  "index": 3,
-  "priority": "discrete"
-}
-```
-
-Ordered and discrete. Posted on a primary double-click on a selectable item row (the
-NSTableView `doubleAction`). `row` is the wrapper node; `index` its logical index, which
-JS checks against its committed index of that row, as `reorder` does. Missing or extra
-fields, wrong types and contradictory priority fail decode.
-
-### 3.6 `selected_style`
-
-View and Text (inline spans included) accept optional `selected_style`, a Style overlay
-with the same decoding, validation, edge completion and empty-equals-absence rule as
-`hover_style`. Keep, reset and set patches. It applies while the node's nearest
-enclosing list row is selected and that list is emphasized (native emphasis semantics).
-From v49 a focus group's cell can be the nearest row too; see Version 49. Other kinds
-reject it at decode; non-keep patches on them, on Raw or on a root fail with `kind`. A
-real change sets a new `NodeChange::selected_style` flag (plus `layout_style` when
-layout fields change), stored out of line so `Props` stays 64 bytes.
-List and OutlineList apps style selected-row text through `selectedStyle`; native
-does not flip label colours.
-
-### 3.7 Role `tabpanel`
-
-Added to the closed `role` list; maps to AccessKit `TabPanel`. Rides in v34 for Tabs.
-
-## Version 35: split view wire
-
-Host interface remains 3. Version 35 adds the wire of a native split view: two
-View-only declarations, `split` on the container and `split_pane` on each child, the
-`set_split_pane` command and the `split_change` event on a new latest channel. The
-pane live state, layout, dividers, drag and accessibility are implemented by the
-later split stages; this version fixes the shapes and their validation. Every new
-object is exact and decodes from an object only: an array in its place, `null`, an
-unknown key or a nonfinite number fails decode in both languages.
-
-### 4.1 View prop `split`
-
-```json
-"split": {"direction": "row", "thickness": 1, "divider_color": [0, 0, 0, 38], "split_change": true}
-```
-
-- `direction`: `"row"` or `"column"`, default `"row"`. A row split places panes side
-  by side with vertical dividers.
-- `thickness`: divider thickness in points, finite, in `0..=64`, default 1.
-- `divider_color`: RGBA channels `0..=255`, default `[0,0,0,38]`.
-- `split_change`: subscription to `split_change`, default false.
-- `drag` (v42): `"adjacent"` or `"last"`, default `"adjacent"`. Which panes a user
-  divider drag resizes; see Version 42.
-- `divider_inset` (v42): points in `0..=16777216`, default 0, removed from both
-  cross-axis ends of each painted divider; see Version 42.
-- Every field is optional; `{}` is the all-default split. Serialization writes every
-  field, so a retained split always reads back in full.
-- View only. Text and the leaf kinds have no `split` key, so naming it there fails
-  decode; a Rust-built create on another kind, or a non-keep patch on a non-View, a
-  Raw or a root, fails apply with `kind`. Retained and patchable like `focus_group`:
-  keep, reset, or set the whole object.
-- `split` with `list`, or with a non-none `scroll`, fails with `conflict` at create
-  and at the end of each patch (the same check position as list/scroll).
-- A split View lays its children along `direction` and overrides its own
-  `style.direction` and `gap`; its other style fields apply as usual.
-
-### 4.2 View prop `split_pane`
-
-```json
-"split_pane": {"min": 180, "max": 400, "priority": 260, "collapsible": true, "default_size": 240, "default_collapsed": false}
-```
-
-- `min`: points in `0..=16777216`, default 0.
-- `max`: points in `0..=16777216`; absent means unbounded.
-- `priority`: integer in `1..=999`, default 250. Lower values absorb container resizes
-  first.
-- `collapsible`: default false. It governs user collapse only; commands ignore it.
-- `default_size`: points in `0..=16777216`, optional.
-- `default_collapsed`: default false.
-- Serialization writes `min`, `priority`, `collapsible` and `default_collapsed`
-  always, and `max` and `default_size` only when present.
-- View only, with the same decode and `kind` rules as `split`.
-- `max < min` decodes, then fails apply with `split_range {id}` at create and at the
-  end of each patch, and rolls the batch back.
-- `default_size` and `default_collapsed` initialize the pane's live state once, when
-  the declaration first appears (a create, or a set over none). A set over an
-  existing declaration replaces `min`, `max`, `priority` and `collapsible` and keeps
-  the retained `default_size` and `default_collapsed`; a reset followed by a set
-  takes the new ones.
-- The declaration is inert unless the node's parent declares `split`.
-- `NodeChange::split()` reports a net change of either declaration on that node. An
-  equal set, a keep, a set that differs only in ignored defaults, and a change undone
-  later in the same batch report nothing. One bit covers both declarations so the
-  `NodeChange` record stays 32 bytes; a consumer re-reads both in O(1).
-
-### 4.3 What counts as a pane
-
-The panes of a split View are its children that are in flow, in child order: not
-`hidden`, not `position: absolute` and not collapsed. Dividers sit between
-consecutive panes. A collapsed pane is a pane for events but takes no space and has
-no divider. A child without `split_pane`, including a non-View child, is a pane with
-the defaults. A split View has at most 256 children; the limit is reported as
-`{"code":"limit","resource":"split_panes","limit":256,"value":N}` and is enforced by
-the split state stage, not by v35's first stage.
-
-### 4.4 Op `set_split_pane`
-
-```json
-{"op":"set_split_pane","id":65540,"collapsed":true}
-{"op":"set_split_pane","id":65540,"size":320}
-{"op":"set_split_pane","id":65540,"size":320,"collapsed":false}
-```
-
-- Exact object. At least one of `size` (points in `0..=16777216`) and `collapsed`
-  (boolean) is present; neither is a decode error.
-- Check order: target existence (`missing`) → a View carrying `split_pane` at this op
-  (`kind`) → a second request for that pane in the batch (`split_request {id}`) →
-  record. A later op in the same batch may remove the declaration; the check is
-  not repeated at batch end. A failing later op rolls the request back with the rest
-  of the batch.
-- It is a command, like `scroll_list`: there is no revision, and a JS commit whose
-  only content is this op still sends a batch. Application sets the pane's live
-  state and pins the pane for the next resolution; clamping to `min`/`max` happens at
-  layout.
-
-### 4.5 Event `split_change`
-
-```json
-{
-  "node": 65536,
-  "kind": "split_change",
-  "panes": [
-    { "node": 65537, "size": 240, "collapsed": false },
-    { "node": 65538, "size": 760, "collapsed": false }
-  ],
-  "active": false,
-  "priority": "continuous"
-}
-```
-
-- `node` is the split View. `panes` lists every pane in child order: 1 to 256 exact
-  objects `{node, size, collapsed}`, with `node` a safe ID, `size` points in
-  `0..=16777216` (for a collapsed pane, the size it returns to) and `collapsed` a
-  boolean.
-- `active` is true while a divider drag on this split is in progress. A drag's
-  release posts a final snapshot with `active: false`.
-- Decoders reject a missing or extra field (in the event or a pane), an array in
-  place of a pane, `null`, zero or more than 256 panes, an out-of-range size and a
-  priority other than `continuous`.
-- Delivery is latest, keyed by (node, `split`), the new channel; priority is
-  `continuous`. The transport charges 24 bytes per pane (one in-memory pane record)
-  plus its per-entry overhead.
-- Destroying a split View or resetting its `split` declaration retires its pending
-  latest channel in the same batch, including a reset followed by a set.
-- Native posts only for a subscribed split, when a pane's size changes by more than
-  0.01 pt or its collapsed state changes, or the list of panes changes, after the
-  split's first resolution; the first resolution posts nothing.
-
-### 4.6 Divider accessibility
-
-Each visible divider is a synthetic `Splitter`, interleaved with the pane nodes.
-Its numeric value is its position in points from the content-box start; numeric
-minimum and maximum are the non-collapsed drag clamps of the pair a drag of that
-divider resizes (v42 `drag`). Orientation is vertical
-for a row split and horizontal for a column split. `Increment` and `Decrement`
-move by 10 points, and `SetValue` requests an absolute position. All three clamp
-to the allowed range and never collapse a pane. Dividers are not Tab stops;
-collapsed edge grips are not accessibility nodes.
-
-## Version 36: outline wire
-
-Host interface remains 3. Version 36 adds `list.outline`, the View-only
-`outline_row` declaration, the ordered `disclosure` event and the batch-level
-`outline_row {id}` apply error. Core decodes, retains, validates and reports
-changes to both declarations (below); native behavior and public JS components
-follow later.
-
-### 5.1 List flag `outline`
-
-Every fixed or estimated list config, windowed or all-children, accepts optional
-`outline`, absent or exactly `true`. False, null, explicit undefined, arrays and
-other types fail decode. Patches replace the entire list config as before.
-The flag lives in the existing out-of-line list config; it adds no inline node
-storage and no per-logical-row allocation or metadata table.
-
-Outline is valid only on vertical selectable lists. A View create or patch whose
-final list config has `outline` together with a horizontal axis, no `selection`,
-`reorder`, or any `row_metadata` entry (sticky item, header or decoration) fails
-with op-level `conflict {id}`, at the existing `conflict` position of the create
-and patch check orders. Decode still accepts these combinations. Because metadata is
-the only way to mark header and decoration rows, every direct child of an outline
-list is an item row. Outline mode alone does not reset selection beyond the existing
-selection rules. A real change of the flag is a list config change and is reported
-through `NodeChange::list`; an equal config reports nothing.
-
-### 5.2 View declaration `outline_row`
-
-```json
-{ "outline_row": { "level": 2, "expandable": true, "expanded": false } }
-```
-
-Exact object, all fields required. `level` is an integer in 1..=4096, a one-based
-logical outline depth independent of host-tree depth. `expandable` and `expanded`
-are booleans; expanded true with expandable false fails decode. Null, arrays,
-extra/missing fields, fractional/unsafe numbers and wrong types fail in both
-Rust decoders and TypeScript. Only View creates accept the key. The whole object
-supports the usual `keep`, `reset`, or `{"set":OBJECT}` patch. Non-keep patches on
-non-Views, Raw or roots fail with `kind`.
-
-Storage is out of line in the shared rare declarations; `Props` remains 64 bytes
-and `Node` remains 168 bytes. Only mounted wrappers carry declarations: storage
-is O(mounted rows), never O(logical count). The 65,536-entry row metadata limit
-is unchanged. Missing placeholder structure is unknown, not a collapsed leaf.
-
-At batch end, after the list row, selection, metadata and scroll request checks
-and before selection requests apply, every live View carrying `outline_row` must
-be a direct child of a View whose list has `outline` (hence an item row). Otherwise
-the batch fails with batch-level `outline_row {id}`, naming the smallest failing ID,
-and rolls back entirely. Only the final state counts: a row may be removed and
-reattached, moved to another outline list, removed and reset, or removed and
-destroyed in the same batch; a detached declared View, one under a plain View, a
-root or a list without `outline`, or one nested below a row, fails. Removing a list's
-`outline` flag, by a list set without it or a list reset, requires resetting the
-declaration of, or removing, every declared child in the same batch, including
-children removed after the flag went away. Rows without a declaration are allowed
-in outline lists.
-
-Validation touches only declared Views created or set in the batch, children
-detached from an outline list (or from a list whose flag the batch removed), and
-the children of lists whose flag the batch removed, each once. Ordinary creates,
-attaches and patches, and every edit to lists without the flag, do no outline work.
-
-A real change of a row's `outline_row` (set, replace or reset, net over the batch)
-sets the change bit that `NodeChange::outline_row()` reads. `NodeChange` has no
-spare bit, so it shares the bit with `split()`: consumers re-read `split`,
-`split_pane` and `outline_row`, which costs O(1). Equal re-declarations and
-changes reverted within the batch report nothing; created rows report `created`.
-
-### 5.3 Ordered event `disclosure`
-
-```json
-{
-  "node": 65536,
-  "kind": "disclosure",
-  "rows_revision": 12,
-  "index": 700000,
-  "action": "right",
-  "recursive": false,
-  "input": "keyboard",
-  "priority": "discrete"
-}
-```
-
-Exact object, every field required. `node` is the list ID (a safe node ID),
-`rows_revision` an integer in 0..=2^53−1, `index` a u32 below 2^24,
-`action` exactly `right`, `left`, `expand` or `collapse`, `recursive` a boolean,
-and `input` exactly `keyboard`, `pointer` or `accessibility`. Priority must be
-`discrete`. No wrapper `row` field is accepted: revision plus index establishes
-identity even when that row is unmounted. Native producers must additionally
-validate the current logical count and active configuration/scope; JS consumers
-must check the revision and range against their committed source before reading.
-
-Delivery is ordered FIFO, discrete, never coalesced. It uses the existing ordered
-capacity/refusal rules and zero variable payload bytes; no latest channel or
-queue increase is added. Selection snapshots posted before an intent are sealed
-before it by the existing transport. Right expands or enters a first child;
-Left collapses or goes to a parent. Explicit expand/collapse request idempotent
-desired states. Recursive directional commands expand/collapse the subtree rather
-than navigating. These behaviors are responsibilities of later implementation.
-
-Expansion/collapse and structural parent/child navigation **may wait for JS**.
-Rust continues hover, pressed/focus styles, animation, scrolling, virtualization
-and native cursor/selection without waiting; it posts owned disclosure intents
-without blocking the main thread. Mounted triangles keep their committed state
-until JS commits. An expansion commit changes rows revision: a second queued
-intent naming the previous revision must be discarded, so rapid gestures during
-JS delay can lose later intents. Do not reinterpret stale indices against the
-new row space; sequence numbers alone do not restore row identity. Bounded splice
-history or stable full-tree IDs would require another protocol decision.
-
-List rows, mounted wrapper changes, outline declarations and selection adjustment
-belong to the single atomic batch for their React commit. Stale intents, duplicate
-explicit expansion and leaf/root no-ops emit no batch or manufactured revision.
-Callback-only changes emit nothing. VoiceOver expanded/level mapping needs an
-AccessKit macOS adapter patch, outside this stage and pending a user decision.
-
-### 5.4 `OutlineList` (JS)
-
-`OutlineList` is the package component for this wire. It takes immutable nested
-`items` (`{key, value, children?}`, keys globally unique and stable), `renderItem`
-(`{item, key, level, expandable, expanded, selected}`), a fixed `itemExtent`, a
-required `accessibilityLabel`, List's selection props keyed by item key (single by
-default) and `onRowAction({item, key})`. It is windowed by default; `windowed` is
-fixed at mount. Expansion is uncontrolled (`defaultExpandedKeys`, read at mount)
-or controlled (`expandedKeys` with `onExpandedKeysChange(keys, {key, expanded,
-recursive})`); passing both is a TypeError and the mode is fixed at mount.
-Default keys are copied once at mount, so a one-shot iterable survives a retried
-mount render. A controlled or default key that names a deleted or childless item
-is ignored, never thrown: the item is shown collapsed, and a controlled key still
-present when the item has children again expands it. Development builds warn once
-per distinct ignored key per list, for at most 32 keys; production builds carry no
-warning. Uncontrolled expansion forgets such keys at its next change.
-
-The component consumes `disclosure` itself and applies it to the committed rows:
-an intent whose `rows_revision` or index does not match is dropped before any item
-is read. Right expands a collapsed branch and selects the first child of an
-expanded one; Left collapses an expanded branch and otherwise selects the parent;
-leaf Right, root Left and repeated explicit states change nothing and emit no
-batch. Recursive commands expand or clear the whole subtree (recursive Left never
-navigates) with one callback and one commit. A controlled list calls the callback
-and changes only when the owner passes keys back; a refusal emits nothing. Passing
-back the given set keeps a toggle on the recorded splice path, O(log rows + changed
-rows); any other set or new `items` array rebuilds in O(items). A collapse that
-removes the native cursor selects the collapsed item in the same batch (multiple
-mode keeps surviving selected rows). Selection moves an intent makes are reported
-through `onSelectionChange` when native acknowledges them.
-
-There is no type-select: native has no list type-select yet, and searching in JS
-would wait on JS and see only mounted rows. There are no lazy children, no
-reorder, no sticky rows and no estimated row heights in this version.
-
-## Version 37: sheet wire
-
-Host interface remains 3. Version 37 adds the View-only `layer.sheet` declaration
-with optional boolean `open` (default true). It uses the existing layer attachment
-checks, atomic rollback and `NodeChange::layer` flag. The exact wire and native
-semantics are specified under Layers; native behaviour and the public JS `Sheet`
-component follow in later stages. The existing payload-free `request_close`,
-`show` and `dismiss` events also apply to sheets.
-
-## Version 39: table wire
-
-Host interface remains 3. Version 39 adds two View-only declarations, `table` and
-`table_cell`, and the batch-level `table {id}` apply error. There is no new op,
-event or channel: column widths are the header split's pane sizes (v35), so
-`split_change`, `set_split_pane` and the split accessibility apply unchanged. Core
-decodes, retains, validates and reports changes to both declarations (below);
-native behaviour (cell geometry, stripes, accessibility) and the public JS `Table`
-component follow in later stages.
-
-A table is a composition, not a node kind:
-
-```
-View  table={alternating}                         container
-├─ View  split={direction:"row", …}               header; its panes are the columns
-│   └─ View  split_pane={…}                       one per column
-└─ View  list={axis:"vertical", item_extent, …}   body
-    └─ View                                       row
-        └─ View  table_cell={column}              cell under header pane `column`
-```
-
-### 6.1 View prop `table`
-
-```json
-{ "table": { "alternating": true } }
-```
-
-An exact object. `alternating` is an optional boolean, default false: native
-paints alternating row backgrounds under the body. `{}` is the all-default table,
-and serialization writes every field (`{"alternating":false}`). Null, explicit
-undefined, arrays, unknown keys and wrong types fail decode in both Rust decoders
-and TypeScript. Only View creates accept the key; Text and leaf shapes have no
-`table` key. A Rust-built create of another kind carrying it, or a non-keep patch
-on a non-View, a Raw or a root, fails with `kind`. The whole object supports
-`keep`, `reset` or `{"set":OBJECT}`, like `split`.
-
-A View whose final props carry `table` together with `list`, a non-none `scroll`
-or `split` fails with op-level `conflict {id}`, at the existing `conflict`
-position after all fields of a create or patch apply. Replacing one of those with
-`table` in a single patch (`{"list":"reset","table":{"set":{}}}`) is no conflict.
-
-**Shape rule.** At batch end, after the outline row check and before selection
-requests apply, every live View carrying `table`, attached or detached, must have
-among its direct children:
-
-- exactly one View carrying `split`, and that split has direction `row` (the
-  _header_); and
-- exactly one View carrying `list`, and that list is vertical, has a fixed
-  `item_extent` and has no `outline` (the _body_).
-
-Other children are allowed if they carry neither `split` nor `list` (overlays,
-an empty-state view, Text). A second split of any direction, a column split, a
-second list, or a horizontal, estimated or outline list among the children fails.
-So does a table with no header or no body. Failure is batch-level `table {id}`,
-naming the smallest failing ID; the whole batch rolls back. Only the final state
-counts: a header may be removed and replaced, children may move between tables,
-and a table may be reset and set again in one batch. A table destroyed in the
-batch is not checked.
-
-The rule visits only tables created or set with the declaration in the batch,
-tables whose children changed (append, insert, remove), and the parents of nodes
-whose `split` or `list` changed. Each visit reads that table's direct children
-once and stops at the first child that makes the shape invalid. Edits to body
-rows, cells and every node outside a table do no table work, so a commit to a
-20,000-row body costs nothing beyond the affected tables.
-
-### 6.2 View prop `table_cell`
-
-```json
-{ "table_cell": { "column": 2 } }
-```
-
-An exact object with one required integer field, `column`, in `0..=255`
-(`MAX_TABLE_COLUMN`, one below the 256-pane split limit). Fractional, negative,
-larger, string and null values fail decode. View only, with the same `kind` and
-patch rules as `table`.
-
-The declaration is inert unless its View is a direct child of a body row: its
-parent is a direct child of the body list of a valid table (cell → row → list →
-table, three parent steps). Elsewhere (under a plain View, a list that is not a
-body, nested below another cell, detached) it is stored without effect. It has no
-batch-end check, so cells of a row being detached never fail a batch. `column`
-names the header's in-flow pane at that ordinal: not hidden, not absolutely
-positioned, collapsed panes included. A column at or beyond the in-flow pane
-count, or naming a collapsed pane, lays the cell out with zero width.
-
-### 6.3 Storage and change reporting
-
-Both declarations live in the shared rare-declaration storage, like
-`outline_row`: `Props` stays 64 bytes, `Node` 168 and `NodeChange` 32. A real
-change of either (set, replace or reset, net over the batch) sets the shared bit
-read by `NodeChange::split()`, `outline_row()` and `table()`; consumers re-read
-`split`, `split_pane`, `outline_row`, `table` and `table_cell`, which costs O(1).
-Equal re-declarations (including `{}` against `{"alternating":false}`) and
-changes reverted within the batch report nothing. Created nodes with a final
-declaration report the bit, allowing flag-only discovery. A change of a table's
-children reports through `children` as before.
-
-### 6.4 Bounds
-
-| Bound               | Value                                     |
-| ------------------- | ----------------------------------------- |
-| Columns             | ≤ 256, the existing `split_panes` limit   |
-| Rows                | the body list's bounds (`MAX_LIST_COUNT`) |
-| `table_cell.column` | `0..=255`                                 |
-
-Neither declaration carries text or a variable payload. Wire cost per row is the
-cells JS mounts.
-
-## Version 40: semibold font weight
-
-Host interface remains 3. Version 40 adds `"semibold"` (600) to `font_weight`.
-Version 39 bundles and hosts are incompatible with version 40.
-
-## Version 41: text line limit
-
-Host interface remains 3. Version 41 adds Text-only `number_of_lines` and
-`ellipsize_mode`. Version 40 bundles and hosts are incompatible with version 41.
-
-| Text prop         | Values                                   | Default           |
-| ----------------- | ---------------------------------------- | ----------------- |
-| `number_of_lines` | integer 1–65535                          | absent: unlimited |
-| `ellipsize_mode`  | `"tail"`, `"middle"`, `"head"`, `"clip"` | `"tail"`          |
-
-Both declarations are retained, serialized, and patched with `keep`, `reset`, or
-`{"set": value}`. Reset removes the cap or restores tail. Other kinds reject them;
-non-keep patches on other kinds fail atomically with `kind`. Nested Text stores
-both without effect: only the outer paragraph controls wrapping and truncation.
-An ellipsis declaration without a cap has no display effect.
-
-At a definite width, native shaping limits the paragraph to at most the declared
-rows and replaces omitted text with `…`; clip omits the affix. Head and middle
-apply to one nonselectable row; multi-row and selectable paragraphs use tail.
-Max-content width remains the full source width. Width changes re-truncate
-natively without JS. All retained source ranges keep their original run styles.
-Accessibility names and values use the full source text.
-
-Pointer selection resolves displayed source offsets; the ellipsis maps to the
-prefix cut, a source grapheme boundary. Word/paragraph gestures, keyboard
-selection, Select All and Copy operate on the full source text, including hidden
-text; selection paint covers only displayed glyphs. This preserves native copy
-semantics without inventing offsets for the generated ellipsis.
-
-JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
-`<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.
-
-## Version 42: split drag and divider inset
-
-Host interface remains 3. Version 42 adds two optional fields to the View `split`
-declaration. Version 41 bundles and hosts are incompatible with version 42.
-
-| `split` field   | Values                   | Default      |
-| --------------- | ------------------------ | ------------ |
-| `drag`          | `"adjacent"`, `"last"`   | `"adjacent"` |
-| `divider_inset` | points in `0..=16777216` | 0            |
-
-```json
-"split": {"direction": "row", "thickness": 1, "divider_color": [0, 0, 0, 25], "split_change": true, "drag": "last", "divider_inset": 6}
-```
-
-Decoding is exactly as for the other `split` fields: the object is map-only,
-unknown keys fail, `drag` accepts only the two lowercase strings, and
-`divider_inset` uses the non-negative point type and its errors (negative,
-non-finite, above 2^24, `null` and non-numbers fail). Serialization writes both
-fields, so a retained split reads back with all six. A patch that changes either
-field reports through the existing `NodeChange::split()` bit; equal sets
-(including `{}` against `{"drag":"adjacent","divider_inset":0}`) report nothing.
-`Props` stays 64 bytes, `Node` 168 and `NodeChange` 32.
-
-**`drag`.** Under `"adjacent"` (the v35 behaviour) a user drag of a divider trades
-size between the panes either side. Under `"last"` it trades between the pane
-before the divider and the split's last in-flow pane (not hidden, not absolutely
-positioned, not collapsed), as `NSTableView` column resizing does. Panes between
-them keep their exact sizes. Each pane of the pair clamps to its own `min`/`max`;
-when either reaches a limit the divider stops, and nothing cascades into other
-panes. A `"last"` drag never collapses a pane, collapsible or not; a collapsed
-edge pane's grip still restores it. When the pane after the divider is the last
-pane, a `"last"` drag equals an `"adjacent"` one apart from collapse. The resize
-cursor's one-way arrows, the Splitter value range, and accessibility Increment,
-Decrement and `SetValue` follow the same pair. `split_change`, `set_split_pane`
-and container resizes (holding priority) are unchanged.
-
-**`divider_inset`.** The painted divider fill is shortened by the inset at both
-ends of the cross axis (top and bottom for a row split). When twice the inset is
-at least the cross extent, nothing is painted. The 7-point pointer band keeps the
-full cross extent. JS `Table` declares `drag: "last"` and `divider_inset: 6` on its
-header split; `SplitView` has no public prop for either.
-
-## Version 43: toolbar wire
-
-Host interface remains 3. Version 42 bundles and hosts are incompatible with version 43.
-View adds optional `window_drag: true`; false, null and other types fail decode.
-Other node kinds reject the key. Patches accept `"keep"`, `"reset"` and `{"set":true}`;
-non-keep patches on non-Views (including roots and Raw) fail atomically with `kind`.
-Reset disables the declaration. A real change sets `NodeChange::press`; equal and
-net-zero updates leave change flags clear. The declaration has no native effect yet.
-JS exposes `windowDrag?: true` on View.
-
-Every environment snapshot now requires the exact map-only `titlebar` object with
-all three fields: `style` is `"standard"` or `"transparent"`; `height` and `leading`
-are finite logical points in `0..=16777216`. Missing fields, null, unknown keys and
-invalid metrics fail validation. The existing independent environment revision and
-publication rules apply. Native publishes standard style and zero metrics by default; transparent launch
-mode publishes its reserved height and live control leading space (zero in full
-screen or with missing buttons), keeping the last valid sample on invalid metrics. `useTitlebar()` returns referentially stable metrics and subscribes only to
-that slice; titlebar-only changes do not notify dimensions or appearance subscribers.
-
-## Version 44: combobox wire
-
-Host interface remains 3. Version 43 bundles and hosts are incompatible with version 44.
-
-| Declaration | Added wire field                             | Meaning in CB-1                                                                        |
-| ----------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
-| TextInput   | `combobox: {list?: NodeId, button?: NodeId}` | Optional single-line links; keep/reset/set, stored without native behavior             |
-| Popover     | `navigation: "none"`                         | Closed enum addition; tab-like interim behavior; `initial_focus` stored without effect |
-
-TextInput adds the optional exact `combobox: {list?: NodeId, button?: NodeId}`
-declaration described above, with keep/reset/set patches and single-line `input_mode`
-validation. IDs are range-checked only; empty, dangling and self links are legal.
-The declaration is stored out of line and does not grow `Props`.
-Popover navigation adds `"none"`; `initial_focus` decodes and is stored without effect,
-as on `"tab"`. A passive popover never blocks or scopes focus, and Tab skips its subtree; presses inside preserve focus and focus-visible, while an outside button press (excluding the anchor subtree) dismisses it and posts one `request_close` without consuming the press. Window deactivation also dismisses it. Dismissal suppresses paint, hits and accessibility across commits until removal from the root; reopening requires a new node. Combobox native behavior arrives in later stages; there is no new op, event, error code, or host channel.
-
-## Version 45: environment locale
-
-Host interface remains 3. Version 44 bundles and hosts are incompatible with version 45.
-Every environment snapshot now requires the exact map-only `locale` object, Gregorian
-only:
-
-```json
-"locale": {
-  "tag": "en-US",
-  "date_pattern": "M/d/y",
-  "long_date_pattern": "EEEE, MMMM d, y",
-  "first_weekday": 1,
-  "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
-  "months": ["January", "…", "December"],
-  "months_standalone": ["January", "…", "December"],
-  "weekdays": ["Sunday", "…", "Saturday"],
-  "weekdays_very_short": ["S", "M", "T", "W", "T", "F", "S"]
-}
-```
-
-All nine keys are required (eleven from v49, which adds two name arrays; see Version 49).
-Missing keys, null, unknown keys, arrays in place of the
-object and wrong types fail validation in both languages.
-
-| Field                 | Bound                                                                    |
-| --------------------- | ------------------------------------------------------------------------ |
-| `tag`                 | 1..=64 bytes of ASCII letters, digits and `-` (BCP 47 characters)        |
-| `date_pattern`        | 1..=64 UTF-8 bytes; the grammar below, with exactly one `y`, `M` and `d` |
-| `long_date_pattern`   | 1..=64 UTF-8 bytes; the grammar below, names allowed                     |
-| `first_weekday`       | integer in 1..=7; 1 is Sunday                                            |
-| `digits`              | exactly 10 strings (zero to nine) of 1..=8 UTF-8 bytes each              |
-| `months`              | exactly 12 names, January first                                          |
-| `months_standalone`   | exactly 12 names, January first                                          |
-| `weekdays`            | exactly 7 names, Sunday first (Foundation order)                         |
-| `weekdays_very_short` | exactly 7 names, Sunday first                                            |
-
-Each name is 1..=128 UTF-8 bytes. No string may contain a Unicode `Cc` character (C0
-U+0000..U+001F, DEL U+007F, C1 U+0080..U+009F) or a lone surrogate; bidi marks such as
-U+200F and other format characters are allowed. The whole object is at most 8192 bytes,
-measured as the UTF-8 length of its compact JSON encoding (`JSON.stringify` with no
-whitespace; `"` and `\` count two bytes). Key order does not change the length. Within
-the per-field bounds the limit is reachable only through escaped characters.
-
-**Pattern grammar.** Pattern letters are ASCII `A`-`Z` and `a`-`z` (Unicode TR35); any
-other character outside quotes is a literal, so `y年M月d日` and Thai text parse as
-literals. `'text'` is quoted literal text and `''` is one literal quote, inside or
-outside quotes; an unclosed quote is invalid.
-
-| Token        | Meaning                               | Allowed in               |
-| ------------ | ------------------------------------- | ------------------------ |
-| `y`, `yy`, … | full year, never two digits           | both                     |
-| `M`, `MM`    | month number, unpadded or zero-padded | both                     |
-| `d`, `dd`    | day number, unpadded or zero-padded   | both                     |
-| `MMMM`       | month name from `months`              | `long_date_pattern` only |
-| `E`, `EEEE`  | weekday name from `weekdays`          | `long_date_pattern` only |
-
-Any other letter (an era `G`, an hour `h`) or width (`MMM`, `ddd`, `EEE`) is invalid.
-`date_pattern` must contain exactly one each of `y`, `M` and `d`; `long_date_pattern`
-has no field-count rule. `tansy-core` parses patterns (`parse_pattern`) into typed
-tokens; a snapshot that validates always parses. JS checks the grammar only in tests;
-the package entry point never imports the checker.
-
-**Native capture (macOS).** At startup, `tansy-gpui` reads the user's
-`autoupdatingCurrentLocale` through a Gregorian `NSCalendar` and an `NSDateFormatter`
-whose locale has its `calendar` keyword replaced by `gregorian`:
-`dateFormatFromTemplate` of `yMd` and `yMMMMEEEEd`, `firstWeekday`, `monthSymbols`,
-`standaloneMonthSymbols`, `weekdaySymbols` and `veryShortWeekdaySymbols`. Digits are
-an `NSNumberFormatter` for the locale formatting 0 to 9, so the locale's numbering
-system (including `@numbers=` overrides) decides them. The tag is the identifier with
-`@` keywords dropped and `_` turned into `-`. A field outside its bound or the grammar
-is replaced, never truncated: patterns by `y-MM-dd` and `EEEE, d MMMM y`, every other
-field by its en-US value; a field that would break the 8 KiB limit falls back too.
-Native reports each replaced field once per capture through the existing non-fatal
-environment diagnostic (`EnvironmentError::Locale`), and repeats nothing while the
-same fallback recurs. Other platforms publish the en-US constants.
-
-**Publication.** Each time the window becomes active, native reads the locale and
-the system time-zone name again. When either differs from what was last published,
-it publishes a new environment revision at once, outside the 100 ms bounds interval,
-carrying any pending bounds sample. This is the one exception to "revisions advance
-only on changed values": a time-zone change republishes an unchanged locale so JS can
-recompute "today" from `new Date()`. Revision exhaustion still stops publication.
-Bounds and appearance samples reuse the last captured locale and never read
-Foundation. Activation is the trigger because Foundation's
-`NSCurrentLocaleDidChangeNotification` and `NSSystemTimeZoneDidChangeNotification`
-can only be observed through `unsafe` registration, which this workspace confines to
-the engine heap probe. A settings change reaches an inactive app; a time-zone change
-while the window stays active is seen at the next activation.
-
-**JS.** `getLocale()` and `useLocale()` (own module and store, like `useTitlebar`)
-return the host's frozen locale object, arrays included. The value keeps its identity
-while every field is equal, so a republish with an unchanged locale, and bounds,
-appearance or titlebar changes, rerender no `useLocale` caller. An app that imports
-neither bundles neither.
-
-## Version 46: Stepper date mode
-
-Host interface remains 3. Version 45 bundles and hosts are incompatible with version 46.
-
-```json
-{
-  "stepper": {
-    "min": -719162,
-    "max": 2932896,
-    "value": 20772,
-    "date": { "arrows": true },
-    "value_change": true
-  }
-}
-```
-
-- `date` is an optional exact object. Its one optional field is `arrows` (boolean, default
-  true). `{}` is valid. Null, unknown keys and wrong types fail decode in both languages.
-- **Presence fixes the mode at creation**, as TextInput `multiline` does
-  (`protocol@HEAD:1713`). On a date Stepper, `{"set": DATE}` replaces the config. `reset`,
-  or any non-keep `date` patch on a numeric Stepper, fails with `stepper_mode`. The key
-  exists only inside the Stepper declaration, so other kinds cannot send it.
-- **Numbers.** In date mode, min, max, value, default_value and every requested value must
-  be integers in **[-719162, 2932896]** (0001-01-01..9999-12-31). Anything else fails apply
-  with `stepper_range`. Defaults in date mode: min -719162 and max 2932896. Absent value and
-  default_value start at clamp(**0**) = 1970-01-01. JS always sends one, so this only fixes
-  the wire. `step`, `wraps` and `autorepeat` are stored. Date mode never reads `step` or
-  `wraps`; `autorepeat` still governs held arrows.
-- **Requests** use `set_stepper_value` unchanged, with the same check order and replies, and
-  clamp to [min, max]. **Events** use `value_change` unchanged: the value is the epoch day and
-  `sync` keeps its meaning.
-- **Check order.** It is Stepper's (`protocol@HEAD:1926-1927`) with one step added after the
-  numeric bounds: date mode's integrality and date range (`stepper_range`).
-- **Storage.** `date` is one `Option<Box<DateMode>>` in `StepperProps`, so a numeric Stepper
-  pays one pointer. The renderer-local segment cursor and digit buffer live on the focused
-  Stepper's state in the renderer (§3), not in core.
-- **Shared fixture.** `fixtures/protocol/stepper-date.json` holds the civil-date arithmetic
-  (§3.2): days↔civil conversion at the range ends, leap years, carry and clamp, plus
-  digit-typing rows (pending, complete, rejected outcomes) that only Rust checks. Rust and TS
-  (the JS ISO helpers) both run the arithmetic.
-
-The existing `stepper_mode` error also covers creation-fixed date mode. Date
-mode integrality/range validation follows numeric bounds and precedes conflicting
-create values. Patches check fixed date mode beside the fixed value mode checks;
-date defaults for a reset of min/max are -719162/2932896. Ignored default values
-are still validated. Requests preserve the existing order: stale requests resync
-before date validation; current requests validate date range/integrality before
-clamping. Step and wraps remain validated and stored for wire compatibility but
-date segment arithmetic never reads them (R2).
-
-Typed input validates each append against the current other segments (A3). A
-rejected append leaves the previous buffer and asks the renderer to commit it.
-Leading zero prefixes are allowed; committing an all-zero prefix leaves the
-stored value unchanged (month/day zero is never stored). An empty buffer also
-leaves the stored value unchanged (A5). Commit sets a literal year (99 means
-0099), truncates the day after a year/month change, then clamps min/max (A4).
-Backspace removes a digit, including to an empty buffer. Timers and separators
-are renderer concerns (DP-4); core contains neither.
-
-## Version 47: focus group columns
-
-Host interface remains 3. Version 46 bundles and hosts are incompatible with version 47.
-This amends the Version 32 `focus_group` declaration.
-
-```json
-{
-  "focus_group": {
-    "orientation": "both",
-    "wrap": false,
-    "activation": "automatic",
-    "columns": 7
-  }
-}
-```
-
-- `columns` is an optional integer in 1..=1024 (`MAX_FOCUS_GROUP_COLUMNS`). Its presence
-  makes the group a grid, and the orientation must then be `both`. Absent orientation
-  defaults to `both`, so `{"columns":7}` is valid. `columns` with `horizontal` or `vertical`,
-  0, 1025 and larger, non-integers, null and wrong types fail decode in both languages,
-  through the existing `focus_group` decode path, with no new error code. This is the
-  declaration's only cross-field rule. Without `columns`, behaviour is exactly Version 32's.
-- **Patches and equality** are as in Version 32. A `set` replaces the whole declaration, so
-  `{"set":{}}` removes `columns`. Equal declarations set no flag. A real change, including
-  one to `columns` alone, sets `NodeChange::focus_group`. Atomic rollback restores the
-  previous declaration. Serialized declarations omit `columns` when absent.
-- **Storage.** `FocusGroup` is two bytes with alignment 1: a one-byte configuration with
-  spare discriminants (16 grid values carry wrap, activation and the high two bits of
-  `columns - 1`), plus the low byte. `Option<FocusGroup>` uses the byte of `Props` that was
-  padding, so `Props` stays 64 bytes. `PropsPatch` had no spare byte, so the `focus_group`
-  patch moved into the shared rare `ViewPatch` storage (the same place as `layer`), and
-  `PropsPatch` stays 120 bytes and `Op` 128. Reads through `PropsPatch` still compile by
-  `Deref`; Rust code that builds a patch names `view: ViewPatch { focus_group, .. }`.
-- **JS.** `View.focusGroup.columns` (also forwarded by Pressable) has the same rules. The
-  type allows `columns` only with orientation `both` or absent. The runtime check throws
-  `Invalid focusGroup declaration` before any batch. The emitter fills orientation, wrap
-  and activation as before. It never defaults `columns`: it sends `columns` only when
-  declared, and compares it with the other fields, so an equal canonical declaration sends
-  nothing.
-- **Native meaning (grid).** The cells are the group's direct children, in order. Hidden
-  cells and cells with no stop still count as positions. The current cell is the child of
-  the group on the focused target's ancestor path. Left/Right target the cell ±1 away;
-  Up/Down target the cell ±`columns` away. A cell is eligible when it yields a focus stop:
-  the cell itself, a nested group's entry, or the first stop in its subtree in forward
-  pre-order (that stop is focused).
-  - If the target cell exists and is eligible, it is focused.
-  - When the target is missing (past either end of the group), the key is consumed with
-    no move: the grid's outer edges never move sideways within a row.
-  - When the target exists but is ineligible, focus moves to the eligible cell nearest
-    the target among the cells strictly between the current cell and the target. If
-    there is no such cell, the key is consumed with no move.
-  - Up/Down never wrap. For Left/Right there are no cells between, so a missing or
-    ineligible neighbour means no move. **Wrap choice.** When `wrap` is true and the
-    current cell is the group's first cell (Left) or last cell (Right), the walk continues
-    cell by cell from the opposite end, stopping before the current cell. With at most one
-    stop per cell, this reaches the same stop as Version 32's wrapping pre-order walk.
-  - Home/End, entry and Tab are unchanged. A grid consumes all four arrows (orientation
-    `both`), and keys bubble to outer groups as in Version 32. With
-    `activation: "automatic"`, a key that moves focus presses the new stop. A key that does
-    not move focus presses nothing.
-  - **Cost.** Every step is a `next_sibling`/`previous_sibling` link: at most `columns`
-    steps toward the target and `columns` back. A key therefore costs O(`columns`) visits
-    plus the existing ancestor walk, and never scans the group. The exceptions are nested
-    stops inside a cell, which cost that cell's subtree, and the edge wrap, which is
-    bounded like Version 32's walk.
-  - It runs natively with no JS responder. Accessibility is unchanged: orientation `both`
-    is published as before.
-- **Shared fixture.** `fixtures/protocol/focus-group-columns.json` holds accept cases
-  (`{"columns":7}`, `{"orientation":"both","columns":1}`, 1024, 257) and reject cases (0,
-  1025, 65536, -1, 7.5, "7", null, true, and `columns` with `horizontal` or `vertical`).
-  Each reject case appears both in a create and in a patch `set`. Rust serde, QuickJS and
-  the TypeScript schema all run it.
-
-## Version 48: grid role
-
-Host interface remains 3. Version 47 bundles and hosts are incompatible with version 48.
-The closed accessibility `role` catalogue gains `grid`: a two-dimensional container of
-cells, such as `DateCalendar`'s month grid. It is valid on every node kind that takes an
-`accessibility` declaration, in create props and in patch `set`, like `list` or
-`tablist`. Other casings (`Grid`, `GRID`), neighbouring names (`gridcell`, `treegrid`)
-and a trailing space fail decode in both languages. There is no new op, event, error
-code or host channel, and the role adds no native navigation: arrows come from the
-node's own `focus_group` (a Version 47 grid when it declares `columns`).
-
-- **Native.** `grid` publishes AccessKit `Role::Grid`, which accesskit_macos 0.26.3 maps
-  to `AXTable` (`src/node.rs:122`). AccessKit treats a Grid as a container with
-  selectable children, so macOS advertises `AXRows`, `AXSelectedRows` and
-  `AXSelectedChildren`. They list only item-like children (list items, tabs, menu items
-  and the like), so a grid of button cells, as the calendar's are, publishes empty row
-  lists; each cell is still a child with its own role, label and `selected` state.
-  VoiceOver behaviour is not verified.
-- **JS.** `accessibilityRole: "grid"` is in the `AccessibilityRole` union and the schema.
-- **Shared fixture.** `fixtures/protocol/accessibility-grid.json` holds the accept cases
-  (create with a seven-column grid group, patch `set`, `reset`) and the reject cases,
-  each in a create and in a patch. Rust serde, QuickJS and the TypeScript schema all
-  run it.
-
-## Version 49: calendar names and focus-group selection emphasis
-
-Host interface remains 3. Version 48 bundles and hosts are incompatible with version 49.
-There is no new op, event, error code or host channel, and `Props` stays 64 bytes.
-
-### Locale: two name arrays
-
-The environment `locale` object gains two required keys, so it has eleven. Wire order:
-`months_standalone_abbreviated` follows `months_standalone`, and
-`weekdays_standalone_short` follows `weekdays_very_short`.
-
-| Field                           | Bound                           | en-US                    |
-| ------------------------------- | ------------------------------- | ------------------------ |
-| `months_standalone_abbreviated` | exactly 12 names, January first | `"Jan"` … `"Dec"`        |
-| `weekdays_standalone_short`     | exactly 7 names, Sunday first   | `"Su"`, `"Mo"`, … `"Sa"` |
-
-Each name follows the v45 name rules (1..=128 UTF-8 bytes, no `Cc` character, no lone
-surrogate), and the whole object keeps the 8192-byte limit, which still holds every
-field at its plain-character bound (7,983 bytes).
-Validation errors name the list (`names:months_standalone_abbreviated`,
-`names:weekdays_standalone_short`). The existing arrays keep their meaning:
-`months_standalone` stays the full name, `weekdays_very_short` the narrow one ("S").
-They are AppKit's calendar header ("Nov 2026") and weekday row ("Su Mo Tu We Th Fr Sa"),
-measured on screen in CUA-2.
-
-**Native capture (macOS).** `months_standalone_abbreviated` is the Gregorian
-formatter's `shortStandaloneMonthSymbols` (CLDR width "abbreviated"). Foundation has
-no symbol list for CLDR's "short" weekday width: `shortWeekdaySymbols` are the
-abbreviated "Sun" and `veryShortWeekdaySymbols` the narrow "S". So
-`weekdays_standalone_short` is a second Gregorian formatter of the same locale, pinned
-to UTC with the format `cccccc`, formatting noon UTC of Sunday 1970-01-04 and the six
-days after it. A field outside its bounds falls back to its en-US value and is
-reported like the other name arrays.
-
-### `selected_style` on a focus group's selected cell
-
-`selected_style` keeps its wire shape. What changes is which nodes it applies to. A
-node's nearest row is the nearest node at or above it whose parent is a list (a list
-row) or declares `focus_group` (a cell), whichever is nearer. Ownership stops at nested
-lists and nested focus groups. A cell-owned overlay applies while:
-
-- the cell declares accessibility `state.selected: true`, and
-- retained focus is on the focus group or a descendant, the window is active, and the
-  surface holds GPUI focus.
-
-List-owned rows keep the v34 rule. Native applies and removes the overlay on focus
-moves, window activation and surface focus changes without any batch. This is AppKit's
-emphasized versus unemphasized selection, as a calendar's selected day shows it (CUA-2
-N9). A grid that focus never enters, such as a `focusable: false` overlay calendar,
-always shows the unemphasized base style.
-
-**Cost.** Native keeps nodes that declare the overlay in a side table, as for list
-rows. Before any commit has declared `selected_style`, each commit costs one flag test
-per change, plus one props lookup per created node, and no table exists. A commit rebuilds ownership only for rows it touched:
-a change of the cell's `accessibility` (where `selected` lives), its parent, `hidden`
-or the overlay, or of the group's `focus_group`, which re-owns the group's children.
-A rebuilt row invalidates only its owner's stamp. Per frame, each owning group costs
-one walk up from the focus target. The walk compares a stamp, so a frame whose stamps are unchanged visits no row. A stamp change
-restyles only the rows of that group whose state flipped, which is O(cells of that
-group) at most.
-
-**Nesting.** The nearer owner wins. A `selected_style` node inside a focus group's cell
-inside a list row follows the cell, not the row. No shipped component nests these.
-
-## Version 50: chevron declaration
-
-Host interface remains 3. Version 49 bundles and hosts are incompatible with version 50.
-There is no new op, event, error code or host channel, and `Props` stays 64 bytes: the
-declaration lives in the shared rare View declarations.
-
-A View may declare `chevron`, a native chevron mark that native draws from a cached
-template. It replaces text glyphs ("⌵", "⌄") whose size and position depended on
-CoreText font fallback and line-box metrics.
-
-```json
-"chevron": {"direction": "up_down", "color": [34, 34, 34, 255]}
-```
-
-| Field       | Value                                     | Default |
-| ----------- | ----------------------------------------- | ------- |
-| `direction` | `"down"` or `"up_down"`                   | `down`  |
-| `color`     | Color: four integer channels in `0..=255` | none    |
-
-- **Decode.** `color` is required and `direction` optional; serialization writes both.
-  Any other key, another direction (`"Down"`, `"up-down"`, `"left"`, a trailing
-  space), `null` for the declaration or either field, a non-object, and a colour that
-  is not exactly four integers in `0..=255` fail decode, in create props and in a patch
-  `set`. The patch is `"keep"`, `"reset"` (no mark) or `{"set": …}`.
-- **Kinds.** View only. Text props have no `chevron` key, so a Text create naming one
-  fails decode; a patch that sets or resets it on any kind but View is an apply `kind`
-  error, as for `table`. JS throws `Text cannot draw a chevron` before anything is sent.
-- **Paint.** The mark is centred in the View's content box (inside border and padding)
-  after the View's background and before its children and border, in `color` times the
-  inherited opacity. Its ink box is snapped to whole device pixels. Hover, pressed,
-  focus and selected overlays do not change `color`; a component that needs another
-  ink patches the declaration.
-- **Geometry.** `down` is NSComboBox's chevron: a 7.5 x 4.5 pt ink box, 45 degree
-  arms, a 1.5 pt stroke with round caps and a round join. `up_down` is NSPopUpButton's
-  pair: an up chevron above a down one, centres 6 pt apart, 7.5 x 10.5 pt. These were
-  measured from AppKit controls rendered offscreen at 2x (CHEV-1).
-- **Layout.** On each axis its style leaves auto, the View takes the ink box's size as
-  its size and minimum, as a Stepper takes its native frame, so a childless chevron
-  View needs no font. A declared width or height wins.
-- **Changes.** A new `direction` is a layout change (the intrinsic size); a new
-  `color` alone is a paint-only style change.
-- **Accessibility.** The mark publishes nothing. A chevron View is published only by
-  its own declaration, like any View: without one it is transparent, and on a labelled
-  button the button keeps its label and gains no child.
-- **Input.** The declaration takes no hit region; a chevron View is interactive only
-  through its other props.
-- **JS.** Host prop `chevron` on View, in the wire shape. Equality is by value (an
-  omitted direction equals `"down"`), so a component that rebuilds the object each
-  render sends nothing until a field changes. `ComboBox` declares it on its button
-  (`{color}`, Light 34, Dark 230). `Picker` draws `up_down` in opaque black, the
-  Text default its "⌄" had (PICKER-DARK: white α216 in Dark).
-- **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
-  `reset` and `keep`, the Text apply error and every decode reject in create and in
-  patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
-
-## Version 51: text with no colour follows the system label colour
-
-Host interface remains 3. Version 50 bundles and hosts are incompatible with version 51.
-There is no new op, event, error code, host channel or wire field: `color` was already
-optional on the wire, and an absent value already reached native as absent. The bump
-records the contract change in what native draws for it.
-
-- **Text.** The root of an unset colour chain (a Text with no `color` whose enclosing
-  Text, if any, set none either) draws in `NSColor.labelColor` resolved under the
-  window's effective appearance, alpha kept. DARK-TEXT-1's offscreen probe read black
-  at 216/255 in Light and white at 216/255 in Dark; before v51 it was opaque black in
-  both. The named high-contrast appearances read the same, which is weak evidence:
-  whether a window under System Settings' Increase Contrast resolves it differently
-  was not measured, and native reads whatever the window's appearance resolves. Nested Text with no colour
-  inherits its parent span's ink, whichever it is. Opacity still multiplies the ink.
-- **TextInput.** A value with no `color` draws in the label ink above (black at 216/255
-  in Light, white at 216/255 in Dark), single-line and multiline alike. CUA-6 measured
-  an editable `NSTextField` on screen at 38–39 on white and 221 on 30, the label ink,
-  not the opaque `textColor` an offscreen read suggested. The caret and the
-  marked-text underline use the same ink. The placeholder of an input with no `color`
-  draws in `NSColor.placeholderTextColor`: black at 0.5 in Light (as before; the probe
-  reads 127/255) and white at 140/255 in Dark, 154 on the Dark window as AppKit draws
-  it (it was white at 0.5). An explicit `color` keeps its placeholder at half that
-  colour's alpha in both appearances.
-- **Explicit colours.** Unchanged: `[0, 0, 0, 255]` stays black in Dark. JS sends a
-  declared colour as its value and never elides one equal to an old default.
-- **Appearance changes.** Native caches both inks per window, resolved with the
-  selection colours (outside render, layout and paint), and re-resolves them on the
-  window's appearance change. A change re-reads every paragraph and input: their run
-  colours change and they repaint, with no relayout and no JS involvement. Surfaces JS
-  picks by appearance (Modal's fill, Sheet's panel, any `useColorScheme` style) change
-  only when JS commits, so while JS is blocked an open opaque Modal shows the new ink
-  on the old fill until that commit.
-- **Components.** ActivityIndicator keeps its own grey default. Menu items and their
-  check mark, and Picker's value, sit on surfaces those components paint white in both
-  appearances, so they now declare `[0, 0, 0, 255]` and look as before (PICKER-DARK
-  later made Menu and Picker follow the appearance, below). `Modal`'s
-  opaque fill follows the appearance: `NSColor.windowBackgroundColor` as probed, white
-  in Light and `#1e1e1e` in Dark (it was white in both), so its own unset text stays
-  readable. `Sheet`'s Dark panel was already `#2b2b2b`. Popover's default panel
-  follows the appearance the same way (DARK-TEXT-2): white in Light and, since
-  DARK-POLISH, `#242424` in Dark (the `.popover` material over the window colour, a
-  proxy: NSPopover's own vibrant panel blends behind its window and was not measured); its border, radius and padding are unchanged, and a Popover `style` that
-  sets `backgroundColor` keeps that colour in both appearances. Like Modal's fill, it
-  changes only when JS commits. Since PICKER-DARK (no wire change) Menu and Picker
-  panels, faces, text and chevrons also follow the appearance through
-  `useColorScheme` (Dark panel #424242, Picker face white α20, label ink α216), so
-  unset text in a Menu item's custom `children` reads on the default panel; an app
-  that paints a light Menu or Picker surface in Dark must set its text colours. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
-  whatever the app draws and follow the label colour (DisclosureGroup's `markStyle`
-  sets its marks' colour, JSP-1). Table, ComboBox, SearchField,
-  SegmentedControl, DateCalendar, Toolbar and the native Stepper and date field
-  already declared or drew their own inks and are unchanged.
-- **Window background** (DARK-TEXT-2, no wire change). The native `Options.background`
-  is optional and unset by default. Unset, the surface fills its window, including
-  unoccupied space, with `NSColor.windowBackgroundColor` resolved under the window's
-  effective appearance (probed white in Light and `[30, 30, 30]` in Dark). Native
-  resolves it with the inks and re-resolves it on the same appearance changes, so the
-  fill and unset text flip in the same frame with no commit and no relayout. A bare
-  app in Dark therefore shows near-white text on the Dark window colour. A host that
-  sets `Options.background` gets exactly that colour in every appearance, white
-  included; text it draws there follows the rule above.
-
-## Version 52: focus-group entry cell
-
-Host interface remains 3. Version 51 bundles and hosts are incompatible with version 52.
-This amends the Version 32 `focus_group` entry rule. There is no new op, event, error
-code or host channel. `Props` stays 64 bytes and `PropsPatch` 120: the declaration
-lives in the shared rare View declarations and their patch.
-
-```json
-{ "focus_group": { "columns": 7 }, "focus_entry": 2 }
-```
-
-- **Shape.** View-only `focus_entry` is an integer in `0..=4294967295` (a u32): the
-  position, among the View's direct children, of the cell where Tab and Shift+Tab enter
-  the group the View declares. Hidden children and children with no focus stop count
-  as positions, as Version 47 grid cells do. Without `focus_group` it is inert.
-  Absence keeps the Version 32 rule.
-- **Decode.** Negative, too large, fractional, string, `null`, boolean, array and
-  object values fail decode in create props and in a patch `set`, in both languages,
-  through the existing decode path. The patch is `"keep"`, `"reset"` (no entry) or
-  `{"set": N}`; a bare number, `null` and other strings fail decode.
-- **Kinds.** Text and the leaf kinds have no `focus_entry` key, so a create naming it
-  fails decode, and a Rust-built non-View carrying one fails with `kind`. A non-keep
-  patch on any kind but View, on a root or on Raw is an apply `kind` error.
-- **Changes.** A real change sets `NodeChange::focus_group`, which reports both
-  declarations; equal values, keep and net-zero changes set nothing. It is no layout,
-  paint or accessibility change: nothing is published. Atomic rollback restores the
-  previous value.
-- **Native rule.** On entry into a group (Tab, Shift+Tab, a blocking scope that is
-  itself a group, modal initial focus, an arrow onto a nested group), the cell at the
-  declared position is tried first, for both directions alike. Its stop is a grid
-  cell's: the cell itself, a nested group's entry, or the first stop inside it in
-  forward pre-order. A nested group's own `focus_entry` applies only when that group is
-  entered; positions count the declaring View's children only. A position past the
-  last child, or a cell with no stop (hidden, unfocusable, closed, passive), yields
-  nothing, and the Version 32 rule decides unchanged: the first focusable checked or
-  selected member in forward order, else the first stop (Shift+Tab: the last).
-- **Cost.** A group without the declaration costs exactly the Version 32 walks, with no
-  extra visit. A declared one costs one sibling hop per position plus the cell's stop,
-  bounded by the number of children whatever the position, and never a scan of the
-  group. Nothing runs outside entry.
-- **JS.** `View.focusEntry` (also forwarded by Pressable) has the same rules. Text has
-  no such prop at the type boundary; at runtime a non-View, or a value that is not a
-  u32, throws `Invalid focusEntry on <type>`: in the render phase for a new node, so
-  before any batch, and at commit for an update. The emitter sends the
-  value when declared, `"reset"` when removed, and nothing when unchanged.
-  `DateCalendar` declares it on its grid only while the grid is paged away from the
-  value's month: the shown month's first day in range. The value's cell keeps
-  `selected` (and its v49 accent) throughout.
-- **Shared fixture.** `fixtures/protocol/focus-entry.json` holds the accept cases
-  (create with and without a group, set to 4294967295, keep, reset), a Text patch that
-  fails with `kind` and rolls back an earlier op, and the reject cases, each in a create
-  and in a patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
-
-## Version 53: inactive-window style overlay
-
-Host interface remains 3. Version 52 bundles and hosts are incompatible with version 53.
-There is no new op, event, error code or host channel. `Props` stays 64 bytes,
-`PropsPatch` 120 and `NodeChange` 32: the overlay lives in the shared rare
-declarations and their patch, and its change shares a bit.
-
-```json
-{
-  "text": {
-    "style": { "color": [29, 29, 31, 255] },
-    "inactive_style": { "color": [178, 178, 178, 255] }
-  }
-}
-```
-
-- **Shape.** `inactive_style` is a partial Style overlay on View, Text (inline spans
-  included), TextInput and Image, with exactly `hover_style`'s rules: the same fields,
-  decoding and validation as `style`; it must be an object; it is retained, patchable
-  (`"keep"`, `"reset"`, `{"set": {...}}`) and resettable; an empty overlay is the same
-  value as none, so `{"set": {}}` over none is no change.
-- **When it applies.** While the node's window is not key: another window of the app
-  is key, or another app is active. AppKit draws both the same way (TL-5 measured
-  identical captures for a window that resigned key inside an active app and for an
-  inactive app, in Light and Dark), and it is the state GPUI reports as
-  `is_window_active`. Order: `style`, then `inactive_style`, then `focus_style`,
-  `hover_style` and `pressed_style`, then `selected_style` and `drop_style`. An
-  inactive window shows no focus ring, so `focus_style` and `inactive_style` never
-  apply together; hover and press still draw over it, as AppKit's tracking does. A
-  `cursor` in it applies to a hovered node like any overlay's.
-- **Kinds.** ActivityIndicator, Slider and Stepper have no `inactive_style` key, so a
-  create naming it fails decode, and a Rust-built one carrying it fails with `kind`.
-  A non-keep patch on those kinds, on a root or on Raw is an apply `kind` error, and
-  the batch rolls back whole.
-- **Changes.** A real change sets the bit `NodeChange::drop_style` reads, also named
-  `NodeChange::inactive_style`; a consumer re-reads both overlays. A created node that
-  declares a non-empty overlay sets it too, so a renderer can index declarations without
-  reading every created node's props. `layout_style` covers its layout fields like the
-  other overlays'. Equal values, keep and net-zero changes set nothing.
-- **Native rule.** The renderer keeps the set of nodes that declare the overlay, at
-  commit, from that bit and from destruction. When the window gains or loses key status
-  it restyles exactly those nodes, in the frame the activation change draws, with no
-  commit and no JS, so it works while JS is blocked; a window that declares none does no
-  per-node work. A paint-only overlay repaints; a layout field relays out.
-- **JS.** `inactiveStyle` on View, Pressable, Text (a nested Text applies it to that
-  span), TextInput and Image, completed from `style` like the other overlays. A Slider,
-  Stepper or ActivityIndicator host node carrying it throws `<type> does not support
-  inactiveStyle`; an Image's may not set padding. `ToolbarItem` declares the measured
-  dimming (docs/gpui/components/toolbar.md, "Inactive dimming").
-- **Shared fixture.** `fixtures/protocol/inactive-style.json` creates the overlay on all
-  four kinds, sets, keeps and resets it, rolls back a batch whose last op patches an
-  ActivityIndicator (`kind`), and rejects null, array, string, number, boolean and
-  invalid-field overlays, a null or unknown patch, and the key on control creates. Rust
-  serde, QuickJS and the TypeScript schema all run it.
+- Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3.
+- The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
+
+| version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 4       | Retained `hidden` props ([Identities and content](#identities-and-content)); the rooted depth budget of 256 and the numeric style magnitude bound of 2^24 ([Atomicity and limits](#atomicity-and-limits), [Style values](#style-values)) | Yes: trees deeper than 256 and style numbers above 2^24 fail                                  |
+| 5       | View `scroll` with native scroll offsets, the `overflow` style field, the `scroll` change flag                                                                                                                                           | No                                                                                            |
+| 6       | `hover_style` and `pressed_style` on View and Text, the `cursor` style field ([Style overlays](#style-overlays), [Hover, pressed and cursor](#hover-pressed-and-cursor))                                                                 | No                                                                                            |
+| 7       | `focusable` and `focus_style`, key payloads, `focus`, `blur`, `key_down` and `key_up` events ([Focus and keyboard](#focus-and-keyboard))                                                                                                 | No                                                                                            |
+| 8       | View `list` with fixed-extent rows, the `conflict` apply error ([Lists](#lists))                                                                                                                                                         | No                                                                                            |
+| 9       | The `change_text` event and the ordered and latest delivery classes ([Event delivery](#event-delivery))                                                                                                                                  | No                                                                                            |
+| 10      | The uncontrolled TextInput leaf, `input_mode` and `input_text` errors, the `submit` event ([TextInput](#textinput))                                                                                                                      | No                                                                                            |
+| 11      | The Image leaf, image source budgets, image lifecycle events ([Image](#image))                                                                                                                                                           | No                                                                                            |
+| 12      | The `accessibility` declaration and its closed role catalogue ([Accessibility](#accessibility))                                                                                                                                          | No                                                                                            |
+| 13      | Controlled TextInput: `value`, `set_input_state`, the `input_revision` error, `change_text.sync` ([Controlled TextInput](#controlled-textinput))                                                                                         | Yes: `change_text` requires `sync`                                                            |
+| 14      | The ActivityIndicator leaf ([ActivityIndicator](#activityindicator))                                                                                                                                                                     | No                                                                                            |
+| 15      | `estimated_item_extent` list sizing ([Measured rows](#measured-rows))                                                                                                                                                                    | No                                                                                            |
+| 16      | `transition_duration` and `transition_easing` ([Style values](#style-values))                                                                                                                                                            | No                                                                                            |
+| 17      | The uncontrolled Slider leaf, the `slider_range` error, `value_change`, `slide_start` and `slide_end` events ([Slider](#slider))                                                                                                         | No                                                                                            |
+| 18      | Controlled Slider: `set_slider_value`, `slider_mode` and `slider_revision` errors ([Controlled Slider](#controlled-slider))                                                                                                              | No                                                                                            |
+| 19      | Windowed lists: `list_rows`, the `list_range` event on the `range` channel ([Windowed lists](#windowed-lists))                                                                                                                           | No                                                                                            |
+| 20      | The View `layer` declaration (`modal`), `request_close`, `show` and `dismiss` events, `dialog` and `alertdialog` roles ([Layers](#layers))                                                                                               | No                                                                                            |
+| 21      | TextInput `multiline` ([TextInput](#textinput))                                                                                                                                                                                          | No                                                                                            |
+| 22      | `position` and `inset` style fields with SignedLength ([Style values](#style-values))                                                                                                                                                    | No                                                                                            |
+| 23      | List `row_metadata`, the `list_metadata` error ([Row metadata](#row-metadata))                                                                                                                                                           | No                                                                                            |
+| 24      | The `popover` layer, the `context_menu` prop and event, `menuitemcheckbox` and `menuitemradio` roles ([Popover](#popover), [Identities and content](#identities-and-content))                                                            | No                                                                                            |
+| 25      | `accessibility.tooltip`, the `combobox` role, `accessibility.value` text, popover `initial_focus` ([Accessibility](#accessibility), [Popover](#popover))                                                                                 | No                                                                                            |
+| 26      | The `progressbar` role and numeric `accessibility.value` ranges ([Accessibility](#accessibility))                                                                                                                                        | No                                                                                            |
+| 27      | Text `selectable` ([Text props](#text-props))                                                                                                                                                                                            | No                                                                                            |
+| 28      | The Alert host service ([Alert](#alert))                                                                                                                                                                                                 | Requires host interface 2                                                                     |
+| 29      | The `scroll_list` op, the `scroll_request` error ([Scroll requests](#scroll-requests))                                                                                                                                                   | No                                                                                            |
+| 30      | `menu_bar` and `window` ops, the `menu_select` event ([Menu bars and window declarations](#menu-bars-and-window-declarations))                                                                                                           | No                                                                                            |
+| 31      | The startup environment, clipboard and linking requests ([Environment](#environment), [Host services](#host-services))                                                                                                                   | Yes: startup requires `environment` and exactly one root; requires host interface 3           |
+| 32      | View `focus_group` ([Focus groups](#focus-groups))                                                                                                                                                                                       | No                                                                                            |
+| 33      | `drop`, `drop_style`, list `reorder`, the Image `dropped` source, `accessibility.live`, `drop_files` and `reorder` events ([File drops](#file-drops), [Reordering](#reordering))                                                         | Yes: `list_range` requires `drag`                                                             |
+| 34      | List `selection`, `set_list_selection`, `selection_change` and `row_action` events, `selected_style`, the `tabpanel` role ([Selection](#selection))                                                                                      | No                                                                                            |
+| 35      | `split` and `split_pane`, `set_split_pane`, the `split_change` event on the `split` channel, `split_range` and `split_request` errors, the `searchbox` role ([Split views](#split-views))                                                | No                                                                                            |
+| 36      | `list.outline`, `outline_row`, the `disclosure` event, the `outline_row` error ([Outlines](#outlines))                                                                                                                                   | No                                                                                            |
+| 37      | The `sheet` layer ([Sheet](#sheet))                                                                                                                                                                                                      | No                                                                                            |
+| 38      | The arrows-only Stepper leaf ([Stepper](#stepper))                                                                                                                                                                                       | No                                                                                            |
+| 39      | `table` and `table_cell`, the `table` error ([Tables](#tables))                                                                                                                                                                          | No                                                                                            |
+| 40      | `font_weight: "semibold"` ([Style values](#style-values))                                                                                                                                                                                | No                                                                                            |
+| 41      | Text `number_of_lines` and `ellipsize_mode` ([Text props](#text-props))                                                                                                                                                                  | No                                                                                            |
+| 42      | Split `drag` and `divider_inset` ([Split views](#split-views))                                                                                                                                                                           | No                                                                                            |
+| 43      | View `window_drag`, the environment `titlebar` ([Window drag regions](#window-drag-regions), [Environment](#environment))                                                                                                                | Yes: the environment requires `titlebar`                                                      |
+| 44      | TextInput `combobox` links, popover `navigation: "none"` ([TextInput](#textinput), [Popover](#popover))                                                                                                                                  | No                                                                                            |
+| 45      | The environment `locale` ([Environment](#environment))                                                                                                                                                                                   | Yes: the environment requires `locale`                                                        |
+| 46      | Stepper date mode ([Date mode](#date-mode))                                                                                                                                                                                              | No                                                                                            |
+| 47      | Focus-group `columns` ([Grid navigation](#grid-navigation))                                                                                                                                                                              | No                                                                                            |
+| 48      | The `grid` role ([Accessibility](#accessibility))                                                                                                                                                                                        | No                                                                                            |
+| 49      | Two locale name arrays; `selected_style` on a focus group's selected cell ([Environment](#environment), [`selected_style` on a selected cell](#selected_style-on-a-selected-cell))                                                       | Yes: `locale` requires the two arrays; `selected_style` now also applies to focus-group cells |
+| 50      | View `chevron` ([Chevron](#chevron))                                                                                                                                                                                                     | No                                                                                            |
+| 51      | No wire field: a Text with no `color` draws the system label colour ([Style values](#style-values))                                                                                                                                      | Yes: an absent `color` changes what native draws                                              |
+| 52      | View `focus_entry` ([Entry cell](#entry-cell))                                                                                                                                                                                           | No                                                                                            |
+| 53      | The `inactive_style` overlay ([Style overlays](#style-overlays))                                                                                                                                                                         | No                                                                                            |

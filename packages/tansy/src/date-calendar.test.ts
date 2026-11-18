@@ -1353,9 +1353,10 @@ test("header buttons never take focus: they declare none, and a press keeps the 
     expect(runtime.node(id).props).toMatchObject({ press: true });
     expect(runtime.node(id).props.focusable).not.toBe(true);
   }
-  // A press on an unfocusable target posts no blur or focus (docs/gpui.md
-  // "Primary presses without a focus destination"), so only the press arrives;
-  // the focused cell survives it, which keeps native emphasis in the grid.
+  // A press on an unfocusable target posts no blur or focus
+  // (docs/gpui/components/focus.md, "Primary presses without a focus destination"),
+  // so only the press arrives; the focused cell survives it, which keeps native
+  // emphasis in the grid.
   const focused = runtime.cell(spoken("2026-11-10"));
   runtime.focus(focused);
   for (const id of buttons) {

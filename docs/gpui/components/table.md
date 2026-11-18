@@ -67,9 +67,9 @@ The JS Table draws only the macOS inset style, measured on `NSTableView` (macOS 
   black or white: RGB 39 over white, RGB 221 over RGB 30) under the app's `color`.
   Header colours are `TABLE_COLORS`.
 
-Bundle budget: the test "Table adds at most 2,100 B gzip and leaves 0 B when unused" in
-`packages/tansy/src/table.test.ts` allows the 2,000 B design budget plus about 90 B
-for the inset style the Table owns. Apps that do not import Table pay nothing, and its
+Bundle budget: the test "Table stays within its gzip budget, leaves nothing when unused
+and reaches only React" in `packages/tansy/src/table.test.ts` holds the Table to the
+`table` entry of `packages/tansy/src/bundle-budgets.json`. Apps that do not import Table pay nothing, and its
 runtime graph is React plus package files.
 
 ## Stripes

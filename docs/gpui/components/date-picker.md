@@ -615,9 +615,11 @@ These are enforced by tests or run gates; timings are not.
   enforced, and Node's JIT runs it, so the timing is a lower bound for the device. A
   page replaces only the cells whose dates change (28 for Nov ↔ Dec 2026, under §7's
   42), but each is three nodes; no test asserts the op counts.
-- Bundle size: the gzip test in `packages/tansy/src/date-picker.test.ts` caps the field
-  at 930 B, the overlay path at 4,236 B, `DateCalendar` at 3,530 B and both at 4,397 B,
-  and requires zero bytes from either module when unused.
+- Bundle size: the gzip test in `packages/tansy/src/date-picker.test.ts` caps the field,
+  the overlay path, `DateCalendar` and both together at the `datePickerField`,
+  `datePickerOverlay`, `dateCalendar` and `datePickerAndCalendar` entries of
+  `packages/tansy/src/bundle-budgets.json`, and requires zero bytes from either module
+  when unused.
 
 ## Invariants
 

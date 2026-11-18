@@ -5,7 +5,7 @@ This file covers two parts of Text's native rendering: line limits (`number_of_l
 (protocol v51). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
-`docs/protocol.md`, Version 41.
+[protocol](../../protocol.md#text-props).
 
 ## Line limits
 

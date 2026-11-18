@@ -225,9 +225,10 @@ Tansy omits the ≈0.5 pt near-black line AppKit draws outside it.
 
 ### Bundle size
 
-ComboBox adds at most 2,100 B gzip over the components it is built from, and nothing to
-a bundle that does not use it (test
-`ComboBox adds at most 2,100 B gzip and nothing when unused` in `combo-box.test.ts`).
+ComboBox adds at most the `comboBox` entry of `packages/tansy/src/bundle-budgets.json`
+(gzip bytes) over the components it is built from, and nothing to a bundle that does not
+use it (test `ComboBox stays within its gzip budget and leaves nothing when unused` in
+`combo-box.test.ts`).
 
 ## Invariants
 

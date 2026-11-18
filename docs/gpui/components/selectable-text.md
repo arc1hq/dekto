@@ -138,7 +138,7 @@ it.
 
 - A selectable Text costs the core tree what a plain one does; core's `Props`,
   `PropsPatch`, `Op` and `NodeChange` stay 64, 120, 128 and 32 bytes
-  (`tansy-core/tests/selectable.rs` `storage_caps_remain_unchanged`).
+  (`tansy-core/tests/integration/selectable.rs` `storage_caps_remain_unchanged`).
 - `NodeState` stays 200 bytes (test assertions); `ParagraphState` is 184 and
   `TextSelection` 176 in production (compile-time assertions).
 - A frame without an autoscrolling drag pays two branches and reads no clock.

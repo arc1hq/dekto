@@ -20,7 +20,7 @@ initial-focus, Tab-wrapping and return-chain rules ([focus](focus.md)). A closed
 invalidates popover anchors and is excluded from visibility and focus traversal.
 
 Escape and ⌘. cancel the topmost blocking layer after its focused node's key-down, by
-the cancel-key rule in [protocol](../../protocol.md#layers-v20) (`focus::layer_cancel`);
+the cancel-key rule in [protocol](../../protocol.md#layers) (`focus::layer_cancel`);
 a reorder session suppresses it. Outside presses and window deactivation do not request
 a sheet's dismissal.
 

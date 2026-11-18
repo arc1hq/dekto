@@ -274,13 +274,13 @@ const MenuContext = createContext<{
 
 const BORDER = "#c6c6c8";
 
-// Dark values (PICKER-DARK, offscreen AppKit probe; docs/gpui.md): the panel is
-// NSVisualEffectView's `.menu` material as AppKit draws it offscreen behind a window
-// (66; the real vibrant panel was not measured), its border and separators are
-// NSColor.separatorColor (white at 25/255), text and marks NSColor.labelColor (white
-// at 216/255) and the highlight NSColor.selectedContentBackgroundColor (0,89,209).
-// The ink is explicit, not the native unset label ink, so a flip repaints the panel
-// and its text in the same batch.
+// Dark values (PICKER-DARK, offscreen AppKit probe; docs/gpui/components/menu.md,
+// "Appearance"): the panel is NSVisualEffectView's `.menu` material as AppKit
+// draws it offscreen behind a window (66; the real vibrant panel was not measured),
+// its border and separators are NSColor.separatorColor (white at 25/255), text and
+// marks NSColor.labelColor (white at 216/255) and the highlight
+// NSColor.selectedContentBackgroundColor (0,89,209). The ink is explicit, not the
+// native unset label ink, so a flip repaints the panel and its text in the same batch.
 const DARK_SEPARATOR = "#ffffff19";
 
 const styles = StyleSheet.create({

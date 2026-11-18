@@ -36,4 +36,4 @@ tracking does, so they sit above it.
   settles once; a window with none does no per-node work; nothing runs per frame.
 - ActivityIndicator, Slider and Stepper have no `inactive_style`.
 - Rules: [toolbar](../gpui/components/toolbar.md#inactive-dimming),
-  [window](../gpui/components/window.md#activation), `docs/protocol.md` "Version 53".
+  [window](../gpui/components/window.md#activation), [protocol](../protocol.md#style-overlays).

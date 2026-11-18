@@ -106,7 +106,7 @@ listeners in its next frame.
 ## JS declarations
 
 The declaration grammar, its limits, standard-menu placement, `menu_select` tokens and
-the null default are in [protocol](../../protocol.md#menu-bars-and-window-declarations-v30).
+the null default are in [protocol](../../protocol.md#menu-bars-and-window-declarations).
 Accepted `ChangeSet::menu_bar` changes map the root's retained declaration to native
 menus in the apply task. The App menu always keeps About, Services, Hide, Hide Others,
 Show All and Quit, and declared `app_items` follow About. Roles reuse the default
