@@ -3,7 +3,7 @@ use super::{Renderer, chevron::Stroke, focus::LastInput};
 use crate::selection_colors::StepperColors;
 use gpui::{
     BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Path, PathVertex, Pixels,
-    Point, point, px, quad, size,
+    Point, Size, point, px, quad, size,
 };
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::LazyLock;
@@ -467,18 +467,30 @@ const CHEVRON_RADIUS: f32 = 0.8;
 /// `NSComboBox` does, at 45 degrees with round caps and a round join, in the same
 /// 7.5 x 4.5 pt box but thinner: its offscreen 2x probe inks 13.05 pt² a chevron at both
 /// sizes, where the Stepper shape scaled to 7.5 pt inked 10.2. Holding the 7.5 pt width,
-/// this half stroke reads 12.75 pt² through GPUI's 4x MSAA at the snapped centre (12.67
-/// pt² of exact area), and every radius and anchor within 0.02 pt of it reads within 5%
-/// of `AppKit`'s.
+/// this half stroke read 12.75 pt² through GPUI's 4x MSAA with the box centred on the
+/// snapped centre (12.67 pt² of exact area; the DP-FIX-7 plateau was swept at that
+/// anchor). Placed as `DATE_BOX` lays it, it reads 12.81 at 2x and 13.25 to 13.5 at 1x
+/// (CHEV-ALIGN), within 5% of `AppKit`'s 13.05 and 13.03.
 const DATE_STROKE: Stroke = Stroke {
     reach: 3.09,
     radius: 0.66,
 };
 
-/// How far a date chevron's box centre sits from its half's centre towards the
-/// chevron's open side, the anchor the fit used: an Up chevron's box sits this much
-/// below the centre. The scaled Stepper shape sat 0.05 pt that way.
-const DATE_BASE_OFFSET: f32 = 0.15;
+/// `NSDatePicker`'s chevron box, 7.5 x 4.5 pt, laid `DATE_BOX_SHIFT` up and to the left
+/// of its half's centre (CHEV-ALIGN). The chevron's apex touches the box edge it points
+/// at, its 4.41 pt stroke leaving the 0.09 pt spare on its open side.
+const DATE_BOX: Size<f32> = Size {
+    width: 7.5,
+    height: 4.5,
+};
+
+/// How far `DATE_BOX` sits up and to the left of its half's centre. `AppKit`'s boxes do so
+/// at both control sizes and at 1x and 2x (offscreen probe): at 2x, where `Chrome::new`
+/// snaps the centres to device pixels, the 15 x 9 px box then lies on whole pixels; at
+/// 1x it starts on the pixel left of centre and half a pixel above it, which matches
+/// `AppKit`'s 1x coverage about ten times better than either whole pixel. The same box
+/// position in both halves keeps the pair as far apart as their centres, 20 px at 2x.
+const DATE_BOX_SHIFT: f32 = 0.25;
 
 /// A round cap's vertices as weights of the arm's outer normal and its direction: a
 /// semicircle from the outer edge round the end to the inner edge, in four triangles.
@@ -841,12 +853,17 @@ impl ChevronTemplate {
         Self::from_vertices(vertices)
     }
 
-    /// The date chevron: `DATE_STROKE`'s box centred across, and `DATE_BASE_OFFSET`
-    /// towards its open side.
+    /// The date chevron in `DATE_BOX`, its apex on the box edge it points at.
     fn date(pointing: f32) -> Self {
         let size = DATE_STROKE.size();
-        let left = -size.width / 2.0;
-        let top = -size.height / 2.0 - pointing * DATE_BASE_OFFSET;
+        debug_assert!((size.width - DATE_BOX.width).abs() < 1e-5);
+        let left = -DATE_BOX.width / 2.0 - DATE_BOX_SHIFT;
+        let box_top = -DATE_BOX.height / 2.0 - DATE_BOX_SHIFT;
+        let top = if pointing < 0.0 {
+            box_top
+        } else {
+            box_top + DATE_BOX.height - size.height
+        };
         Self::from_vertices(
             super::chevron::chevron(DATE_STROKE, pointing)
                 .into_iter()
@@ -1034,6 +1051,66 @@ mod tests {
                 );
             }
         }
+        // At 1x `NSDatePicker` inks 13.0 to 13.03 pt² (CHEV-ALIGN offscreen probe).
+        for (up, down) in [
+            (point(px(13.0), px(19.0)), point(px(13.0), px(32.0))),
+            (point(px(-8.0), px(3.0)), point(px(-8.0), px(14.0))),
+        ] {
+            for path in split_paths(up, down, Chevrons::Date { width: 7.5 }) {
+                let ink = msaa_coverage(&path, 1.0);
+                assert!(
+                    (ink / 13.03 - 1.0).abs() <= 0.05,
+                    "{ink} pt² at {:?}",
+                    path.bounds
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn date_chevron_boxes_lie_on_device_pixels_as_nsdatepickers_do() {
+        // CHEV-ALIGN: `AppKit`'s 7.5 x 4.5 pt boxes start 0.25 pt up and to the left of
+        // each half's centre at both sizes, 1x and 2x: whole device pixels at 2x, the
+        // pixel left of centre and half a pixel up at 1x. `Chrome::new` snaps the centres
+        // to device pixels; the box is the Up chevron's bounds down from its top and the
+        // Down chevron's up from its bottom.
+        let boxes = |up: Point<Pixels>, down: Point<Pixels>| {
+            let [upper, lower] = split_paths(up, down, Chevrons::Date { width: 7.5 });
+            [
+                point(upper.bounds.origin.x, upper.bounds.top()),
+                point(lower.bounds.origin.x, lower.bounds.bottom() - px(4.5)),
+            ]
+        };
+        for (scale, fraction_y) in [(2.0_f32, 0.0_f32), (1.0, 0.5)] {
+            for (up, down) in [
+                (point(px(97.0), px(18.0)), point(px(97.0), px(28.0))),
+                (point(px(-7.5), px(-3.0)), point(px(-7.5), px(8.5))),
+                (point(px(200.5), px(23.5)), point(px(200.5), px(33.5))),
+            ] {
+                // Snap as `Chrome::new` does.
+                let snap = |at: Point<Pixels>| {
+                    at.map(|value| px((f32::from(value) * scale).round() / scale))
+                };
+                let (up, down) = (snap(up), snap(down));
+                for (origin, centre) in boxes(up, down).into_iter().zip([up, down]) {
+                    let device = origin.map(|value| f32::from(value) * scale);
+                    assert!((device.x - device.x.round()).abs() < 1e-3, "{origin:?}");
+                    let fraction = device.y - device.y.floor();
+                    assert!(
+                        (fraction - fraction_y).abs() < 1e-3,
+                        "{origin:?} at {scale}"
+                    );
+                    let shift = centre - origin;
+                    assert!((f32::from(shift.x) - 4.0).abs() < 1e-4, "{shift:?}");
+                    assert!((f32::from(shift.y) - 2.5).abs() < 1e-4, "{shift:?}");
+                }
+                // Both boxes sit alike in their halves, so the pair is as far apart as the
+                // half centres (AppKit's regular field: 20 px top to top at 2x, where the
+                // old centring gave 19).
+                let [upper, lower] = boxes(up, down);
+                assert!((f32::from(lower.y - upper.y) - f32::from(down.y - up.y)).abs() < 1e-4);
+            }
+        }
     }
 
     #[test]
@@ -1068,11 +1145,18 @@ mod tests {
                 (f32::from(bounds.size.height) - 4.41).abs() < 1e-5,
                 "{bounds:?}"
             );
-            assert!((f32::from(bounds.center().x) - 40.0).abs() < 1e-5);
-            // The box sits `DATE_BASE_OFFSET` towards the open side: below the centre
-            // for Up.
-            let offset = f32::from(bounds.center().y) - 12.0;
-            assert!((offset + pointing * 0.15).abs() < 1e-5, "{offset}");
+            // `DATE_BOX` sits 0.25 pt up and to the left of the centre, and the apex
+            // touches its edge: the Up chevron's top, the Down chevron's bottom.
+            assert!(
+                (f32::from(bounds.origin.x) - 36.0).abs() < 1e-5,
+                "{bounds:?}"
+            );
+            let apex_edge = if pointing < 0.0 {
+                f32::from(bounds.top()) - 9.5
+            } else {
+                f32::from(bounds.bottom()) - 14.0
+            };
+            assert!(apex_edge.abs() < 1e-5, "{bounds:?}");
             // The first triangle is the arm's (inner apex, inner end, outer end): its
             // inner and outer edges are 1.32 pt apart at 45 degrees.
             let (Some(inner_apex), Some(inner_end), Some(outer_end)) = (

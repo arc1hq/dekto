@@ -6182,7 +6182,8 @@ and the window is never ordered on screen, so it is never key. macOS 26.5.1 (25F
   ink box.
 
 Recording translates the template: its box origin is snapped to whole device pixels
-so that at 2x the 15 x 9 px box lies on pixel edges, as AppKit's does.
+so that at 2x the 15 x 9 px box lies on pixel edges, as AppKit's does. CHEV-ALIGN (below)
+kept this rounding for the ComboBox and Picker marks.
 
 **Paint and layout.**
 
@@ -6728,8 +6729,9 @@ therefore chosen from the middle of a plateau, not from the exact-area optimum.
 (CHEV-1's, now parametrised by `Stroke { reach, radius }`) with `DATE_STROKE`:
 
 - reach 3.09 and half stroke 0.66, so the stroke is 1.32 pt and the box 7.5 × 4.41 pt;
-- the box sits 0.15 pt towards the chevron's open side (`DATE_BASE_OFFSET`), where the
-  scaled shape sat 0.05 pt that way.
+- the box sat 0.15 pt towards the chevron's open side (`DATE_BASE_OFFSET`), where the
+  scaled shape sat 0.05 pt that way. CHEV-ALIGN (below) replaced this anchor with
+  AppKit's box position.
 
 It reads 12.75 pt² at 2x, 2.3% under AppKit, and every radius and anchor within ±0.02 pt
 reads 12.62–12.81. CHEV-1's own 1.5 pt constants would read 13.69 (+4.9%). That is inside
@@ -7086,3 +7088,109 @@ window (`/tmp/tansy-caret1/probe/`), then matched it.
   does not move.
 - **On screen:** not checked. Neither the blink nor the accent caret was captured
   against `NSTextField`.
+
+## Chevron boxes on AppKit's pixel positions (CHEV-ALIGN)
+
+**Fact.** `NSDatePicker` lays each 7.5 × 4.5 pt arrow chevron box 0.25 pt up and to the
+left of its half's centre, at both sizes and at 1x and 2x. Tansy centred the box on the
+snapped centre instead. Its boxes straddled pixel edges at 2x, and the Up box sat half a
+pixel below its half's centre. This is not a rule for every AppKit chevron. CHEV-1's
+captures put the `NSPopUpButton` pair and the pull-down chevron 0.5 px below the
+centre of their 48 px frame, and the `NSStepper` ink box reads 0.5 px right of centre at
+2x.
+
+**Evidence.**
+
+- An offscreen AppKit probe drew `NSDatePicker` and `NSStepper` at 1x and 2x, regular
+  and small, Light. Every date chevron box starts 0.25 pt up and left of its half's centre:
+  - at 2x, that is whole pixels: `[c − 8, c + 7) × [c − 5, c + 4)` px;
+  - at 1x, it is the pixel left of centre and half a pixel up.
+- On screen (CUA-6), AppKit's regular boxes are 20 px apart top to top, and Tansy's
+  were 19. The Up box sat 0.5 px below its half's centre and the Down box 0.5 px above,
+  so the half pixel explains CUA-6 C6-3 completely.
+- **ComboBox at 1x** (CHEV-1 capture, read from the pixels, not emulated):
+  - across, the 7.5 pt box starts on the pixel left of centre;
+  - down, the box top reads about 9.25–9.5 px, against a centred 9.75, so neither rule
+    is exact there.
+- **ComboBox and gallery Picker at 2x:** both centre on half pixels, so floor and round
+  give the same box. This is argued from the geometry, not emulated.
+- **Picker regression risk:** a Picker whose content centre lands on a whole pixel now
+  draws its pair one device pixel higher than before. That runs against the popup
+  evidence above, though Tansy's Picker layout is not `NSPopUpButton`'s (CUA-5
+  C5-6).
+
+**Method.** DP-FIX-7's 4x MSAA emulator rasterised Tansy's real triangles and compared
+them with AppKit's coverage maps at fixed registration (half centre on half centre, no
+free shift). The emulator reproduces Tansy's own on-screen capture of the old placement:
+SSE 0.31 / 0.06. The table gives SSE per chevron, summed over the map.
+
+| Kind                    | Scale | Case                                      | SSE before | SSE after | Ink before | Ink after | AppKit ink                                          |
+| ----------------------- | ----- | ----------------------------------------- | ---------- | --------- | ---------- | --------- | --------------------------------------------------- |
+| Date, regular and small | 2x    | offscreen, Up                             | 13.51      | 0.61      | 12.75      | 12.81     | 13.06                                               |
+| Date, regular and small | 2x    | offscreen, Down                           | 3.85       | 0.61      | 12.75      | 12.81     | 13.05                                               |
+| Date, regular           | 2x    | on screen (CUA-6), Up                     | 13.34      | 0.60      | 12.75      | 12.81     | 13.06                                               |
+| Date, regular           | 2x    | on screen (CUA-6), Down                   | 3.82       | 0.61      | 12.75      | 12.81     | 13.06                                               |
+| Date, regular           | 1x    | offscreen, Up                             | 2.83       | 0.21      | 13.25      | 13.25     | 13.03                                               |
+| Date, regular           | 1x    | offscreen, Down                           | 0.40       | 0.33      | 13.25      | 13.50     | 13.03                                               |
+| Date, small             | 1x    | offscreen, Up                             | 1.56       | 0.32      | 13.50      | 13.50     | 13.01                                               |
+| Date, small             | 1x    | offscreen, Down                           | 0.68       | 0.28      | 13.50      | 13.25     | 13.92 (the window includes part of the divider row) |
+| Numeric Stepper         | 2x    | offscreen, Up                             | 17.11      | unchanged | 26.875     | 26.875    | 25.70                                               |
+| Numeric Stepper         | 2x    | offscreen, Down                           | 5.42       | unchanged | 26.875     | 26.875    | 25.72                                               |
+| Numeric Stepper         | 1x    | offscreen, Up                             | 12.28      | unchanged | 24.25      | 24.25     | 25.68                                               |
+| Numeric Stepper         | 1x    | offscreen, Down                           | 3.09       | unchanged | 24.25      | 24.25     | 25.75                                               |
+| ComboBox / Picker mark  | 2x    | half-pixel centres (argued, not emulated) | —          | —         | 13.69      | 13.69     | about 14 (CHEV-1)                                   |
+
+Ink stays within 5% of each kind's target at both scales: date 12.81 at 2x (−1.8% from
+AppKit's 13.05), 13.25–13.5 at 1x (+1.7% to +3.6%). The stroke is unchanged.
+
+**Rules adopted.**
+
+- **`chevron.rs` mark (ComboBox, Picker `down` and `up_down`): unchanged, the centred
+  box origin rounds to device pixels.** The delegate proposed a floor. The manager kept
+  rounding because the evidence is mixed and was not emulated: floor matches the
+  ComboBox across at 1x, but the `NSPopUpButton` pair sits 0.5 px _below_ centre, and
+  floor would move a Picker whose centre lands on a whole pixel one device pixel up.
+  `f32::round` breaks ties away from zero, so a mark at negative window coordinates
+  rounds the other way; content there is not on screen.
+- **Date arrows: `DATE_BOX` (7.5 × 4.5 pt) sits `DATE_BOX_SHIFT` = 0.25 pt up and left
+  of the snapped half centre.** The apex touches the box edge it points at, and the
+  4.41 pt stroke leaves its 0.09 pt spare on the open side. This replaces
+  `DATE_BASE_OFFSET`. The offset is baked into the cached template, so paint gains no
+  arithmetic.
+  - At 2x it is the floor rule, because `Chrome::new` snaps the centres to device
+    pixels.
+  - At 1x the floor rule would put the box top on the pixel above. That reads SSE
+    3.2–3.7 against AppKit, against 0.21–0.33 for AppKit's half-pixel position, so the
+    date arrows follow AppKit there rather than the floor.
+  - At 1.5x the box is on whole pixels across and 3.75 px down from the centre; no AppKit
+    reference exists for that scale.
+- **Pair.** Both boxes sit alike in their halves, so the pair is as far apart as the half
+  centres: 20 px top to top at 2x for the regular field, AppKit's spacing.
+- **Numeric Stepper: unchanged.** Its mitred ST-7 shape is not AppKit's. Sweeping a
+  translation of both chevrons gives a best mean SSE of 5.3 at 2x, at +0.25 pt across
+  and 0.25 pt up. That offset mends Up (17.1 → 2.6) but worsens Down (5.4 → 8.1), so the
+  shape's Up/Down spacing is the mismatch, not its alignment.
+  - At 1x the best sweep point moves the chevrons 0.625 pt up. That mostly undoes
+    `Chrome::new`'s round-half-up of the odd 13 px halves (6.5 → 7).
+  - Each offset also points across the other way from the date rule.
+  - It is recorded, not built.
+
+**Perf.** `chevron::path` is called only from `paint.rs`'s `record_chevron`, which is
+`#[inline(never)]` and outside `drain`. In it `round` becomes `floor`, with no new
+allocation and no new branch; the instruction counts were not checked. The date arrows'
+paint path is untouched. Only the cached template's constants change.
+
+**Tests.**
+
+- **New:** `chevron::tests::a_box_that_cannot_centre_on_pixels_moves_up_and_left` checks
+  1x, 2x and 1.5x, on both sides of zero.
+- **New:** `stepper::tests::date_chevron_boxes_lie_on_device_pixels_as_nsdatepickers_do`
+  checks the box 0.25 pt up and left at 2x and 1x, whole pixels at 2x, the 1x half pixel,
+  and the pair spacing.
+- **New:** a 1x ink loop in `date_chevrons_carry_nsdatepickers_ink_through_gpuis_msaa`.
+- **Updated, because the rule changed:**
+  - `chevron::tests::the_box_origin_lands_on_device_pixels_at_one_and_two_x`: the drift
+    is now "centred, or up to one device pixel up and left", where it used to be "within
+    half a pixel";
+  - `stepper::tests::date_chevrons_fill_the_7_5_by_4_5_box_with_a_1_32_point_stroke`:
+    the box position asserted is now AppKit's, where it used to be the 0.15 pt anchor.
