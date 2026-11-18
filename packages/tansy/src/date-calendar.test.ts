@@ -1,21 +1,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import { isoToDays } from "./date-iso.js";
-import type { Host } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
-import {
-  type Batch,
-  type EnvironmentSnapshot,
-  type Event,
-  type Locale,
-  type Modifiers,
-  type Op,
-  PROTOCOL_VERSION,
+import type {
+  Batch,
+  EnvironmentSnapshot,
+  Event,
+  Locale,
+  Modifiers,
+  Op,
 } from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in date-picker.test.ts,
 // with a settable clock, delayed timers held apart, and environment deliveries.
@@ -40,24 +36,7 @@ globalThis.api = {
   accepting(props) { root.render(h(Accepting, props)) },
 };`;
 
-const bundle = await (async () => {
-  const result = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(false),
-    plugins: hostPlugins(),
-  });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-})();
+const bundle = await compile(source);
 
 type Props = Record<string, unknown>;
 interface Api {
@@ -95,96 +74,21 @@ const local = (iso: string, hour = 9, minute = 30) => {
 };
 
 function realm(locale: Locale = enUSLocale, now = local("2026-11-17")) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  /** Timers with a positive delay; only `fire` runs them. */
-  const timers = new Map<number, { callback: () => void; delay: number }>();
-  let timer = 0;
   const clock = { now };
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let environment: EnvironmentSnapshot = {
-    root: 0,
-    revision: 0,
-    color_scheme: null,
-    titlebar: { style: "standard" as const, height: 0, leading: 0 },
-    locale,
-    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-  };
-  let deliver: ((snapshot: EnvironmentSnapshot) => void) | undefined;
-  const host: Host = {
-    startup: { environment, version: PROTOCOL_VERSION, roots: [0] },
-    acknowledge() {},
-    caught(error) {
-      errors.push([error]);
+  const realm = createRealm(bundle, {
+    environment: { locale },
+    environmentService: true,
+    caught: "errors",
+    delayedTimers: true,
+    settle: true,
+    globals: {
+      Date: runInNewContext(
+        "(clock => class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(clock.now); } static now() { return clock.now; } })",
+      )(clock),
     },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void, delay?: number) => {
-    timer++;
-    if (delay !== undefined && delay > 0)
-      timers.set(timer, { callback, delay });
-    else tasks.set(timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => {
-    tasks.delete(id);
-    timers.delete(id);
-  };
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    Date: runInNewContext(
-      "(clock => class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(clock.now); } static now() { return clock.now; } })",
-    )(clock),
-    __tansy: {
-      ...host,
-      getEnvironment: () => environment,
-      listenEnvironment(callback: (snapshot: EnvironmentSnapshot) => void) {
-        deliver = callback;
-      },
-    },
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(bundle, createContext(globals));
-  const api = globals.api as Api;
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+  });
+  const api = realm.globals.api as Api;
+  const batches = realm.batches;
   const nodes = new Map<number, Mirrored>([
     [0, { kind: "root", props: {}, children: [], parent: null }],
   ]);
@@ -241,37 +145,27 @@ function realm(locale: Locale = enUSLocale, now = local("2026-11-17")) {
   }
   const runtime = {
     batches,
-    errors,
-    warnings,
-    timers,
+    errors: realm.errors,
+    warnings: realm.warnings,
+    timers: realm.timers,
     clock,
     render(kind: keyof Api, props: Props, mode?: string) {
       api[kind](props, mode);
-      drain();
+      realm.drain();
       mirror();
     },
     event(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
       mirror();
     },
     /** Runs every delayed timer once, as if its deadline passed. */
     fire() {
-      const due = [...timers.entries()];
-      timers.clear();
-      for (const [, entry] of due) entry.callback();
-      drain();
+      realm.fire();
       mirror();
     },
     /** A native environment delivery with the next revision. */
     publish(change: Partial<EnvironmentSnapshot> = {}) {
-      environment = {
-        ...environment,
-        ...change,
-        revision: environment.revision + 1,
-      };
-      deliver?.(environment);
-      drain();
+      realm.publish(change);
       mirror();
     },
     node,

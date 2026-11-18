@@ -6,7 +6,7 @@ import type { Host } from "./host.js";
 import type { SectionListHandle as ListHandle } from "./list.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 
 const compiled = await build({
   stdin: {
@@ -58,14 +58,7 @@ function runtime() {
   };
   const host: Host = {
     startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
+      environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
     },

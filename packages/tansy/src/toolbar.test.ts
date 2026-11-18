@@ -1,23 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
+import type { Plugin } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
-import type { Host, ServiceHost } from "./host.js";
-import {
-  type Batch,
-  type EnvironmentSnapshot,
-  type Event,
-  PROTOCOL_VERSION,
-  type Props,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import type { Batch, EnvironmentSnapshot, Event, Props } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React from 'react';
 import {createRoot, Toolbar, ToolbarItem, ToolbarSpacer, Text} from './src/index.ts';
@@ -32,45 +22,24 @@ function App({bar, item, flexible}) {
 }
 globalThis.renderCounts = {toolbar:0, toolbarItem:0};
 globalThis.api = {counts, renderCounts:globalThis.renderCounts, page(bar, item, flexible) {root.render(h(App, {bar,item,flexible}));}};`;
-async function compile(production: boolean, contents: string) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    minify: production,
-    define: hostDefines(production),
-    plugins: [
-      ...hostPlugins(),
-      {
-        name: "count-toolbar-renders",
-        setup(builder) {
-          builder.onLoad({ filter: /[/\\]toolbar\.ts$/ }, (args) => ({
-            contents: readFileSync(args.path, "utf8")
-              .replace(
-                "const titlebar = useTitlebar();",
-                "globalThis.renderCounts.toolbar++; const titlebar = useTitlebar();",
-              )
-              .replace(
-                "const unified = useContext(Unified);",
-                "globalThis.renderCounts.toolbarItem++; const unified = useContext(Unified);",
-              ),
-            loader: "ts",
-          }));
-        },
-      },
-    ],
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const script = await compile(false, source);
+const countToolbarRenders: Plugin = {
+  name: "count-toolbar-renders",
+  setup(builder) {
+    builder.onLoad({ filter: /[/\\]toolbar\.ts$/ }, (args) => ({
+      contents: readFileSync(args.path, "utf8")
+        .replace(
+          "const titlebar = useTitlebar();",
+          "globalThis.renderCounts.toolbar++; const titlebar = useTitlebar();",
+        )
+        .replace(
+          "const unified = useContext(Unified);",
+          "globalThis.renderCounts.toolbarItem++; const unified = useContext(Unified);",
+        ),
+      loader: "ts",
+    }));
+  },
+};
+const script = await compile(source, { plugins: [countToolbarRenders] });
 
 interface Api {
   page(
@@ -90,110 +59,34 @@ function realm(
   scheme: "light" | "dark" = "light",
   code = script,
 ) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let now = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let snapshot: EnvironmentSnapshot = {
-    root: 0,
-    revision: 0,
-    titlebar,
-    locale: enUSLocale,
-    color_scheme: scheme,
-    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-  };
-  let listener: ((snapshot: EnvironmentSnapshot) => void) | undefined;
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => snapshot,
-      listenEnvironment(callback) {
-        listener = callback;
-      },
-      startup: {
-        environment: snapshot,
-        version: PROTOCOL_VERSION,
-        roots: [0],
-      },
-      acknowledge() {},
-      caught() {},
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => now },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, {
+    environment: { titlebar, color_scheme: scheme },
+    environmentService: true,
+    now: () => now,
+  });
+  const api = realm.globals.api as Api;
   const run =
     <Args extends unknown[]>(call: (...args: Args) => void) =>
     (...args: Args) => {
       call(...args);
-      drain();
+      realm.drain();
     };
   return {
     advance(milliseconds: number) {
       now += milliseconds;
     },
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page: run(api.page),
     counts: api.counts,
     renderCounts: api.renderCounts,
     environment(change: Partial<EnvironmentSnapshot>) {
-      snapshot = { ...snapshot, ...change, revision: snapshot.revision + 1 };
-      listener?.(snapshot);
-      drain();
+      realm.publish(change);
     },
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });

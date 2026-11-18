@@ -1,20 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host, ServiceHost } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  PROTOCOL_VERSION,
-  type Props,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Host } from "./host.js";
+import { type Batch, PROTOCOL_VERSION, type Props } from "./protocol.js";
 import { createEmitter } from "./op-emitter.js";
 import { createHostConfig } from "./host-config.js";
+import {
+  compile,
+  createRealm,
+  startupEnvironment,
+} from "./realm.test-helper.js";
 import type { AnchorToken, RootNode } from "./shadow-tree.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in menu.test.ts, so these
 // tests see exactly the batches native would receive. The tests post `request_close`
@@ -49,24 +44,6 @@ globalThis.api = {
   nest(spec) { root.render(h(View, null, h(Text, null, 'page'), spec ? layer(spec) : null)) },
 };`;
 
-async function compile(contents: string, production = false) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
 const script = await compile(source);
 
 /** A Popover as `api.page` renders it; `point` replaces the Pressable anchor. */
@@ -97,102 +74,26 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
   // Modal and Popover read the appearance, which a version 3 host serves.
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-      startup: {
-        environment: {
-          root: 0,
-          revision: 0,
-          color_scheme: scheme,
-          titlebar: { style: "standard" as const, height: 0, leading: 0 },
-          locale: enUSLocale,
-          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-        },
-        version: PROTOCOL_VERSION,
-        roots: [0],
-      },
-      acknowledge() {},
-      caught() {},
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+  });
+  const api = realm.globals.api as Api;
   return {
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page(spec: PopoverSpec | null) {
       api.page(spec);
-      drain();
+      realm.drain();
     },
     nest(spec: LayerSpec | null) {
       api.nest(spec);
-      drain();
+      realm.drain();
     },
     requestClose(node: number) {
-      const event: Event = {
-        node,
-        kind: "request_close",
-        priority: "discrete",
-      };
-      receivers?.event(event);
-      drain();
+      realm.event({ node, kind: "request_close", priority: "discrete" });
     },
   };
 }
@@ -803,7 +704,7 @@ test("an unlabelled Popover warns as a Popover in development only", async () =>
       "Popover: set accessibilityLabel so assistive technology can name the popover",
     ],
   ]);
-  const production = realm(await compile(source, true));
+  const production = realm(await compile(source, { production: true }));
   production.page({ visible: true });
   expect(production.warnings).toEqual([]);
   expect(onlyLayer(production.batches[0]).props.layer).toBeDefined();
@@ -823,14 +724,7 @@ function hostConfig() {
   const committed: Batch[] = [];
   const host: Host = {
     startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
+      environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0, 1],
     },

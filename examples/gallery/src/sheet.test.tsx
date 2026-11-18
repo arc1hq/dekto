@@ -1,130 +1,40 @@
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type {
   AlertRequest,
   AlertResult,
-  ServiceHost,
 } from "../../../packages/tansy/src/host.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-} from "../../../packages/tansy/src/protocol.js";
-import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
-import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
+import type { Batch, Op } from "../../../packages/tansy/src/protocol.js";
+import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
-const compiled = await build({
-  entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  jsx: "automatic",
-  define: hostDefines(true),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing gallery bundle");
+const script = await compileGallery();
 
 /** The production gallery in a bare realm with a recording alert service. */
 function realm(scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const caught: unknown[] = [];
   const alerts: AlertRequest[] = [];
   let answer: ((result: AlertResult) => void) | undefined;
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<ServiceHost["listen"]>[0] | undefined;
-  const host: Pick<
-    ServiceHost,
-    | keyof import("../../../packages/tansy/src/host.js").Host
-    | "alert"
-    | "getEnvironment"
-    | "listenEnvironment"
-  > = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: scheme,
-        titlebar: { style: "standard", height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createGalleryRealm(script, {
+    environment: { color_scheme: scheme },
+    services: () => ({
+      alert(request) {
+        alerts.push(request);
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    getEnvironment: () => host.startup.environment,
-    listenEnvironment() {},
-    acknowledge() {},
-    caught(error) {
-      caught.push(error);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-    alert(request) {
-      alerts.push(request);
-      return new Promise((resolve) => {
-        answer = resolve;
-      });
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: { log() {}, info() {}, warn() {}, debug() {}, error() {} },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+    }),
+  });
   return {
-    batches,
-    caught,
+    batches: realm.batches,
+    caught: realm.caught,
     alerts,
-    event(event: Event) {
-      receivers?.event(event);
-      drain();
-    },
+    event: realm.event,
     async answer(result: AlertResult) {
       if (!answer) throw new Error("No alert is open");
       answer(result);
       // The facade settles its promise chain before the callback's update renders.
       await Promise.resolve();
       await Promise.resolve();
-      drain();
+      realm.drain();
     },
   };
 }

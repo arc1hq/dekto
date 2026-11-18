@@ -1,20 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
-import {
-  type Batch,
-  type Disclosure,
-  type Event,
-  type Op,
-  type OutlineRow,
-  PROTOCOL_VERSION,
-  type SelectionRange,
+import type {
+  Batch,
+  Disclosure,
+  Event,
+  Op,
+  OutlineRow,
+  SelectionRange,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // The real reconciler and emitter in a bare realm: these are the batches native
 // receives. OutlineSource reads that only the general List diff makes (identities)
@@ -76,26 +72,8 @@ function Suspender({gate}) {
   return null;
 }`;
 
-async function bundle(production: boolean): Promise<string> {
-  const compiled = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing outline test bundle");
-  return code;
-}
-const productionScript = await bundle(true);
-const developmentScript = await bundle(false);
+const productionScript = await compile(source, { production: true });
+const developmentScript = await compile(source);
 
 type Props = Record<string, unknown>;
 type Log = (readonly unknown[])[];
@@ -132,101 +110,36 @@ const ITEMS: Item[] = [
 ];
 
 function realm(script = productionScript) {
-  const batches: Batch[] = [];
-  const caught: unknown[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let rowsRevision = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createRealm(script, {
+    services: ({ batches }) => ({
+      commit(batch) {
+        batchSchema.parse(batch);
+        batches.push(JSON.parse(JSON.stringify(batch)));
+        for (const op of batch.ops)
+          if (op.op === "list_rows" && op.id === LIST)
+            rowsRevision = op.revision;
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught(error) {
-      caught.push(error);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-      for (const op of batch.ops)
-        if (op.op === "list_rows" && op.id === LIST) rowsRevision = op.revision;
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  const api = globals.api as Api;
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+    }),
+  });
+  const api = realm.globals.api as Api;
   const post = (event: Event) => {
-    receivers?.event(event);
-    drain();
+    realm.event(event);
   };
   return {
     api,
-    batches,
-    caught,
+    batches: realm.batches,
+    caught: realm.caught,
     post,
-    errors,
-    warnings,
-    drain,
+    errors: realm.errors,
+    warnings: realm.warnings,
+    drain: realm.drain,
     get rowsRevision() {
       return rowsRevision;
     },
     render(kind: Exclude<keyof Api, "log" | "reads">, props: Props) {
       api[kind](props);
-      drain();
+      realm.drain();
     },
     /** Posts a disclosure intent against the last committed row space by default. */
     disclose(

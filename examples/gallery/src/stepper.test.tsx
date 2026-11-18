@@ -1,118 +1,24 @@
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "../../../packages/tansy/src/host.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-  type StepperNodeProps,
+import type {
+  Op,
+  StepperNodeProps,
 } from "../../../packages/tansy/src/protocol.js";
-import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
-import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
+import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
-const compiled = await build({
-  entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  jsx: "automatic",
-  minify: true,
-  define: hostDefines(true),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing gallery bundle");
+const script = await compileGallery({ minify: true });
 
 /** The production gallery in a bare realm whose clock advances on every read. */
 function realm() {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let clock = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard", height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught(error) {
-      errors.push([error]);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: {
-      ...host,
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-    },
-    console: {
-      log() {},
-      info() {},
-      warn() {},
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
+  const realm = createGalleryRealm(script, {
+    caught: "errors",
     // A deterministic clock: each read is 1 s later, so the stall loop ends.
-    performance: { now: () => (clock += 1_000) },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+    now: () => (clock += 1_000),
+  });
   return {
-    batches,
-    errors,
-    event(event: Event) {
-      receivers?.event(event);
-      drain();
-    },
+    batches: realm.batches,
+    errors: realm.errors,
+    event: realm.event,
     clockReads: () => clock / 1_000,
   };
 }

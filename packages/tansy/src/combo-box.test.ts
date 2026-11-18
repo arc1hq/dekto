@@ -1,26 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import ts from "typescript";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
 import type { ComboBoxProps } from "./combo-box.js";
-import type { Host } from "./host.js";
-import { enUSLocale } from "./locale.test-helper.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-  type TextSelection,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Event, Op, TextSelection } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // The public component through the real reconciler, with schema-checked batches.
 // `Filtering` is an app that filters by prefix, `Controlled` one that owns `value`.
@@ -53,21 +42,7 @@ globalThis.api = {
   page(kind, props) { root.render(React.createElement(kinds[kind], props)); },
 };`;
 
-const compiled = await build({
-  stdin: {
-    contents: source,
-    resolveDir: new URL("..", import.meta.url).pathname,
-  },
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  define: hostDefines(false),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing test bundle");
+const script = await compile(source);
 
 const FRUITS = [
   "Apple",
@@ -93,96 +68,25 @@ const NONE = {
 };
 
 function realm(colorScheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: colorScheme,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught(error) {
-      errors.push([error]);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: {
-      ...host,
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-    },
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  const api = globals.api as { page(kind: Kind, props: Props): void };
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(script, {
+    environment: { color_scheme: colorScheme },
+    environmentService: true,
+    caught: "errors",
+  });
+  const api = realm.globals.api as { page(kind: Kind, props: Props): void };
   let inputRevision = 0;
   const runtime = {
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page(kind: Kind, props: Props) {
       api.page(kind, { items: FRUITS, ...props });
-      drain();
+      realm.drain();
     },
     /** Delivers events in one turn, as one native delivery, then settles. */
     events(...events: Event[]) {
-      for (const event of events) receivers?.event(event);
-      drain();
+      for (const event of events) realm.deliver(event);
+      realm.drain();
     },
     signal(
       node: number,

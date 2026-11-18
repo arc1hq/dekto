@@ -1,32 +1,12 @@
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host, ServiceHost } from "../../../packages/tansy/src/host.js";
-import {
-  type Batch,
-  type EnvironmentSnapshot,
-  type Op,
-  PROTOCOL_VERSION,
-  type Props,
+import type {
+  EnvironmentSnapshot,
+  Op,
+  Props,
 } from "../../../packages/tansy/src/protocol.js";
-import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
-import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
+import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
-const compiled = await build({
-  entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  jsx: "automatic",
-  minify: true,
-  define: hostDefines(true),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing gallery bundle");
+const script = await compileGallery({ minify: true });
 
 type Titlebar = EnvironmentSnapshot["titlebar"];
 
@@ -36,95 +16,20 @@ const TRANSPARENT: Titlebar = { style: "transparent", height: 52, leading: 78 };
 
 /** The production gallery in a bare realm with a live environment listener. */
 function realm(titlebar: Titlebar) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let clock = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let snapshot: EnvironmentSnapshot = {
-    root: 0,
-    revision: 0,
-    color_scheme: null,
-    titlebar,
-    locale: enUSLocale,
-    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-  };
-  let listener: ((snapshot: EnvironmentSnapshot) => void) | undefined;
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => snapshot,
-      listenEnvironment(callback) {
-        listener = callback;
-      },
-      startup: { environment: snapshot, version: PROTOCOL_VERSION, roots: [0] },
-      acknowledge() {},
-      caught(error) {
-        errors.push([error]);
-      },
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn() {},
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => (clock += 1_000) },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+  const realm = createGalleryRealm(script, {
+    environment: { titlebar },
+    caught: "errors",
+    now: () => (clock += 1_000),
+  });
   return {
-    batches,
-    errors,
+    batches: realm.batches,
+    errors: realm.errors,
     press(node: number) {
-      receivers?.event({ node, kind: "press", priority: "discrete" });
-      drain();
+      realm.event({ node, kind: "press", priority: "discrete" });
     },
     titlebar(next: Titlebar) {
-      snapshot = {
-        ...snapshot,
-        titlebar: next,
-        revision: snapshot.revision + 1,
-      };
-      listener?.(snapshot);
-      drain();
+      realm.publish({ titlebar: next });
     },
   };
 }

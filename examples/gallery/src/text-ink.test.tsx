@@ -1,28 +1,8 @@
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { ServiceHost } from "../../../packages/tansy/src/host.js";
-import {
-  type Batch,
-  PROTOCOL_VERSION,
-} from "../../../packages/tansy/src/protocol.js";
-import { batchSchema } from "../../../packages/tansy/src/protocol.schema.js";
-import { enUSLocale } from "../../../packages/tansy/src/locale.test-helper.js";
+import type { Batch } from "../../../packages/tansy/src/protocol.js";
+import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
-const compiled = await build({
-  entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  jsx: "automatic",
-  define: hostDefines(true),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing gallery bundle");
+const script = await compileGallery();
 
 /**
  * The production gallery's mount batches in a bare realm with `scheme`, then, with
@@ -34,103 +14,32 @@ function mount(
   flip?: "light" | "dark",
   presses: readonly string[] = [],
 ): Batch[] {
-  const batches: Batch[] = [];
-  let receivers: Parameters<ServiceHost["listen"]>[0] | undefined;
-  let environmentListener:
-    | ((snapshot: ServiceHost["startup"]["environment"]) => void)
-    | undefined;
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  const host: Pick<
-    ServiceHost,
-    | keyof import("../../../packages/tansy/src/host.js").Host
-    | "getEnvironment"
-    | "listenEnvironment"
-  > = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: scheme,
-        titlebar: { style: "standard", height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createGalleryRealm(script, {
+    environment: { color_scheme: scheme },
+    services: () => ({
+      caught(error) {
+        throw error;
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    getEnvironment: () => host.startup.environment,
-    listenEnvironment(listener) {
-      environmentListener = listener;
-    },
-    acknowledge() {},
-    caught(error) {
-      throw error;
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: { log() {}, info() {}, warn() {}, debug() {}, error() {} },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  const settle = () => {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  };
-  runInContext(script, createContext(globals));
-  settle();
+    }),
+  });
   if (flip !== undefined) {
-    if (!environmentListener) throw new Error("Gallery never listened");
-    const flipped = {
-      ...host.startup.environment,
-      revision: 1,
-      color_scheme: flip,
-    };
-    host.startup.environment = flipped;
-    environmentListener(flipped);
-    settle();
+    if (!realm.listensToEnvironment())
+      throw new Error("Gallery never listened");
+    realm.publish({ color_scheme: flip });
   }
   for (const label of presses) {
     let node: number | undefined;
-    for (const batch of batches)
+    for (const batch of realm.batches)
       for (const op of batch.ops) {
         if (op.op !== "create") continue;
         const props = op.kind.view ?? op.kind.text;
         if (props?.accessibility?.label === label) node = op.id;
       }
-    if (node === undefined || !receivers) throw new Error(`No ${label}`);
-    receivers.event({ node, kind: "press", priority: "discrete" });
-    settle();
+    if (node === undefined || !realm.receivesEvents())
+      throw new Error(`No ${label}`);
+    realm.event({ node, kind: "press", priority: "discrete" });
   }
-  return batches;
+  return realm.batches;
 }
 
 type Rgba = readonly [number, number, number, number];

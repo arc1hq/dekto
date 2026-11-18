@@ -1,19 +1,20 @@
 import { readFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host, ServiceHost } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  type EnvironmentSnapshot,
-  type MenuItem,
-  PROTOCOL_VERSION,
+import type { ServiceHost } from "./host.js";
+import type {
+  Batch,
+  Event,
+  EnvironmentSnapshot,
+  MenuItem,
 } from "./protocol.js";
+import {
+  compile,
+  createRealm,
+  startupEnvironment,
+} from "./realm.test-helper.js";
 import { snapSlider } from "./shadow-tree.js";
-import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive.
@@ -42,21 +43,7 @@ globalThis.api = {
   checkbox(props, text) { root.render(h(Checkbox, props, label(text))) },
   switch(props, text) { root.render(h(Switch, props, label(text))) },
 };`;
-const compiled = await build({
-  stdin: {
-    contents: source,
-    resolveDir: new URL("..", import.meta.url).pathname,
-  },
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  define: hostDefines(false),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing test bundle");
+const script = await compile(source);
 
 type Props = Record<string, unknown>;
 interface Api {
@@ -75,113 +62,31 @@ function realm(
   now: () => number = () => 0,
   services: Partial<ServiceHost> = {},
 ) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  let environment = host.startup.environment;
-  let environmentListener:
-    | ((snapshot: EnvironmentSnapshot) => void)
-    | undefined;
-  const environmentHost = {
-    ...host,
-    getEnvironment: () => environment,
-    listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void) {
-      environmentListener = listener;
-    },
-    ...services,
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: environmentHost,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(bundle, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+  const realm = createRealm(bundle, {
+    environmentService: true,
+    now,
+    settle: true,
+    services: () => services,
+  });
+  const api = realm.globals.api as Api;
   return {
-    batches,
-    drain,
-    rowCalls: () => globals.galleryRowCalls,
+    batches: realm.batches,
+    drain: realm.drain,
+    rowCalls: () => realm.globals.galleryRowCalls,
     environment(snapshot: EnvironmentSnapshot) {
-      environment = snapshot;
-      environmentListener?.(snapshot);
-      drain();
+      realm.deliverEnvironment(snapshot);
     },
-    errors,
-    warnings,
+    errors: realm.errors,
+    warnings: realm.warnings,
     render(kind: keyof Api, props: Props, text?: string) {
       api[kind](props, text);
-      drain();
+      realm.drain();
     },
     event(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     press(node: number) {
-      receivers?.event({ node, kind: "press", priority: "discrete" });
-      drain();
+      realm.event({ node, kind: "press", priority: "discrete" });
     },
   };
 }
@@ -2388,14 +2293,11 @@ test("gallery Host APIs toolbar responds locally and unchanged samples send no b
   expect(JSON.stringify(runtime.batches[0])).toContain("Host toolbar: compact");
   const rows = runtime.rowCalls();
   expect(rows).toBe(1000);
-  const snapshot = (revision: number, width: number): EnvironmentSnapshot => ({
-    root: 0,
-    revision,
-    color_scheme: null,
-    titlebar: { style: "standard" as const, height: 0, leading: 0 },
-    locale: enUSLocale,
-    window: { width, height: 600, scale: 1, font_scale: 1 },
-  });
+  const snapshot = (revision: number, width: number): EnvironmentSnapshot =>
+    startupEnvironment({
+      revision,
+      window: { width, height: 600, scale: 1, font_scale: 1 },
+    });
   runtime.environment(snapshot(1, 850));
   expect(runtime.batches).toHaveLength(1);
   runtime.environment(snapshot(2, 900));

@@ -1,19 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host, ServiceHost } from "./host.js";
 import type { PickerProps } from "./picker.js";
-import {
-  type Batch,
-  type Event,
-  type Modifiers,
-  PROTOCOL_VERSION,
-  type Props,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import type { Batch, Event, Modifiers, Props } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // Run the real reconciler with deterministic scheduling and schema-check every batch.
 const source = `import React from 'react';
@@ -46,26 +35,7 @@ globalThis.api = {
   item() { root.render(h(Picker.Item, {label: 'Lost', value: 'lost'})); },
   stray(child) { root.render(h(Picker, null, child === 'element' ? h(Text, null, 'stray') : child)); }
 };`;
-async function compile(production: boolean, contents: string) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    minify: production,
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const script = await compile(false, source);
+const script = await compile(source);
 
 interface Spec extends Omit<PickerProps, "children"> {
   items?: { label: unknown; value: unknown; enabled?: boolean }[];
@@ -90,101 +60,27 @@ interface Api {
   stray(child: unknown): void;
 }
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let now = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let environmentListener:
-    | ((snapshot: Host["startup"]["environment"]) => void)
-    | undefined;
   // Menu and Picker read the appearance, which a version 3 host serves.
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment(listener) {
-        environmentListener = listener;
-      },
-      startup: {
-        environment: {
-          root: 0,
-          revision: 0,
-          color_scheme: scheme,
-          titlebar: { style: "standard" as const, height: 0, leading: 0 },
-          locale: enUSLocale,
-          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-        },
-        version: PROTOCOL_VERSION,
-        roots: [0],
-      },
-      acknowledge() {},
-      caught() {},
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => now },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+    now: () => now,
+  });
+  const api = realm.globals.api as Api;
   const run =
     <Args extends unknown[]>(call: (...args: Args) => void) =>
     (...args: Args) => {
       call(...args);
-      drain();
+      realm.drain();
     };
   return {
     advance(milliseconds: number) {
       now += milliseconds;
     },
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page: run(api.page),
     controlled: run(api.controlled),
     stableControlled: run(api.stableControlled),
@@ -196,20 +92,13 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     item: run(api.item),
     stray: run(api.stray),
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: "light" | "dark" | null) {
-      if (!environmentListener)
+      if (!realm.listensToEnvironment())
         throw new Error("nothing listens to appearance");
-      host.startup.environment = {
-        ...host.startup.environment,
-        revision: host.startup.environment.revision + 1,
-        color_scheme: next,
-      };
-      environmentListener(host.startup.environment);
-      drain();
+      realm.publish({ color_scheme: next });
     },
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });

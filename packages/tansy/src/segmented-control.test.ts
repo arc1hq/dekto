@@ -1,17 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  PROTOCOL_VERSION,
-  type Props,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import type { Batch, Event, Props } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React from 'react';
 import {createRoot, SegmentedControl, RadioGroup, Text} from './src/index.ts';
@@ -23,26 +13,7 @@ globalThis.api = {
   radios(props, items) { root.render(strict(h(RadioGroup, props, items.map((item, index) => item == null || typeof item === 'boolean' ? item : h(RadioGroup.Item, {key: index, ...item}))))); },
   stray(child) { root.render(child === 'outside' ? h(RadioGroup.Item, {label:'Lost', value:1}) : h(RadioGroup, {children: child === 'element' ? h(Text, null, 'bad') : child})); }
 };`;
-async function compile(production: boolean, contents: string) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    minify: production,
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const script = await compile(false, source);
+const script = await compile(source);
 
 interface Api {
   segments(props: Record<string, unknown>): void;
@@ -50,98 +21,27 @@ interface Api {
   stray(child: unknown): void;
 }
 function realm(code = script) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
   let now = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => now },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, { now: () => now });
+  const api = realm.globals.api as Api;
   const run =
     <Args extends unknown[]>(call: (...args: Args) => void) =>
     (...args: Args) => {
       call(...args);
-      drain();
+      realm.drain();
     };
   return {
     advance(milliseconds: number) {
       now += milliseconds;
     },
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     segments: run(api.segments),
     radios: run(api.radios),
     stray: run(api.stray),
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });

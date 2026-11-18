@@ -5,7 +5,7 @@ import type { Host } from "./host.js";
 import { arrayRowSource, diffRows, mapWindow } from "./list-diff.js";
 import { sectionRowSource } from "./list-row-source.test-helper.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 
 interface Row {
   key: number;
@@ -78,14 +78,7 @@ async function runtime(sectioned: boolean, windowed: boolean) {
   let revision = 0;
   const host: Host = {
     startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
+      environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
     },

@@ -1,12 +1,10 @@
-import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { AlertButton, AlertOptions } from "./alert.js";
-import type { AlertRequest, AlertResult, ServiceHost } from "./host.js";
-import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import type { AlertRequest, AlertResult } from "./host.js";
+import { createRealm } from "./realm.test-helper.js";
 
 async function compile(contents: string) {
   return build({
@@ -53,101 +51,43 @@ interface Api {
 }
 function realm(code = compiled.outputFiles[0]?.text ?? "") {
   const requests: AlertRequest[] = [];
-  const batches: Batch[] = [];
-  const errors: unknown[] = [];
-  const caught: unknown[] = [];
-  const tasks = new Map<number, () => void>();
-  let nextTask = 0;
   let resolve: ((value: AlertResult) => void) | undefined;
   let reject: ((error: Error) => void) | undefined;
   let busy = false;
-  let receivers: Parameters<ServiceHost["listen"]>[0] | undefined;
-  const host: Pick<
-    ServiceHost,
-    | keyof import("./host.js").Host
-    | "alert"
-    | "getEnvironment"
-    | "listenEnvironment"
-  > = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createRealm(code, {
+    environmentService: true,
+    intrinsics: "own",
+    settle: true,
+    services: ({ batches }) => ({
+      commit(batch) {
+        batches.push(batch);
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    getEnvironment: () => host.startup.environment,
-    listenEnvironment() {},
-    acknowledge() {},
-    listen(handlers) {
-      receivers = handlers;
-    },
-    caught(error) {
-      caught.push(error);
-    },
-    commit(batch) {
-      batches.push(batch);
-    },
-    alert(request) {
-      if (busy) throw new Error("Busy");
-      if (!request.title || request.buttons.some((button) => !button.text))
-        throw new TypeError("invalid input");
-      requests.push(request);
-      busy = true;
-      return new Promise((accept, fail) => {
-        resolve = accept;
-        reject = fail;
-      });
-    },
-  };
-  const schedule = (task: () => void) => {
-    tasks.set(++nextTask, task);
-    return nextTask;
-  };
-  const globals = {
-    __tansy: host,
-    console: {
-      error: (...args: unknown[]) => errors.push(args),
-      log() {},
-      warn() {},
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: (id: number) => tasks.delete(id),
-    setImmediate: schedule,
-    clearImmediate: (id: number) => tasks.delete(id),
-    queueMicrotask: schedule,
-    api: undefined as Api | undefined,
-  };
-  runInNewContext(code, globals);
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Tasks did not settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
-  const api = globals.api;
+      alert(request) {
+        if (busy) throw new Error("Busy");
+        if (!request.title || request.buttons.some((button) => !button.text))
+          throw new TypeError("invalid input");
+        requests.push(request);
+        busy = true;
+        return new Promise((accept, fail) => {
+          resolve = accept;
+          reject = fail;
+        });
+      },
+    }),
+  });
+  const api = realm.globals.api as Api | undefined;
   if (!api && code === compiled.outputFiles[0]?.text)
     throw new Error("Missing API");
   return {
     api: api as Api,
-    host,
+    host: realm.host,
     requests,
-    batches,
-    errors,
-    caught,
-    drain,
+    batches: realm.batches,
+    errors: realm.errors,
+    caught: realm.caught,
+    drain: realm.drain,
     press(node: number) {
-      receivers?.event({ kind: "press", node, priority: "discrete" });
+      realm.deliver({ kind: "press", node, priority: "discrete" });
     },
     complete(result: AlertResult) {
       busy = false;

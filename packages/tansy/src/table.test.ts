@@ -1,24 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
-import type { Host } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-  type Props,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Batch, Event, Op, Props } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 import { nextSortDescriptors, type SortDescriptor } from "./table.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter in a bare realm: these are the batches native
 // receives. Specs are plain data; the realm adds `renderCell`, which renders
@@ -67,26 +56,8 @@ globalThis.api = {
   handle() { return ref.current; },
 };`;
 
-async function compile(production: boolean) {
-  const compiled = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const developmentScript = await compile(false);
-const productionScript = await compile(true);
+const developmentScript = await compile(source);
+const productionScript = await compile(source, { production: true });
 
 type Spec = Record<string, unknown>;
 type Log = (readonly unknown[])[];
@@ -121,120 +92,44 @@ function realm(
   scheme: "light" | "dark" | null = "light",
   script = developmentScript,
 ) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let environment: Host["startup"]["environment"] = {
-    root: 0,
-    revision: 0,
-    color_scheme: scheme,
-    titlebar: { style: "standard" as const, height: 0, leading: 0 },
-    locale: enUSLocale,
-    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-  };
-  let environmentListener: ((snapshot: typeof environment) => void) | undefined;
-  const host = {
-    startup: { environment, version: PROTOCOL_VERSION, roots: [0] },
-    acknowledge() {},
-    caught() {},
-    commit(batch: Batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers: Parameters<Host["listen"]>[0]) {
-      receivers = handlers;
-    },
-    getEnvironment: () => environment,
-    listenEnvironment(listener: (snapshot: typeof environment) => void) {
-      environmentListener = listener;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(script, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+  });
+  const api = realm.globals.api as Api;
   return {
     api,
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     log: api.log,
     render(spec: Spec) {
       api.render(spec);
-      drain();
+      realm.drain();
     },
     sorting(spec: Spec) {
       api.sorting(spec);
-      drain();
+      realm.drain();
     },
     raw(element: (h: Factory, components: Components) => unknown) {
       api.raw(element);
-      drain();
+      realm.drain();
     },
     clear() {
       api.clear();
-      drain();
+      realm.drain();
     },
     command(calls: (handle: Handle) => void) {
       const handle = api.handle();
       if (!handle) throw new Error("Missing Table handle");
       calls(handle);
-      drain();
+      realm.drain();
     },
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     scheme(next: "light" | "dark") {
-      environment = {
-        ...environment,
-        revision: environment.revision + 1,
-        color_scheme: next,
-      };
-      environmentListener?.(environment);
-      drain();
+      realm.publish({ color_scheme: next });
     },
   };
 }

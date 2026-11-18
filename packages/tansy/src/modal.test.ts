@@ -1,22 +1,21 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host, ServiceHost } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
 import {
   type Batch,
-  type Event,
   type Layer,
   type Op,
   PROTOCOL_VERSION,
   type Props,
 } from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import {
+  compile,
+  createRealm,
+  startupEnvironment,
+} from "./realm.test-helper.js";
 import type { RootNode } from "./shadow-tree.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive. Native does not post
@@ -37,26 +36,7 @@ globalThis.api = {
   unmount() { root.unmount() },
 };`;
 
-async function compile(production: boolean, contents: string) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    minify: production,
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const script = await compile(false, source);
+const script = await compile(source);
 
 /** One modal, as `api.page` renders it; callbacks are host functions. */
 interface Spec {
@@ -80,110 +60,38 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
   // Modal reads the appearance, which a version 3 host serves.
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-      startup: {
-        environment: {
-          root: 0,
-          revision: 0,
-          color_scheme: scheme,
-          titlebar: { style: "standard" as const, height: 0, leading: 0 },
-          locale: enUSLocale,
-          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-        },
-        version: PROTOCOL_VERSION,
-        roots: [0],
-      },
-      acknowledge() {},
-      caught() {},
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+  });
+  const api = realm.globals.api as Api;
   return {
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page(modals: Spec[], options?: { activity?: "visible" | "hidden" }) {
       api.page(modals, options);
-      drain();
+      realm.drain();
     },
     layerIn(type: string) {
       api.layerIn(type);
-      drain();
+      realm.drain();
     },
     wireLayer(layer: Layer) {
       api.wireLayer(layer);
-      drain();
+      realm.drain();
     },
     viewLayer(layer: boolean) {
       api.viewLayer(layer);
-      drain();
+      realm.drain();
     },
     unmount() {
       api.unmount();
-      drain();
+      realm.drain();
     },
     post(node: number, kind: "request_close" | "show" | "dismiss") {
-      const event: Event = { node, kind, priority: "discrete" };
-      receivers?.event(event);
-      drain();
+      realm.event({ node, kind, priority: "discrete" });
     },
   };
 }
@@ -519,7 +427,7 @@ test("a modal without a label warns once in development", () => {
 });
 
 test("the missing-label warning is stripped from production bundles", async () => {
-  const production = await compile(true, source);
+  const production = await compile(source, { production: true, minify: true });
   expect(production).not.toContain("assistive technology can name");
   const runtime = realm(production);
   runtime.page([{ key: "a" }]);
@@ -534,14 +442,7 @@ function hostConfig() {
       getEnvironment: () => host.startup.environment,
       listenEnvironment() {},
       startup: {
-        environment: {
-          root: 0,
-          revision: 0,
-          color_scheme: null,
-          titlebar: { style: "standard" as const, height: 0, leading: 0 },
-          locale: enUSLocale,
-          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-        },
+        environment: startupEnvironment(),
         version: PROTOCOL_VERSION,
         roots: [0],
       },

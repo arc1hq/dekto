@@ -1,11 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
-import { createContext, runInContext, runInNewContext } from "node:vm";
+import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
 import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
 import {
@@ -14,16 +12,9 @@ import {
   RowSpace,
   resolveSelection,
 } from "./list-selection.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-  type SelectionRange,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Batch, Event, Op, SelectionRange } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeStyle } from "./style.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, so these tests see exactly
 // the batches native would receive.
@@ -59,25 +50,7 @@ globalThis.api = {
   image(props) { root.render(h(Image, {source: {bundle: 'a.png'}, ...props})); },
 };`;
 
-async function bundle(production: boolean): Promise<string> {
-  const compiled = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing selection test bundle");
-  return code;
-}
-const productionScript = await bundle(true);
+const productionScript = await compile(source, { production: true });
 
 type Props = Record<string, unknown>;
 interface Api {
@@ -93,84 +66,23 @@ interface Api {
 const LIST = 65536;
 
 function realm(script = productionScript) {
-  const batches: Batch[] = [];
-  const caught: unknown[] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught(error) {
-      caught.push(error);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: { log() {}, info() {}, warn() {}, debug() {}, error() {} },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  const api = globals.api as Api;
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(script);
+  const api = realm.globals.api as Api;
   return {
-    batches,
-    caught,
+    batches: realm.batches,
+    caught: realm.caught,
     get keyCalls() {
-      return globals.keyCalls as number;
+      return realm.globals.keyCalls as number;
     },
     set keyCalls(value: number) {
-      globals.keyCalls = value;
+      realm.globals.keyCalls = value;
     },
     render(kind: keyof Api, props: Props) {
       api[kind](props);
-      drain();
+      realm.drain();
     },
     event(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     /** Posts a native snapshot of the list at LIST. */
     snapshot(
@@ -181,7 +93,7 @@ function realm(script = productionScript) {
       anchor: number | null = ranges[0]?.start ?? null,
       cursor: number | null = anchor,
     ) {
-      receivers?.event({
+      realm.event({
         node: LIST,
         kind: "selection_change",
         priority: "discrete",
@@ -192,7 +104,6 @@ function realm(script = productionScript) {
         cursor,
         sync,
       });
-      drain();
     },
   };
 }

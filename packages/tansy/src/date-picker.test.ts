@@ -1,23 +1,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
 import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
-import type { Host } from "./host.js";
-import { enUSLocale } from "./locale.test-helper.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Event, Op } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in stepper.test.ts, so
 // these tests see exactly the batches native would receive.
@@ -39,24 +30,7 @@ globalThis.api = {
   readout(props) { root.render(h(Readout, props)) },
 };`;
 
-const bundle = await (async () => {
-  const result = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(false),
-    plugins: hostPlugins(),
-  });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-})();
+const bundle = await compile(source);
 
 type Props = Record<string, unknown>;
 interface Api {
@@ -68,107 +42,35 @@ interface Api {
 const TODAY = "2026-11-17";
 
 function realm() {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
+  const realm = createRealm(bundle, {
+    environmentService: true,
+    caught: "errors",
+    settle: true,
+    globals: {
+      // A fixed "now", so the uncontrolled default is deterministic.
+      Date: runInNewContext(
+        "(class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(2026, 10, 17, 9, 30); } })",
+      ),
     },
-    acknowledge() {},
-    caught(error) {
-      errors.push([error]);
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    // A fixed "now", so the uncontrolled default is deterministic.
-    Date: runInNewContext(
-      "(class extends Date { constructor(...parts) { if (parts.length) super(...parts); else super(2026, 10, 17, 9, 30); } })",
-    ),
-    __tansy: {
-      ...host,
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-    },
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(bundle, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+  });
+  const api = realm.globals.api as Api;
   const creates = () =>
-    batches
+    realm.batches
       .flatMap((batch) => batch.ops)
       .filter(
         (op): op is Extract<Op, { op: "create" }> =>
           op.op === "create" && "stepper" in op.kind,
       );
   const runtime = {
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     render(kind: keyof Api, props: Props, mode?: string) {
       api[kind](props, mode);
-      drain();
+      realm.drain();
     },
     event(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     /** The latest date field created. */
     id(): number {
@@ -193,7 +95,7 @@ function realm() {
       });
     },
     requests(): Extract<Op, { op: "set_stepper_value" }>[] {
-      return batches
+      return realm.batches
         .flatMap((batch) => batch.ops)
         .filter(
           (op): op is Extract<Op, { op: "set_stepper_value" }> =>

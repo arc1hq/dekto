@@ -41,6 +41,7 @@ import {
   isLinkRequest,
 } from "./validate.js";
 import { enUSLocale } from "./locale.test-helper.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 import {
   type LocalePatternKind,
   localePatternError,
@@ -1301,14 +1302,7 @@ function emitter() {
   const tasks: (() => void)[] = [];
   const host: Host = {
     startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
+      environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
     },

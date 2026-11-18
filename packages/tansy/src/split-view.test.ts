@@ -1,20 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-  type Props,
-  type SplitPaneSnapshot,
-} from "./protocol.js";
+import type { Event, Op, Props, SplitPaneSnapshot } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 import type { SplitViewHandle } from "./split-view.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // Each pane holds one Text; `wrap` renders a pane through a user component, and the
 // split sits in a View that `hidden` hides and `absent` empties. A pane's `nested`
@@ -44,21 +33,6 @@ globalThis.api = {
   handle() { return ref.current; },
 };`;
 
-async function compile(contents: string) {
-  const compiled = await build({
-    stdin: { contents, resolveDir: new URL("..", import.meta.url).pathname },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    define: hostDefines(false),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
 const script = await compile(source);
 
 interface PaneSpec extends Record<string, unknown> {
@@ -78,136 +52,61 @@ interface Api {
 }
 
 function realm(scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
   const batchCommits: number[] = [];
   let commits = 0;
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: scheme,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createRealm(script, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+    services: (records) => ({
+      commit(batch) {
+        batchSchema.parse(batch);
+        records.batches.push(JSON.parse(JSON.stringify(batch)));
+        batchCommits.push(commits);
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-      batchCommits.push(commits);
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  let environment = host.startup.environment;
-  let environmentListener: ((snapshot: typeof environment) => void) | undefined;
-  const environmentHost = {
-    ...host,
-    getEnvironment: () => environment,
-    listenEnvironment(listener: (snapshot: typeof environment) => void) {
-      environmentListener = listener;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: environmentHost,
-    markCommit() {
-      commits++;
-    },
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
+    }),
+    globals: {
+      markCommit() {
+        commits++;
       },
     },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(script, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  });
+  const api = realm.globals.api as Api;
   function handle(): SplitViewHandle {
     const current = api.handle();
     if (!current) throw new Error("Missing SplitView handle");
     return current;
   }
   return {
-    batches,
+    batches: realm.batches,
     batchCommits,
     raw(split: boolean, callback: () => void) {
       api.raw(split, callback);
-      drain();
+      realm.drain();
     },
     declared(split: Record<string, unknown>) {
       api.declared(split);
-      drain();
+      realm.drain();
     },
     ruled(props: Record<string, unknown>) {
       api.ruled(props);
-      drain();
+      realm.drain();
     },
-    errors,
-    warnings,
+    errors: realm.errors,
+    warnings: realm.warnings,
     render(spec: Spec) {
       api.render(spec);
-      drain();
+      realm.drain();
     },
     /** Runs `calls` against the ref in one task, then lets the commit happen. */
     command(calls: (handle: SplitViewHandle) => void) {
       calls(handle());
-      drain();
+      realm.drain();
     },
     scheme(next: "light" | "dark" | null) {
-      environment = {
-        ...environment,
-        revision: environment.revision + 1,
-        color_scheme: next,
-      };
-      environmentListener?.(environment);
-      drain();
+      realm.publish({ color_scheme: next });
     },
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
   };
 }

@@ -1,9 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host, ServiceHost } from "./host.js";
+import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { parsePlacement } from "./menu.js";
 import { createEmitter } from "./op-emitter.js";
@@ -13,9 +10,12 @@ import {
   PROTOCOL_VERSION,
   type Props,
 } from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import {
+  compile,
+  createRealm,
+  startupEnvironment,
+} from "./realm.test-helper.js";
 import type { AnchorToken, RootNode } from "./shadow-tree.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in modal.test.ts, so these
 // tests see exactly the batches native would receive. Native posts no popover or
@@ -51,26 +51,7 @@ globalThis.api = {
   item(spec) { root.render(h(Menu.Item, spec)) },
 };`;
 
-async function compile(production: boolean, contents: string) {
-  const compiled = await build({
-    stdin: {
-      contents,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    minify: production,
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = compiled.outputFiles[0]?.text ?? "";
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const script = await compile(false, source);
+const script = await compile(source);
 
 interface ItemSpec {
   title?: string;
@@ -120,117 +101,35 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let environmentListener:
-    | ((snapshot: Host["startup"]["environment"]) => void)
-    | undefined;
   // Menu and Picker read the appearance, which a version 3 host serves.
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment(listener) {
-        environmentListener = listener;
-      },
-      startup: {
-        environment: {
-          root: 0,
-          revision: 0,
-          color_scheme: scheme,
-          titlebar: { style: "standard" as const, height: 0, leading: 0 },
-          locale: enUSLocale,
-          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-        },
-        version: PROTOCOL_VERSION,
-        roots: [0],
-      },
-      acknowledge() {},
-      caught() {},
-      commit(batch) {
-        batchSchema.parse(batch);
-        batches.push(JSON.parse(JSON.stringify(batch)));
-      },
-      listen(handlers) {
-        receivers = handlers;
-      },
-    };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(code, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
+  const realm = createRealm(code, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+  });
+  const api = realm.globals.api as Api;
   const run =
     <Args extends unknown[]>(call: (...args: Args) => void) =>
     (...args: Args) => {
       call(...args);
-      drain();
+      realm.drain();
     };
   return {
-    batches,
-    errors,
-    warnings,
+    batches: realm.batches,
+    errors: realm.errors,
+    warnings: realm.warnings,
     page: run(api.page),
     own: run(api.own),
     context: run(api.context),
     host: run(api.host),
     item: run(api.item),
     post(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: "light" | "dark" | null) {
-      if (!environmentListener)
+      if (!realm.listensToEnvironment())
         throw new Error("nothing listens to appearance");
-      host.startup.environment = {
-        ...host.startup.environment,
-        revision: host.startup.environment.revision + 1,
-        color_scheme: next,
-      };
-      environmentListener(host.startup.environment);
-      drain();
+      realm.publish({ color_scheme: next });
     },
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });
@@ -850,7 +749,9 @@ test("an unlabelled menu warns in development only", async () => {
   expect(runtime.warnings).toEqual([
     ["Menu: set accessibilityLabel so assistive technology can name the menu"],
   ]);
-  const production = realm(await compile(true, source));
+  const production = realm(
+    await compile(source, { production: true, minify: true }),
+  );
   production.page({ items: [], visible: true });
   expect(production.warnings).toEqual([]);
   expect(onlyLayer(production.batches[0]).props.layer).toBeDefined();
@@ -859,14 +760,7 @@ test("an unlabelled menu warns in development only", async () => {
 function hostConfig() {
   const host: Host = {
     startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
+      environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
     },

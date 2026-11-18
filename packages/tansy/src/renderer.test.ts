@@ -1,15 +1,18 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
+import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { bundle, hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
-import type { Batch } from "./protocol.js";
+import type { Batch, Event } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import {
+  compile,
+  createRealm,
+  type RealmOptions,
+} from "./realm.test-helper.js";
 import { inactiveOverlay } from "./shadow-tree.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
 import {createRoot, View, Text, ScrollView, Pressable, List, TextInput, Image} from './src/index.ts';
@@ -90,21 +93,7 @@ globalThis.api={
  badOverlay(){root.render(h(Boundary,null,h(View,{hoverStyle:{gap:-1}})))},
  accessible(p){root.render(h(View,p.view,h(Text,p.text,'title',h(Text,p.span,'span')),h(Pressable,p.pressable,h(Text,null,'go')),h(TextInput,p.input),h(Image,{source:{bundle:'logo.png'},...p.image})))}
 };`;
-const compiled = await build({
-  stdin: {
-    contents: source,
-    resolveDir: new URL("..", import.meta.url).pathname,
-  },
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "neutral",
-  target: "es2023",
-  define: hostDefines(false),
-  plugins: hostPlugins(),
-});
-const script = compiled.outputFiles[0]?.text ?? "";
-if (!script) throw new Error("Missing test bundle");
+const script = await compile(source);
 
 type API = {
   dndView(props: Record<string, unknown>): void;
@@ -180,117 +169,48 @@ type API = {
 };
 function realm(
   code: string,
-  options: { version?: number; roots?: number[]; failCommit?: boolean } = {},
+  options: Pick<RealmOptions, "version" | "roots"> & {
+    failCommit?: boolean;
+  } = {},
 ) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const caught: unknown[] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
+  const { failCommit, ...startup } = options;
   let acknowledged = false;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createRealm(code, {
+    ...startup,
+    omitGlobals: ["Intl"],
+    trackMissing: true,
+    services: (records) => ({
+      acknowledge(ack) {
+        expect(ack.version).toBe(PROTOCOL_VERSION);
+        expect(acknowledged).toBe(false);
+        acknowledged = true;
       },
-      version: options.version ?? PROTOCOL_VERSION,
-      roots: options.roots ?? [0],
-    },
-    acknowledge(ack) {
-      expect(ack.version).toBe(PROTOCOL_VERSION);
-      expect(acknowledged).toBe(false);
-      acknowledged = true;
-    },
-    commit(batch) {
-      expect(acknowledged).toBe(true);
-      // Parsing clones the typed host batch; JSON round-tripping would copy it again.
-      // Zod widens optional fields to include undefined, unlike the host's Batch type.
-      const snapshot = batchSchema.parse(batch) as Batch;
-      if (options.failCommit) throw new Error("decode failure");
-      batches.push(snapshot);
-    },
-    caught(value) {
-      caught.push(value);
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  function schedule(callback: () => void) {
-    tasks.set(++timer, callback);
-    return timer;
-  }
-  const intrinsics: Record<string, unknown> = runInNewContext(
-    'Object.fromEntries(Object.getOwnPropertyNames(globalThis).filter(key => !["Intl"].includes(key)).map(key => [key,globalThis[key]]))',
-  );
-  const missing = new Set<string>();
-  const globals: Record<string, unknown> = {
-    ...intrinsics,
-    __tansy: host,
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
+      commit(batch) {
+        expect(acknowledged).toBe(true);
+        // Parsing clones the typed host batch; JSON round-tripping would copy it again.
+        // Zod widens optional fields to include undefined, unlike the host's Batch type.
+        const snapshot = batchSchema.parse(batch) as Batch;
+        if (failCommit) throw new Error("decode failure");
+        records.batches.push(snapshot);
       },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: (id: number) => tasks.delete(id),
-    setInterval: schedule,
-    clearInterval: (id: number) => tasks.delete(id),
-    setImmediate: schedule,
-    clearImmediate: (id: number) => tasks.delete(id),
-    queueMicrotask: schedule,
-  };
-  delete globals.globalThis;
-  const proxy = new Proxy(globals, {
-    get(target, key, receiver) {
-      if (typeof key === "string" && !(key in target)) missing.add(key);
-      return Reflect.get(target, key, receiver);
-    },
+    }),
   });
-  globals.globalThis = proxy;
-  const context = createContext(proxy);
-  runInContext(code, context);
-  function drain() {
-    let count = 0;
-    while (tasks.size) {
-      if (++count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  const api = globals.api as API;
   return {
-    api,
-    batches,
-    errors,
-    caught,
-    warnings,
-    missing,
-    drain,
-    event(event: Parameters<Parameters<Host["listen"]>[0]["event"]>[0]) {
-      receivers?.event(event);
+    api: realm.globals.api as API,
+    batches: realm.batches,
+    errors: realm.errors,
+    caught: realm.caught,
+    warnings: realm.warnings,
+    missing: realm.missing,
+    drain: realm.drain,
+    event(event: Event) {
+      realm.deliver(event);
     },
     press(node: number) {
-      receivers?.event({ node, kind: "press", priority: "discrete" });
+      realm.deliver({ node, kind: "press", priority: "discrete" });
     },
     fatal() {
-      receivers?.fatal({ kind: "decode", message: "failed" });
+      realm.fatal({ kind: "decode", message: "failed" });
     },
   };
 }

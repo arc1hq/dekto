@@ -1,23 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { createContext, runInContext, runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
-import type { Host } from "./host.js";
-import {
-  type Batch,
-  type Event,
-  type Op,
-  PROTOCOL_VERSION,
-} from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
+import type { Batch, Event, Op } from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 import { clampStepper } from "./shadow-tree.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in controls.test.ts, so
 // these tests see exactly the batches native would receive.
@@ -40,27 +30,7 @@ globalThis.api = {
   host(props) { root.render(h('Stepper', props)) },
 };`;
 
-async function compile(production: boolean): Promise<string> {
-  const result = await build({
-    stdin: {
-      contents: source,
-      resolveDir: new URL("..", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "neutral",
-    target: "es2023",
-    // As scripts/bundle.mjs: production bundles are minified, dropping dead warnings.
-    minify: production,
-    define: hostDefines(production),
-    plugins: hostPlugins(),
-  });
-  const code = result.outputFiles[0]?.text;
-  if (!code) throw new Error("Missing test bundle");
-  return code;
-}
-const development = await compile(false);
+const development = await compile(source);
 
 type Props = Record<string, unknown>;
 interface Api {
@@ -70,94 +40,22 @@ interface Api {
 }
 
 function realm(bundle = development) {
-  const batches: Batch[] = [];
-  const errors: unknown[][] = [];
-  const warnings: unknown[][] = [];
-  const tasks = new Map<number, () => void>();
-  let timer = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
-      },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++timer, callback);
-    return timer;
-  };
-  const cancel = (id: number) => tasks.delete(id);
-  const globals: Record<string, unknown> = {
-    ...runInNewContext(
-      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
-    ),
-    __tansy: {
-      ...host,
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-    },
-    console: {
-      log() {},
-      info() {},
-      warn(...args: unknown[]) {
-        warnings.push(args);
-      },
-      debug() {},
-      error(...args: unknown[]) {
-        errors.push(args);
-      },
-    },
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: cancel,
-    setInterval: schedule,
-    clearInterval: cancel,
-    setImmediate: schedule,
-    clearImmediate: cancel,
-    queueMicrotask: schedule,
-  };
-  globals.globalThis = globals;
-  runInContext(bundle, createContext(globals));
-  const api = globals.api as Api;
-  /** Runs every queued task: one render becomes at most one committed batch. */
-  function drain() {
-    for (let count = 0; tasks.size; count++) {
-      if (count > 1000) throw new Error("Task queue failed to settle");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  drain();
+  const realm = createRealm(bundle, {
+    environmentService: true,
+    settle: true,
+  });
+  const { batches } = realm;
+  const api = realm.globals.api as Api;
   const runtime = {
     batches,
-    errors,
-    warnings,
+    errors: realm.errors,
+    warnings: realm.warnings,
     render(kind: keyof Api, props: Props, mode?: string) {
       api[kind](props, mode);
-      drain();
+      realm.drain();
     },
     event(event: Event) {
-      receivers?.event(event);
-      drain();
+      realm.event(event);
     },
     /** The one stepper the first batch created. */
     id(): number {
@@ -587,7 +485,7 @@ test("a date-mode host Stepper names DatePicker in each development warning", ()
 });
 
 test("production strips every Stepper warning", async () => {
-  const production = await compile(true);
+  const production = await compile(source, { production: true, minify: true });
   for (const text of [
     "can name it",
     "defaultValue is ignored",

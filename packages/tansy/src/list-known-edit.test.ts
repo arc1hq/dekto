@@ -1,7 +1,5 @@
-import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
-import type { Host } from "./host.js";
 import {
   arrayRowSource,
   diffRows,
@@ -16,8 +14,8 @@ import {
   type OutlineRow,
   OutlineSource,
 } from "./outline-source.js";
-import { type Batch, MAX_LIST_SPLICES, PROTOCOL_VERSION } from "./protocol.js";
-import { enUSLocale } from "./locale.test-helper.js";
+import { MAX_LIST_SPLICES } from "./protocol.js";
+import { createRealm } from "./realm.test-helper.js";
 
 type Item = OutlineItem<number>;
 const item = (key: string, children?: readonly Item[]): Item => ({
@@ -396,76 +394,35 @@ async function realm(windowed: boolean) {
   });
   const code = result.outputFiles[0]?.text;
   if (!code) throw new Error("Missing known-edit test bundle");
-  const batches: Batch[] = [];
-  const tasks = new Map<number, () => void>();
-  let nextTask = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
   let revision = 0;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  const realm = createRealm(code, {
+    intrinsics: "own",
+    globals: { console },
+    services: ({ batches }) => ({
+      commit(batch) {
+        batches.push(batch);
+        for (const op of batch.ops)
+          if (op.op === "list_rows") revision = op.revision;
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    commit(batch: Batch) {
-      batches.push(batch);
-      for (const op of batch.ops)
-        if (op.op === "list_rows") revision = op.revision;
-    },
-    caught(error) {
-      throw error;
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++nextTask, callback);
-    return nextTask;
-  };
-  const context = runInNewContext(`${code}; globalThis`, {
-    __tansy: host,
-    console,
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: (id: number) => tasks.delete(id),
-    setImmediate: schedule,
-    clearImmediate: (id: number) => tasks.delete(id),
-    queueMicrotask: schedule,
-  }) as {
-    api: {
-      reads: { identity: number; keys: number };
-      init(items: readonly Item[], expanded: readonly string[]): void;
-      toggle(key: string, open: boolean, recursive: boolean): boolean;
-      visibleKey(random: number): string | undefined;
-      isExpanded(key: string): boolean;
-      show(bridged: boolean, selection: readonly string[]): void;
-    };
-  };
-  const drain = () => {
-    let count = 0;
-    while (tasks.size) {
-      if (++count > 1000) throw new Error("Unsettled scheduler");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing scheduled task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
+      caught(error) {
+        throw error;
+      },
+    }),
+  });
+  const api = realm.globals.api as {
+    reads: { identity: number; keys: number };
+    init(items: readonly Item[], expanded: readonly string[]): void;
+    toggle(key: string, open: boolean, recursive: boolean): boolean;
+    visibleKey(random: number): string | undefined;
+    isExpanded(key: string): boolean;
+    show(bridged: boolean, selection: readonly string[]): void;
   };
   return {
-    api: context.api,
-    batches,
-    drain,
+    api,
+    batches: realm.batches,
+    drain: realm.drain,
     request(start: number, end: number) {
-      receivers?.event({
+      realm.event({
         node: 65536,
         kind: "list_range",
         priority: "continuous",
@@ -475,7 +432,6 @@ async function realm(windowed: boolean) {
         drag: null,
         focus: null,
       });
-      drain();
     },
   };
 }
