@@ -270,6 +270,7 @@ pub(crate) struct Keys {
     drop: Persistent<Atom<'static>>,
     files: Persistent<Atom<'static>>,
     selected_style: Persistent<Atom<'static>>,
+    inactive_style: Persistent<Atom<'static>>,
     split: Persistent<Atom<'static>>,
     outline: Persistent<Atom<'static>>,
     outline_row: Persistent<Atom<'static>>,
@@ -504,6 +505,7 @@ impl Keys {
             drop: key("drop")?,
             files: key("files")?,
             selected_style: key("selected_style")?,
+            inactive_style: key("inactive_style")?,
             split: key("split")?,
             outline: key("outline")?,
             outline_row: key("outline_row")?,
@@ -1634,8 +1636,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     /// The View props scan list. Keys shared with Text come first, so their presence
-    /// bits agree between the two shapes; rare declarations follow at bits 16..=23.
-    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 24] {
+    /// bits agree between the two shapes; rare declarations follow at bits 16..=24.
+    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 25] {
         [
             &self.keys.style,
             &self.keys.hover_style,
@@ -1661,6 +1663,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.window_drag,
             &self.keys.chevron,
             &self.keys.focus_entry,
+            &self.keys.inactive_style,
         ]
     }
 
@@ -1682,12 +1685,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.selected_style,
             &self.keys.number_of_lines,
             &self.keys.ellipsize_mode,
+            &self.keys.inactive_style,
         ];
-        // Presence bits of `accessibility` and `context_menu` in each shape's list.
-        let (allowed, accessibility, context_menu): (&[&Persistent<Atom<'static>>], u32, u32) =
+        // Presence bits of `accessibility`, `context_menu` and `inactive_style` in each
+        // shape's list.
+        let (allowed, accessibility, context_menu, inactive): (&[_], u32, u32, u32) =
             match scrollable {
-                Scrollable::Yes => (&view_keys, 9, 11),
-                Scrollable::No => (&text_keys, 7, 8),
+                Scrollable::Yes => (&view_keys, 9, 11, 24),
+                Scrollable::No => (&text_keys, 7, 8, 13),
             };
         let (object, present) = self.scan(value, allowed)?;
         let mut props = self.common_props(&object, present, scrollable, false)?;
@@ -1758,6 +1763,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .overlay(self.get(&object, &self.keys.selected_style)?)
                 .field("selected_style")?;
         }
+        self.inactive_style(&object, present, inactive, &mut props)?;
         if matches!(scrollable, Scrollable::Yes) && present & (1 << 21) != 0 {
             props.window_drag =
                 true_only(self.get(&object, &self.keys.window_drag)?).field("window_drag")?;
@@ -2451,6 +2457,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.load,
                 &self.keys.error,
                 &self.keys.accessibility,
+                &self.keys.inactive_style,
             ],
         )?;
         if present & (1 << 7) == 0 {
@@ -2458,6 +2465,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         let mut props = self.common_props(&object, present, Scrollable::No, false)?;
         props.accessibility = self.declaration(&object, present, 12)?;
+        self.inactive_style(&object, present, 13, &mut props)?;
         Ok(tansy_core::ImageProps {
             props,
             source: std::sync::Arc::new(
@@ -2495,10 +2503,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.accessibility,
             &self.keys.multiline,
             &self.keys.combobox,
+            &self.keys.inactive_style,
         ];
         let (object, present) = self.scan(value, &input_keys)?;
         let mut props = self.common_props(&object, present, Scrollable::No, true)?;
         props.accessibility = self.declaration(&object, present, 14)?;
+        self.inactive_style(&object, present, 17, &mut props)?;
         let mut result = tansy_core::TextInputProps {
             props,
             ..tansy_core::TextInputProps::default()
@@ -2892,6 +2902,23 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
         self.style(value).map(Overlay::new)
     }
+
+    /// Decodes the inactive-window overlay (v53) when its presence `bit` is set in the
+    /// shape's scan list; View, Text, `TextInput` and Image each list the key.
+    fn inactive_style(
+        &self,
+        object: &Object<'_>,
+        present: Presence,
+        bit: u32,
+        props: &mut Props,
+    ) -> Result<(), DecodeError> {
+        if present & (1 << bit) != 0 {
+            props.inactive_style = self
+                .overlay(self.get(object, &self.keys.inactive_style)?)
+                .field("inactive_style")?;
+        }
+        Ok(())
+    }
     fn patch<T>(
         &mut self,
         value: Value<'_>,
@@ -2970,8 +2997,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.date,
                 &self.keys.chevron,
                 &self.keys.focus_entry,
+                &self.keys.inactive_style,
             ],
         )
+    }
+
+    /// The inactive-window overlay patch (v53), at presence bit 54 of the `props_patch`
+    /// scan list; absence keeps it.
+    fn inactive_style_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Patch<Overlay>, DecodeError> {
+        if present & (1 << 54) == 0 {
+            return Ok(Patch::Keep);
+        }
+        self.patch(
+            self.get(object, &self.keys.inactive_style)?,
+            |decoder, value| decoder.overlay(value),
+        )
+        .field("inactive_style")
     }
 
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
@@ -3281,6 +3326,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })
                 .field("animating")?;
         }
+        result.inactive_style = self.inactive_style_patch(object, present)?;
         Ok(result)
     }
 

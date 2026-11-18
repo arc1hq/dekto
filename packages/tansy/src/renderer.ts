@@ -98,6 +98,13 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
    * accent highlight. Edges are completed from `style`, as for `hoverStyle`.
    */
   selectedStyle?: StyleInput<ViewStyle>;
+  /**
+   * Applied natively over `style`, under the focus, hover and pressed overlays, while
+   * this View's window is not key (another window or app is active), as AppKit dims
+   * toolbar content. Evaluated natively, so it follows activation while JS is busy.
+   * Edges are completed from `style`, as for `hoverStyle`.
+   */
+  inactiveStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
   onPress?: () => void;
   /**
@@ -117,6 +124,8 @@ export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
   style?: StyleInput<ViewStyle>;
   hoverStyle?: StyleInput<ViewStyle>;
   pressedStyle?: StyleInput<ViewStyle>;
+  /** As `ViewProps.inactiveStyle`. */
+  inactiveStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
   onPress?: () => void;
   onLoadStart?: () => void;
@@ -159,6 +168,8 @@ interface TextInputCommonProps
   style?: StyleInput<TextStyle>;
   hoverStyle?: StyleInput<TextStyle>;
   pressedStyle?: StyleInput<TextStyle>;
+  /** As `ViewProps.inactiveStyle`. */
+  inactiveStyle?: StyleInput<TextStyle>;
   hidden?: boolean;
   onChangeText?: (
     text: string,
@@ -277,6 +288,8 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   pressedStyle?: StyleInput<TextStyle>;
   /** As `ViewProps.selectedStyle`; on a nested Text it applies to that span only. */
   selectedStyle?: StyleInput<TextStyle>;
+  /** As `ViewProps.inactiveStyle`; on a nested Text it applies to that span only. */
+  inactiveStyle?: StyleInput<TextStyle>;
   /** Declares paragraph selection; nested Text stores it without effect. */
   selectable?: boolean;
   /** Maximum visible paragraph rows, 1 through 65535; inert on nested Text. */
@@ -308,6 +321,8 @@ export interface PressableProps
   style?: StyleInput<ViewStyle>;
   hoverStyle?: StyleInput<ViewStyle>;
   pressedStyle?: StyleInput<ViewStyle>;
+  /** As `ViewProps.inactiveStyle`. */
+  inactiveStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
 }
 export interface ScrollViewProps extends AccessibilityProps {

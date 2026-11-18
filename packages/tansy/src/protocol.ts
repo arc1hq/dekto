@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 52 as const;
+export const PROTOCOL_VERSION = 53 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -210,14 +210,20 @@ export type FocusGroup =
     };
 /**
  * View props. `scroll` is View-only. The effective style is `style`, then
- * `focus_style` while focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed, each field
- * overriding the one before; native evaluates both states, JS is never told.
+ * `inactive_style` while the window is not key (v53), then `focus_style` while
+ * focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed,
+ * each field overriding the one before; native evaluates every state, JS is never told.
  */
 export interface Props {
   window_drag?: true;
   drop?: { files: true };
   drop_style?: Style;
   selected_style?: Style;
+  /**
+   * Applied over `style`, under every interaction overlay, while the window is not key
+   * (v53). View, Text, TextInput and Image only.
+   */
+  inactive_style?: Style;
   /** View-only native focus-group declaration. */
   focus_group?: FocusGroup;
   style?: Style;
@@ -280,6 +286,7 @@ export type LeafNodeProps = Omit<
   | "context_menu"
   | "selectable"
   | "selected_style"
+  | "inactive_style"
   | "number_of_lines"
   | "ellipsize_mode"
 >;
@@ -300,6 +307,8 @@ export interface Combobox {
  * that initial text; later values travel only as `set_input_state` ops.
  */
 export interface TextInputNodeProps extends LeafNodeProps {
+  /** As `Props.inactive_style` (v53). */
+  inactive_style?: Style;
   default_value?: string;
   placeholder?: string;
   editable?: boolean;
@@ -364,6 +373,8 @@ export interface PropsPatch {
   drop?: Patch<{ files: true }>;
   drop_style?: Patch<Style>;
   selected_style?: Patch<Style>;
+  /** Anything but "keep" on a Slider, Stepper or ActivityIndicator is an apply `kind` error (v53). */
+  inactive_style?: Patch<Style>;
   split?: Patch<Split>;
   split_pane?: Patch<SplitPane>;
   outline_row?: Patch<OutlineRow>;
@@ -383,6 +394,8 @@ export interface ImageRequest {
   value: ImageSource;
 }
 export interface ImageNodeProps extends LeafNodeProps {
+  /** As `Props.inactive_style` (v53). */
+  inactive_style?: Style;
   source: ImageRequest;
   resize_mode?: ResizeMode;
   load_start?: boolean;

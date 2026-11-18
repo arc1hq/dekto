@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 52,
+      "version": 53,
       "ops": [
         {
           "op": "create",
@@ -84,6 +84,9 @@
                 "font_size": 13,
                 "color": [29, 29, 31, 255]
               },
+              "inactive_style": {
+                "color": [178, 178, 178, 255]
+              },
               "accessibility": {
                 "hidden": true
               }
@@ -162,7 +165,7 @@
       ]
     },
     {
-      "version": 52,
+      "version": 53,
       "ops": [
         {
           "op": "patch",

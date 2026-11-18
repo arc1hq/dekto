@@ -288,18 +288,23 @@ impl Renderer {
                 kind: EventKind::RequestClose,
             });
         }
-        if let Some(id) = self
+        let focused = self
             .focus
             .target
-            .filter(|_| self.focus.visible || self.focus.text_field)
-        {
-            let mut pending = Pending::default();
-            let mut effect = Effect::default();
-            self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
-            self.recompute_cursors(tree);
-            self.update_cursor();
-            self.settle(tree, &pending, &mut effect);
+            .filter(|_| self.focus.visible || self.focus.text_field);
+        if focused.is_none() && self.inactive_styled.is_empty() {
+            return;
         }
+        let mut pending = Pending::default();
+        let mut effect = Effect::default();
+        if let Some(id) = focused {
+            self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
+        }
+        // `inactive_style` (v53) follows the same flag in the same frame.
+        self.restyle_inactive(tree, &mut pending, &mut effect);
+        self.recompute_cursors(tree);
+        self.update_cursor();
+        self.settle(tree, &pending, &mut effect);
     }
 
     pub(super) fn eligible(&self, tree: &Tree, id: NodeId) -> bool {

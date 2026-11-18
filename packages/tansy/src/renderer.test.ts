@@ -8,6 +8,7 @@ import type { Host } from "./host.js";
 import type { Batch } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { inactiveOverlay } from "./shadow-tree.js";
 import { enUSLocale } from "./locale.test-helper.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
@@ -3037,6 +3038,95 @@ test("focusEntry is sent as declared, patched and reset, and an equal value send
           JSON.stringify({ set: 4294967295 }),
     ),
   ).toBe(true);
+});
+
+test("inactiveStyle is sent on View, Text, spans, Pressable, TextInput and Image, patched and reset, and an equal value sends nothing (v53)", () => {
+  const runtime = realm(script);
+  const dim = { opacity: 0.4 };
+  const grey = { color: "#b2b2b2" };
+  const props = {
+    view: { inactiveStyle: dim },
+    text: { inactiveStyle: grey },
+    span: { inactiveStyle: grey },
+    pressable: { inactiveStyle: { backgroundColor: "#f2f2f2" } },
+    input: { inactiveStyle: grey },
+    image: { inactiveStyle: dim },
+  };
+  runtime.api.accessible(props);
+  runtime.drain();
+  const declared = (runtime.batches[0]?.ops ?? []).flatMap((op) => {
+    if (op.op !== "create" || "raw" in op.kind) return [];
+    const kind = Object.values(op.kind)[0] as { inactive_style?: unknown };
+    return [kind.inactive_style];
+  });
+  // View, Text, span, Pressable, its unstyled label, TextInput, Image.
+  expect(declared).toEqual([
+    { opacity: 0.4 },
+    { color: [178, 178, 178, 255] },
+    { color: [178, 178, 178, 255] },
+    { background: [242, 242, 242, 255] },
+    undefined,
+    { color: [178, 178, 178, 255] },
+    { opacity: 0.4 },
+  ]);
+  // An equal declaration, even a new object, sends nothing.
+  runtime.api.accessible({ ...props, view: { inactiveStyle: { ...dim } } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // A change patches only that node; removing it resets.
+  runtime.api.accessible({
+    ...props,
+    view: { inactiveStyle: { opacity: 0.5 } },
+  });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { inactive_style: { set: { opacity: 0.5 } } },
+    },
+  ]);
+  runtime.api.accessible({ ...props, view: {} });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { inactive_style: "reset" } },
+  ]);
+  // Edges complete from `style`, as for the other overlays.
+  runtime.api.accessible({
+    ...props,
+    view: { style: { padding: 4 }, inactiveStyle: { paddingTop: 8 } },
+  });
+  runtime.drain();
+  expect(runtime.batches[3]?.ops).toContainEqual(
+    expect.objectContaining({
+      op: "patch",
+      id: 65536,
+      props: expect.objectContaining({
+        inactive_style: { set: { padding: [8, 4, 4, 4] } },
+      }),
+    }),
+  );
+});
+
+test("inactiveStyle is rejected on the control kinds and padding on Image", () => {
+  for (const type of ["Slider", "Stepper", "ActivityIndicator"])
+    expect(() =>
+      inactiveOverlay({ inactiveStyle: { opacity: 0.4 } }, type),
+    ).toThrow(`${type} does not support inactiveStyle`);
+  for (const type of ["View", "Text", "TextInput", "Image"])
+    expect(inactiveOverlay({ inactiveStyle: { opacity: 0.4 } }, type)).toEqual({
+      opacity: 0.4,
+    });
+  const runtime = realm(script);
+  runtime.api.image({
+    source: { bundle: "a" },
+    inactiveStyle: { padding: 1 },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(0);
+  expect(runtime.errors.flat().join(" ")).toContain(
+    "Image cannot have padding",
+  );
 });
 
 test.each([-1, 2 ** 32, 7.5, "7", null, Number.NaN, Number.POSITIVE_INFINITY])(

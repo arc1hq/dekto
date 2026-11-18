@@ -427,6 +427,7 @@ export const props = z
     drop: z.strictObject({ files: z.literal(true) }),
     drop_style: styleSchema,
     selected_style: styleSchema,
+    inactive_style: styleSchema,
     split,
     split_pane: splitPane,
     outline_row: outlineRow,
@@ -462,6 +463,7 @@ export const textProps = leafProps
     number_of_lines: z.number().int().min(1).max(65535).optional(),
     ellipsize_mode: z.enum(["tail", "middle", "head", "clip"]).optional(),
     selected_style: styleSchema.optional(),
+    inactive_style: styleSchema.optional(),
   })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 const patch = <T extends z.ZodType>(value: T) =>
@@ -513,6 +515,7 @@ export const textInputProps = leafProps
     submit: z.boolean().optional(),
     multiline: multiline.optional(),
     combobox: combobox.optional(),
+    inactive_style: styleSchema.optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -541,6 +544,7 @@ export const imageProps = leafProps
     load_start: z.boolean().optional(),
     load: z.boolean().optional(),
     error: z.boolean().optional(),
+    inactive_style: styleSchema.optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -650,6 +654,7 @@ export const propsPatch = z
     drop: patch(z.strictObject({ files: z.literal(true) })),
     drop_style: patch(styleSchema),
     selected_style: patch(styleSchema),
+    inactive_style: patch(styleSchema),
     split: patch(split),
     split_pane: patch(splitPane),
     outline_row: patch(outlineRow),

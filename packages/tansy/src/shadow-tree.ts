@@ -169,6 +169,8 @@ export interface HostProps
   hoverStyle?: StyleInput<ViewStyle | TextStyle>;
   /** Applied natively over `style` and `hoverStyle` while pressed; JS is never told. */
   pressedStyle?: StyleInput<ViewStyle | TextStyle>;
+  /** View, Text, TextInput and Image: applied natively while the window is not key (v53). */
+  inactiveStyle?: StyleInput<ViewStyle | TextStyle>;
   /** Declares paragraph selection; nested Text stores it without effect. */
   selectable?: boolean;
   /** Maximum visible paragraph rows, 1 through 65535; inert on nested Text. */
@@ -270,6 +272,7 @@ interface Styles {
   focusStyle: Style;
   pressedStyle: Style;
   selectedStyle: Style;
+  inactiveStyle: Style;
 }
 /** Canonical wire accessibility declaration, kept to diff against the next props. */
 interface Semantics {
@@ -449,6 +452,7 @@ export function makeElement(
       "pressedStyle",
     ),
     selectedStyle: selectedOverlay(props, type),
+    inactiveStyle: inactiveOverlay(props, type),
     accessibility: accessibilityDeclaration(props),
     id: null,
     parent: null,
@@ -514,22 +518,31 @@ export function makeElement(
   return { ...fields, type };
 }
 
-/** The normalized `selectedStyle`; View and Text only, as native requires. */
-export function selectedOverlay(props: HostProps, type: string): Style {
-  if (
-    props.selectedStyle !== undefined &&
-    props.selectedStyle !== null &&
-    type !== "View" &&
-    type !== "Text"
-  )
-    throw new TypeError(`${type} does not support selectedStyle`);
-  return normalizeOverlay(
-    props.style,
-    props.selectedStyle,
-    type,
-    "selectedStyle",
-  );
+/** A normalized overlay that only some kinds take; the rest throw, as native rejects it. */
+function kindOverlay(
+  props: HostProps,
+  type: string,
+  prop: "selectedStyle" | "inactiveStyle",
+  supported: boolean,
+): Style {
+  if (props[prop] != null && !supported)
+    throw new TypeError(`${type} does not support ${prop}`);
+  return normalizeOverlay(props.style, props[prop], type, prop);
 }
+/** The normalized `selectedStyle`; View and Text only, as native requires. */
+export const selectedOverlay = (props: HostProps, type: string): Style =>
+  kindOverlay(props, type, "selectedStyle", type === "View" || type === "Text");
+/** The normalized `inactiveStyle` (v53); View, Text, TextInput and Image only. */
+export const inactiveOverlay = (props: HostProps, type: string): Style =>
+  kindOverlay(
+    props,
+    type,
+    "inactiveStyle",
+    type === "View" ||
+      type === "Text" ||
+      type === "TextInput" ||
+      type === "Image",
+  );
 export function makeRaw(text: string): RawNode {
   return {
     type: "Raw",
@@ -586,6 +599,7 @@ export function validateImageProps(
       styles.hoverStyle,
       styles.focusStyle,
       styles.pressedStyle,
+      styles.inactiveStyle,
     ].some((style) => style.padding !== undefined)
   )
     throw new TypeError("Image cannot have padding; use a View wrapper");

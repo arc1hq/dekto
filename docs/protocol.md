@@ -268,8 +268,8 @@ may parent it.
 
 ### Hover, pressed and cursor
 
-- `hover_style` and `pressed_style` are partial Style overlays on View, Text, TextInput and Image, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change. All style overlays (`hover_style`, `pressed_style`, `focus_style` and View-only `drop_style`) must be objects; arrays are rejected both on create and in patch `set` values.
-- The effective style is `style`, then `focus_style` while focus-visible, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
+- `hover_style` and `pressed_style` are partial Style overlays on View, Text, TextInput and Image, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change. All style overlays (`hover_style`, `pressed_style`, `focus_style`, `inactive_style` (v53) and View-only `drop_style`) must be objects; arrays are rejected both on create and in patch `set` values.
+- The effective style is `style`, then `inactive_style` while the window is not key (v53, see "Version 53"), then `focus_style` while focus-visible, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
 - Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, `context_menu`, `focusable`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; siblings overlap through `position` and `inset`, negative margins or overflowing content, and the later one in tree order is on top.
 - Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
 - Pressed follows CSS `:active`: a primary-button press-down without Control (Control + primary is a context-menu request, see the `context_menu` event) over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
@@ -3419,3 +3419,58 @@ lives in the shared rare View declarations and their patch.
   (create with and without a group, set to 4294967295, keep, reset), a Text patch that
   fails with `kind` and rolls back an earlier op, and the reject cases, each in a create
   and in a patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
+
+## Version 53: inactive-window style overlay
+
+Host interface remains 3. Version 52 bundles and hosts are incompatible with version 53.
+There is no new op, event, error code or host channel. `Props` stays 64 bytes,
+`PropsPatch` 120 and `NodeChange` 32: the overlay lives in the shared rare
+declarations and their patch, and its change shares a bit.
+
+```json
+{
+  "text": {
+    "style": { "color": [29, 29, 31, 255] },
+    "inactive_style": { "color": [178, 178, 178, 255] }
+  }
+}
+```
+
+- **Shape.** `inactive_style` is a partial Style overlay on View, Text (inline spans
+  included), TextInput and Image, with exactly `hover_style`'s rules: the same fields,
+  decoding and validation as `style`; it must be an object; it is retained, patchable
+  (`"keep"`, `"reset"`, `{"set": {...}}`) and resettable; an empty overlay is the same
+  value as none, so `{"set": {}}` over none is no change.
+- **When it applies.** While the node's window is not key: another window of the app
+  is key, or another app is active. AppKit draws both the same way (TL-5 measured
+  identical captures for a window that resigned key inside an active app and for an
+  inactive app, in Light and Dark), and it is the state GPUI reports as
+  `is_window_active`. Order: `style`, then `inactive_style`, then `focus_style`,
+  `hover_style` and `pressed_style`, then `selected_style` and `drop_style`. An
+  inactive window shows no focus ring, so `focus_style` and `inactive_style` never
+  apply together; hover and press still draw over it, as AppKit's tracking does. A
+  `cursor` in it applies to a hovered node like any overlay's.
+- **Kinds.** ActivityIndicator, Slider and Stepper have no `inactive_style` key, so a
+  create naming it fails decode, and a Rust-built one carrying it fails with `kind`.
+  A non-keep patch on those kinds, on a root or on Raw is an apply `kind` error, and
+  the batch rolls back whole.
+- **Changes.** A real change sets the bit `NodeChange::drop_style` reads, also named
+  `NodeChange::inactive_style`; a consumer re-reads both overlays. A created node that
+  declares a non-empty overlay sets it too, so a renderer can index declarations without
+  reading every created node's props. `layout_style` covers its layout fields like the
+  other overlays'. Equal values, keep and net-zero changes set nothing.
+- **Native rule.** The renderer keeps the set of nodes that declare the overlay, at
+  commit, from that bit and from destruction. When the window gains or loses key status
+  it restyles exactly those nodes, in the frame the activation change draws, with no
+  commit and no JS, so it works while JS is blocked; a window that declares none does no
+  per-node work. A paint-only overlay repaints; a layout field relays out.
+- **JS.** `inactiveStyle` on View, Pressable, Text (a nested Text applies it to that
+  span), TextInput and Image, completed from `style` like the other overlays. A Slider,
+  Stepper or ActivityIndicator host node carrying it throws `<type> does not support
+  inactiveStyle`; an Image's may not set padding. `ToolbarItem` declares the measured
+  dimming (docs/gpui.md, "Toolbar inactive dimming").
+- **Shared fixture.** `fixtures/protocol/inactive-style.json` creates the overlay on all
+  four kinds, sets, keeps and resets it, rolls back a batch whose last op patches an
+  ActivityIndicator (`kind`), and rejects null, array, string, number, boolean and
+  invalid-field overlays, a null or unknown patch, and the key on control creates. Rust
+  serde, QuickJS and the TypeScript schema all run it.

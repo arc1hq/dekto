@@ -119,6 +119,23 @@ export type ContractTypeChecks = [
     { pressed_style: { cursor: "grab" } } extends TextNodeProps ? true : false
   >,
   Reject<{ hover_style: { set: null } } extends PropsPatch ? true : false>,
+  // `inactive_style` (v53) is on View, Text, TextInput and Image only.
+  Reject<{ inactive_style: null } extends Props ? true : false>,
+  Reject<
+    "inactive_style" extends keyof import("./protocol.js").SliderNodeProps
+      ? true
+      : false
+  >,
+  Reject<
+    "inactive_style" extends keyof import("./protocol.js").StepperNodeProps
+      ? true
+      : false
+  >,
+  Reject<
+    "inactive_style" extends keyof import("./protocol.js").ActivityIndicatorNodeProps
+      ? true
+      : false
+  >,
   Reject<{ accessibility: null } extends Props ? true : false>,
   Reject<{ accessibility: { role: "slider" } } extends Props ? true : false>,
   Reject<

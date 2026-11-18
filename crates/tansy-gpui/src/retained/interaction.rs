@@ -21,11 +21,13 @@ use std::collections::{HashMap, HashSet};
 use tansy_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeRef, Tree};
 
 /// The cursor hovered `node` declares: its effective style's, else the I-beam for a
-/// `TextInput`, as a browser shows over a text field.
+/// `TextInput`, as a browser shows over a text field. `inactive` is the window's state,
+/// which selects `inactive_style` (v53).
 fn declared_cursor(
     node: NodeRef<'_>,
     pressed: bool,
     focused: bool,
+    inactive: bool,
     selected: impl Fn(NodeId) -> bool,
 ) -> Option<Cursor> {
     let properties = props(node)?;
@@ -34,7 +36,7 @@ fn declared_cursor(
         .style()
         .filter(|_| selected(node.id()))
         .and_then(|style| style.cursor)
-        .or_else(|| overlay::own_cursor(properties, pressed, focused))
+        .or_else(|| overlay::own_cursor(properties, pressed, focused, inactive))
     {
         return Some(cursor);
     }
@@ -64,7 +66,7 @@ fn declared_cursor(
                     .style()
                     .filter(|_| selected(ancestor.id()))
                     .and_then(|style| style.cursor)
-                    .or_else(|| overlay::own_cursor(properties, pressed, focused))
+                    .or_else(|| overlay::own_cursor(properties, pressed, focused, inactive))
                 {
                     return Some(cursor);
                 }
@@ -178,6 +180,8 @@ impl Interaction {
     /// Whether `id` is hovered and whether it is pressed.
     pub(super) fn activity(&self, id: NodeId) -> Activity {
         Activity {
+            // The window's state is the renderer's; callers set it.
+            inactive: false,
             focused: false,
             hovered: self.hovered.contains(id),
             pressed: self.pressed.contains(id),
@@ -471,9 +475,13 @@ impl Renderer {
 
     fn push_hovered(&mut self, node: NodeRef<'_>) {
         let pressed = self.interaction.pressed.contains(node.id());
-        let own = declared_cursor(node, pressed, self.focus.shows_ring_on(node.id()), |id| {
-            self.interaction.selection_styles.active.contains(&id)
-        });
+        let own = declared_cursor(
+            node,
+            pressed,
+            self.focus.shows_ring_on(node.id()),
+            self.focus.inactive,
+            |id| self.interaction.selection_styles.active.contains(&id),
+        );
         self.interaction.hovered.push(node.id(), own);
     }
 
@@ -624,6 +632,7 @@ impl Renderer {
                     node,
                     pressed.contains(id),
                     self.focus.shows_ring_on(id),
+                    self.focus.inactive,
                     |id| selection_styles.active.contains(&id),
                 )
             })
@@ -687,6 +696,7 @@ impl Renderer {
                     || change.focus_style
                     || change.hover_style
                     || change.pressed_style
+                    || change.inactive_style()
                     || change.selected_style());
         }
         for &id in &changes.destroyed {

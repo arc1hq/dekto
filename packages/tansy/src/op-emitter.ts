@@ -46,6 +46,7 @@ import {
   type StepperNode,
   clampStepper,
   selectedOverlay,
+  inactiveOverlay,
   snapSlider,
   type TextInputNode,
   unlink,
@@ -761,6 +762,8 @@ export function createEmitter(
           props.pressed_style = current.pressedStyle;
         if (Object.keys(current.selectedStyle).length)
           props.selected_style = current.selectedStyle;
+        if (Object.keys(current.inactiveStyle).length)
+          props.inactive_style = current.inactiveStyle;
         if (current.props.focusable) props.focusable = true;
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
@@ -1163,6 +1166,13 @@ export function createEmitter(
     const selectedChanged =
       selectedStyle !== instance.selectedStyle &&
       !stylesEqual(selectedStyle, instance.selectedStyle);
+    const inactiveStyle =
+      baseChanged || instance.props.inactiveStyle !== props.inactiveStyle
+        ? inactiveOverlay(props, instance.type)
+        : instance.inactiveStyle;
+    const inactiveChanged =
+      inactiveStyle !== instance.inactiveStyle &&
+      !stylesEqual(inactiveStyle, instance.inactiveStyle);
     const styleChanged =
       style !== instance.style && !stylesEqual(style, instance.style);
     const hoverChanged =
@@ -1340,6 +1350,7 @@ export function createEmitter(
         focusStyle,
         pressedStyle,
         selectedStyle,
+        inactiveStyle,
       });
       const previous = instance.source;
       if (
@@ -1397,6 +1408,7 @@ export function createEmitter(
     instance.focusStyle = focusStyle;
     instance.pressedStyle = pressedStyle;
     instance.selectedStyle = selectedStyle;
+    instance.inactiveStyle = inactiveStyle;
     instance.accessibility = accessibility;
     if (
       instance.id !== null &&
@@ -1409,6 +1421,7 @@ export function createEmitter(
         focusableChanged ||
         pressedChanged ||
         selectedChanged ||
+        inactiveChanged ||
         pressChanged ||
         contextMenuChanged ||
         selectableChanged ||
@@ -1461,6 +1474,10 @@ export function createEmitter(
       if (selectedChanged)
         patch.selected_style = Object.keys(selectedStyle).length
           ? { set: selectedStyle }
+          : "reset";
+      if (inactiveChanged)
+        patch.inactive_style = Object.keys(inactiveStyle).length
+          ? { set: inactiveStyle }
           : "reset";
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
       if (numberOfLinesChanged)

@@ -51,7 +51,8 @@ const Unified = /* @__PURE__ */ createContext(false);
 
 /**
  * Horizontal manual focus group with native dragging. Place first in the root
- * column; add title text as a Text child. Inactive dimming is not implemented.
+ * column; add title text as a Text child. Items dim natively while the window is not
+ * key; title text the app owns dims only with its own `inactiveStyle`.
  */
 export function Toolbar({
   windowDrag = true,
@@ -136,6 +137,9 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         source: props.icon,
         accessibilityElementsHidden: true,
         style: { width: 16, height: 16 },
+        // AppKit keeps about 40% of a bordered item symbol's contrast while the window
+        // is not key (TL-5: 0.43 Light, 0.40 Dark); a bitmap can only fade.
+        inactiveStyle: { opacity: 0.4 },
       }),
     showsLabel &&
       createElement(
@@ -143,6 +147,8 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         {
           accessibilityElementsHidden: true,
           style: { fontSize: 13, color: dark ? "#f5f5f7" : "#1d1d1f" },
+          // NSToolbar's item text ink while the window is not key (TL-5 measurement).
+          inactiveStyle: { color: dark ? "#6e6e6e" : "#b2b2b2" },
         },
         props.label,
       ),

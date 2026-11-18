@@ -365,9 +365,10 @@ fn decode_focus_group<'de, D: serde::Deserializer<'de>>(
 
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
-/// The effective style is `style`, then `focus_style` while focus-visible, then
-/// `hover_style` while hovered, then `pressed_style` while pressed. Each field
-/// overrides the one before; the renderer evaluates these states without JS.
+/// The effective style is `style`, then `inactive_style` (v53) while the window is
+/// not key, then `focus_style` while focus-visible, then `hover_style` while hovered,
+/// then `pressed_style` while pressed. Each field overrides the one before; the
+/// renderer evaluates these states without JS.
 ///
 /// `scroll` is valid on `View` only. A `Text` carrying anything but `Scroll::None` is
 /// rejected: by decoders, whose Text shape has no `scroll` field, and by `Tree::apply`
@@ -553,6 +554,14 @@ pub struct ViewDeclarations {
         serde(default, skip_serializing_if = "Overlay::is_empty")
     )]
     pub selected_style: Overlay,
+    /// Overlay applied over `style`, under every interaction overlay, while the node's
+    /// window is not key (v53). Valid on View, Text, `TextInput` and Image; stored here
+    /// so that Props keeps its size.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Overlay::is_empty")
+    )]
+    pub inactive_style: Overlay,
     /// View-only split container declaration; absence is not a split.
     #[cfg_attr(
         feature = "serde",
@@ -672,6 +681,9 @@ pub struct ViewPatch {
     pub drop_style: Patch<Overlay>,
     /// Keep, reset or replace the selected-row overlay.
     pub selected_style: Patch<Overlay>,
+    /// Keep, reset or replace the inactive-window overlay (v53). Valid on View, Text,
+    /// `TextInput` and Image.
+    pub inactive_style: Patch<Overlay>,
     /// Keep, remove or replace the View-only split declaration.
     pub split: Patch<crate::Split>,
     /// Keep, remove or replace the View-only pane declaration.
@@ -1357,6 +1369,8 @@ mod text_props {
         #[serde(default)]
         selected_style: Overlay,
         #[serde(default)]
+        inactive_style: Overlay,
+        #[serde(default)]
         press: bool,
         #[serde(default)]
         context_menu: bool,
@@ -1387,6 +1401,8 @@ mod text_props {
         pressed_style: &'a Overlay,
         #[serde(skip_serializing_if = "empty")]
         selected_style: &'a Overlay,
+        #[serde(skip_serializing_if = "empty")]
+        inactive_style: &'a Overlay,
         press: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         context_menu: bool,
@@ -1448,6 +1464,7 @@ mod text_props {
                 focus_style: &props.focus_style,
                 pressed_style: &props.pressed_style,
                 selected_style: &props.selected_style,
+                inactive_style: &props.inactive_style,
                 press: props.press,
                 context_menu: props.context_menu,
                 selectable: props.selectable,
@@ -1470,6 +1487,7 @@ mod text_props {
             focus_style,
             pressed_style,
             selected_style,
+            inactive_style,
             press,
             context_menu,
             selectable,
@@ -1496,6 +1514,7 @@ mod text_props {
                 number_of_lines,
                 ellipsize_mode,
                 selected_style,
+                inactive_style,
                 ..super::ViewDeclarations::default()
             }
             .into(),
@@ -3099,6 +3118,8 @@ mod props_patch {
         #[serde(default)]
         selected_style: Patch<Overlay>,
         #[serde(default)]
+        inactive_style: Patch<Overlay>,
+        #[serde(default)]
         split: Patch<crate::Split>,
         #[serde(default)]
         split_pane: Patch<crate::SplitPane>,
@@ -3201,6 +3222,7 @@ mod props_patch {
                     window_drag: wire.window_drag,
                     drop_style: wire.drop_style,
                     selected_style: wire.selected_style,
+                    inactive_style: wire.inactive_style,
                     number_of_lines: wire.number_of_lines,
                     ellipsize_mode: wire.ellipsize_mode,
                     split: wire.split,
@@ -3304,6 +3326,7 @@ mod props_patch {
                 window_drag: patch.view.window_drag.clone(),
                 drop_style: patch.view.drop_style.clone(),
                 selected_style: patch.view.selected_style.clone(),
+                inactive_style: patch.view.inactive_style.clone(),
                 number_of_lines: patch.view.number_of_lines.clone(),
                 ellipsize_mode: patch.view.ellipsize_mode.clone(),
                 split: patch.view.split.clone(),
@@ -3336,6 +3359,8 @@ mod input_props {
         focus_style: Overlay,
         #[serde(default)]
         pressed_style: Overlay,
+        #[serde(default, skip_serializing_if = "Overlay::is_empty")]
+        inactive_style: Overlay,
         #[serde(default)]
         press: bool,
         #[serde(default = "enabled")]
@@ -3406,6 +3431,11 @@ mod input_props {
                     focusable: wire.focusable,
                     hidden: wire.hidden,
                     accessibility: wire.accessibility,
+                    view: super::ViewDeclarations {
+                        inactive_style: wire.inactive_style,
+                        ..super::ViewDeclarations::default()
+                    }
+                    .into(),
                     ..Props::default()
                 },
                 default_value: wire.default_value,
@@ -3427,6 +3457,7 @@ mod input_props {
                 style: input.props.style,
                 hover_style: input.props.hover_style,
                 focus_style: input.props.focus_style,
+                inactive_style: input.props.view.inactive_style.clone(),
                 pressed_style: input.props.pressed_style,
                 press: input.props.press,
                 focusable: input.props.focusable,
@@ -3597,6 +3628,8 @@ mod image_props {
         pressed_style: Overlay,
         #[serde(default)]
         focus_style: Overlay,
+        #[serde(default, skip_serializing_if = "Overlay::is_empty")]
+        inactive_style: Overlay,
         #[serde(default)]
         press: bool,
         #[serde(default)]
@@ -3628,6 +3661,11 @@ mod image_props {
                     focusable: wire.focusable,
                     hidden: wire.hidden,
                     accessibility: wire.accessibility,
+                    view: super::ViewDeclarations {
+                        inactive_style: wire.inactive_style,
+                        ..super::ViewDeclarations::default()
+                    }
+                    .into(),
                     ..Props::default()
                 },
             }
@@ -3645,6 +3683,7 @@ mod image_props {
                 style: image.props.style,
                 hover_style: image.props.hover_style,
                 pressed_style: image.props.pressed_style,
+                inactive_style: image.props.view.inactive_style.clone(),
                 focus_style: image.props.focus_style,
                 press: image.props.press,
                 focusable: image.props.focusable,

@@ -159,6 +159,7 @@ fn overlays_changed(change: &tansy_core::NodeChange) -> bool {
     change.focus_style
         || change.hover_style
         || change.pressed_style
+        // The same shared bit as `inactive_style()` (v53).
         || change.drop_style()
         || change.selected_style()
 }
@@ -169,7 +170,8 @@ fn applied_overlay_changed(change: &tansy_core::NodeChange, activity: Activity) 
     (change.focus_style && activity.focused)
         || (change.hover_style && activity.hovered)
         || (change.pressed_style && activity.pressed)
-        || (change.drop_style() && activity.drop_target)
+        // One shared bit reports both overlays; re-reading both costs O(1).
+        || (change.drop_style() && (activity.drop_target || activity.inactive))
         || (change.selected_style() && activity.selected)
 }
 
@@ -479,6 +481,10 @@ pub(crate) struct Renderer {
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
+    // Nodes whose props declare a non-empty `inactive_style` (v53), kept at commit from
+    // the shared change bit: the only nodes an activation change restyles, so a window
+    // that declares none does no per-node work when it gains or loses key status.
+    inactive_styled: NodeSet,
     // Lists in estimated mode; empty means no measurement bookkeeping runs at all.
     estimated_lists: NodeSet,
     // Images whose natural size changed since the last layout; their owning estimated
@@ -578,6 +584,7 @@ impl Renderer {
             stepper_diagnostics: Vec::new(),
             date_fields: date_field::DateFields::default(),
             ready_images: HashMap::new(),
+            inactive_styled: NodeSet::default(),
             estimated_lists: NodeSet::default(),
             resized_images: HashSet::new(),
             measurement_frame: 0,
@@ -904,6 +911,18 @@ impl Renderer {
         }
     }
 
+    /// Retires destroyed nodes' resources, then brings the inactive-overlay index and
+    /// the indicator animations in step with the live changes.
+    fn track_resources(
+        &mut self,
+        live_changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
+        destroyed: &[NodeId],
+    ) {
+        self.retire_resources(destroyed);
+        self.index_inactive_styles(live_changes);
+        self.refresh_animations(live_changes);
+    }
+
     fn retire_resources(&mut self, destroyed: &[NodeId]) {
         for id in destroyed {
             self.focus.returns.remove(id);
@@ -912,11 +931,53 @@ impl Renderer {
             self.resized_images.remove(id);
             self.dormant_scroll.remove(id);
         }
+        if !self.inactive_styled.is_empty() {
+            for id in destroyed {
+                self.inactive_styled.remove(id);
+            }
+        }
         if !self.date_fields.is_empty() {
             for id in destroyed {
                 self.date_fields.remove(*id);
             }
         }
+    }
+
+    /// Keeps `inactive_styled` equal to the live nodes that declare `inactive_style`.
+    /// Core reports the shared bit for every change of the overlay and for each created
+    /// node that declares one, so only those nodes' props are read.
+    fn index_inactive_styles(&mut self, changes: &[(&tansy_core::NodeChange, NodeRef<'_>)]) {
+        for &(change, node) in changes {
+            if !change.inactive_style() {
+                continue;
+            }
+            if props(node).is_some_and(|props| !props.inactive_style.is_empty()) {
+                self.inactive_styled.insert(change.id);
+            } else {
+                self.inactive_styled.remove(&change.id);
+            }
+        }
+    }
+
+    /// Restyles every node that declares `inactive_style` after the window gained or
+    /// lost key status: O(declaring nodes), and nothing at all for a window with none.
+    fn restyle_inactive(
+        &mut self,
+        tree: &Tree,
+        pending: &mut Pending,
+        effect: &mut interaction::Effect,
+    ) {
+        let declared = std::mem::take(&mut self.inactive_styled);
+        for &id in &declared {
+            self.restyle_state(tree, id, overlay::State::Inactive, pending, effect);
+        }
+        self.inactive_styled = declared;
+    }
+
+    /// The nodes that declare `inactive_style`, for tests of the index.
+    #[cfg(test)]
+    pub(crate) fn inactive_styled(&self) -> usize {
+        self.inactive_styled.len()
     }
 
     fn refresh_animations(&mut self, changes: &[(&tansy_core::NodeChange, NodeRef<'_>)]) {
@@ -943,8 +1004,7 @@ impl Renderer {
         self.refresh_selectable_lists(tree, changes);
         self.refresh_outline_rows(tree, changes);
         self.prepare_layers(tree, changes, &mut pending);
-        self.retire_resources(&changes.destroyed);
-        self.refresh_animations(&live_changes);
+        self.track_resources(&live_changes, &changes.destroyed);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(&live_changes);
         // Created nodes and changed parents can gain or lose derived state. Allocate
@@ -1209,6 +1269,7 @@ impl Renderer {
     fn activity(&self, id: NodeId, props: &Props) -> Activity {
         if overlay::has_overlays(props) {
             let mut activity = self.interaction.activity(id);
+            activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);
             activity.drop_target = self.drop_target() == Some(id);
             activity
@@ -1664,6 +1725,7 @@ impl Renderer {
             .map(|_| paragraph.content_shared());
         let remeasure = paragraph.rebuild(node, ink, |id| {
             let mut activity = interaction.activity(id);
+            activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);
             activity
         }) == Rebuild::Remeasure;

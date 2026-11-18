@@ -4959,11 +4959,14 @@ What the on-screen check (TL-7) checks against the TL-0 reference:
   occluded.
 - With JS blocked (the gallery's "Stall JS 3 s" button, or `examples/stall`), the
   window still drags from the bar, and the counter updates only after the stall.
-- The inactive window look, recorded only: see the first gap below.
+- The inactive window look: items dim natively (TL-5, "Toolbar inactive dimming"); the
+  gallery's own title Text does not yet declare `inactiveStyle` (see the gap below).
 
-Known gaps. Inactive-window dimming (`inactive_style`, TL-5) is deferred, so the items
-and title do not dim in an inactive window; only the traffic lights grey. There is no
-overflow menu: items shrink with flex, and an app hides items by width itself.
+Known gaps. In an inactive window `ToolbarItem` dims its label and icon natively
+(`inactive_style`, protocol v53; see "Toolbar inactive dimming"), but title text is the
+app's own Text, so it dims only when the app declares `inactiveStyle` on it; the
+gallery's `Gallery` title and counter do not yet. Item faces (the selected background)
+keep their colour, which was not measured. There is no overflow menu: items shrink with flex, and an app hides items by width itself.
 VoiceOver output was not heard; the published tree is checked headlessly (the toolbar
 role, its items in order, labels, the disabled item and the horizontal focus group on
 the wire, with native role and orientation mapping covered by the a11y unit tests).
@@ -7657,3 +7660,79 @@ come from PICKER-DARK's `measure.mjs`.
 - The gallery's `DARK_CARD` 40 is 3 levels above this probe's 37 (path difference).
 - `docs/protocol.md` lines ~3343–3349 still say Popover's Dark panel is `#1e1e1e`.
 - Popover's Dark border is still `#c6c6c8`.
+
+## Toolbar inactive dimming (TL-5, protocol v53)
+
+AppKit dims toolbar content and the title when a window is not key; Tansy greyed only
+the traffic lights. Protocol v53 adds `inactive_style` (docs/protocol.md "Version 53"),
+a declared-once overlay that native applies while the window is not key, and
+`ToolbarItem` uses it.
+
+**Measurement.** One process, its own windows only: an `NSWindow` with a unified
+`NSToolbar` (title "Measure", a bordered title item, an unbordered symbol item, a label
+view item, a disabled bordered item and a bordered symbol item), captured with
+`screencapture -l` of that window's number at 2x. States: key; another window of the
+same app key; and the app inactive (a second process of the same binary took
+activation, which the first yielded). Darkest ink per region (Light) or brightest
+(Dark), 8-bit grey, bar background 255 Light and 30 Dark:
+
+| Region              | Light key | Light not key | Dark key | Dark not key |
+| ------------------- | --------- | ------------- | -------- | ------------ |
+| Title               | 76        | 183           | 233      | 86           |
+| Bordered item text  | 75        | 178           | 232      | 110          |
+| Label view item     | 76        | 183           | 232      | 96           |
+| Disabled item text  | 174       | 218           | 96       | 66           |
+| Bordered symbol     | 74        | 177           | 232      | 111          |
+| Unbordered symbol   | 125       | 127           | 155      | 155          |
+| Bordered bezel face | 249       | 242           | 26       | 45           |
+
+- Another key window of the app and an inactive app gave byte-identical inks in both
+  schemes, so the signal is "window not key", GPUI's `is_window_active`.
+- Contrast against the bar falls to about 0.40 to 0.43 of the key value in Light
+  (item 0.43, title and label 0.40) and 0.28 to 0.40 in Dark (title 0.28, label 0.33,
+  item 0.40). It is not one alpha, so text declares a colour per scheme, not an opacity.
+- The unbordered symbol did not change; the bordered symbol dimmed like text. The bar
+  background did not change.
+
+**What `ToolbarItem` declares.** Its label Text: `inactiveStyle.color` `#b2b2b2` (178)
+in Light, `#6e6e6e` (110) in Dark, AppKit's item ink. Its icon Image: opacity 0.4, the
+bordered symbol's ratio (0.43 Light, 0.40 Dark); a bitmap cannot be recoloured, and
+`ToolbarItem` is a button, so it follows the bordered item, not the unbordered one. A
+disabled item keeps its 0.5 opacity, which composes to 216.5 Light and 70 Dark against
+AppKit's 218 and 66 (within 2 and 4 levels). The item box and the bar declare nothing:
+the selected background's inactive face was not measured, and the bezel change (249 →
+242, 26 → 45) belongs to AppKit's glass bezel, which Tansy's items do not draw. The
+toolbar title is app-owned Text; an app dims it with `inactiveStyle: { color: dark ?
+"#565656" : "#b7b7b7" }` (AppKit's 86 and 183).
+
+**Native.** The renderer keeps an index of the nodes whose props declare the overlay,
+updated at commit from the shared change bit (core reports it for created nodes that
+declare one, so no other created node's props are read) and from destruction. The
+activation path that already restyled the focus target now restyles exactly the indexed
+nodes and settles once; a window with no declarations returns before any per-node work
+(`a_window_that_declares_nothing_restyles_nothing_on_activation` counts 0 restyles, and
+1 per change with one declaring node). Nothing runs per frame. Because nothing is
+committed, the overlay follows activation while JS is blocked.
+
+**Costs.** Gzip level 9, public entry:
+
+| Path                | Base (v52) | TL-5     | Ceiling          |
+| ------------------- | ---------- | -------- | ---------------- |
+| DatePicker field    | 906 B      | 930 B    | 906 B → 930 B    |
+| DatePicker overlay  | 4,238 B    | 4,208 B  | unchanged        |
+| DateCalendar        | 3,530 B    | 3,503 B  | unchanged        |
+| Both                | 4,397 B    | 4,374 B  | unchanged        |
+| Environment facades | 1,077 B    | 1,064 B  | unchanged        |
+| Toolbar             | 484 B      | 516 B    | 600 B, unchanged |
+| Minimal app (parts) | 60,087 B   | 60,211 B | none             |
+
+The shared plumbing (normalizing, diffing and emitting `inactiveStyle`) adds about
+124 B to every app. The toolbar's delta goes from 484 B to 516 B: its two `inactiveStyle`
+declarations, measured against the larger shared emitter. The field's ceiling moves because it is measured against that
+minimal app; with the base emitter and shadow tree swapped back in it measures 906 B.
+`selectedOverlay` and `inactiveOverlay` share one kind-checked helper, which saves about
+150 B raw. The four "unused leaves 0 B" checks (Toolbar, Table, Sheet, SearchField)
+compare minified bundles byte for byte, and esbuild's frequency-based renaming (which
+counts all parsed source text, TypeScript types and tree-shaken code included) swapped
+`r` and `s` until the two overlay wrappers became arrow constants; the bundles do not
+differ in length either way.

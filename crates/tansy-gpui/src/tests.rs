@@ -314,4 +314,6 @@ mod window_drag;
 
 mod text_ink;
 
+mod inactive_style;
+
 mod input_caret;

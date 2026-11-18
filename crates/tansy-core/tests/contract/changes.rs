@@ -28,6 +28,7 @@ fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
                 && old.pressed_style.same_layout(&new.pressed_style)
                 && old.focus_style.same_layout(&new.focus_style)
                 && old.drop_style.same_layout(&new.drop_style)
+                && old.inactive_style.same_layout(&new.inactive_style)
                 && old.number_of_lines == new.number_of_lines
                 && old.ellipsize_mode == new.ellipsize_mode
                 // A chevron's mark is its View's intrinsic size; its ink is paint only.
@@ -65,8 +66,10 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
         old.focus_group = new.focus_group;
         old.focus_entry = new.focus_entry;
     }
+    // One shared bit reports the drop-target and inactive-window overlays (v53).
     if change.drop_style() {
         old.drop_style = new.drop_style.clone();
+        old.inactive_style = new.inactive_style.clone();
     }
     if change.layer() {
         old.layer.clone_from(&new.layer);

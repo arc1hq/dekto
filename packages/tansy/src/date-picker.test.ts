@@ -645,8 +645,13 @@ test("DatePicker's field adds at most 906 B gzip, the calendar paths their measu
   // one fill style) measures 903 B again. The other three paths measured 4,143, 3,454
   // and 4,305 B, inside their ceilings. CAL-ENTRY (v52) measured the field at 906 B
   // against 902 B on its base (parts 60,087 B against 59,991 B): the shared
-  // `focusEntry` validation and patch, with no change to these modules.
-  expect(field).toBeLessThanOrEqual(906);
+  // `focusEntry` validation and patch, with no change to these modules. TL-5 (v53)
+  // measured the field at 930 B against 906 B on its base (parts 60,211 B against
+  // 60,087 B): the shared `inactiveStyle` normalization and patch, with no change to
+  // these modules. With the base emitter and shadow tree swapped back in it measures
+  // 906 B; the other three paths fell (4,208, 3,503 and 4,374 B against 4,238, 3,530
+  // and 4,397 B).
+  expect(field).toBeLessThanOrEqual(930);
   // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
   // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
   // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from

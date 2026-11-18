@@ -619,10 +619,22 @@ impl NodeChange {
         self.declaration_changes & Self::SELECTED_STYLE_CHANGED != 0
     }
 
-    /// Whether the resolved drop-target overlay changed.
+    /// Whether the resolved drop-target overlay or the inactive-window overlay (v53)
+    /// changed, net over the commit. The two share one bit to keep the 32-byte record;
+    /// a consumer re-reads both overlays, which costs O(1). A created node reports it
+    /// when it declares a non-empty `inactive_style` (see [`NodeChange::inactive_style`]).
     #[must_use]
     pub const fn drop_style(self) -> bool {
         self.declaration_changes & Self::DROP_STYLE_CHANGED != 0
+    }
+
+    /// Same shared bit as [`NodeChange::drop_style`], named for inactive-window
+    /// consumers: the `inactive_style` overlay (v53) may have changed, net over the
+    /// commit. Created nodes whose final props declare a non-empty overlay also report
+    /// this bit, so consumers can index declarations without reading props.
+    #[must_use]
+    pub const fn inactive_style(self) -> bool {
+        self.drop_style()
     }
 
     /// Whether the overlay layer declaration changed, including open and animation.
@@ -1731,9 +1743,15 @@ impl Tree {
             let id = node.id;
             // Reuse the creation's existing slot read so consumers can discover
             // outline rows by flag without looking up every ordinary creation.
-            let outline_change = u8::from(common_props(&node.kind).is_some_and(|props| {
-                props.outline_row.is_some() || props.table.is_some() || props.table_cell.is_some()
-            })) * NodeChange::SPLIT_OR_OUTLINE_CHANGED;
+            // Inactive-window overlays (v53) are discovered the same way.
+            let outline_change = common_props(&node.kind).map_or(0, |props| {
+                (u8::from(
+                    props.outline_row.is_some()
+                        || props.table.is_some()
+                        || props.table_cell.is_some(),
+                ) * NodeChange::SPLIT_OR_OUTLINE_CHANGED)
+                    | (u8::from(!props.inactive_style.is_empty()) * NodeChange::DROP_STYLE_CHANGED)
+            });
             // Only `reply_change` indexes a created node, for its reply.
             if let Some(index) = mark.change {
                 // Only the update methods create indices, and retain runs after all edits.
@@ -3861,6 +3879,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
+    patch(&mut current.inactive_style, update.inactive_style);
     patch_optional(&mut current.number_of_lines, update.number_of_lines);
     patch(&mut current.ellipsize_mode, update.ellipsize_mode);
     patch_optional(&mut current.split, update.split);
@@ -3949,7 +3968,10 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         | (u8::from(
             props.focus_group != current.focus_group || props.focus_entry != current.focus_entry,
         ) * NodeChange::FOCUS_GROUP_CHANGED)
-        | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
+        | (u8::from(
+            props.drop_style != current.drop_style
+                || props.inactive_style != current.inactive_style,
+        ) * NodeChange::DROP_STYLE_CHANGED)
         | (u8::from(props.selected_style != current.selected_style)
             * NodeChange::SELECTED_STYLE_CHANGED)
         | (u8::from(
@@ -3970,7 +3992,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
         || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style))
-        || (change.drop_style() && !props.drop_style.same_layout(&current.drop_style))
+        || (change.drop_style()
+            && !(props.drop_style.same_layout(&current.drop_style)
+                && props.inactive_style.same_layout(&current.inactive_style)))
         || (change.selected_style() && !props.selected_style.same_layout(&current.selected_style));
 }
 
@@ -4174,6 +4198,13 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     {
         return Err(Reason::Kind { id });
     }
+    if !matches!(
+        kind,
+        Kind::View(_) | Kind::Text(_) | Kind::TextInput(_) | Kind::Image(_)
+    ) && kind_props(kind).is_some_and(|props| !props.inactive_style.is_empty())
+    {
+        return Err(Reason::Kind { id });
+    }
     if let Kind::ActivityIndicator(indicator) = kind
         && (indicator.props.scroll != Scroll::None || indicator.props.list.is_some())
     {
@@ -4214,14 +4245,14 @@ fn patch_target<'kind>(
 ) -> Option<&'kind mut Props> {
     match kind {
         NodeKind::Element(Kind::View(current)) if keeps_text_only(props) => Some(current),
-        NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(props) => {
+        NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_control_only(props) => {
             Some(&mut indicator.props)
         }
-        NodeKind::Element(Kind::Slider(slider)) if keeps_leaf_only(props) => {
+        NodeKind::Element(Kind::Slider(slider)) if keeps_control_only(props) => {
             Some(&mut slider.props)
         }
         NodeKind::Element(Kind::Stepper(stepper))
-            if keeps_leaf_only(props) && props.press == Patch::Keep =>
+            if keeps_control_only(props) && props.press == Patch::Keep =>
         {
             Some(&mut stepper.props)
         }
@@ -4345,6 +4376,13 @@ fn keeps_leaf_only(props: &crate::PropsPatch) -> bool {
         && props.context_menu == Patch::Keep
         && keeps_text_only(props)
         && props.selected_style == Patch::Keep
+}
+
+/// Whether a Slider, Stepper or `ActivityIndicator` patch leaves every declaration those
+/// kinds lack unchanged: the leaf-only ones and `inactive_style` (v53), which only View,
+/// Text, `TextInput` and Image take.
+fn keeps_control_only(props: &crate::PropsPatch) -> bool {
+    keeps_leaf_only(props) && props.inactive_style == Patch::Keep
 }
 
 /// Whether a node is a layer View, which only a root may parent.

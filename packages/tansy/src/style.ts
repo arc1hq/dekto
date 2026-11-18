@@ -709,7 +709,8 @@ export type StyleProp =
   | "hoverStyle"
   | "pressedStyle"
   | "dropStyle"
-  | "selectedStyle";
+  | "selectedStyle"
+  | "inactiveStyle";
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
 export function normalizeStyle(
   input: StyleInput<ViewStyle | TextStyle>,

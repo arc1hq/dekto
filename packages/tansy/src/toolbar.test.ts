@@ -416,6 +416,40 @@ for (const scheme of ["light", "dark"] as const)
     );
   });
 
+for (const scheme of ["light", "dark"] as const)
+  test(`${scheme} items dim natively while the window is not key (TL-5)`, () => {
+    const runtime = realm(undefined, scheme);
+    runtime.page(
+      {},
+      {
+        label: "Share",
+        icon: { bundle: "share.png" },
+        showsLabel: true,
+        disabled: true,
+      },
+    );
+    // NSToolbar item text in an inactive window: 178 Light, 110 Dark; the bordered
+    // symbol keeps about 40% of its contrast. The disabled item's 0.5 opacity
+    // composes with both, as AppKit's dimmer disabled ink does (218 and 66).
+    const label = created(runtime.batches).find(
+      (node) => node.props.style?.font_size === 13,
+    );
+    expect(label?.props.inactive_style).toEqual({
+      color: scheme === "dark" ? [110, 110, 110, 255] : [178, 178, 178, 255],
+    });
+    const icon = runtime.batches
+      .flatMap((batch) => batch?.ops ?? [])
+      .find((op) => op.op === "create" && "image" in op.kind);
+    expect(icon).toMatchObject({
+      kind: { image: { inactive_style: { opacity: 0.4 } } },
+    });
+    // The bar and the item box declare none: their faces do not change.
+    for (const role of ["toolbar", "button"])
+      expect(withRole(runtime.batches, role)[0]?.props.inactive_style).toBe(
+        undefined,
+      );
+  });
+
 test("toolbar reconciler golden", () => {
   const runtime = realm({ style: "transparent", height: 52, leading: 78 });
   runtime.page(
