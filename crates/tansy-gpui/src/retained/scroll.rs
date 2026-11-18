@@ -362,8 +362,7 @@ mod tests {
 
     #[test]
     fn precise_wheel_clamp_and_outer_remainder() {
-        let mut list = ScrollState::new(Scroll::Vertical, true)
-            .unwrap_or_else(|| unreachable!("test scroll state"));
+        let mut list = ScrollState::new(Scroll::Vertical, true).expect("test scroll state");
         list.clamp_logical(LogicalAxes {
             x: 0.0,
             y: 16_777_115.75,
@@ -381,8 +380,7 @@ mod tests {
         assert!(list.consume(&mut delta));
         exact(list.logical_offset().y, 16_777_115.75);
         exact(delta.y, -0.5);
-        let mut outer = ScrollState::new(Scroll::Both, false)
-            .unwrap_or_else(|| unreachable!("test scroll state"));
+        let mut outer = ScrollState::new(Scroll::Both, false).expect("test scroll state");
         outer.clamp(Axes { x: 100.0, y: 100.0 });
         assert!(outer.consume(&mut delta));
         exact(outer.logical_offset().y, 0.5);
@@ -396,8 +394,7 @@ mod tests {
 
     #[test]
     fn precise_indicator_uses_logical_ratio_before_narrowing() {
-        let mut list = ScrollState::new(Scroll::Vertical, true)
-            .unwrap_or_else(|| unreachable!("test scroll state"));
+        let mut list = ScrollState::new(Scroll::Vertical, true).expect("test scroll state");
         let maximum = 16_777_115.75;
         let offset = 8_388_557.125;
         list.clamp_logical(LogicalAxes { x: 0.0, y: maximum });
@@ -407,7 +404,7 @@ mod tests {
             origin: point(px(0.0), px(0.0)),
             size: size(px(100.0), px(1_000_000.0)),
         };
-        let bar = list.indicators(viewport)[0].unwrap_or_else(|| unreachable!("test scroll state"));
+        let bar = list.indicators(viewport)[0].expect("test scroll state");
         let track = 999_996.0_f64;
         let length = track * 1_000_000.0 / (1_000_000.0 + maximum);
         assert_eq!(
@@ -422,8 +419,7 @@ mod tests {
 
     #[test]
     fn axis_changes_preserve_precise_storage_and_clear_disabled_axes() {
-        let mut list = ScrollState::new(Scroll::Vertical, true)
-            .unwrap_or_else(|| unreachable!("test scroll state"));
+        let mut list = ScrollState::new(Scroll::Vertical, true).expect("test scroll state");
         list.clamp_logical(LogicalAxes {
             x: 0.0,
             y: 16_777_215.75,

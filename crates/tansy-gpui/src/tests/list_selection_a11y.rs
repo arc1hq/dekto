@@ -23,11 +23,11 @@ const OTHER: u64 = 65_537;
 const FIRST: u64 = 70_000;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    Length::Points(NonNegative::new(value).unwrap())
 }
 
 fn selectable(mode: SelectionMode) -> SelectionConfig {
@@ -175,8 +175,7 @@ fn with_list(
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(id(0)).expect("test root");
         Surface::new(
             tree,
             id(0),
@@ -284,7 +283,7 @@ fn selection_state(
             .read(cx)
             .tree
             .list_selection(id(LIST))
-            .unwrap_or_else(|| unreachable!("a selectable list"));
+            .expect("a selectable list");
         (
             selection.ranges().to_vec(),
             selection.anchor(),

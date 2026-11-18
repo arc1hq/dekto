@@ -35,7 +35,7 @@ const ROWS: u64 = 3;
 const HOST: u64 = 1;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 
 fn sized(width: f64, height: f64) -> Result<Style, Box<dyn Error>> {
@@ -208,8 +208,7 @@ fn with_combobox(
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(id(0)).expect("test root");
         Surface::new(
             tree,
             id(0),

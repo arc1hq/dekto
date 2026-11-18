@@ -6,7 +6,7 @@ use std::time::Duration;
 use tansy_core::{MenuBar, MenuItemToken, MenuModifier, MenuShortcut};
 
 fn token(value: u64) -> MenuItemToken {
-    MenuItemToken::new(value).unwrap_or_else(|error| unreachable!("test token: {error}"))
+    MenuItemToken::new(value).expect("test token")
 }
 
 fn command(value: u64, disabled: bool) -> tansy_core::MenuItem {
@@ -338,10 +338,7 @@ fn every_closed_key_and_modifier_combination_loads() -> TestResult {
             };
             if let tansy_core::MenuItem::Command {
                 shortcut: target, ..
-            } = bar
-                .app_items
-                .first_mut()
-                .unwrap_or_else(|| unreachable!("one test command"))
+            } = bar.app_items.first_mut().expect("one test command")
             {
                 *target = Some(shortcut);
             }
@@ -431,7 +428,7 @@ fn native_roles_keep_edit_about_quit_and_sheet_gating_with_a_js_bar() -> TestRes
         window
             .window_handle()
             .downcast::<Surface>()
-            .unwrap_or_else(|| unreachable!("Surface window"))
+            .expect("Surface window")
     });
     app.update(|cx| {
         crate::prompt::Controller::install(cx, handle, id(0), presenter, Rc::new(|_, _| {}))
@@ -681,7 +678,7 @@ fn unbound_commands_keep_selection_and_disabled_availability() -> TestResult {
         assert!(cx.is_action_available(&app_menu::MenuUnboundCommand { item: token(1) }));
         assert!(!cx.is_action_available(&app_menu::MenuUnboundDisabled { item: token(2) }));
         let menus = cx.get_menus().unwrap_or_default();
-        let app = menus.first().unwrap_or_else(|| unreachable!("App menu"));
+        let app = menus.first().expect("App menu");
         for (label, enabled) in [("Command 1", true), ("Command 2", false)] {
             let action = app
                 .items
@@ -690,7 +687,7 @@ fn unbound_commands_keep_selection_and_disabled_availability() -> TestResult {
                     OwnedMenuItem::Action { name, action, .. } if name == label => Some(action),
                     _ => None,
                 })
-                .unwrap_or_else(|| unreachable!("mapped test command"));
+                .expect("mapped test command");
             assert_eq!(cx.is_action_available(action.as_ref()), enabled);
         }
     });

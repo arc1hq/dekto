@@ -17,12 +17,12 @@ fn hsla(value: Color) -> Hsla {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 fn margin_top(value: f64) -> Edges<Finite> {
-    let zero = Finite::new(0.0).unwrap_or_else(|error| unreachable!("test margin: {error}"));
-    let top = Finite::new(value).unwrap_or_else(|error| unreachable!("test margin: {error}"));
+    let zero = Finite::new(0.0).expect("test margin");
+    let top = Finite::new(value).expect("test margin");
     Edges::from([top, zero, zero, zero])
 }
 
@@ -141,9 +141,7 @@ fn window() -> (VisualTestContext, View, Rc<RefCell<Vec<NodeId>>>) {
             cx,
         )
     });
-    let view = window
-        .root(&mut app)
-        .unwrap_or_else(|_| unreachable!("new test window has a root"));
+    let view = window.root(&mut app).expect("new test window has a root");
     let cx = VisualTestContext::from_window(window.into(), &app);
     (cx, view, events)
 }

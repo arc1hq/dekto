@@ -110,8 +110,7 @@ fn quarter(range: std::ops::Range<i32>) -> impl Strategy<Value = f64> {
 }
 
 fn nonnegative(range: std::ops::Range<i32>) -> impl Strategy<Value = NonNegative> {
-    quarter(range)
-        .prop_map(|value| NonNegative::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    quarter(range).prop_map(|value| NonNegative::new(value).unwrap())
 }
 
 fn length() -> impl Strategy<Value = Length> {
@@ -161,10 +160,8 @@ fn style() -> impl Strategy<Value = Style> {
         maybe(nonnegative(0..96)),
         maybe(prop::array::uniform4(nonnegative(0..64)).prop_map(Edges::from)),
         maybe(
-            prop::array::uniform4(quarter(-48..48).prop_map(|value| {
-                Finite::new(value).unwrap_or_else(|error| unreachable!("{error}"))
-            }))
-            .prop_map(Edges::from),
+            prop::array::uniform4(quarter(-48..48).prop_map(|value| Finite::new(value).unwrap()))
+                .prop_map(Edges::from),
         ),
     );
     let sizes = (
@@ -183,9 +180,7 @@ fn style() -> impl Strategy<Value = Style> {
         maybe(nonnegative(0..24)),
         maybe(color()),
         maybe(nonnegative(0..80)),
-        maybe((0..=4_i32).prop_map(|step| {
-            Opacity::new(f64::from(step) / 4.0).unwrap_or_else(|error| unreachable!("{error}"))
-        })),
+        maybe((0..=4_i32).prop_map(|step| Opacity::new(f64::from(step) / 4.0).unwrap())),
     );
     let text = (
         maybe(color()),

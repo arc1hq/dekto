@@ -9,7 +9,7 @@ const MIDDLE: u64 = 65538;
 const LAST: u64 = 65539;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn batch(ops: Vec<Op>) -> Batch {

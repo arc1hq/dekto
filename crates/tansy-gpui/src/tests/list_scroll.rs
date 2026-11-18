@@ -215,7 +215,7 @@ fn settle(cx: &mut gpui::VisualTestContext) -> Result<usize, Box<dyn Error>> {
 fn offset(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> f32 {
     let offset = cx
         .update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
-        .unwrap_or_else(|| unreachable!("test list scrolls"));
+        .expect("test list scrolls");
     f32::from(offset.y)
 }
 

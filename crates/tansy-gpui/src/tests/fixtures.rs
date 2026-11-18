@@ -54,11 +54,11 @@ pub(super) fn styled(style: Style) -> Props {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture number: {error}"))
+    NonNegative::new(value).expect("fixture number")
 }
 
 fn opacity(value: f64) -> tansy_core::Opacity {
-    tansy_core::Opacity::new(value).unwrap_or_else(|error| unreachable!("fixture opacity: {error}"))
+    tansy_core::Opacity::new(value).expect("fixture opacity")
 }
 
 /// A pressable 200x200 view holding a pressable 50x40 view, plus a detached view.
@@ -270,7 +270,7 @@ pub(super) fn extreme(font: f64, negative_margin: bool) -> Vec<Vec<Op>> {
     } else {
         tansy_core::MAX_MAGNITUDE
     })
-    .unwrap_or_else(|error| unreachable!("fixture margin: {error}"));
+    .expect("fixture margin");
     let props = styled(Style {
         width: Some(Length::Points(huge)),
         height: Some(Length::Percent(huge)),

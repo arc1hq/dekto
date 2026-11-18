@@ -22,11 +22,11 @@ const BELOW: u64 = 65_539;
 const LINE: f32 = 20.0;
 
 fn id(node: u64) -> NodeId {
-    NodeId::new(node).unwrap_or_else(|error| unreachable!("test id: {error}"))
+    NodeId::new(node).expect("test id")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    Length::Points(NonNegative::new(value).unwrap())
 }
 
 /// `l0` to `l{count - 1}`, one short paragraph each, none of which wraps at 200 points.
@@ -72,8 +72,7 @@ fn harness(
     let root = NodeId::new(0)?;
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::new();
-        tree.add_root(root)
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(root).expect("test root");
         Surface::new(
             tree,
             root,

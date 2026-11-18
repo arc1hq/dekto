@@ -27,11 +27,11 @@ const THIRD: u64 = 65_539;
 const OPEN: f64 = f64::INFINITY;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture size: {error}"))
+    NonNegative::new(value).expect("fixture size")
 }
 
 fn points(value: f64) -> Length {
@@ -62,8 +62,7 @@ fn ruled(direction: Direction, drag: tansy_core::DividerDrag) -> Props {
         }
         .into(),
         accessibility: Some(Box::new(Accessibility {
-            label: tansy_core::AccessibilityText::new("Editor".into())
-                .unwrap_or_else(|error| unreachable!("fixture label: {error}")),
+            label: tansy_core::AccessibilityText::new("Editor".into()).expect("fixture label"),
             ..Accessibility::default()
         })),
         style: Style {
@@ -156,8 +155,7 @@ impl Window {
         let (entity, cx) = app.add_active_window_view(|window, cx| {
             window.set_scale_factor(1.0);
             let mut tree = Tree::default();
-            tree.add_root(id(0))
-                .unwrap_or_else(|error| unreachable!("test root: {error}"));
+            tree.add_root(id(0)).expect("test root");
             Surface::new(
                 tree,
                 id(0),

@@ -1234,10 +1234,10 @@ fn twin_lists() -> Result<Vec<Op>, Box<dyn Error>> {
     let margined = |_| Props {
         style: Style {
             margin: Some(tansy_core::Edges {
-                top: tansy_core::Finite::new(0.0).unwrap_or_else(|_| unreachable!("finite")),
-                right: tansy_core::Finite::new(7.0).unwrap_or_else(|_| unreachable!("finite")),
-                bottom: tansy_core::Finite::new(0.0).unwrap_or_else(|_| unreachable!("finite")),
-                left: tansy_core::Finite::new(5.0).unwrap_or_else(|_| unreachable!("finite")),
+                top: tansy_core::Finite::new(0.0).expect("finite"),
+                right: tansy_core::Finite::new(7.0).expect("finite"),
+                bottom: tansy_core::Finite::new(0.0).expect("finite"),
+                left: tansy_core::Finite::new(5.0).expect("finite"),
             }),
             ..Style::default()
         }
@@ -1280,12 +1280,8 @@ fn neighbours_have_index_bounds_text_labels_and_survive_the_consumer_filter() ->
     );
     assert_eq!(filtered_child_ids(&tree, 600_000), rows(600_001, 19..=25));
     let relative = |list: u64, row: u64| {
-        let list = ak(&tree, list)
-            .bounding_box()
-            .unwrap_or_else(|| unreachable!("lists have bounds"));
-        let row = ak(&tree, row)
-            .bounding_box()
-            .unwrap_or_else(|| unreachable!("rows have bounds"));
+        let list = ak(&tree, list).bounding_box().expect("lists have bounds");
+        let row = ak(&tree, row).bounding_box().expect("rows have bounds");
         (
             row.x0 - list.x0,
             row.y0 - list.y0,
@@ -1360,10 +1356,7 @@ fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestRes
     assert_eq!(position(&tree, ROW + 150), Some(151));
     // The row has no layout; the focused node is published under it, at its box.
     assert_eq!(child_ids(&tree, ROW + 150), [ROW_CHILD + 150]);
-    let focused = tree
-        .state()
-        .focus()
-        .unwrap_or_else(|| unreachable!("the consumer has a focus"));
+    let focused = tree.state().focus().expect("the consumer has a focus");
     assert_eq!(focused.locate().0.0, ROW_CHILD + 150);
     assert_eq!(focused.role(), Role::Button);
     assert_eq!(focused.bounding_box(), ak(&tree, ROW + 150).bounding_box());
@@ -1613,13 +1606,10 @@ fn off_screen_scroll_subtrees_keep_focus_through_the_platform_filter() -> TestRe
     assert!(offset_y(cx, &entity, SCROLLER).abs() < 1e-9);
     let tree = consumer(cx, &entity);
     assert!(
-        ak(&tree, TARGET)
-            .bounding_box()
-            .unwrap_or_else(|| unreachable!("target bounds"))
-            .y0
+        ak(&tree, TARGET).bounding_box().expect("target bounds").y0
             > ak(&tree, SCROLLER)
                 .bounding_box()
-                .unwrap_or_else(|| unreachable!("scroll bounds"))
+                .expect("scroll bounds")
                 .y1
     );
     assert_focus_survives_the_filter(cx, &entity, &[SCROLLED + 8, TARGET]);

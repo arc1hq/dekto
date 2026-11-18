@@ -27,7 +27,7 @@ const DIVIDER: Color = Color {
 const OPEN: f64 = f64::INFINITY;
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture size: {error}"))
+    NonNegative::new(value).expect("fixture size")
 }
 
 /// A split `width` × `height` with a one-point divider in `DIVIDER`.
@@ -41,8 +41,7 @@ fn ruled(direction: Direction, width: f64, height: f64, drag: DividerDrag, inset
         view: ViewDeclarations {
             split: Some(Split {
                 direction,
-                thickness: SplitThickness::new(1.0)
-                    .unwrap_or_else(|error| unreachable!("fixture thickness: {error}")),
+                thickness: SplitThickness::new(1.0).expect("fixture thickness"),
                 divider_color: DIVIDER,
                 split_change: true,
                 drag,

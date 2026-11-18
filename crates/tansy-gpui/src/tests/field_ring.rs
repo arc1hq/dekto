@@ -62,7 +62,7 @@ const RED: Color = Color {
 const RING: Hsla = SelectionColors::FALLBACK.stepper.ring;
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 /// A `width` × `height` box with a 1-point grey border, `radius` corners and a white
@@ -511,8 +511,7 @@ fn read_only_and_multiline_inputs_take_no_ring_from_a_click() -> TestResult {
         unreachable!("the scene creates PLAIN as a TextInput");
     };
     plain.multiline = Some(
-        tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None)
-            .unwrap_or_else(|error| unreachable!("test config: {error}")),
+        tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None).expect("test config"),
     );
     let mut window = Window::new(&mut app, ops)?;
     window.click(50.0, 53.0);

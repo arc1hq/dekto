@@ -51,8 +51,7 @@ fn rgb(hex: u32) -> Hsla {
 }
 
 fn day(year: i32, month: i32, day: i32) -> f64 {
-    let epoch = tansy_core::days_from_civil(CivilDate { year, month, day })
-        .unwrap_or_else(|error| unreachable!("test date: {error}"));
+    let epoch = tansy_core::days_from_civil(CivilDate { year, month, day }).expect("test date");
     f64::from(epoch)
 }
 

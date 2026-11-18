@@ -27,7 +27,7 @@ fn declaration(count: u32, revision: u64, start: u32, mounted: u32, splices: &[L
             },
             splices.into(),
         )
-        .unwrap_or_else(|error| unreachable!("test declaration: {error}")),
+        .expect("test declaration"),
     ))
 }
 
@@ -269,7 +269,7 @@ fn windowed_accessibility_placeholder_reveal_requests_rows_but_focus_and_click_d
             .read(cx)
             .renderer
             .logical_scroll_offset(id(LIST))
-            .unwrap_or_else(|| unreachable!("list scroll state"))
+            .expect("list scroll state")
             .y
             .to_bits()),
         20.0_f64.to_bits()
@@ -287,7 +287,7 @@ fn windowed_accessibility_placeholder_reveal_requests_rows_but_focus_and_click_d
             .read(cx)
             .renderer
             .logical_scroll_offset(id(LIST))
-            .unwrap_or_else(|| unreachable!("list scroll state"))
+            .expect("list scroll state")
             .y
             .to_bits()
     });
@@ -304,7 +304,7 @@ fn windowed_accessibility_placeholder_reveal_requests_rows_but_focus_and_click_d
             .read(cx)
             .renderer
             .logical_scroll_offset(id(LIST))
-            .unwrap_or_else(|| unreachable!("list scroll state"))
+            .expect("list scroll state")
             .y
             .to_bits()),
         before

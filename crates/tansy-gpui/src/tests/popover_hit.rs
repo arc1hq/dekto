@@ -26,13 +26,11 @@ const FIRST_ROW: u64 = 65_544;
 const PADDING: f64 = 4.0;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture size: {error}")),
-    )
+    Length::Points(NonNegative::new(value).expect("fixture size"))
 }
 
 /// A fixed-size box that keeps its height inside the scrolling page.
@@ -78,9 +76,7 @@ fn input(node: u64, width: f64, combobox: Option<Combobox>) -> Op {
 fn list_config() -> ListConfig {
     ListConfig {
         axis: ListAxis::Vertical,
-        extent: ListExtent::Fixed(
-            ItemExtent::new(20.0).unwrap_or_else(|error| unreachable!("extent: {error}")),
-        ),
+        extent: ListExtent::Fixed(ItemExtent::new(20.0).expect("extent")),
         windowed: false,
         outline: false,
         reorder: false,

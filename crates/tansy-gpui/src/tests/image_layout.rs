@@ -12,8 +12,7 @@ const PARENT: u64 = 65_536;
 
 fn request(request: u64, path: &str) -> ImageRequest {
     ImageRequest {
-        request: ImageRequestId::new(request)
-            .unwrap_or_else(|error| unreachable!("test request: {error}")),
+        request: ImageRequestId::new(request).expect("test request"),
         value: ImageSource::Bundle(path.into()),
     }
 }
@@ -47,7 +46,7 @@ fn replace(node: u64, number: u64, path: &str) -> Op {
 }
 
 fn percent(value: f64) -> Length {
-    Length::Percent(NonNegative::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    Length::Percent(NonNegative::new(value).unwrap())
 }
 
 /// A fixed-size column parent that does not stretch its children across.
@@ -76,7 +75,7 @@ fn jobs(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> Vec<J
                 surface
                     .controlled_images
                     .as_mut()
-                    .unwrap_or_else(|| unreachable!("controlled loader")),
+                    .expect("controlled loader"),
             )
         })
     })

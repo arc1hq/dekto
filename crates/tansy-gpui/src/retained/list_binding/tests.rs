@@ -1,5 +1,5 @@
-// Test vectors index locally bounded vectors and casts convert bounded test values.
-#![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
+// Casts convert bounded test values.
+#![allow(clippy::cast_possible_truncation)]
 use super::*;
 use crate::retained::list_logical::{LogicalRows, LogicalRowsError};
 
@@ -26,8 +26,7 @@ fn steps() -> usize {
 }
 
 fn node(position: u32) -> NodeId {
-    NodeId::new(u64::from(position) + 2)
-        .unwrap_or_else(|_| unreachable!("bounded test identities are valid"))
+    NodeId::new(u64::from(position) + 2).expect("bounded test identities are valid")
 }
 
 fn children(count: u32) -> impl Iterator<Item = NodeId> {
@@ -232,8 +231,7 @@ fn spans_match_a_naive_per_row_reference() -> Result<(), LogicalRowsError> {
     for _ in 0..2_000 {
         let count = random.through(600);
         let runs = random_runs(&mut random, count);
-        let binding = bind(count, &runs)
-            .unwrap_or_else(|error| unreachable!("random runs are valid: {error}"));
+        let binding = bind(count, &runs).expect("random runs are valid");
         let rows = LogicalRows::new(count, 10.0)?;
         let slots = naive_slots(count, &runs);
         for _ in 0..8 {
@@ -263,7 +261,7 @@ fn spans_match_a_naive_per_row_reference() -> Result<(), LogicalRowsError> {
 #[test]
 fn spans_at_range_edges_split_runs_and_gaps() -> Result<(), LogicalRowsError> {
     let runs = [run(10, 5), run(15, 2), run(30, 3)];
-    let binding = bind(40, &runs).unwrap_or_else(|error| unreachable!("valid runs: {error}"));
+    let binding = bind(40, &runs).expect("valid runs");
     let rows = LogicalRows::new(40, 10.0)?;
     let walk = |first: u32, end: u32| -> Result<Vec<RowSpan>, LogicalRowsError> {
         Ok(rows
@@ -301,7 +299,7 @@ fn spans_at_range_edges_split_runs_and_gaps() -> Result<(), LogicalRowsError> {
 
 #[test]
 fn spans_reject_inverted_or_overlong_ranges() -> Result<(), LogicalRowsError> {
-    let binding = bind(40, &[run(10, 5)]).unwrap_or_else(|error| unreachable!("{error}"));
+    let binding = bind(40, &[run(10, 5)]).unwrap();
     let rows = LogicalRows::new(40, 10.0)?;
     assert_eq!(
         rows.spans(&binding, LogicalRow(5)..LogicalRow(41)).err(),
@@ -328,7 +326,7 @@ fn spans_reject_inverted_or_overlong_ranges() -> Result<(), LogicalRowsError> {
 fn a_span_walk_over_a_million_rows_touches_runs_and_mounted_rows_only()
 -> Result<(), LogicalRowsError> {
     const ROWS: u32 = 1_000_000;
-    let binding = bind(ROWS, &[run(500_000, 50)]).unwrap_or_else(|error| unreachable!("{error}"));
+    let binding = bind(ROWS, &[run(500_000, 50)]).unwrap();
     let rows = LogicalRows::new(ROWS, 24.0)?;
     let before = steps();
     let spans: Vec<_> = rows

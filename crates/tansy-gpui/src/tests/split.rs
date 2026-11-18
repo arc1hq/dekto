@@ -1,6 +1,4 @@
 //! Split resolution against real pinned Taffy in a GPUI headless executor window.
-// Fixture construction and invariant assertions should fail immediately.
-#![allow(clippy::unwrap_used)]
 use super::*;
 use crate::tests::OpenActive;
 use gpui::{IntoElement, TestAppContext, point, px, size};

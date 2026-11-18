@@ -183,7 +183,7 @@ mod tests {
                 (scene
                     .polychrome_sprites
                     .first()
-                    .unwrap_or_else(|| unreachable!("one sprite asserted"))
+                    .expect("one sprite asserted")
                     .opacity
                     - 0.375)
                     .abs()
@@ -257,7 +257,7 @@ impl super::Renderer {
     pub(crate) fn ready_images_for_test(&self, id: tansy_core::NodeId) -> Arc<RenderImage> {
         self.ready_images
             .get(&id)
-            .unwrap_or_else(|| unreachable!("test bitmap installed"))
+            .expect("test bitmap installed")
             .bitmap
             .clone()
     }
@@ -293,23 +293,19 @@ impl super::Renderer {
 
     #[cfg(test)]
     pub(crate) fn fail_image_paint(&mut self, id: tansy_core::NodeId) {
-        let slot = self
-            .nodes
-            .slot(id)
-            .unwrap_or_else(|| unreachable!("test image state exists"));
+        let slot = self.nodes.slot(id).expect("test image state exists");
         self.nodes
             .get_mut(slot)
             .image_mut()
-            .unwrap_or_else(|| unreachable!("test image state exists"))
+            .expect("test image state exists")
             .paint_once(|_| Err(ImageError::Paint));
     }
 
     /// First paint failure for this bitmap, retained until source or bitmap replacement.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "test-support diagnostic inspection seam")
-    )]
+    ///
+    /// Test-only: production never reads the retained failure back, and neither
+    /// `headless` nor the examples call this.
+    #[cfg(test)]
     pub(crate) fn image_error(&self, id: tansy_core::NodeId) -> Option<&ImageError> {
         self.nodes
             .get(self.nodes.slot(id)?)
@@ -382,8 +378,7 @@ mod geometry_tests {
                     } else {
                         size(px(width * scale), px(height * scale))
                     };
-                    let fitted = geometry(content, pixels, mode)
-                        .unwrap_or_else(|| unreachable!("positive test geometry"));
+                    let fitted = geometry(content, pixels, mode).expect("positive test geometry");
                     assert_eq!(fitted.size, expected);
                     assert_eq!(
                         fitted.origin,
@@ -410,8 +405,7 @@ mod geometry_tests {
         };
         let pixels = size(px(20.0), px(10.0));
         assert_eq!(
-            geometry(content, pixels, ResizeMode::Center)
-                .unwrap_or_else(|| unreachable!("positive test geometry")),
+            geometry(content, pixels, ResizeMode::Center).expect("positive test geometry"),
             Bounds {
                 origin: point(px(50.0), px(65.0)),
                 size: pixels
@@ -419,7 +413,7 @@ mod geometry_tests {
         );
         assert_eq!(
             geometry(content, pixels, ResizeMode::Contain)
-                .unwrap_or_else(|| unreachable!("positive test geometry"))
+                .expect("positive test geometry")
                 .size,
             size(px(100.0), px(50.0))
         );
@@ -464,8 +458,7 @@ mod geometry_tests {
         let mut props = ImageProps {
             props: tansy_core::Props::default(),
             source: Arc::new(ImageRequest {
-                request: ImageRequestId::new(1)
-                    .unwrap_or_else(|error| unreachable!("valid test image: {error}")),
+                request: ImageRequestId::new(1).expect("valid test image"),
                 value: ImageSource::Bundle("test.png".into()),
             }),
             resize_mode: ResizeMode::Contain,
@@ -473,33 +466,25 @@ mod geometry_tests {
             load: false,
             error: false,
         };
-        let node = tansy_core::NodeId::new(0)
-            .unwrap_or_else(|error| unreachable!("valid test image: {error}"));
+        let node = tansy_core::NodeId::new(0).expect("valid test image");
         let mut tree = tansy_core::Tree::new();
-        tree.add_root(node)
-            .unwrap_or_else(|error| unreachable!("valid test image: {error}"));
+        tree.add_root(node).expect("valid test image");
         let mut renderer = super::super::Renderer::new(&tree, node);
         // Use the same per-kind state and installation seam as the production renderer.
-        let slot = renderer
-            .nodes
-            .slot(node)
-            .unwrap_or_else(|| unreachable!("test image state exists"));
+        let slot = renderer.nodes.slot(node).expect("test image state exists");
         renderer.nodes.get_mut(slot).content =
             super::super::Content::Image(Box::new(ImageState::new(&props)));
-        assert!(
-            renderer.set_ready_image(
-                node,
-                ReadyImage::from_bgra(1, 1, vec![0; 4])
-                    .unwrap_or_else(|error| unreachable!("valid test image: {error}"))
-            )
-        );
+        assert!(renderer.set_ready_image(
+            node,
+            ReadyImage::from_bgra(1, 1, vec![0; 4]).expect("valid test image")
+        ));
         let mut attempts = 0;
         for _ in 0..3 {
             renderer
                 .nodes
                 .get_mut(slot)
                 .image_mut()
-                .unwrap_or_else(|| unreachable!("test image state exists"))
+                .expect("test image state exists")
                 .paint_once(|_| {
                     attempts += 1;
                     Err(ImageError::Paint)
@@ -512,37 +497,33 @@ mod geometry_tests {
             .nodes
             .get_mut(slot)
             .image_mut()
-            .unwrap_or_else(|| unreachable!("test image state exists"))
+            .expect("test image state exists")
             .refresh(&props);
         assert_eq!(renderer.image_error(node), Some(&ImageError::Paint));
-        assert!(
-            renderer.set_ready_image(
-                node,
-                ReadyImage::from_bgra(1, 1, vec![1; 4])
-                    .unwrap_or_else(|error| unreachable!("valid test image: {error}"))
-            )
-        );
+        assert!(renderer.set_ready_image(
+            node,
+            ReadyImage::from_bgra(1, 1, vec![1; 4]).expect("valid test image")
+        ));
         assert_eq!(renderer.image_error(node), None);
         renderer
             .nodes
             .get_mut(slot)
             .image_mut()
-            .unwrap_or_else(|| unreachable!("test image state exists"))
+            .expect("test image state exists")
             .paint_once(|_| {
                 attempts += 1;
                 Err(ImageError::Paint)
             });
         assert_eq!(attempts, 2);
         props.source = Arc::new(ImageRequest {
-            request: ImageRequestId::new(2)
-                .unwrap_or_else(|error| unreachable!("valid test image: {error}")),
+            request: ImageRequestId::new(2).expect("valid test image"),
             value: ImageSource::Bundle("replacement.png".into()),
         });
         renderer
             .nodes
             .get_mut(slot)
             .image_mut()
-            .unwrap_or_else(|| unreachable!("test image state exists"))
+            .expect("test image state exists")
             .refresh(&props);
         assert_eq!(renderer.image_error(node), None);
         assert!(
@@ -550,7 +531,7 @@ mod geometry_tests {
                 .nodes
                 .get(slot)
                 .image_ref()
-                .unwrap_or_else(|| unreachable!("test image state exists"))
+                .expect("test image state exists")
                 .ready
                 .is_none()
         );
@@ -570,8 +551,7 @@ mod geometry_tests {
                 Err(ImageError::InvalidBitmap)
             ));
         }
-        let ready = ReadyImage::from_bgra(1, 1, vec![12, 34, 56, 78])
-            .unwrap_or_else(|error| unreachable!("test bitmap: {error}"));
+        let ready = ReadyImage::from_bgra(1, 1, vec![12, 34, 56, 78]).expect("test bitmap");
         assert_eq!(ready.bitmap.frame_count(), 1);
         assert_eq!(ready.bitmap.as_bytes(0), Some([12, 34, 56, 78].as_slice()));
     }

@@ -39,8 +39,7 @@ impl Drop for TestRoot {
 
 fn source(request: u64, value: ImageSource) -> ImageRequest {
     ImageRequest {
-        request: ImageRequestId::new(request)
-            .unwrap_or_else(|error| unreachable!("test request: {error}")),
+        request: ImageRequestId::new(request).expect("test request"),
         value,
     }
 }
@@ -79,7 +78,7 @@ fn take(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> Vec<J
                 surface
                     .controlled_images
                     .as_mut()
-                    .unwrap_or_else(|| unreachable!("controlled loader")),
+                    .expect("controlled loader"),
             )
         })
     })
@@ -799,14 +798,10 @@ fn production_worker_loads_dropped_image_without_file_roots() -> TestResult {
             let payload = surface
                 .dropped_files
                 .write()
-                .unwrap_or_else(|_| unreachable!("test table lock"))
+                .expect("test table lock")
                 .payload(&[path], point(px(0.0), px(0.0)), &surface.clipboard.policy)
-                .unwrap_or_else(|| unreachable!("fixture admitted"));
-            payload
-                .files
-                .first()
-                .unwrap_or_else(|| unreachable!("fixture file"))
-                .handle
+                .expect("fixture admitted");
+            payload.files.first().expect("fixture file").handle
         })
     });
     commit(

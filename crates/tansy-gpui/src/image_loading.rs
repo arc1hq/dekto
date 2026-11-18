@@ -496,11 +496,9 @@ mod cache_tests {
 
     fn job(node: u64, path: &str) -> Job {
         Job {
-            node: NodeId::new(node)
-                .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
+            node: NodeId::new(node).unwrap(),
             source: Arc::new(ImageRequest {
-                request: ImageRequestId::new(1)
-                    .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
+                request: ImageRequestId::new(1).unwrap(),
                 value: ImageSource::Bundle(path.into()),
             }),
         }
@@ -508,14 +506,9 @@ mod cache_tests {
 
     fn bitmap() -> CachedImage {
         CachedImage {
-            ready: crate::retained::image::ReadyImage::from_bgra(1, 1, vec![0; 4])
-                .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
-            width: 1
-                .try_into()
-                .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
-            height: 1
-                .try_into()
-                .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
+            ready: crate::retained::image::ReadyImage::from_bgra(1, 1, vec![0; 4]).unwrap(),
+            width: 1.try_into().unwrap(),
+            height: 1.try_into().unwrap(),
         }
     }
 
@@ -550,17 +543,17 @@ mod cache_tests {
         assert_eq!(deliveries.len(), 2);
         let first_ready = &deliveries
             .first()
-            .unwrap_or_else(|| unreachable!("two deliveries"))
+            .expect("two deliveries")
             .1
             .as_ref()
-            .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}"))
+            .unwrap()
             .ready;
         let second_ready = &deliveries
             .get(1)
-            .unwrap_or_else(|| unreachable!("two deliveries"))
+            .expect("two deliveries")
             .1
             .as_ref()
-            .unwrap_or_else(|error| unreachable!("valid fixture: {error:?}"))
+            .unwrap()
             .ready;
         assert!(Arc::ptr_eq(&first_ready.bitmap, &second_ready.bitmap));
         cache.complete();
@@ -602,14 +595,14 @@ mod cache_tests {
             *cache
                 .entries
                 .get(&Key(first.source.clone()))
-                .unwrap_or_else(|| unreachable!("cached A")),
+                .expect("cached A"),
         );
         admit(&mut cache, &third);
         assert!(
             cache
                 .finish(&third, Ok(bitmap()))
                 .first()
-                .unwrap_or_else(|| unreachable!("one delivery"))
+                .expect("one delivery")
                 .1
                 .is_ok()
         );
@@ -737,9 +730,7 @@ mod cache_tests {
         for node in 1..=3 {
             admit(&mut cache, &job(node, &format!("{node}")));
         }
-        cache.retire(
-            NodeId::new(3).unwrap_or_else(|error| unreachable!("valid fixture: {error:?}")),
-        );
+        cache.retire(NodeId::new(3).unwrap());
         assert!(cache.pending.is_empty());
         assert_eq!(cache.entries.len(), 2);
         assert_eq!(cache.executing, 2);

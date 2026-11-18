@@ -228,8 +228,7 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                             layout(&style::bounded_percentages(&input.props.style, growth).0);
                     }
                     NodeKind::Element(Kind::Image(_) | Kind::ActivityIndicator(_)) => {
-                        let props = crate::retained::props(node)
-                            .unwrap_or_else(|| unreachable!("leaf has props"));
+                        let props = crate::retained::props(node).expect("leaf has props");
                         *view.style() = layout(&style::bounded_percentages(&props.style, growth).0);
                     }
                     NodeKind::Element(Kind::Raw(_)) => {

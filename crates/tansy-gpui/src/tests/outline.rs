@@ -240,13 +240,7 @@ fn no_cursor_known_noops_and_placeholder() -> TestResult {
     cursor(&mut tree, &mut renderer, list, 2);
     for name in ["left", "right"] {
         assert!(renderer.key(&mut tree, name, Modifiers::default(), true, false));
-        assert_eq!(
-            intents(&renderer)
-                .last()
-                .unwrap_or_else(|| unreachable!("fixture state"))
-                .index(),
-            2
-        );
+        assert_eq!(intents(&renderer).last().unwrap().index(), 2);
     }
     Ok(())
 }
@@ -260,11 +254,11 @@ fn ordinary_selection_keys_and_order_before_disclosure() -> TestResult {
     let snapshot = events
         .iter()
         .position(|event| matches!(event.kind, EventKind::SelectionChange(_)))
-        .unwrap_or_else(|| unreachable!("fixture state"));
+        .unwrap();
     let disclosure = events
         .iter()
         .position(|event| matches!(event.kind, EventKind::Disclosure(_)))
-        .unwrap_or_else(|| unreachable!("fixture state"));
+        .unwrap();
     assert!(snapshot < disclosure);
     assert!(renderer.key(
         &mut tree,
@@ -276,19 +270,9 @@ fn ordinary_selection_keys_and_order_before_disclosure() -> TestResult {
         true,
         false
     ));
-    assert_eq!(
-        tree.list_selection(list)
-            .unwrap_or_else(|| unreachable!("fixture state"))
-            .cursor(),
-        Some(1)
-    );
+    assert_eq!(tree.list_selection(list).unwrap().cursor(), Some(1));
     assert!(renderer.key(&mut tree, "up", Modifiers::default(), true, false));
-    assert_eq!(
-        tree.list_selection(list)
-            .unwrap_or_else(|| unreachable!("fixture state"))
-            .cursor(),
-        Some(0)
-    );
+    assert_eq!(tree.list_selection(list).unwrap().cursor(), Some(0));
     assert!(renderer.key(
         &mut tree,
         "a",
@@ -300,9 +284,7 @@ fn ordinary_selection_keys_and_order_before_disclosure() -> TestResult {
         false
     ));
     assert_eq!(
-        tree.list_selection(list)
-            .unwrap_or_else(|| unreachable!("fixture state"))
-            .ranges(),
+        tree.list_selection(list).unwrap().ranges(),
         &[SelectionRange { start: 0, count: 5 }]
     );
     let before = intents(&renderer).len();
@@ -347,15 +329,7 @@ fn one_declaration_change_among_twenty_thousand_rows_reads_one_view() -> TestRes
     VIEW_READS.with(|reads| reads.set(0));
     declaration(&mut tree, &mut renderer, OutlineRow::new(1, false, false)?)?;
     assert_eq!(VIEW_READS.with(std::cell::Cell::get), 1);
-    assert_eq!(
-        renderer
-            .outline_rows
-            .as_ref()
-            .unwrap_or_else(|| unreachable!("fixture state"))
-            .rows
-            .len(),
-        20_000
-    );
+    assert_eq!(renderer.outline_rows.as_ref().unwrap().rows.len(), 20_000);
     assert!(!renderer.key_outline(&tree, "right", Modifiers::default()));
     Ok(())
 }
@@ -368,14 +342,7 @@ fn headless_fixture() -> Result<crate::headless::Headless, Box<dyn std::error::E
     let mut ops = vec![
         Op::Create {
             id: list,
-            kind: Kind::View(
-                props(
-                    tree.get(list)
-                        .unwrap_or_else(|| unreachable!("fixture state")),
-                )
-                .unwrap_or_else(|| unreachable!("fixture state"))
-                .clone(),
-            ),
+            kind: Kind::View(props(tree.get(list).unwrap()).unwrap().clone()),
         },
         Op::Append {
             parent: native.root(),
@@ -383,14 +350,7 @@ fn headless_fixture() -> Result<crate::headless::Headless, Box<dyn std::error::E
         },
         Op::Create {
             id: row,
-            kind: Kind::View(
-                props(
-                    tree.get(row)
-                        .unwrap_or_else(|| unreachable!("fixture state")),
-                )
-                .unwrap_or_else(|| unreachable!("fixture state"))
-                .clone(),
-            ),
+            kind: Kind::View(props(tree.get(row).unwrap()).unwrap().clone()),
         },
         Op::Append {
             parent: list,
@@ -454,11 +414,11 @@ fn production_headless_dispatch_and_embedded_controls() -> TestResult {
     let snapshot = events
         .iter()
         .position(|event| matches!(event.kind, EventKind::SelectionChange(_)))
-        .unwrap_or_else(|| unreachable!("fixture state"));
+        .unwrap();
     let disclosure = events
         .iter()
         .position(|event| matches!(event.kind, EventKind::Disclosure(_)))
-        .unwrap_or_else(|| unreachable!("fixture state"));
+        .unwrap();
     assert!(snapshot < disclosure);
     assert_eq!(
         events
@@ -534,9 +494,7 @@ fn splices_and_mount_rebinding_use_current_revision_and_identity() -> TestResult
     assert!(!renderer.key_outline(&tree, "right", Modifiers::default()));
     cursor(&mut tree, &mut renderer, list, 0);
     assert!(renderer.key_outline(&tree, "right", Modifiers::default()));
-    let intent = *intents(&renderer)
-        .last()
-        .unwrap_or_else(|| unreachable!("fixture state"));
+    let intent = *intents(&renderer).last().unwrap();
     assert_eq!(intent.rows_revision(), 2);
     assert_eq!(intent.index(), 0);
     assert_eq!(
@@ -582,15 +540,12 @@ fn hidden_detached_and_no_longer_outline_lists_reject_intents() -> TestResult {
     )?;
     renderer.focus.target = Some(list);
     assert!(!renderer.key_outline(&tree, "right", Modifiers::default()));
-    let mut config = props(
-        tree.get(list)
-            .unwrap_or_else(|| unreachable!("fixture state")),
-    )
-    .unwrap_or_else(|| unreachable!("fixture state"))
-    .list
-    .as_deref()
-    .unwrap_or_else(|| unreachable!("fixture state"))
-    .clone();
+    let mut config = props(tree.get(list).unwrap())
+        .unwrap()
+        .list
+        .as_deref()
+        .unwrap()
+        .clone();
     config.outline = false;
     let reset_row = PropsPatch {
         view: tansy_core::ViewPatch {

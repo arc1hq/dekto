@@ -145,7 +145,7 @@ fn a_tooltip_names_a_node_without_a_name_and_otherwise_describes_it() {
         .entries
         .iter()
         .find(|entry| entry.id == id(65_543))
-        .unwrap_or_else(|| unreachable!("the button is published"));
+        .expect("the button is published");
     assert_eq!(entry.node.label(), None);
     // No published node carries AccessKit's `tooltip` property, which macOS ignores.
     assert!(

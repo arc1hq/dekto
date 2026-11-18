@@ -23,7 +23,7 @@ fn never_shrinks(mut style: Style) -> Props {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 /// A `height`-tall vertical scroll container at the top of the window holding `rows`

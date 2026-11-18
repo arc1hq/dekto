@@ -1033,7 +1033,7 @@ mod rebuild_tests {
             let mut expected = RowIndex::build_extents(rows().map(|(id, visible)| {
                 let extent = if old.has_extent_hint(id) {
                     old.row_info(id)
-                        .unwrap_or_else(|| unreachable!("a retained hint names an old row"))
+                        .expect("a retained hint names an old row")
                         .1
                 } else {
                     60.0

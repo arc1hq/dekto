@@ -30,11 +30,11 @@ const LEAF: u64 = FIRST + 2;
 const UNDECLARED: u64 = FIRST + 3;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    Length::Points(NonNegative::new(value).unwrap())
 }
 
 /// 20-point rows in a 100-point viewport: rows 0..5 are in view and row 5 is the
@@ -183,8 +183,7 @@ fn with_list(
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         window.set_scale_factor(1.0);
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(id(0)).expect("test root");
         Surface::new(
             tree,
             id(0),
@@ -310,7 +309,7 @@ fn intent(index: u32, revision: u64, action: DisclosureAction) -> (NodeId, Discl
         false,
         DisclosureInput::Accessibility,
     )
-    .unwrap_or_else(|error| unreachable!("{error}"));
+    .unwrap();
     (id(LIST), intent)
 }
 
@@ -849,10 +848,8 @@ impl Collapse {
     }
 
     fn start(row: u32) -> f32 {
-        f32::from(u16::try_from(row / 1000).unwrap_or_else(|_| unreachable!("fixture row")))
-            * 20_000.0
-            + f32::from(u16::try_from(row % 1000).unwrap_or_else(|_| unreachable!("fixture row")))
-                * 20.0
+        f32::from(u16::try_from(row / 1000).expect("fixture row")) * 20_000.0
+            + f32::from(u16::try_from(row % 1000).expect("fixture row")) * 20.0
     }
 
     fn mount(self) -> Result<crate::headless::Headless, Box<dyn Error>> {

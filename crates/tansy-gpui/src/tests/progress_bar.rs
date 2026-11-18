@@ -21,9 +21,7 @@ const TRACK_COLOR: Color = Color {
 };
 
 fn percent(value: f64) -> Length {
-    Length::Percent(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test percent: {error}")),
-    )
+    Length::Percent(NonNegative::new(value).expect("test percent"))
 }
 
 fn radius() -> Option<NonNegative> {
@@ -32,8 +30,8 @@ fn radius() -> Option<NonNegative> {
 
 /// The track's props for `fraction` at `width` by `height` points, as JS emits them.
 fn track(fraction: f64, width: f64, height: f64) -> Props {
-    let value = AccessibilityValue::new(None, Some(fraction), Some(0.0), Some(1.0))
-        .unwrap_or_else(|error| unreachable!("test range: {error}"));
+    let value =
+        AccessibilityValue::new(None, Some(fraction), Some(0.0), Some(1.0)).expect("test range");
     Props {
         style: Style {
             border_radius: radius(),

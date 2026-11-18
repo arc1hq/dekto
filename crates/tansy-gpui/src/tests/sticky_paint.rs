@@ -10,13 +10,11 @@ use tansy_core::{
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+    NodeId::new(value).expect("test ID")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test length: {error}")),
-    )
+    Length::Points(NonNegative::new(value).expect("test length"))
 }
 
 fn view(value: u64, props: Props) -> Op {
@@ -39,8 +37,7 @@ fn surface(
     cx: &mut gpui::Context<Surface>,
 ) -> Surface {
     let mut tree = Tree::default();
-    tree.add_root(id(0))
-        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    tree.add_root(id(0)).expect("test root");
     Surface::new(
         tree,
         id(0),

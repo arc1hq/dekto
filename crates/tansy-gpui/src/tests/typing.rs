@@ -118,7 +118,7 @@ impl Field {
                 .read(cx)
                 .tree
                 .edit_state(id(INPUT))
-                .unwrap_or_else(|| unreachable!("the test input is live"));
+                .expect("the test input is live");
             let selection = edit.selection();
             (
                 edit.text().to_owned(),
@@ -1159,7 +1159,7 @@ fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(),
     let mut field = field(&mut app, "old", |props| {
         props.multiline = Some(
             tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 2, Some(4))
-                .unwrap_or_else(|error| unreachable!("config: {error}")),
+                .expect("config"),
         );
     })?;
     let range = Bounds {

@@ -1027,7 +1027,7 @@ fn list_offset(
     entity: &gpui::Entity<Surface>,
 ) -> gpui::Point<gpui::Pixels> {
     cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
-        .unwrap_or_else(|| unreachable!("test list scrolls"))
+        .expect("test list scrolls")
 }
 
 #[::core::prelude::v1::test]
@@ -1769,8 +1769,7 @@ fn a_view_with_hidden_children_becomes_a_list_without_orphaned_slots() -> TestRe
                 scroll: Patch::Set(if list { Scroll::None } else { Scroll::Vertical }),
                 list: boxed_list_patch(if list {
                     Patch::Set(
-                        config(ListAxis::Vertical, 20.0, Some(0.0))
-                            .unwrap_or_else(|error| unreachable!("valid list config: {error}")),
+                        config(ListAxis::Vertical, 20.0, Some(0.0)).expect("valid list config"),
                     )
                 } else {
                     Patch::Reset

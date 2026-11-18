@@ -1808,7 +1808,6 @@ mod selection_geometry_tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
     fn hits_snap_combining_and_emoji_clusters_and_reject_nonfinite_points() {
         let geometry = hit("e\u{301}👩‍💻中", &[], TextAlign::Left);
         for column in 0_u8..60 {
@@ -1822,7 +1821,6 @@ mod selection_geometry_tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
     fn crlf_row_ends_and_glyphs_under_the_pointer_are_content_boundaries() {
         let geometry = hit("a\r\nb", &[], TextAlign::Left);
         for x in [-5.0, 4.0, 6.0, 14.0, 16.0, 200.0] {
@@ -1848,7 +1846,6 @@ mod selection_geometry_tests {
     /// without overlap, a row's bottom is the next row's top, and a selection hit at a
     /// fragment's exact top resolves to that fragment's row.
     #[test]
-    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
     fn fractional_rows_tile_and_hits_agree_at_every_scale_and_width() {
         let origin = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(1.0e4)));
         for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
@@ -1962,7 +1959,6 @@ mod selection_geometry_tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)] // Property failures must fail the test with their counterexample.
     fn binary_lookup_equals_linear_walk_on_generated_paragraphs() {
         let strategy = proptest::collection::vec(0_usize..18, 1..40);
         let mut runner = proptest::test_runner::TestRunner::deterministic();

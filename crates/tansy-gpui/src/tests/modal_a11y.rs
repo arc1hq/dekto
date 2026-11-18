@@ -90,7 +90,7 @@ fn modal_consumer_omits_background_publishes_name_bounds_and_focus_then_restores
         let tree = consumer(cx, &entity);
         assert!(published(&tree, PAGE).is_none());
         assert!(published(&tree, LATER_PAGE).is_none());
-        let dialog = published(&tree, MODAL).unwrap_or_else(|| unreachable!("modal is published"));
+        let dialog = published(&tree, MODAL).expect("modal is published");
         assert_eq!(
             dialog.role(),
             if declared == Some(AccessibilityRole::AlertDialog) {

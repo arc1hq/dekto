@@ -405,9 +405,7 @@ fn quit_runs_the_existing_teardown_and_releases_a_blocked_submitter() -> TestRes
     cx.update(|cx| cx.dispatch_action(&app_menu::Quit));
     assert_eq!(teardowns.get(), 1);
     assert_eq!(effects.0.counts().quit, 1);
-    let released = blocked
-        .join()
-        .unwrap_or_else(|_| unreachable!("the submitter thread does not panic"));
+    let released = blocked.join().expect("the submitter thread does not panic");
     assert!(matches!(released, Err(crate::SubmitError::Closed(_))));
     Ok(())
 }

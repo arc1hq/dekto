@@ -5,7 +5,7 @@ use tansy_core::*;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn append(parent: u64, child: u64) -> Op {
@@ -32,9 +32,7 @@ fn batch(ops: Vec<Op>) -> Batch {
 fn config(windowed: bool) -> ListConfig {
     ListConfig {
         axis: ListAxis::Vertical,
-        extent: ListExtent::Fixed(
-            ItemExtent::new(20.0).unwrap_or_else(|error| unreachable!("extent: {error}")),
-        ),
+        extent: ListExtent::Fixed(ItemExtent::new(20.0).expect("extent")),
         windowed,
         outline: false,
         reorder: false,
@@ -111,7 +109,7 @@ fn ops(windowed: bool) -> Vec<Op> {
                 }]
                 .into(),
             )
-            .unwrap_or_else(|error| unreachable!("rows: {error}")),
+            .expect("rows"),
         )));
     } else {
         for row in 65540..65543 {
@@ -130,7 +128,7 @@ fn ops(windowed: bool) -> Vec<Op> {
                 }]
                 .into(),
             )
-            .unwrap_or_else(|error| unreachable!("rows: {error}")),
+            .expect("rows"),
         )));
     }
     ops
@@ -153,7 +151,7 @@ fn key(tree: &mut Tree, renderer: &mut Renderer, name: &str, repeat: bool) -> bo
 
 fn cursor(tree: &Tree) -> Option<u32> {
     tree.list_selection(id(65539))
-        .unwrap_or_else(|| unreachable!("fixture selection"))
+        .expect("fixture selection")
         .cursor()
 }
 
@@ -179,9 +177,7 @@ fn arrows_enter_at_each_end_repeat_without_wrap_and_keep_input_text() -> TestRes
             }
             assert_eq!(renderer.focus.target, Some(id(65536)));
             assert_eq!(
-                tree.edit_state(id(65536))
-                    .unwrap_or_else(|| unreachable!("fixture input"))
-                    .text(),
+                tree.edit_state(id(65536)).expect("fixture input").text(),
                 ""
             );
         }
@@ -367,17 +363,15 @@ fn invalid_links_never_capture_keys() -> TestResult {
                 if let Op::Create {
                     kind: Kind::View(props),
                     ..
-                } = changed
-                    .get_mut(6)
-                    .unwrap_or_else(|| unreachable!("fixture operation"))
+                } = changed.get_mut(6).expect("fixture operation")
                 {
                     props
                         .list
                         .as_mut()
-                        .unwrap_or_else(|| unreachable!("fixture list"))
+                        .expect("fixture list")
                         .selection
                         .as_mut()
-                        .unwrap_or_else(|| unreachable!("fixture selection"))
+                        .expect("fixture selection")
                         .mode = SelectionMode::Multiple;
                 }
             }
@@ -385,9 +379,7 @@ fn invalid_links_never_capture_keys() -> TestResult {
                 if let Op::Create {
                     kind: Kind::View(props),
                     ..
-                } = changed
-                    .get_mut(4)
-                    .unwrap_or_else(|| unreachable!("fixture operation"))
+                } = changed.get_mut(4).expect("fixture operation")
                     && let Some(Layer::Popover(layer)) = props.layer.as_deref_mut()
                 {
                     layer.navigation = PopoverNavigation::Tab;
@@ -397,9 +389,7 @@ fn invalid_links_never_capture_keys() -> TestResult {
                 if let Op::Create {
                     kind: Kind::View(props),
                     ..
-                } = changed
-                    .get_mut(6)
-                    .unwrap_or_else(|| unreachable!("fixture operation"))
+                } = changed.get_mut(6).expect("fixture operation")
                 {
                     props.hidden = true;
                 }
@@ -408,15 +398,9 @@ fn invalid_links_never_capture_keys() -> TestResult {
                 if let Op::Create {
                     kind: Kind::TextInput(input),
                     ..
-                } = changed
-                    .get_mut(0)
-                    .unwrap_or_else(|| unreachable!("fixture operation"))
+                } = changed.get_mut(0).expect("fixture operation")
                 {
-                    input
-                        .combobox
-                        .as_mut()
-                        .unwrap_or_else(|| unreachable!("fixture link"))
-                        .list = Some(id(90000));
+                    input.combobox.as_mut().expect("fixture link").list = Some(id(90000));
                 }
             }
             "dismissed" => {
@@ -483,13 +467,13 @@ fn production_enter_submits_only_without_cursor_and_tab_blurs_before_close() -> 
         let close = events
             .iter()
             .position(|event| event.kind == EventKind::RequestClose)
-            .unwrap_or_else(|| unreachable!("fixture close"));
+            .expect("fixture close");
         if !selected {
             assert!(
                 events
                     .iter()
                     .position(|event| matches!(event.kind, EventKind::Submit))
-                    .unwrap_or_else(|| unreachable!("fixture submit"))
+                    .expect("fixture submit")
                     > close
             );
         }
@@ -502,11 +486,11 @@ fn production_enter_submits_only_without_cursor_and_tab_blurs_before_close() -> 
         events
             .iter()
             .position(|event| event.kind == EventKind::Blur)
-            .unwrap_or_else(|| unreachable!("fixture blur"))
+            .expect("fixture blur")
             < events
                 .iter()
                 .position(|event| event.kind == EventKind::RequestClose)
-                .unwrap_or_else(|| unreachable!("fixture close"))
+                .expect("fixture close")
     );
     Ok(())
 }
@@ -542,13 +526,13 @@ fn hide_and_new_modal_dismiss_after_blur_and_escape_reserves_only_popup() -> Tes
             events
                 .iter()
                 .position(|event| event.kind == EventKind::Blur)
-                .unwrap_or_else(|| unreachable!("fixture blur"))
+                .expect("fixture blur")
                 < events
                     .iter()
                     .position(
                         |event| event.kind == EventKind::RequestClose && event.node == id(65538)
                     )
-                    .unwrap_or_else(|| unreachable!("fixture close"))
+                    .expect("fixture close")
         );
     }
     let mut tree = Tree::default();
@@ -600,7 +584,7 @@ fn production_placeholder_reveal_and_frames_do_not_resolve_again() -> TestResult
     assert!(
         native
             .scroll_offset(id(65539))
-            .unwrap_or_else(|| unreachable!("fixture list scroll"))
+            .expect("fixture list scroll")
             .y
             > 1_000_000.0
     );

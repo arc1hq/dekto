@@ -1,6 +1,3 @@
-// Test fixtures use asserted valid identities and successful channel/window operations.
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use tansy_core::{ClipboardRequest, ClipboardRequestId, MAX_CLIPBOARD_BYTES};
 

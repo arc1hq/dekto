@@ -24,12 +24,11 @@ const AFTER: u64 = 65_539;
 const LIGHT: StepperColors = SelectionColors::FALLBACK.stepper;
 
 fn epoch(year: i32, month: i32, day: i32) -> i32 {
-    tansy_core::days_from_civil(CivilDate { year, month, day })
-        .unwrap_or_else(|error| unreachable!("test date: {error}"))
+    tansy_core::days_from_civil(CivilDate { year, month, day }).expect("test date")
 }
 
 fn civil(value: i32) -> CivilDate {
-    tansy_core::civil_from_days(value).unwrap_or_else(|error| unreachable!("test day: {error}"))
+    tansy_core::civil_from_days(value).expect("test day")
 }
 
 /// An uncontrolled date field subscribed to `value_change`, en-US (`M/d/y`).
@@ -186,7 +185,7 @@ impl Field {
                     .stepper_state(id(DATE))
                     .map(tansy_core::StepperState::value)
             })
-            .unwrap_or_else(|| unreachable!("the field is mounted"));
+            .expect("the field is mounted");
         // Core keeps date values integral and in range.
         #[allow(clippy::cast_possible_truncation)]
         let value = value as i32;

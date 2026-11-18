@@ -1591,13 +1591,10 @@ impl LogicalRows {
 
     /// Remembers a measured extent for `row`, rounded to f32 as layout measures. The
     /// first one in a Uniform run densifies the aligned 64-row window around it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the renderer batches measurements with set_extents"
-        )
-    )]
+    ///
+    /// Test-only: the renderer batches measurements with [`Self::set_extents`]; tests
+    /// use this one-row form to drive single edits.
+    #[cfg(test)]
     pub(super) fn set_extent(
         &mut self,
         row: LogicalRow,
@@ -1611,13 +1608,10 @@ impl LogicalRows {
 
     /// Collapses (a mounted row became hidden) or restores `row`. Restoring brings
     /// back its remembered extent, or the estimate if it has none.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the renderer batches collapse edits with set_collapsed_many"
-        )
-    )]
+    ///
+    /// Test-only: the renderer batches collapse edits with
+    /// [`Self::set_collapsed_many`]; tests use this one-row form to drive single edits.
+    #[cfg(test)]
     pub(super) fn set_collapsed(
         &mut self,
         row: LogicalRow,
@@ -1628,7 +1622,8 @@ impl LogicalRows {
         Ok(())
     }
 
-    /// [`Self::set_collapsed`] of a row below the count.
+    /// Collapses or restores `row`, which is below the count. Restoring brings back
+    /// its remembered extent, or the estimate if it has none.
     fn collapse_row(&mut self, row: LogicalRow, collapsed: bool) {
         let (state, remembered) = self.located_row(self.locate(row));
         if state.visible() != collapsed {
@@ -1682,9 +1677,9 @@ impl LogicalRows {
         })
     }
 
-    /// Applies one commit's edits atomically: its `splices` as [`Self::splice`]
-    /// does, then its `estimate`, then its `collapses`, after validating all three
-    /// as [`Self::pending`] does. A rejected call leaves the index unchanged.
+    /// Applies one commit's edits atomically: its `splices` in one merge pass, then
+    /// its `estimate`, then its `collapses`, after validating all three as
+    /// [`Self::pending`] does. A rejected call leaves the index unchanged.
     pub(super) fn edit(
         &mut self,
         splices: &SpliceMap,
@@ -1732,8 +1727,8 @@ impl LogicalRows {
         Ok(())
     }
 
-    /// Remembers one measurement pass's extents, each rounded to f32 as `set_extent`
-    /// rounds, keeping every row's collapse state. `extents` name distinct rows in
+    /// Remembers one measurement pass's extents, each rounded to f32 as layout
+    /// measures, keeping every row's collapse state. `extents` name distinct rows in
     /// ascending order; every edit is validated before anything changes. Edits apply
     /// one by one: O(64 + log C) in a Dense chunk, and the first in a Uniform run
     /// densifies its 64-row window locally, O(64 + log C) plus the store's amortized
@@ -1912,17 +1907,17 @@ impl LogicalRows {
     /// once: O(C + S·64). Inserted rows are never measured; removed rows' remembered
     /// extents are dropped. Every splice is validated against the running count before
     /// anything changes. Returns the new count.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "commits apply their splice map with `edit`")
-    )]
+    ///
+    /// Test-only: commits apply their splice map with [`Self::edit`]; tests use this
+    /// form to splice without building a map first.
+    #[cfg(test)]
     pub(super) fn splice(&mut self, splices: &[Splice]) -> Result<u32, LogicalRowsError> {
         self.apply(&self.validate(splices)?);
         Ok(self.count())
     }
 
-    /// Validates one commit's splices against this index, as [`Self::splice`] does,
-    /// and returns how they renumber its rows, in O(S). The index is unchanged.
+    /// Validates one commit's splices against this index and returns how they
+    /// renumber its rows, in O(S). The index is unchanged.
     pub(super) fn splice_map(&self, splices: &[Splice]) -> Result<SpliceMap, LogicalRowsError> {
         let hunks = self.validate(splices)?;
         let old_count = self.count();

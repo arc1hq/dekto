@@ -605,9 +605,7 @@ fn sheets_withdraw_edit_close_and_about_but_keep_quit_hide_and_window_effects() 
     let controller = app.update(|cx| {
         crate::prompt::Controller::install(
             cx,
-            window
-                .downcast::<Surface>()
-                .unwrap_or_else(|| unreachable!("Surface window")),
+            window.downcast::<Surface>().expect("Surface window"),
             id(0),
             crate::prompt::native(),
             Rc::new(|_, _| {}),

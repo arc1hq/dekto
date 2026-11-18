@@ -154,9 +154,7 @@ fn window<V: 'static + gpui::Render>(
     let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
         build(window, cx)
     });
-    let view = window
-        .root(&mut app)
-        .unwrap_or_else(|error| unreachable!("test window root: {error}"));
+    let view = window.root(&mut app).expect("test window root");
     (VisualTestContext::from_window(window.into(), &app), view)
 }
 

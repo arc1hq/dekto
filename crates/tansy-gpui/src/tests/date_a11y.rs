@@ -28,8 +28,7 @@ const DATE: u64 = 65_538;
 const NUMERIC: u64 = 65_539;
 
 fn epoch(year: i32, month: i32, day: i32) -> i32 {
-    tansy_core::days_from_civil(CivilDate { year, month, day })
-        .unwrap_or_else(|error| unreachable!("test date: {error}"))
+    tansy_core::days_from_civil(CivilDate { year, month, day }).expect("test date")
 }
 
 /// A date value as an epoch day: core keeps date values integral and in range.
@@ -259,7 +258,7 @@ impl Field {
                     surface
                         .renderer
                         .cached_accessibility_node(ActionTarget::Node(id(target)))
-                        .unwrap_or_else(|| unreachable!("cached node")),
+                        .expect("cached node"),
                     surface.renderer.counters().a11y_builds,
                 )
             })
@@ -310,7 +309,7 @@ impl Field {
                     .stepper_state(id(DATE))
                     .map(tansy_core::StepperState::value)
             })
-            .unwrap_or_else(|| unreachable!("the field is mounted"));
+            .expect("the field is mounted");
         day(value)
     }
 

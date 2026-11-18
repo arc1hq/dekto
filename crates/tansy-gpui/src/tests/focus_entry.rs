@@ -17,7 +17,7 @@ const CELL: u64 = 65_600;
 const AFTER: u64 = 70_000;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn view(value: u64, props: Props) -> Op {

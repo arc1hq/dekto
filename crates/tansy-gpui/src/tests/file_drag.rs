@@ -41,7 +41,7 @@ fn background(colour: Color) -> Style {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 /// A View that declares `drop: {files: true}` with `drop_style` filling `colour`.
@@ -127,9 +127,7 @@ impl Window {
                 cx,
             )
         });
-        let view = window
-            .root(&mut app)
-            .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let view = window.root(&mut app).expect("new test window has a root");
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         commit(&mut cx, &view, ops)?;
         events.borrow_mut().clear();

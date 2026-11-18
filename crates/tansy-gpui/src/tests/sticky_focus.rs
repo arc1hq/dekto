@@ -108,8 +108,7 @@ impl Shape {
             style.padding = Some(
                 padding
                     .map(|value| {
-                        tansy_core::NonNegative::new(value)
-                            .unwrap_or_else(|_| unreachable!("nonnegative fixture padding"))
+                        tansy_core::NonNegative::new(value).expect("nonnegative fixture padding")
                     })
                     .into(),
             );
@@ -381,7 +380,7 @@ fn offset(
 ) -> f64 {
     let offset = cx
         .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(LIST)))
-        .unwrap_or_else(|| unreachable!("test list scrolls"));
+        .expect("test list scrolls");
     if horizontal { offset.x } else { offset.y }
 }
 

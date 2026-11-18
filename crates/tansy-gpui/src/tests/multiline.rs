@@ -6,8 +6,7 @@ use gpui::TestAppContext;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn config() -> tansy_core::Multiline {
-    tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 2, Some(4))
-        .unwrap_or_else(|error| unreachable!("test config: {error}"))
+    tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 2, Some(4)).expect("test config")
 }
 
 pub(super) fn frame() -> Frame {
@@ -210,8 +209,7 @@ fn native_edits_only_relayout_when_clamped_height_changes() -> TestResult {
     let fixed_id = NodeId::new(65_537)?;
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::new();
-        tree.add_root(root)
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(root).expect("test root");
         Surface::new(
             tree,
             root,

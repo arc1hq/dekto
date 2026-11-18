@@ -169,9 +169,7 @@ impl Window {
                 cx,
             )
         });
-        let view = window
-            .root(&mut app)
-            .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let view = window.root(&mut app).expect("new test window has a root");
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         commit(&mut cx, &view, ops)?;
         events.borrow_mut().clear();
@@ -1562,7 +1560,7 @@ mod pointer_selection {
             surface
                 .tree
                 .list_selection(id(LIST))
-                .unwrap_or_else(|| unreachable!("selectable test list"))
+                .expect("selectable test list")
                 .ranges()
                 .to_vec()
         })
@@ -1573,7 +1571,7 @@ mod pointer_selection {
             let selection = surface
                 .tree
                 .list_selection(id(LIST))
-                .unwrap_or_else(|| unreachable!("selectable test list"));
+                .expect("selectable test list");
             (selection.anchor(), selection.cursor())
         })
     }
@@ -2238,7 +2236,7 @@ mod keyboard_selection {
             let selection = surface
                 .tree
                 .list_selection(id(LIST))
-                .unwrap_or_else(|| unreachable!("test selection"));
+                .expect("test selection");
             (
                 selection.ranges().to_vec(),
                 selection.anchor(),

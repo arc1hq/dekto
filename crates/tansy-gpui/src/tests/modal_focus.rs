@@ -348,7 +348,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
             let edit = surface
                 .tree
                 .edit_state(id(PAGE))
-                .unwrap_or_else(|| unreachable!("mounted input remains live"));
+                .expect("mounted input remains live");
             assert_eq!(edit.text(), "marked");
             assert!(edit.marked_range().is_none());
             assert_eq!(surface.renderer.focus_state().0, Some(id(FIRST)));
@@ -358,7 +358,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
                 surface
                     .tree
                     .edit_state(id(PAGE))
-                    .unwrap_or_else(|| unreachable!("mounted input remains live"))
+                    .expect("mounted input remains live")
                     .text(),
                 "marked"
             );

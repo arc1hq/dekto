@@ -103,7 +103,7 @@ impl Window {
 }
 
 fn finite(value: f64) -> Finite {
-    Finite::new(value).unwrap_or_else(|error| unreachable!("fixture coordinate: {error}"))
+    Finite::new(value).expect("fixture coordinate")
 }
 
 fn context_menu(node: u64, x: f64, y: f64) -> Event {
@@ -142,7 +142,7 @@ fn control() -> Props {
 /// A 300x300 page padded by 10 points, holding a 100x50 `INNER` at window (10, 10).
 fn padded_page(page: Props, inner: Props) -> Vec<Op> {
     let ten = finite(10.0);
-    let padding = NonNegative::new(10.0).unwrap_or_else(|error| unreachable!("{error}"));
+    let padding = NonNegative::new(10.0).unwrap();
     let mut page_style = sized(300.0, 300.0);
     page_style.padding = Some(Edges {
         top: padding,

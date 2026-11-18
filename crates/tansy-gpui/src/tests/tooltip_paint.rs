@@ -25,15 +25,11 @@ const BELOW: u64 = 65537;
 const LAYER: u64 = 65538;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+    NodeId::new(value).expect("test ID")
 }
 
 fn sized(width: f64, height: f64) -> Style {
-    let points = |value| {
-        Length::Points(
-            NonNegative::new(value).unwrap_or_else(|error| unreachable!("test length: {error}")),
-        )
-    };
+    let points = |value| Length::Points(NonNegative::new(value).expect("test length"));
     Style {
         width: Some(points(width)),
         height: Some(points(height)),
@@ -84,8 +80,7 @@ fn window() -> (VisualTestContext, View) {
     let mut app = TestAppContext::single();
     let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(id(0)).expect("test root");
         Surface::new(
             tree,
             id(0),
@@ -95,9 +90,7 @@ fn window() -> (VisualTestContext, View) {
             cx,
         )
     });
-    let view = window
-        .root(&mut app)
-        .unwrap_or_else(|_| unreachable!("new test window has a root"));
+    let view = window.root(&mut app).expect("new test window has a root");
     (VisualTestContext::from_window(window.into(), &app), view)
 }
 

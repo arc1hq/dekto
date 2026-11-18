@@ -1,5 +1,3 @@
-// Test fixtures use bounded vector positions and exact binary fractions where possible.
-#![allow(clippy::indexing_slicing)]
 use super::*;
 use tansy_core::MAX_MAGNITUDE;
 
@@ -12,7 +10,7 @@ struct Row {
 }
 
 fn key(value: u64) -> RowKey {
-    RowKey(NodeId::new(value).unwrap_or_else(|_| unreachable!("nonzero fixture identity")))
+    RowKey(NodeId::new(value).expect("nonzero fixture identity"))
 }
 
 fn rows(extents: &[f64]) -> Vec<Row> {
@@ -20,9 +18,7 @@ fn rows(extents: &[f64]) -> Vec<Row> {
         .iter()
         .enumerate()
         .map(|(position, &extent)| Row {
-            key: key(
-                u64::try_from(position + 1).unwrap_or_else(|_| unreachable!("bounded fixture"))
-            ),
+            key: key(u64::try_from(position + 1).expect("bounded fixture")),
             visible: true,
             extent,
             binding: None,
@@ -84,11 +80,7 @@ fn shaped_transition(
 
 fn assert_position(result: &Restored, expected_key: u64, within: f64, offset: f64) {
     close(result.offset, offset);
-    let actual = anchor(
-        result
-            .position
-            .unwrap_or_else(|| unreachable!("list stays enabled")),
-    );
+    let actual = anchor(result.position.expect("list stays enabled"));
     assert_eq!(actual.key, key(expected_key));
     close(actual.within_row_points, within);
 }
@@ -670,8 +662,8 @@ fn mode_axis_and_list_removal_reset() {
             ..original
         }),
     ] {
-        let result = reset(Some(original), config, &source, geometry())
-            .unwrap_or_else(|| unreachable!("configuration changed"));
+        let result =
+            reset(Some(original), config, &source, geometry()).expect("configuration changed");
         close(result.offset, 0.0);
         assert_eq!(result.position.is_some(), config.is_some());
     }
@@ -883,7 +875,7 @@ fn reference_restore(
             let old_box = old_boxes
                 .iter()
                 .find(|row| row.0 == anchor.key)
-                .unwrap_or_else(|| unreachable!("captured row exists"));
+                .expect("captured row exists");
             let stationary = reference_stationary(old, new);
             let stayed = |key: RowKey| {
                 old.iter()
@@ -914,7 +906,7 @@ fn reference_restore(
                 let anchor_position = old
                     .iter()
                     .position(|row| row.key == anchor.key)
-                    .unwrap_or_else(|| unreachable!("captured identity"));
+                    .expect("captured identity");
                 let eligible = |row: &&Row| {
                     stayed(row.key)
                         && new_boxes
@@ -948,7 +940,7 @@ fn reference_restore(
                     let new_start = new_boxes
                         .iter()
                         .find(|entry| entry.0 == row.key)
-                        .unwrap_or_else(|| unreachable!("eligible fallback"))
+                        .expect("eligible fallback")
                         .1;
                     new_start - (old_start - offset)
                 })
@@ -967,11 +959,11 @@ impl Random {
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1);
-        u32::try_from(self.0 >> 32).unwrap_or_else(|_| unreachable!("upper 32 bits"))
+        u32::try_from(self.0 >> 32).expect("upper 32 bits")
     }
 
     fn position(&mut self, length: usize) -> usize {
-        usize::try_from(self.next()).unwrap_or_else(|_| unreachable!("u32 fits usize")) % length
+        usize::try_from(self.next()).expect("u32 fits usize") % length
     }
 
     /// Binary fractions keep every prefix sum exact, so the sequential reference and
@@ -1197,13 +1189,13 @@ fn suspended_viewport_retains_anchor_until_geometry_is_presented_again() {
 use super::super::list_logical::{LogicalRowsError, Splice};
 
 fn logical_row(index: usize) -> LogicalRow {
-    LogicalRow(u32::try_from(index).unwrap_or_else(|_| unreachable!("bounded fixture")))
+    LogicalRow(u32::try_from(index).expect("bounded fixture"))
 }
 
 /// A logical index holding the model: every row remembered at its extent, hidden
 /// rows collapsed. Rows inserted later take `estimate`.
 fn logical(model: &[Row], estimate: f64) -> Result<LogicalRows, LogicalRowsError> {
-    let count = u32::try_from(model.len()).unwrap_or_else(|_| unreachable!("bounded fixture"));
+    let count = u32::try_from(model.len()).expect("bounded fixture");
     let mut index = LogicalRows::new(count, estimate)?;
     for (position, row) in model.iter().enumerate() {
         index.set_extent(logical_row(position), row.extent)?;
@@ -1722,7 +1714,7 @@ fn random_rows(random: &mut Random, identity: &mut u64) -> Vec<Row> {
 /// Up to four ascending splices, often touching, in running coordinates.
 fn random_logical_splices(random: &mut Random, count: usize) -> Vec<Splice> {
     let mut splices = Vec::new();
-    let mut running = u32::try_from(count).unwrap_or_else(|_| unreachable!("bounded"));
+    let mut running = u32::try_from(count).expect("bounded");
     let mut cursor = 0;
     for _ in 0..random.position(5) {
         let at = cursor + random.next() % (running - cursor + 1).min(4);
@@ -1849,7 +1841,7 @@ fn seeded_logical_commits_match_the_naive_reference_and_mounted_rows()
                 Position::Row(expected),
                 Some(Position::Row(mounted)),
             ) => {
-                let row = usize::try_from(actual.key.0.0).unwrap_or_else(|_| unreachable!("u32"));
+                let row = usize::try_from(actual.key.0.0).expect("u32");
                 assert_eq!(commit.next[row].key, expected.key, "step {step}");
                 assert_eq!(mounted.key, expected.key, "step {step}");
                 close(actual.within_row_points, expected.within_row_points);
@@ -2161,8 +2153,7 @@ fn running_splices(mut hunks: Vec<Hunk>) -> Vec<Splice> {
             continue;
         }
         cursor = hunk.at + hunk.remove;
-        let at = u32::try_from(i64::from(hunk.at) + shift)
-            .unwrap_or_else(|_| unreachable!("running rows are nonnegative"));
+        let at = u32::try_from(i64::from(hunk.at) + shift).expect("running rows are nonnegative");
         shift += i64::from(hunk.insert) - i64::from(hunk.remove);
         splices.push(Splice {
             at,
@@ -2683,8 +2674,7 @@ fn no_survivor_keeps_offset_clamped_for_mounted_fixed_and_measured_rows() {
             for (count, expected) in [(6, 45.0), (2, 35.0), (0, 0.0)] {
                 let mut new = rows(&vec![20.0; count]);
                 for (index, row) in new.iter_mut().enumerate() {
-                    row.key = key(100
-                        + u64::try_from(index).unwrap_or_else(|_| unreachable!("bounded fixture")));
+                    row.key = key(100 + u64::try_from(index).expect("bounded fixture"));
                 }
                 let result = shaped_transition(
                     &old,

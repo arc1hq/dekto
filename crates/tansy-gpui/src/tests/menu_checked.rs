@@ -15,15 +15,11 @@ const LAYER: u64 = 70000;
 const RING: [u8; 4] = [0, 180, 0, 255];
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn sized(width: f64, height: f64) -> Style {
-    let points = |value: f64| {
-        Length::Points(
-            NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture length: {error}")),
-        )
-    };
+    let points = |value: f64| Length::Points(NonNegative::new(value).expect("fixture length"));
     Style {
         width: Some(points(width)),
         height: Some(points(height)),
@@ -48,9 +44,7 @@ fn append(parent: u64, child: u64) -> Op {
 
 fn layer(navigation: PopoverNavigation, initial_focus: PopoverInitialFocus) -> Op {
     let declaration = PopoverLayer {
-        anchor: PopoverAnchor::Point(
-            [Finite::new(0.0).unwrap_or_else(|error| unreachable!("fixture point: {error}")); 2],
-        ),
+        anchor: PopoverAnchor::Point([Finite::new(0.0).expect("fixture point"); 2]),
         side: PopoverSide::Bottom,
         align: PopoverAlign::Start,
         offset: NonNegative::ZERO,

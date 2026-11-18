@@ -1,5 +1,3 @@
-// Test offsets are locally bounded and failures should identify the violated assertion.
-#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 use super::*;
 use gpui::{TestAppContext, font};
 use proptest::prelude::*;

@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use tansy_core::{Length, NodeId, NonNegative, Style};
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+    NodeId::new(value).expect("test ID")
 }
 
 /// Half-point coordinates, so regions and probes land on and between cell edges.
@@ -191,12 +191,12 @@ proptest! {
         mut visible in prop::collection::vec(any::<bool>(), 1..500),
         edits in prop::collection::vec((0_usize..500, any::<bool>()), 0..100),
     ) {
-        let mut index = super::list::RowIndex::build(visible.iter().enumerate().map(|(position, &shown)| (id(65_536 + u64::try_from(position).unwrap_or_else(|_| unreachable!("small test index"))), shown)));
+        let mut index = super::list::RowIndex::build(visible.iter().enumerate().map(|(position, &shown)| (id(65_536 + u64::try_from(position).expect("small test index")), shown)));
         for (position, shown) in edits {
             let position = position % visible.len();
             *visible.get_mut(position).ok_or_else(|| TestCaseError::fail("test index"))? = shown;
-            index.set_visible(id(65_536 + u64::try_from(position).unwrap_or_else(|_| unreachable!("small test index"))), shown);
-            let expected: Vec<_> = visible.iter().enumerate().filter(|(_, shown)| **shown).map(|(position, _)| id(65_536 + u64::try_from(position).unwrap_or_else(|_| unreachable!("small test index")))).collect();
+            index.set_visible(id(65_536 + u64::try_from(position).expect("small test index")), shown);
+            let expected: Vec<_> = visible.iter().enumerate().filter(|(_, shown)| **shown).map(|(position, _)| id(65_536 + u64::try_from(position).expect("small test index"))).collect();
             prop_assert_eq!(index.len(), expected.len());
             for end in 0..=visible.len() {
                 prop_assert_eq!(index.prefix(end), visible.get(..end).ok_or_else(|| TestCaseError::fail("test prefix"))?.iter().filter(|&&shown| shown).count());

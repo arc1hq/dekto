@@ -76,8 +76,7 @@ fn remove(node: u64) -> Op {
 }
 
 fn popover() -> Layer {
-    let coordinate =
-        Finite::new(10.0).unwrap_or_else(|error| unreachable!("fixture coordinate: {error}"));
+    let coordinate = Finite::new(10.0).expect("fixture coordinate");
     Layer::Popover(PopoverLayer {
         anchor: PopoverAnchor::Point([coordinate, coordinate]),
         side: PopoverSide::Bottom,

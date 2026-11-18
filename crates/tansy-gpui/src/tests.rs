@@ -12,13 +12,11 @@ use tansy_core::{Length, NonNegative, Op, PROTOCOL_VERSION, Props, Style};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+    NodeId::new(value).expect("test ID")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test points: {error}")),
-    )
+    Length::Points(NonNegative::new(value).expect("test points"))
 }
 
 fn batch(ops: Vec<Op>) -> Batch {
@@ -30,8 +28,7 @@ fn batch(ops: Vec<Op>) -> Batch {
 
 fn rooted_tree() -> Tree {
     let mut tree = Tree::default();
-    tree.add_root(id(0))
-        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    tree.add_root(id(0)).expect("test root");
     tree
 }
 

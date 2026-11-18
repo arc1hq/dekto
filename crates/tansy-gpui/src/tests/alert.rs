@@ -14,7 +14,7 @@ type Answers = Rc<RefCell<Vec<async_channel::Sender<usize>>>>;
 fn second() -> AlertRequestId {
     AlertRequestId::FIRST
         .next()
-        .unwrap_or_else(|| unreachable!("the second token exists"))
+        .expect("the second token exists")
 }
 
 fn request(token: AlertRequestId) -> AlertRequest {
@@ -163,9 +163,7 @@ fn commit_alert_commit_stay_fifo_and_the_alert_never_touches_the_tree(cx: &mut T
         }
     });
     let (window, controller, completions) = controlled(cx, presenter);
-    let view = window
-        .root(cx)
-        .unwrap_or_else(|error| unreachable!("test window: {error}"));
+    let view = window.root(cx).expect("test window");
     let (native, receiver) = handle(64);
     let applied = log.clone();
     cx.update(|cx| {
@@ -242,11 +240,7 @@ fn requests_map_to_gpui_prompts_in_button_order(cx: &mut TestAppContext) {
     assert!(answer(&answers, 0, 0));
     cx.run_until_parked();
     open(cx, &controller, critical);
-    let mut info = request(
-        second()
-            .next()
-            .unwrap_or_else(|| unreachable!("the third token exists")),
-    );
+    let mut info = request(second().next().expect("the third token exists"));
     info.level = AlertLevel::Info;
     assert!(answer(&answers, 1, 2));
     cx.run_until_parked();
@@ -421,9 +415,7 @@ fn closing_after_presentation_dismisses_once_and_ignores_the_late_answer(cx: &mu
 fn completion_runs_outside_surface_leases_while_frames_continue(cx: &mut TestAppContext) {
     let (presenter, _, answers) = seam();
     let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
-    let view = window
-        .root(cx)
-        .unwrap_or_else(|error| unreachable!("test window: {error}"));
+    let view = window.root(cx).expect("test window");
     let completions: Completions = Rc::default();
     let recorded = completions.clone();
     let reentrant = view.clone();
@@ -952,9 +944,7 @@ fn a_system_quit_never_waits_on_a_blocked_submitter() -> TestResult {
     assert!(requests.try_send(()).is_ok());
     cx.run_until_parked();
     assert_eq!(teardowns.get(), 1);
-    let released = blocked
-        .join()
-        .unwrap_or_else(|_| unreachable!("the submitter thread does not panic"));
+    let released = blocked.join().expect("the submitter thread does not panic");
     assert!(matches!(released, Err(crate::SubmitError::Closed(_))));
     Ok(())
 }

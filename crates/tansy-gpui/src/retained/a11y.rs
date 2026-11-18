@@ -1607,18 +1607,17 @@ mod tests {
     use tansy_core::{Batch, Kind, Op, PROTOCOL_VERSION, Props};
 
     pub(super) fn id(value: u64) -> NodeId {
-        NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+        NodeId::new(value).expect("test identity")
     }
 
     pub(super) fn tree(ops: Vec<Op>) -> Tree {
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("test root: {error}"));
+        tree.add_root(id(0)).expect("test root");
         tree.apply(Batch {
             version: PROTOCOL_VERSION,
             ops,
         })
-        .unwrap_or_else(|error| unreachable!("test batch: {error}"));
+        .expect("test batch");
         tree
     }
 
@@ -1779,7 +1778,7 @@ mod tests {
         assert_eq!(
             state
                 .node_by_tree_local_id(accesskit::NodeId(65_538), accesskit::TreeId::ROOT)
-                .unwrap_or_else(|| unreachable!("published test node"))
+                .expect("published test node")
                 .value()
                 .as_deref(),
             Some("Save file")
@@ -1787,21 +1786,21 @@ mod tests {
         assert_eq!(
             state
                 .node_by_tree_local_id(accesskit::NodeId(65_537), accesskit::TreeId::ROOT)
-                .unwrap_or_else(|| unreachable!("published test node"))
+                .expect("published test node")
                 .role(),
             Role::Button
         );
         assert_eq!(
             state
                 .node_by_tree_local_id(accesskit::NodeId(65_544), accesskit::TreeId::ROOT)
-                .unwrap_or_else(|| unreachable!("published test node"))
+                .expect("published test node")
                 .role(),
             Role::Group
         );
         assert_eq!(
             state
                 .node_by_tree_local_id(accesskit::NodeId(65_538), accesskit::TreeId::ROOT)
-                .unwrap_or_else(|| unreachable!("published test node"))
+                .expect("published test node")
                 .role(),
             Role::Label
         );
@@ -1933,7 +1932,7 @@ mod tests {
             consumer
                 .state()
                 .node_by_tree_local_id(accesskit::NodeId(1), accesskit::TreeId::ROOT)
-                .unwrap_or_else(|| unreachable!("published test node"))
+                .expect("published test node")
                 .children()
                 .count(),
             0
@@ -2051,7 +2050,7 @@ mod frame_tests {
                 .entries
                 .iter()
                 .find(|entry| entry.id.get() == 65_537)
-                .unwrap_or_else(|| unreachable!("first row is realised"));
+                .expect("first row is realised");
             assert_eq!(first.node.label(), Some("Row 1"));
             assert_eq!(first.node.description(), Some("Opens it"));
             assert_eq!(
@@ -2222,9 +2221,7 @@ mod frame_tests {
                         cx,
                     );
                     assert_painted_geometry(
-                        snapshot
-                            .as_ref()
-                            .unwrap_or_else(|| unreachable!("prepaint snapshot")),
+                        snapshot.as_ref().expect("prepaint snapshot"),
                         renderer,
                         window.scale_factor(),
                     );
@@ -2264,7 +2261,7 @@ mod frame_tests {
         let bounds = state
             .renderer
             .painted_bounds(tests::id(target))
-            .unwrap_or_else(|| unreachable!("painted target"));
+            .expect("painted target");
         let position = if outer {
             bounds.origin + gpui::point(gpui::px(190.0), gpui::px(95.0))
         } else {
@@ -2295,11 +2292,11 @@ mod frame_tests {
             .borrow()
             .snapshot
             .as_ref()
-            .unwrap_or_else(|| unreachable!("frame snapshot"))
+            .expect("frame snapshot")
             .entries
             .iter()
             .find(|entry| entry.id.get() == 65_540)
-            .unwrap_or_else(|| unreachable!("first row"))
+            .expect("first row")
             .node
             .bounds();
         geometry_scroll(&state, cx, &entity, 65_540, 80.0, false);
@@ -2307,16 +2304,12 @@ mod frame_tests {
         geometry_scroll(&state, cx, &entity, 65_536, 20.0, true);
         cx.update(|window, _| {
             assert_eq!(window.scale_factor().to_bits(), scale.to_bits());
-            let second = state
-                .borrow_mut()
-                .snapshot
-                .take()
-                .unwrap_or_else(|| unreachable!("frame snapshot"));
+            let second = state.borrow_mut().snapshot.take().expect("frame snapshot");
             let moved = second
                 .entries
                 .iter()
                 .find(|entry| entry.id.get() == 65_540)
-                .unwrap_or_else(|| unreachable!("first row"));
+                .expect("first row");
             assert_ne!(moved.node.bounds(), initial);
             // At scale 2, the half-pixel tie crosses zero; snap the final
             // absolute edge, rather than translating an already snapped edge.
@@ -2329,7 +2322,7 @@ mod frame_tests {
                 consumer
                     .state()
                     .node_by_tree_local_id(accesskit::NodeId(id), accesskit::TreeId::ROOT)
-                    .unwrap_or_else(|| unreachable!("published geometry node"))
+                    .expect("published geometry node")
             };
             for id in [65_536, 65_537, 65_552] {
                 assert!(lookup(id).clips_children());
@@ -2341,7 +2334,7 @@ mod frame_tests {
             assert_eq!(
                 lookup(65_562)
                     .bounding_box()
-                    .unwrap_or_else(|| unreachable!("published geometry node"))
+                    .expect("published geometry node")
                     .y0
                     .to_bits(),
                 ((if scale.to_bits() == 1.0_f32.to_bits() {
@@ -2628,7 +2621,7 @@ pub mod measurement {
                     .renderer
                     .a11y_cache
                     .key
-                    .unwrap_or_else(|| unreachable!("published cache key"));
+                    .expect("published cache key");
                 Snapshot::build(
                     &surface.tree,
                     &surface.renderer,
@@ -2637,10 +2630,7 @@ pub mod measurement {
                 )
             });
             let fresh = fresh.publish(platform_id);
-            let actual = harness
-                .publication
-                .as_ref()
-                .unwrap_or_else(|| unreachable!("published frame"));
+            let actual = harness.publication.as_ref().expect("published frame");
             assert_eq!(actual.nodes, fresh.nodes);
             assert_eq!(actual.roots, fresh.roots);
             assert_eq!(actual.focus, fresh.focus);
@@ -3144,7 +3134,7 @@ pub mod measurement {
             &harness
                 .publication
                 .as_ref()
-                .unwrap_or_else(|| unreachable!("published frame"))
+                .expect("published frame")
                 .nodes
                 .iter()
                 .find(|(platform, _)| *platform == platform_id(id(target)))
@@ -3159,7 +3149,7 @@ pub mod measurement {
                     .renderer
                     .nodes
                     .slot(id(SLIDER_LIST))
-                    .unwrap_or_else(|| unreachable!("list has derived state"));
+                    .expect("list has derived state");
                 let rows = surface.renderer.accessible_rows(
                     &surface.tree,
                     slot,
@@ -3169,7 +3159,7 @@ pub mod measurement {
                     .rows
                     .iter()
                     .find(|entry| entry.id == id(row))
-                    .unwrap_or_else(|| unreachable!("published row"));
+                    .expect("published row");
                 assert!(matches!(
                     published.layout,
                     crate::retained::list::RowGeometry::Estimated(_)
@@ -3234,7 +3224,7 @@ pub mod measurement {
                     .a11y_cache
                     .snapshot
                     .as_ref()
-                    .unwrap_or_else(|| unreachable!("quiet cache"));
+                    .expect("quiet cache");
                 assert!(snapshot.entries.iter().any(|entry| entry.id == id(target)));
             });
             assert_row_is_estimated(&harness, SLIDER_ROW + 900);
@@ -3255,9 +3245,7 @@ pub mod measurement {
             } else {
                 let events = events.borrow();
                 assert_eq!(events.len(), 1);
-                let event = events
-                    .first()
-                    .unwrap_or_else(|| unreachable!("one value change"));
+                let event = events.first().expect("one value change");
                 assert_eq!(event.node, id(target));
                 let tansy_core::EventKind::ValueChange(change) = &event.kind else {
                     unreachable!("only value_change is posted");

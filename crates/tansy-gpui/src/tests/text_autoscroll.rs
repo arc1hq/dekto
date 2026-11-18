@@ -137,7 +137,7 @@ impl Harness {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 /// Fifty hard lines, far taller than any viewport here.

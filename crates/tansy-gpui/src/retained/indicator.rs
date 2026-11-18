@@ -277,7 +277,7 @@ mod tests {
     use gpui::{point, px, size};
 
     fn node() -> NodeId {
-        NodeId::new(65536).unwrap_or_else(|error| unreachable!("test id: {error}"))
+        NodeId::new(65536).expect("test id")
     }
 
     fn viewport() -> Bounds<Pixels> {

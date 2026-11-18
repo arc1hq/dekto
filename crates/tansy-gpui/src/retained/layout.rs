@@ -1150,7 +1150,7 @@ mod tests {
     use super::{Intrinsic, Limits, natural_within};
 
     fn fit(min_width: f32, max_width: f32, min_height: f32, max_height: f32) -> (f32, f32) {
-        let natural = Intrinsic::new(40.0, 20.0).unwrap_or_else(|| unreachable!("positive"));
+        let natural = Intrinsic::new(40.0, 20.0).expect("positive");
         let size = natural_within(
             natural,
             Limits::new(min_width, max_width),

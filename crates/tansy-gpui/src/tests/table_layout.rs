@@ -41,11 +41,11 @@ const PATCHED: Color = Color {
 };
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture number: {error}"))
+    NonNegative::new(value).expect("fixture number")
 }
 
 fn finite(value: f64) -> tansy_core::Finite {
-    tansy_core::Finite::new(value).unwrap_or_else(|error| unreachable!("fixture margin: {error}"))
+    tansy_core::Finite::new(value).expect("fixture margin")
 }
 
 fn row(index: u64) -> u64 {

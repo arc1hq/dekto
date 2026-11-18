@@ -1,6 +1,3 @@
-#![allow(clippy::unwrap_used)]
-// Test assertions unwrap only values whose presence is the behavior under test.
-
 use super::*;
 use crate::application::environment::{NativeLocale, State, capture};
 use crate::locale::Captured;

@@ -133,9 +133,7 @@ impl Window {
                 cx,
             )
         });
-        let view = window
-            .root(&mut app)
-            .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let view = window.root(&mut app).expect("new test window has a root");
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         commit(&mut cx, &view, ops)?;
         events.borrow_mut().clear();

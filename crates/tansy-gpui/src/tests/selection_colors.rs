@@ -81,7 +81,7 @@ fn a_window_without_an_appkit_view_reads_the_fallback() {
 #[test]
 fn every_new_member_falls_back_independently() {
     let valid = srgb(0.2, 0.4, 0.6, 0.7);
-    let color = valid.unwrap_or_else(|| unreachable!("finite colour"));
+    let color = valid.expect("finite colour");
     for failed in 0..4 {
         let members = std::array::from_fn(|member| {
             if member == failed {

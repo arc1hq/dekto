@@ -59,9 +59,7 @@ fn window() -> (VisualTestContext, View) {
     let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
         surface(Rc::new(|_| {}), window, cx)
     });
-    let view = window
-        .root(&mut app)
-        .unwrap_or_else(|_| unreachable!("new test window has a root"));
+    let view = window.root(&mut app).expect("new test window has a root");
     let cx = VisualTestContext::from_window(window.into(), &app);
     (cx, view)
 }

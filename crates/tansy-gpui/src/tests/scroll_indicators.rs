@@ -23,9 +23,7 @@ fn rows(focusable: bool) -> Vec<Op> {
 /// `rows` with the container at `base`, its content at `base + 1` and its rows after.
 fn rows_from(base: u64, focusable: bool) -> Vec<Op> {
     let content = Style {
-        shrink: Some(
-            NonNegative::new(0.0).unwrap_or_else(|error| unreachable!("test number: {error}")),
-        ),
+        shrink: Some(NonNegative::new(0.0).expect("test number")),
         ..Style::default()
     };
     let mut ops = vec![

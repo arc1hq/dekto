@@ -192,7 +192,7 @@ fn index_matches_rebuild(tree: &Tree, renderer: &Renderer, list: NodeId) {
         .pointer_selection
         .as_ref()
         .and_then(|state| state.items.get(&list))
-        .unwrap_or_else(|| unreachable!("fixture declares selectable list"));
+        .expect("fixture declares selectable list");
     assert_eq!(actual.count(), expected.count());
     assert_eq!(actual.visible_count(), expected.visible_count());
     for row in 0..expected.count() {

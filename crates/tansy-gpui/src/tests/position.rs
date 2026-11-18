@@ -31,11 +31,11 @@ fn attach(parent: u64, child: u64) -> Op {
 }
 
 fn at(value: f64) -> SignedLength {
-    SignedLength::Points(Finite::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    SignedLength::Points(Finite::new(value).unwrap())
 }
 
 fn percent(value: f64) -> SignedLength {
-    SignedLength::Percent(Finite::new(value).unwrap_or_else(|error| unreachable!("{error}")))
+    SignedLength::Percent(Finite::new(value).unwrap())
 }
 
 /// `[top, right, bottom, left]`, clockwise as on the wire.
@@ -80,7 +80,7 @@ fn clicks(native: &mut Headless, position: (f32, f32)) -> Vec<NodeId> {
 }
 
 fn margin(left: f64, top: f64) -> Edges {
-    let edge = |value: f64| Finite::new(value).unwrap_or_else(|error| unreachable!("{error}"));
+    let edge = |value: f64| Finite::new(value).unwrap();
     Edges::from([edge(top), edge(0.0), edge(0.0), edge(left)])
 }
 
@@ -89,10 +89,8 @@ fn margin(left: f64, top: f64) -> Edges {
 fn parent() -> Style {
     Style {
         margin: Some(margin(30.0, 40.0)),
-        border_width: Some(NonNegative::new(2.0).unwrap_or_else(|_| unreachable!("2"))),
-        padding: Some(Edges::from(
-            [NonNegative::new(6.0).unwrap_or_else(|_| unreachable!("6")); 4],
-        )),
+        border_width: Some(NonNegative::new(2.0).expect("2")),
+        padding: Some(Edges::from([NonNegative::new(6.0).expect("6"); 4])),
         ..sized(204.0, 104.0)
     }
 }

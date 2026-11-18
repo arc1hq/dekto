@@ -1,8 +1,7 @@
-// Test vectors index locally bounded vectors, casts convert bounded test values, and
-// float equality is exact by design: stream values are short dyadic fractions.
+// Casts convert bounded test values, and float equality is exact by design: stream
+// values are short dyadic fractions.
 #![allow(
     clippy::float_cmp,
-    clippy::indexing_slicing,
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
@@ -364,7 +363,7 @@ const EXTENTS: [f64; 6] = [0.0, 12.5, 40.0, 97.25, 3.0, 0.75];
 fn run_stream(seed: u64, count: u32, operations: usize, verify_every: usize) {
     let mut random = Random(seed);
     let estimate = 40.0;
-    let mut index = LogicalRows::new(count, estimate).unwrap_or_else(|_| unreachable!("valid"));
+    let mut index = LogicalRows::new(count, estimate).unwrap();
     let mut reference = Reference::new(count, estimate);
     for operation in 0..operations {
         let current = index.count();
@@ -403,9 +402,7 @@ fn run_stream(seed: u64, count: u32, operations: usize, verify_every: usize) {
             // Evicted rows read the estimate again; nothing else changes.
             for (position, reference_row) in reference.rows.iter_mut().enumerate() {
                 if reference_row.measured.is_some() {
-                    let info = index
-                        .row_info(row(position as u32))
-                        .unwrap_or_else(|_| unreachable!("in range"));
+                    let info = index.row_info(row(position as u32)).expect("in range");
                     if !info.remembered {
                         assert!(!reference_row.collapsed, "evicted a collapsed row");
                         reference_row.measured = None;
@@ -447,8 +444,8 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
         index.store.slots.capacity() * size_of::<Option<Chunk>>()
             + index.store.nodes.capacity() * size_of::<Summary>()
     };
-    let one = LogicalRows::new(1, 40.0).unwrap_or_else(|_| unreachable!("valid"));
-    let mut million = LogicalRows::new(1_000_000, 40.0).unwrap_or_else(|_| unreachable!("valid"));
+    let one = LogicalRows::new(1, 40.0).unwrap();
+    let mut million = LogicalRows::new(1_000_000, 40.0).unwrap();
     assert_eq!(million.store.occupied, 1);
     assert_eq!(heap(&million), heap(&one));
     assert_eq!(million.store.heap_bytes, 0);
@@ -568,12 +565,10 @@ fn splices_apply_in_running_coordinates_and_merge_neighbours() -> Result<(), Log
 /// Spreads `chunks` Dense windows over a list, every other aligned window.
 fn spread(chunks: u32) -> LogicalRows {
     let count = chunks * DENSE_ROWS * 2;
-    let mut index = LogicalRows::new(count, 10.0).unwrap_or_else(|_| unreachable!("valid"));
+    let mut index = LogicalRows::new(count, 10.0).unwrap();
     for window in 0..chunks {
         let target = window * DENSE_ROWS * 2 + 3;
-        index
-            .set_extent(row(target), 7.0)
-            .unwrap_or_else(|_| unreachable!("in range"));
+        index.set_extent(row(target), 7.0).expect("in range");
     }
     index
 }
@@ -1027,11 +1022,11 @@ fn naive_origin(rows: &[Tag], new: usize) -> Origin {
             let first = rows
                 .iter()
                 .position(|&tag| tag == Tag::Inserted(splice))
-                .unwrap_or_else(|| unreachable!("the row itself has the tag"));
+                .expect("the row itself has the tag");
             let end = rows
                 .iter()
                 .rposition(|&tag| tag == Tag::Inserted(splice))
-                .unwrap_or_else(|| unreachable!("the row itself has the tag"))
+                .expect("the row itself has the tag")
                 + 1;
             Origin::Inserted {
                 previous: first.checked_sub(1).map(|previous| row(previous as u32)),
@@ -1761,7 +1756,7 @@ fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), Logi
     }
     let work = chunk_work() - before;
     check_store(&index);
-    let plateau = plateau.unwrap_or_else(|| unreachable!("a million rows exceed the cap"));
+    let plateau = plateau.expect("a million rows exceed the cap");
     let kept = remembered_rows(&index);
     assert_eq!(kept % DENSE_ROWS as usize, 0);
     // Eviction starts once the kept windows are measured, and forgets the rest.

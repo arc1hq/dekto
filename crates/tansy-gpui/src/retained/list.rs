@@ -1267,10 +1267,7 @@ impl Renderer {
     /// Seeds a retained zero run without realizing its rows for cursor tests.
     #[cfg(test)]
     pub(crate) fn zero_row_hints(&mut self, list: NodeId, rows: impl Iterator<Item = NodeId>) {
-        let index = self
-            .list_indices
-            .get_mut(&list)
-            .unwrap_or_else(|| unreachable!("test list exists"));
+        let index = self.list_indices.get_mut(&list).expect("test list exists");
         for row in rows {
             assert!(index.set_extent(row, 0.0));
         }
@@ -1435,15 +1432,9 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn measured_row(&self, list: NodeId, row: NodeId) -> (f64, bool, usize) {
-        let index = self
-            .list_indices
-            .get(&list)
-            .unwrap_or_else(|| unreachable!("test list exists"));
+        let index = self.list_indices.get(&list).expect("test list exists");
         (
-            index
-                .row_info(row)
-                .unwrap_or_else(|| unreachable!("test row exists"))
-                .1,
+            index.row_info(row).expect("test row exists").1,
             index.measured(row),
             index.intrinsic_layouts,
         )
@@ -1482,7 +1473,7 @@ impl Renderer {
     pub(crate) fn cap_remembered_extents(&mut self, list: NodeId, cap: usize) {
         self.windowed_lists
             .get_mut(&list)
-            .unwrap_or_else(|| unreachable!("test windowed list exists"))
+            .expect("test windowed list exists")
             .remembered_cap = cap;
     }
 
@@ -4046,10 +4037,7 @@ impl Renderer {
         geometry: ListGeometry,
         offset: f64,
     ) -> Vec<(NodeId, u8)> {
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(&id).expect("list index");
         let bounds = measured_bounds(index, geometry, offset);
         if bounds.is_empty() {
             return Vec::new();
@@ -6618,7 +6606,7 @@ mod geometry_tests {
         let mut index = RowIndex::build_extents((0..10).map(|row| (id(row), true, ITEM)));
         let geometry = geometry(false);
         let pushed = sticky_placement(&mut sticky, &index, None, geometry, 69.0, 1.0)
-            .unwrap_or_else(|| unreachable!("expected test placement"));
+            .expect("expected test placement");
         assert_eq!(pushed.row, LogicalRow(0));
         assert_eq!(pushed.origin, -17.0);
         index.set_visible(id(3), false);
@@ -6626,7 +6614,7 @@ mod geometry_tests {
         index.set_visible(id(3), true);
         assert_eq!(
             sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0)
-                .unwrap_or_else(|| unreachable!("expected test placement"))
+                .expect("expected test placement")
                 .row,
             LogicalRow(3)
         );
@@ -6654,12 +6642,12 @@ mod geometry_tests {
     }
 
     fn id(row: u32) -> NodeId {
-        NodeId::new(u64::from(row) + 2).unwrap_or_else(|_| unreachable!("bounded test id"))
+        NodeId::new(u64::from(row) + 2).expect("bounded test id")
     }
 
     fn logical(estimated: bool) -> Result<LogicalRows, LogicalRowsError> {
         let model = model();
-        let count = u32::try_from(model.len()).unwrap_or_else(|_| unreachable!("40 rows"));
+        let count = u32::try_from(model.len()).expect("40 rows");
         let mut rows = LogicalRows::new(count, ITEM)?;
         for (row, &(visible, extent)) in (0..).zip(&model) {
             if estimated {
@@ -6755,7 +6743,7 @@ mod sticky_tests {
     const FIRST: u64 = 65_537;
 
     fn id(value: u64) -> NodeId {
-        NodeId::new(value).unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+        NodeId::new(value).unwrap()
     }
 
     fn metadata(entries: &[(u32, bool)]) -> ListMetadata {
@@ -6763,12 +6751,11 @@ mod sticky_tests {
             &entries
                 .iter()
                 .map(|&(row, sticky)| {
-                    ListRowMetadata::new(row, ListRowKind::Header, sticky)
-                        .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+                    ListRowMetadata::new(row, ListRowKind::Header, sticky).unwrap()
                 })
                 .collect::<Vec<_>>(),
         )
-        .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+        .unwrap()
     }
 
     fn config(horizontal: bool, windowed: bool) -> ListConfig {
@@ -6781,14 +6768,8 @@ mod sticky_tests {
             } else {
                 ListAxis::Vertical
             },
-            extent: ListExtent::Fixed(
-                ItemExtent::new(20.0)
-                    .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
-            ),
-            overscan: Some(
-                tansy_core::Overscan::new(0.0)
-                    .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
-            ),
+            extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),
+            overscan: Some(tansy_core::Overscan::new(0.0).unwrap()),
             row_metadata: metadata(&[(0, true), (10_000, true)]),
             windowed,
         }
@@ -6825,8 +6806,7 @@ mod sticky_tests {
         let mut app = TestAppContext::single();
         let (entity, cx) = app.add_active_window_view(|window, cx| {
             let mut tree = Tree::default();
-            tree.add_root(id(0))
-                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));
+            tree.add_root(id(0)).unwrap();
             Surface::new(
                 tree,
                 id(0),
@@ -6868,13 +6848,13 @@ mod sticky_tests {
                                     width: horizontal.then(|| {
                                         Length::Points(
                                             NonNegative::new(intrinsic_extent)
-                                                .unwrap_or_else(|_| unreachable!("test extent")),
+                                                .expect("test extent"),
                                         )
                                     }),
                                     height: (!horizontal).then(|| {
                                         Length::Points(
                                             NonNegative::new(intrinsic_extent)
-                                                .unwrap_or_else(|_| unreachable!("test extent")),
+                                                .expect("test extent"),
                                         )
                                     }),
                                     ..Style::default()
@@ -6913,11 +6893,7 @@ mod sticky_tests {
     fn scroll(cx: &mut VisualTestContext, entity: &Entity<Surface>, offset: f64) {
         cx.update(|window, cx| {
             entity.update(cx, |surface, _| {
-                let slot = surface
-                    .renderer
-                    .nodes
-                    .slot(id(LIST))
-                    .unwrap_or_else(|| unreachable!("expected test state"));
+                let slot = surface.renderer.nodes.slot(id(LIST)).unwrap();
                 let axis = live_axis(&surface.tree, id(LIST));
                 surface
                     .renderer
@@ -6925,7 +6901,7 @@ mod sticky_tests {
                     .get_mut(slot)
                     .scroll
                     .as_mut()
-                    .unwrap_or_else(|| unreachable!("expected test state"))
+                    .unwrap()
                     .place_logical(along(axis, offset));
                 window.refresh();
             });
@@ -6942,7 +6918,7 @@ mod sticky_tests {
                 .renderer
                 .list_indices
                 .get(&id(LIST))
-                .unwrap_or_else(|| unreachable!("expected test state"))
+                .unwrap()
                 .sticky_placement()
         })
     }
@@ -6950,8 +6926,7 @@ mod sticky_tests {
     fn measured_config(horizontal: bool, windowed: bool) -> ListConfig {
         let mut declaration = config(horizontal, windowed);
         declaration.extent = ListExtent::Estimated(
-            tansy_core::EstimatedItemExtent::new(20.0)
-                .unwrap_or_else(|_| unreachable!("test estimate")),
+            tansy_core::EstimatedItemExtent::new(20.0).expect("test estimate"),
         );
         declaration
     }
@@ -6996,10 +6971,7 @@ mod sticky_tests {
                                 cx,
                             )?;
                             let renderer = &mut surface.renderer;
-                            let slot = renderer
-                                .nodes
-                                .slot(id(LIST))
-                                .unwrap_or_else(|| unreachable!("test list"));
+                            let slot = renderer.nodes.slot(id(LIST)).expect("test list");
                             let geometry =
                                 renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                             renderer
@@ -7103,13 +7075,12 @@ mod sticky_tests {
                 };
                 with_list(declaration, 1000, &runs, |cx, entity| {
                     scroll(cx, entity, 10_000.0);
-                    let pin = placement(cx, entity).unwrap_or_else(|| unreachable!("measured pin"));
+                    let pin = placement(cx, entity).expect("measured pin");
                     assert_eq!(pin.row, LogicalRow(0));
                     assert!(pin.ready);
                     assert_eq!(pin.origin, 0.0);
                     resize_header(cx, entity, 0, 240.0, horizontal)?;
-                    let taller =
-                        placement(cx, entity).unwrap_or_else(|| unreachable!("tall measured pin"));
+                    let taller = placement(cx, entity).expect("tall measured pin");
                     assert!(taller.ready);
                     assert_eq!(
                         if horizontal {
@@ -7195,8 +7166,7 @@ mod sticky_tests {
             |cx, entity| {
                 resize_header(cx, entity, 1000, 80.0, false)?;
                 scroll(cx, entity, 39_990.0);
-                let pin =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("first measured pin"));
+                let pin = placement(cx, entity).expect("first measured pin");
                 assert!(pin.ready);
                 assert_eq!(pin.origin, -70.0);
                 assert_eq!(pin.occupied.height, 10.0);
@@ -7328,16 +7298,14 @@ mod sticky_tests {
                     ],
                 )?;
                 scroll(cx, entity, 20_050.0);
-                let pin =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("remembered placeholder"));
+                let pin = placement(cx, entity).expect("remembered placeholder");
                 assert_eq!(pin.row, LogicalRow(0));
                 assert_eq!(pin.node, None);
                 assert!(!pin.ready);
                 assert_eq!(pin.origin, -70.0);
                 assert_eq!(pin.occupied.height, 10.0);
                 scroll(cx, entity, 20_070.0);
-                let next =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("remembered successor"));
+                let next = placement(cx, entity).expect("remembered successor");
                 assert_eq!(next.row, LogicalRow(1000));
                 assert_eq!(next.occupied.height, 60.0);
                 cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
@@ -7404,7 +7372,7 @@ mod sticky_tests {
                             .renderer
                             .list_indices
                             .get(&id(LIST))
-                            .unwrap_or_else(|| unreachable!("test index"))
+                            .expect("test index")
                             .intrinsic_layouts,
                         1
                     );
@@ -7447,14 +7415,13 @@ mod sticky_tests {
                             .renderer
                             .windowed_lists
                             .get_mut(&id(LIST))
-                            .unwrap_or_else(|| unreachable!("test logical rows"));
+                            .expect("test logical rows");
                         state.rows.enforce_cap(LogicalRow(500), 0);
                         assert!(!core_invariant(state.rows.row_info(LogicalRow(0))).remembered);
                     });
                     window.refresh();
                 });
-                let corrected =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("remeasured pin"));
+                let corrected = placement(cx, entity).expect("remeasured pin");
                 assert!(corrected.ready);
                 assert_eq!(corrected.occupied.height, 80.0);
                 for _ in 0..3 {
@@ -7557,11 +7524,7 @@ mod sticky_tests {
                 for _ in 0..8 {
                     cx.update(|window, cx| {
                         entity.update(cx, |surface, _| {
-                            let slot = surface
-                                .renderer
-                                .nodes
-                                .slot(id(LIST))
-                                .unwrap_or_else(|| unreachable!("test list"));
+                            let slot = surface.renderer.nodes.slot(id(LIST)).expect("test list");
                             let geometry = surface.renderer.list_geometry(
                                 &surface.tree,
                                 slot,
@@ -7624,8 +7587,7 @@ mod sticky_tests {
                 };
                 with_list(config(horizontal, windowed), 10_010, &runs, |cx, entity| {
                     scroll(cx, entity, 199_900.0);
-                    let pinned = placement(cx, entity)
-                        .unwrap_or_else(|| unreachable!("expected test state"));
+                    let pinned = placement(cx, entity).unwrap();
                     assert_eq!(pinned.row, LogicalRow(0));
                     assert_eq!(pinned.origin, 0.0);
                     assert!(pinned.ready);
@@ -7652,19 +7614,10 @@ mod sticky_tests {
                             Some(id(FIRST))
                         );
                         assert_eq!(renderer.row_work.remaining, 32);
-                        assert!(
-                            renderer
-                                .row_work
-                                .admitted
-                                .get(&id(LIST))
-                                .unwrap_or_else(|| unreachable!("expected test state"))
-                                .len()
-                                <= 512
-                        );
+                        assert!(renderer.row_work.admitted.get(&id(LIST)).unwrap().len() <= 512);
                     });
                     scroll(cx, entity, 199_990.0);
-                    let pushed = placement(cx, entity)
-                        .unwrap_or_else(|| unreachable!("expected test state"));
+                    let pushed = placement(cx, entity).unwrap();
                     assert_eq!(pushed.origin, -10.0);
                     assert_eq!(
                         if horizontal {
@@ -7676,19 +7629,13 @@ mod sticky_tests {
                     );
                     if windowed {
                         scroll(cx, entity, 200_020.0);
-                        let placeholder = placement(cx, entity)
-                            .unwrap_or_else(|| unreachable!("expected test state"));
+                        let placeholder = placement(cx, entity).unwrap();
                         assert_eq!(placeholder.row, LogicalRow(10_000));
                         assert_eq!(placeholder.node, None);
                         assert!(!placeholder.ready);
                     } else {
                         scroll(cx, entity, 200_020.0);
-                        assert_eq!(
-                            placement(cx, entity)
-                                .unwrap_or_else(|| unreachable!("expected test state"))
-                                .origin,
-                            0.0
-                        );
+                        assert_eq!(placement(cx, entity).unwrap().origin, 0.0);
                     }
                     Ok(())
                 })?;
@@ -7712,11 +7659,7 @@ mod sticky_tests {
     fn repeat_fixed_layout(cx: &mut VisualTestContext, entity: &Entity<Surface>) {
         cx.update(|window, cx| {
             entity.update(cx, |surface, _| {
-                let slot = surface
-                    .renderer
-                    .nodes
-                    .slot(id(LIST))
-                    .unwrap_or_else(|| unreachable!("test list"));
+                let slot = surface.renderer.nodes.slot(id(LIST)).expect("test list");
                 let geometry =
                     surface
                         .renderer
@@ -7823,19 +7766,8 @@ mod sticky_tests {
             }],
             |cx, entity| {
                 scroll(cx, entity, 20_000_199.75);
-                assert_eq!(
-                    placement(cx, entity)
-                        .unwrap_or_else(|| unreachable!("expected test state"))
-                        .origin,
-                    -19.75
-                );
-                assert_eq!(
-                    placement(cx, entity)
-                        .unwrap_or_else(|| unreachable!("expected test state"))
-                        .occupied
-                        .height,
-                    0.25
-                );
+                assert_eq!(placement(cx, entity).unwrap().origin, -19.75);
+                assert_eq!(placement(cx, entity).unwrap().occupied.height, 0.25);
                 Ok(())
             },
         )?;
@@ -7851,8 +7783,7 @@ mod sticky_tests {
             }],
             |cx, entity| {
                 scroll(cx, entity, 1_000.0);
-                let pinned =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("expected test state"));
+                let pinned = placement(cx, entity).unwrap();
                 assert_eq!(pinned.origin, 0.0);
                 assert_eq!(pinned.occupied.width, 100.0);
                 assert!(pinned.ready);
@@ -7882,8 +7813,7 @@ mod sticky_tests {
                         },
                     }],
                 )?;
-                let clipped =
-                    placement(cx, entity).unwrap_or_else(|| unreachable!("pinned header"));
+                let clipped = placement(cx, entity).expect("pinned header");
                 assert_eq!(clipped.occupied.y, 10.0);
                 assert_eq!(clipped.occupied.height, 70.0);
                 Ok(())
@@ -8015,25 +7945,13 @@ mod sticky_tests {
             }],
             |cx, entity| {
                 scroll(cx, entity, 200.0);
-                assert!(
-                    placement(cx, entity)
-                        .unwrap_or_else(|| unreachable!("expected test state"))
-                        .ready
-                );
+                assert!(placement(cx, entity).unwrap().ready);
                 cx.update(|_, cx| {
                     let renderer = &entity.read(cx).renderer;
-                    let slot = renderer
-                        .nodes
-                        .slot(id(LIST))
-                        .unwrap_or_else(|| unreachable!("expected test state"));
+                    let slot = renderer.nodes.slot(id(LIST)).unwrap();
                     assert_eq!(renderer.nodes.get(slot).children.len(), 512);
                     assert_eq!(
-                        renderer
-                            .row_work
-                            .admitted
-                            .get(&id(LIST))
-                            .unwrap_or_else(|| unreachable!("expected test state"))
-                            .len(),
+                        renderer.row_work.admitted.get(&id(LIST)).unwrap().len(),
                         512
                     );
                     assert_eq!(renderer.row_work.remaining, 32);
@@ -8069,7 +7987,7 @@ mod placement_memo_tests {
     const NESTED_LIST: u64 = 75_000;
 
     fn id(value: u64) -> NodeId {
-        NodeId::new(value).unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+        NodeId::new(value).unwrap()
     }
 
     fn row(list: u64, index: u32) -> NodeId {
@@ -8077,9 +7995,7 @@ mod placement_memo_tests {
     }
 
     fn points(value: f64) -> Length {
-        Length::Points(
-            NonNegative::new(value).unwrap_or_else(|error| unreachable!("test length: {error}")),
-        )
+        Length::Points(NonNegative::new(value).expect("test length"))
     }
 
     fn sized(width: f64, height: f64) -> Style {
@@ -8098,9 +8014,7 @@ mod placement_memo_tests {
             reorder: false,
             selection: None,
             axis: ListAxis::Vertical,
-            extent: ListExtent::Estimated(
-                EstimatedItemExtent::new(20.0).unwrap_or_else(|_| unreachable!("test estimate")),
-            ),
+            extent: ListExtent::Estimated(EstimatedItemExtent::new(20.0).expect("test estimate")),
             overscan: None,
             row_metadata: ListMetadata::default(),
             windowed,
@@ -8163,7 +8077,7 @@ mod placement_memo_tests {
                         insert: ROWS,
                     }]),
                 )
-                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
+                .unwrap(),
             )));
         }
         ops
@@ -8177,8 +8091,7 @@ mod placement_memo_tests {
         let mut app = TestAppContext::single();
         let (entity, cx) = app.add_active_window_view(|window, cx| {
             let mut tree = Tree::default();
-            tree.add_root(id(0))
-                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));
+            tree.add_root(id(0)).unwrap();
             Surface::new(
                 tree,
                 id(0),
@@ -8259,10 +8172,7 @@ mod placement_memo_tests {
     }
 
     fn realize_existing(renderer: &mut Renderer, tree: &Tree, list: u64) {
-        let parent = renderer
-            .nodes
-            .slot(id(list))
-            .unwrap_or_else(|| unreachable!("realized test list"));
+        let parent = renderer.nodes.slot(id(list)).expect("realized test list");
         renderer.realize_row(tree, row(list, 1), parent);
     }
 
@@ -8323,11 +8233,11 @@ mod placement_memo_tests {
                 let slot = renderer
                     .nodes
                     .slot(row(SECOND_LIST, 1))
-                    .unwrap_or_else(|| unreachable!("realized test row"));
+                    .expect("realized test row");
                 let list = renderer
                     .nodes
                     .slot(id(SECOND_LIST))
-                    .unwrap_or_else(|| unreachable!("realized test list"));
+                    .expect("realized test list");
                 renderer
                     .nodes
                     .get_mut(list)
@@ -8343,11 +8253,11 @@ mod placement_memo_tests {
                 let slot = renderer
                     .nodes
                     .slot(row(FIRST_LIST, 0))
-                    .unwrap_or_else(|| unreachable!("realized test row"));
+                    .expect("realized test row");
                 let list = renderer
                     .nodes
                     .slot(id(FIRST_LIST))
-                    .unwrap_or_else(|| unreachable!("realized test list"));
+                    .expect("realized test list");
                 renderer
                     .nodes
                     .get_mut(list)
@@ -8413,21 +8323,16 @@ mod placement_memo_tests {
             } = operation
                 && *node == id(FIRST_LIST)
             {
-                let config = props
-                    .list
-                    .as_mut()
-                    .unwrap_or_else(|| unreachable!("test list"));
-                config.extent = ListExtent::Fixed(
-                    tansy_core::ItemExtent::new(20.0)
-                        .unwrap_or_else(|_| unreachable!("test extent")),
-                );
+                let config = props.list.as_mut().expect("test list");
+                config.extent =
+                    ListExtent::Fixed(tansy_core::ItemExtent::new(20.0).expect("test extent"));
                 config.row_metadata = ListMetadata::new(&[tansy_core::ListRowMetadata::new(
                     0,
                     tansy_core::ListRowKind::Header,
                     true,
                 )
-                .unwrap_or_else(|_| unreachable!("test header"))])
-                .unwrap_or_else(|_| unreachable!("test metadata"));
+                .expect("test header")])
+                .expect("test metadata");
             }
         }
         ops
@@ -8458,11 +8363,8 @@ mod placement_memo_tests {
             } = operation
                 && *node == id(FIRST_LIST)
             {
-                props
-                    .list
-                    .as_mut()
-                    .unwrap_or_else(|| unreachable!("test list"))
-                    .extent = ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(20.0)?);
+                props.list.as_mut().expect("test list").extent =
+                    ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(20.0)?);
             }
         }
         with_surface(ops, |cx, entity| {
@@ -8479,10 +8381,7 @@ mod placement_memo_tests {
                 cx.update(|window, cx| {
                     entity.update(cx, |surface, _| {
                         let renderer = &mut surface.renderer;
-                        let slot = renderer
-                            .nodes
-                            .slot(id(FIRST_LIST))
-                            .unwrap_or_else(|| unreachable!("test list"));
+                        let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
                         let geometry =
                             renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                         let offset = main_axis(renderer.list_offset(id(FIRST_LIST)), geometry.axis);
@@ -8528,10 +8427,7 @@ mod placement_memo_tests {
                 cx.update(|window, cx| {
                     entity.update(cx, |surface, _| {
                         let renderer = &mut surface.renderer;
-                        let slot = renderer
-                            .nodes
-                            .slot(id(FIRST_LIST))
-                            .unwrap_or_else(|| unreachable!("test list"));
+                        let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
                         let geometry =
                             renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                         let counters = renderer.counters;
@@ -8553,7 +8449,7 @@ mod placement_memo_tests {
                             .get(slot)
                             .children
                             .first()
-                            .unwrap_or_else(|| unreachable!("test list has rows"));
+                            .expect("test list has rows");
                         let before = renderer
                             .layout
                             .forced_row_bounds(renderer.nodes.get(row).layout);
@@ -8592,10 +8488,7 @@ mod placement_memo_tests {
             cx.update(|window, cx| {
                 entity.update(cx, |surface, _| {
                     let renderer = &mut surface.renderer;
-                    let slot = renderer
-                        .nodes
-                        .slot(id(FIRST_LIST))
-                        .unwrap_or_else(|| unreachable!("test list"));
+                    let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
                     let geometry =
                         renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                     // A stale entry must not silently leave the list without its rows.
@@ -8625,13 +8518,13 @@ mod placement_memo_tests {
                     let slot = renderer
                         .nodes
                         .slot(id(FIRST_LIST))
-                        .unwrap_or_else(|| unreachable!("realized test list"));
+                        .expect("realized test list");
                     let geometry =
                         renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                     let length = renderer
                         .windowed_lists
                         .get(&id(FIRST_LIST))
-                        .unwrap_or_else(|| unreachable!("windowed test list"))
+                        .expect("windowed test list")
                         .rows
                         .total(
                             geometry.gap,

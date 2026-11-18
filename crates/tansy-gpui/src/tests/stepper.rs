@@ -122,7 +122,7 @@ fn immediate_delay_cadence_late_wake_and_release() -> TestResult {
             let (_, deadline) = surface
                 .renderer
                 .stepper_deadline()
-                .unwrap_or_else(|| unreachable!("late wake remains armed"));
+                .expect("late wake remains armed");
             assert_eq!(deadline, now + Duration::from_millis(100));
         });
     });

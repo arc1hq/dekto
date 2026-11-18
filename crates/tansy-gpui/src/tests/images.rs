@@ -12,8 +12,7 @@ fn image(node: u64, style: Style, mode: ResizeMode) -> Op {
         kind: Kind::Image(Box::new(ImageProps {
             props: styled(style),
             source: std::sync::Arc::new(ImageRequest {
-                request: ImageRequestId::new(1)
-                    .unwrap_or_else(|error| unreachable!("test request: {error}")),
+                request: ImageRequestId::new(1).expect("test request"),
                 value: ImageSource::Bundle("unused.png".into()),
             }),
             resize_mode: mode,
@@ -29,8 +28,7 @@ fn ready(
     view: &gpui::Entity<Surface>,
     node: u64,
 ) -> std::sync::Arc<gpui::RenderImage> {
-    let ready = ReadyImage::from_bgra(20, 10, vec![255; 800])
-        .unwrap_or_else(|error| unreachable!("test bitmap: {error}"));
+    let ready = ReadyImage::from_bgra(20, 10, vec![255; 800]).expect("test bitmap");
     let bitmap = ready.bitmap.clone();
     cx.update(|_, cx| {
         view.update(cx, |surface, cx| {
@@ -94,7 +92,7 @@ fn ready_image_scene_geometry_radius_opacity_order_and_reuse() -> TestResult {
                         .rendered_scene()
                         .polychrome_sprites
                         .first()
-                        .unwrap_or_else(|| unreachable!("ready visible image"))
+                        .expect("ready visible image")
                 ),
                 first
             );
@@ -171,7 +169,7 @@ fn scrolled_clipped_hidden_and_culled_images() -> TestResult {
             .rendered_scene()
             .polychrome_sprites
             .first()
-            .unwrap_or_else(|| unreachable!("ready visible image"));
+            .expect("ready visible image");
         assert_eq!(
             sprite.content_mask.bounds.size,
             size(px(50.0), px(50.0)).scale(window.scale_factor())
@@ -187,7 +185,7 @@ fn scrolled_clipped_hidden_and_culled_images() -> TestResult {
             .rendered_scene()
             .polychrome_sprites
             .first()
-            .unwrap_or_else(|| unreachable!("ready visible image"));
+            .expect("ready visible image");
         assert_eq!(
             sprite.bounds.origin.y,
             px(-30.0).scale(window.scale_factor())
@@ -220,7 +218,7 @@ fn assert_ready_scene(
     let sprite = &scene
         .polychrome_sprites
         .first()
-        .unwrap_or_else(|| unreachable!("one sprite asserted"));
+        .expect("one sprite asserted");
     let (x, y, width, height) = match mode {
         ResizeMode::Contain => (2.0, 27.0, 100.0, 50.0),
         ResizeMode::Cover | ResizeMode::Stretch => (2.0, 2.0, 100.0, 100.0),
@@ -300,7 +298,7 @@ fn image_only_patches_refresh_geometry_and_clear_superseded_bitmap() -> TestResu
             .rendered_scene()
             .polychrome_sprites
             .first()
-            .unwrap_or_else(|| unreachable!("ready visible image"));
+            .expect("ready visible image");
         assert_eq!(
             sprite.bounds.size,
             size(px(100.0), px(100.0)).scale(window.scale_factor())
@@ -479,10 +477,7 @@ fn indicator_box_scene(window: &gpui::Window) -> String {
 
 fn assert_indicator_order(window: &gpui::Window) {
     let scene = window.rendered_scene();
-    let path = scene
-        .paths
-        .first()
-        .unwrap_or_else(|| unreachable!("indicator arc"));
+    let path = scene.paths.first().expect("indicator arc");
     assert!(
         scene
             .quads
@@ -543,10 +538,7 @@ fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
         assert_indicator_order(window);
         assert!(scene.polychrome_sprites.is_empty());
         assert_eq!(scene.paths.len(), 1);
-        let background = scene
-            .quads
-            .get(1)
-            .unwrap_or_else(|| unreachable!("indicator background"));
+        let background = scene.quads.get(1).expect("indicator background");
         assert_eq!(
             background.bounds.size,
             size(px(104.0), px(104.0)).scale(window.scale_factor())

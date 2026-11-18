@@ -1,5 +1,3 @@
-// Test fixtures deliberately index bounded expected payloads and unwrap setup failures.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::*;
 use crate::image_loading::{Job, error_code, load_with_dropped};
 use gpui::{point, px};
@@ -21,7 +19,7 @@ fn payload(table: &mut Table, paths: &[PathBuf], reveal: bool) -> DropFiles {
                 ..Default::default()
             },
         )
-        .unwrap_or_else(|| unreachable!("fixture admits a drop"))
+        .expect("fixture admits a drop")
 }
 
 #[test]

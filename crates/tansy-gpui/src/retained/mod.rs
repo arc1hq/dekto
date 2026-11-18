@@ -2166,10 +2166,7 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn list_window(&self, id: NodeId) -> Vec<NodeId> {
-        let slot = self
-            .nodes
-            .slot(id)
-            .unwrap_or_else(|| unreachable!("test list exists"));
+        let slot = self.nodes.slot(id).expect("test list exists");
         self.nodes
             .get(slot)
             .children

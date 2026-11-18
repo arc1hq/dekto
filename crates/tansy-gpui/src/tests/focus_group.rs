@@ -9,7 +9,7 @@ use tansy_core::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
+    NodeId::new(value).expect("fixture ID")
 }
 
 fn view(value: u64, props: Props) -> Op {
@@ -959,11 +959,11 @@ const GRID: u64 = 65536;
 const NESTED: u64 = 70000;
 
 fn cell_id(index: usize) -> u64 {
-    GRID + 1 + u64::try_from(index).unwrap_or_else(|error| unreachable!("cell index: {error}"))
+    GRID + 1 + u64::try_from(index).expect("cell index")
 }
 
 fn nested_id(index: usize) -> u64 {
-    NESTED + u64::try_from(index).unwrap_or_else(|error| unreachable!("cell index: {error}"))
+    NESTED + u64::try_from(index).expect("cell index")
 }
 
 fn grid_declaration(columns: u16, wrap: bool, automatic: bool) -> Props {
@@ -973,7 +973,7 @@ fn grid_declaration(columns: u16, wrap: bool, automatic: bool) -> Props {
             .focus_group
             .map(|group| group.with_columns(columns))
             .transpose()
-            .unwrap_or_else(|error| unreachable!("fixture columns: {error}")),
+            .expect("fixture columns"),
         ..props
     }
 }

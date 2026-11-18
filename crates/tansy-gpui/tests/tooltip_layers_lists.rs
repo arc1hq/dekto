@@ -1,5 +1,7 @@
 //! Tooltip ownership follows native blocking layers and list presentation.
 #![cfg(feature = "test-support")]
+// Marks every item as test code for clippy; integration tests always build with cfg(test).
+#![cfg(test)]
 use tansy_core::{
     Accessibility, AccessibilityText, Batch, Finite, ItemExtent, Kind, Layer, LayerAnimation,
     Length, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowKind, ListRowMetadata,
@@ -11,25 +13,20 @@ use tansy_gpui::{headless::Headless, shapes};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test fixture: {error}"))
+    NodeId::new(value).unwrap()
 }
 
 fn sized(width: f64, height: f64) -> Style {
     Style {
-        width: Some(Length::Points(
-            NonNegative::new(width).unwrap_or_else(|error| unreachable!("test fixture: {error}")),
-        )),
-        height: Some(Length::Points(
-            NonNegative::new(height).unwrap_or_else(|error| unreachable!("test fixture: {error}")),
-        )),
+        width: Some(Length::Points(NonNegative::new(width).unwrap())),
+        height: Some(Length::Points(NonNegative::new(height).unwrap())),
         ..Style::default()
     }
 }
 
 fn tooltip(text: &str) -> Accessibility {
     Accessibility {
-        tooltip: AccessibilityText::new(text.to_owned())
-            .unwrap_or_else(|error| unreachable!("test fixture: {error}")),
+        tooltip: AccessibilityText::new(text.to_owned()).unwrap(),
         ..Accessibility::default()
     }
 }
@@ -71,10 +68,7 @@ fn shown(native: &mut Headless) -> Option<NodeId> {
 
 fn menu() -> Layer {
     Layer::Popover(PopoverLayer {
-        anchor: PopoverAnchor::Point([
-            Finite::new(250.0).unwrap_or_else(|error| unreachable!("test fixture: {error}")),
-            Finite::new(100.0).unwrap_or_else(|error| unreachable!("test fixture: {error}")),
-        ]),
+        anchor: PopoverAnchor::Point([Finite::new(250.0).unwrap(), Finite::new(100.0).unwrap()]),
         side: PopoverSide::Bottom,
         align: PopoverAlign::Start,
         offset: NonNegative::ZERO,

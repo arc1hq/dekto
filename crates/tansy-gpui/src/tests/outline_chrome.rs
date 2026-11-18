@@ -36,7 +36,7 @@ const PADDING: f32 = 4.0;
 const EXTENT: f32 = 20.0;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+    NodeId::new(value).expect("test ID")
 }
 
 fn points(value: f64) -> Result<Length, Box<dyn Error>> {
@@ -150,8 +150,7 @@ impl Window {
         let (entity, cx) = app.add_active_window_view(move |window, cx| {
             window.set_scale_factor(scale);
             let mut tree = Tree::default();
-            tree.add_root(id(0))
-                .unwrap_or_else(|error| unreachable!("test root: {error}"));
+            tree.add_root(id(0)).expect("test root");
             Surface::new(
                 tree,
                 id(0),

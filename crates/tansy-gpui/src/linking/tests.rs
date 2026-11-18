@@ -1,5 +1,3 @@
-// Fixtures use asserted valid native identities; no handler lookup or open is real.
-#![allow(clippy::unwrap_used)]
 use super::*;
 use tansy_core::{LinkRequest, LinkRequestId};
 

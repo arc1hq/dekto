@@ -1044,8 +1044,7 @@ mod tests {
     fn labelled(label: &str) -> Props {
         Props {
             accessibility: Some(Box::new(Accessibility {
-                label: AccessibilityText::new(label.into())
-                    .unwrap_or_else(|error| unreachable!("test label: {error}")),
+                label: AccessibilityText::new(label.into()).expect("test label"),
                 ..Accessibility::default()
             })),
             ..Props::default()
@@ -1053,9 +1052,7 @@ mod tests {
     }
 
     fn summarized(tree: &Tree) -> String {
-        let root = tree
-            .get(id(65_536))
-            .unwrap_or_else(|| unreachable!("test row"));
+        let root = tree.get(id(65_536)).expect("test row");
         let result = summary(tree, root, Scope::Subtree);
         let folded = result
             .chars()
@@ -1067,9 +1064,7 @@ mod tests {
             .map(|(index, _)| index)
             .chain([folded.len()])
         {
-            let prefix = folded
-                .get(..boundary)
-                .unwrap_or_else(|| unreachable!("char boundary"));
+            let prefix = folded.get(..boundary).expect("char boundary");
             assert!(search.matches(tree, root, prefix), "prefix {prefix:?}");
             assert!(!search.matches(tree, root, &format!("{prefix}\0")));
         }
@@ -1189,9 +1184,7 @@ mod tests {
         };
         ops.extend(create(next, Kind::Slider(Box::new(slider)), 65_536));
         let tree = tree(ops);
-        let root = tree
-            .get(id(65_536))
-            .unwrap_or_else(|| unreachable!("test row"));
+        let root = tree.get(id(65_536)).expect("test row");
         assert_eq!(summary(&tree, root, Scope::Content), "Plain Caption Tools");
         assert_eq!(
             summary(&tree, root, Scope::Subtree),

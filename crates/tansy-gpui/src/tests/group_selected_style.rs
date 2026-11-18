@@ -37,13 +37,11 @@ const ACCENT: Color = Color {
 };
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 
 fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test dimension: {error}")),
-    )
+    Length::Points(NonNegative::new(value).expect("test dimension"))
 }
 
 fn create(value: u64, props: Props) -> Op {
@@ -69,7 +67,7 @@ fn grid() -> Props {
                 FocusGroupActivation::Automatic,
             )
             .with_columns(3)
-            .unwrap_or_else(|error| unreachable!("three columns: {error}")),
+            .expect("three columns"),
         ),
         ..Props::default()
     }
@@ -114,8 +112,7 @@ fn cell(selected: bool) -> Props {
 fn test_surface(window: &mut gpui::Window, cx: &mut gpui::Context<Surface>) -> Surface {
     window.set_scale_factor(1.0);
     let mut tree = Tree::default();
-    tree.add_root(id(0))
-        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    tree.add_root(id(0)).expect("test root");
     Surface::new(
         tree,
         id(0),
@@ -575,10 +572,7 @@ fn a_text_cell_flips_its_text_colour_and_fill_with_emphasis() -> TestResult {
         harness.cx.update(|_, cx| {
             let surface = harness.view.read(cx);
             let paragraph = crate::paragraph::styled(
-                surface
-                    .tree
-                    .get(id(CELL + 1))
-                    .unwrap_or_else(|| unreachable!("test paragraph")),
+                surface.tree.get(id(CELL + 1)).expect("test paragraph"),
                 crate::selection_colors::TextInks::LIGHT.label,
                 |node| surface.renderer.interaction.activity(node),
             );
@@ -684,7 +678,7 @@ fn a_group_cell_change_keeps_an_unrelated_lists_stamp() -> TestResult {
                 version: tansy_core::PROTOCOL_VERSION,
                 ops: vec![patch(CELL + 1, false), patch(CELL + 2, true)],
             })
-            .unwrap_or_else(|error| unreachable!("valid patch: {error}"));
+            .expect("valid patch");
         renderer.apply(tree, &changes);
         let observed = &renderer.interaction.selection_styles.observed;
         kept = Some((

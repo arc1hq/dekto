@@ -33,7 +33,7 @@ fn vertices(cx: &mut gpui::VisualTestContext) -> Vec<(f32, f32)> {
             .rendered_scene()
             .paths
             .first()
-            .unwrap_or_else(|| unreachable!("expected painted arc data"))
+            .expect("expected painted arc data")
             .vertices
             .iter()
             .map(|vertex| {
@@ -322,12 +322,8 @@ fn overlay_color_opacity_and_content_clip_apply_to_arc() -> TestResult {
             .rendered_scene()
             .paths
             .first()
-            .unwrap_or_else(|| unreachable!("expected painted arc data"));
-        let rgba = gpui::Rgba::from(
-            path.color
-                .as_solid()
-                .unwrap_or_else(|| unreachable!("expected painted arc data")),
-        );
+            .expect("expected painted arc data");
+        let rgba = gpui::Rgba::from(path.color.as_solid().expect("expected painted arc data"));
         assert!((rgba.r - 1.0).abs() < 0.001);
         assert!(rgba.g < 0.001);
         assert!((rgba.a - 0.5).abs() < 0.001);
@@ -343,16 +339,8 @@ fn overlay_color_opacity_and_content_clip_apply_to_arc() -> TestResult {
         Modifiers::default(),
     );
     cx.update(|window, _| {
-        let path = window
-            .rendered_scene()
-            .paths
-            .first()
-            .unwrap_or_else(|| unreachable!("pressed arc"));
-        let rgba = gpui::Rgba::from(
-            path.color
-                .as_solid()
-                .unwrap_or_else(|| unreachable!("solid arc")),
-        );
+        let path = window.rendered_scene().paths.first().expect("pressed arc");
+        let rgba = gpui::Rgba::from(path.color.as_solid().expect("solid arc"));
         assert!(rgba.r < 0.001);
         assert!((rgba.b - 1.0).abs() < 0.001);
     });
@@ -541,16 +529,8 @@ fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
         ],
     )?;
     cx.update(|window, _| {
-        let path = window
-            .rendered_scene()
-            .paths
-            .first()
-            .unwrap_or_else(|| unreachable!("arc"));
-        let rgba = gpui::Rgba::from(
-            path.color
-                .as_solid()
-                .unwrap_or_else(|| unreachable!("solid")),
-        );
+        let path = window.rendered_scene().paths.first().expect("arc");
+        let rgba = gpui::Rgba::from(path.color.as_solid().expect("solid"));
         assert!((rgba.r - 0.6).abs() < 0.001);
         assert!((rgba.g - 0.6).abs() < 0.001);
         assert!((rgba.b - 0.6).abs() < 0.001);
@@ -573,11 +553,9 @@ fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionEasing) -> S
     Style {
         width: Some(points(40.0)),
         height: Some(points(40.0)),
-        shrink: Some(NonNegative::new(0.0).unwrap_or_else(|_| unreachable!("valid"))),
+        shrink: Some(NonNegative::new(0.0).unwrap()),
         background: Some(Color::from(background)),
-        transition_duration: Some(
-            TransitionDuration::new(milliseconds).unwrap_or_else(|_| unreachable!("valid")),
-        ),
+        transition_duration: Some(TransitionDuration::new(milliseconds).unwrap()),
         transition_easing: Some(easing),
         ..Default::default()
     }
@@ -629,7 +607,7 @@ fn background(
 ) -> gpui::Rgba {
     quads(cx, view, node)
         .0
-        .unwrap_or_else(|| unreachable!("expected a painted background"))
+        .expect("expected a painted background")
 }
 
 #[track_caller]
@@ -729,8 +707,8 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     assert_eq!(next(cx), 1);
     // GPUI's quadratic ease-in at half time is a quarter of the way.
     let (fill, border) = quads(cx, &view, 65536);
-    let fill = fill.unwrap_or_else(|| unreachable!("background"));
-    let border = border.unwrap_or_else(|| unreachable!("border"));
+    let fill = fill.expect("background");
+    let border = border.expect("border");
     assert_rgba(fill, [1.0, 1.0, 1.0, 0.8]);
     assert_rgba(border, [0.75, 0.25, 0.0, 0.8]);
     let underlines = cx.update(|window, _| window.painted_underlines());
@@ -748,14 +726,8 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     advance(cx, 75);
     assert_eq!(next(cx), 1);
     let (fill, border) = quads(cx, &view, 65536);
-    assert_rgba(
-        fill.unwrap_or_else(|| unreachable!("background")),
-        [1.0, 1.0, 1.0, 0.2],
-    );
-    assert_rgba(
-        border.unwrap_or_else(|| unreachable!("border")),
-        [0.0, 1.0, 0.0, 0.2],
-    );
+    assert_rgba(fill.expect("background"), [1.0, 1.0, 1.0, 0.2]);
+    assert_rgba(border.expect("border"), [0.0, 1.0, 0.0, 0.2]);
     let underlines = cx.update(|window, _| window.painted_underlines());
     assert_eq!(underlines.len(), 2);
     assert!(
@@ -1165,10 +1137,7 @@ fn moving(edges: [f64; 4]) -> Style {
     Style {
         margin: Some(
             edges
-                .map(|value| {
-                    tansy_core::Finite::new(value)
-                        .unwrap_or_else(|_| unreachable!("valid point margin"))
-                })
+                .map(|value| tansy_core::Finite::new(value).expect("valid point margin"))
                 .into(),
         ),
         ..fading(RED, 150.0, TransitionEasing::Linear)
@@ -1176,7 +1145,7 @@ fn moving(edges: [f64; 4]) -> Style {
 }
 
 fn origin(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>, node: u64) -> (f32, f32) {
-    let bounds = painted(cx, view, id(node)).unwrap_or_else(|| unreachable!("visible test node"));
+    let bounds = painted(cx, view, id(node)).expect("visible test node");
     (bounds.origin.x.into(), bounds.origin.y.into())
 }
 

@@ -59,7 +59,7 @@ fn palette(even: Hsla, odd: Hsla) -> SelectionColors {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture number: {error}"))
+    NonNegative::new(value).expect("fixture number")
 }
 
 /// What the page holds: a table (or the same header and body under a plain View),

@@ -95,7 +95,7 @@ impl Harness {
                     surface
                         .renderer
                         .cached_accessibility_node(ActionTarget::Node(id(target)))
-                        .unwrap_or_else(|| unreachable!("cached node")),
+                        .expect("cached node"),
                     surface.renderer.counters().a11y_builds,
                 )
             })

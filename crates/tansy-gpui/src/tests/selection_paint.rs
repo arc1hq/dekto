@@ -152,7 +152,7 @@ fn selectable(content: &str, style: Style) -> [Op; 3] {
 }
 
 fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap_or_else(|error| unreachable!("test number: {error}"))
+    NonNegative::new(value).expect("test number")
 }
 
 /// A vertical `ScrollView` `height` points tall holding the owner.

@@ -18,20 +18,17 @@ const LIST: u64 = 65_536;
 const FIRST: u64 = 65_537;
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+    NodeId::new(value).unwrap()
 }
 
 fn metadata(entries: &[(u32, bool)]) -> ListMetadata {
     ListMetadata::new(
         &entries
             .iter()
-            .map(|&(row, sticky)| {
-                ListRowMetadata::new(row, ListRowKind::Header, sticky)
-                    .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
-            })
+            .map(|&(row, sticky)| ListRowMetadata::new(row, ListRowKind::Header, sticky).unwrap())
             .collect::<Vec<_>>(),
     )
-    .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+    .unwrap()
 }
 
 fn config(horizontal: bool, windowed: bool) -> ListConfig {
@@ -44,14 +41,8 @@ fn config(horizontal: bool, windowed: bool) -> ListConfig {
         } else {
             ListAxis::Vertical
         },
-        extent: ListExtent::Fixed(
-            ItemExtent::new(20.0)
-                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
-        ),
-        overscan: Some(
-            tansy_core::Overscan::new(0.0)
-                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
-        ),
+        extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),
+        overscan: Some(tansy_core::Overscan::new(0.0).unwrap()),
         row_metadata: metadata(&[(0, true), (10_000, true)]),
         windowed,
     }
@@ -88,8 +79,7 @@ fn with_list(
     let mut app = TestAppContext::single();
     let (entity, cx) = app.add_active_window_view(|window, cx| {
         let mut tree = Tree::default();
-        tree.add_root(id(0))
-            .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));
+        tree.add_root(id(0)).unwrap();
         Surface::new(
             tree,
             id(0),
@@ -130,14 +120,12 @@ fn with_list(
                             Style {
                                 width: horizontal.then(|| {
                                     Length::Points(
-                                        NonNegative::new(intrinsic_extent)
-                                            .unwrap_or_else(|_| unreachable!("test extent")),
+                                        NonNegative::new(intrinsic_extent).expect("test extent"),
                                     )
                                 }),
                                 height: (!horizontal).then(|| {
                                     Length::Points(
-                                        NonNegative::new(intrinsic_extent)
-                                            .unwrap_or_else(|_| unreachable!("test extent")),
+                                        NonNegative::new(intrinsic_extent).expect("test extent"),
                                     )
                                 }),
                                 ..Style::default()
@@ -176,26 +164,17 @@ fn with_list(
 fn scroll(cx: &mut VisualTestContext, entity: &Entity<Surface>, offset: f64) {
     cx.update(|window, cx| {
         entity.update(cx, |surface, _| {
-            let slot = surface
-                .renderer
-                .nodes
-                .slot(id(LIST))
-                .unwrap_or_else(|| unreachable!("expected test state"));
-            let horizontal = props(
-                surface
-                    .tree
-                    .get(id(LIST))
-                    .unwrap_or_else(|| unreachable!("list")),
-            )
-            .and_then(|props| props.list.as_ref())
-            .is_some_and(|config| config.axis == ListAxis::Horizontal);
+            let slot = surface.renderer.nodes.slot(id(LIST)).unwrap();
+            let horizontal = props(surface.tree.get(id(LIST)).expect("list"))
+                .and_then(|props| props.list.as_ref())
+                .is_some_and(|config| config.axis == ListAxis::Horizontal);
             surface
                 .renderer
                 .nodes
                 .get_mut(slot)
                 .scroll
                 .as_mut()
-                .unwrap_or_else(|| unreachable!("expected test state"))
+                .unwrap()
                 .place_logical(crate::retained::scroll::LogicalAxes {
                     x: if horizontal { offset } else { 0.0 },
                     y: if horizontal { 0.0 } else { offset },
@@ -215,7 +194,7 @@ fn placement(
             .renderer
             .list_indices
             .get(&id(LIST))
-            .unwrap_or_else(|| unreachable!("expected test state"))
+            .unwrap()
             .sticky_placement()
     })
 }
@@ -347,7 +326,7 @@ fn pin_is_unique_translated_with_descendants_in_both_axes_and_modes() -> TestRes
                             ],
                         )?;
                         scroll(cx, entity, 10000.0);
-                        let pin = placement(cx, entity).unwrap_or_else(|| unreachable!("pin"));
+                        let pin = placement(cx, entity).expect("pin");
                         assert_eq!(pin.row, LogicalRow(0));
                         let published = snapshot(cx, entity);
                         assert_eq!(
@@ -358,31 +337,22 @@ fn pin_is_unique_translated_with_descendants_in_both_axes_and_modes() -> TestRes
                                 .count(),
                             1
                         );
-                        let bounds = entry(&published, FIRST)
-                            .bounds()
-                            .unwrap_or_else(|| unreachable!("bounds"));
+                        let bounds = entry(&published, FIRST).bounds().expect("bounds");
                         assert_eq!(if horizontal { bounds.x0 } else { bounds.y0 }, 0.0);
                         assert_eq!(if horizontal { bounds.x1 } else { bounds.y1 }, 20.0);
-                        let descendant = entry(&published, 90_000)
-                            .bounds()
-                            .unwrap_or_else(|| unreachable!("descendant"));
+                        let descendant = entry(&published, 90_000).bounds().expect("descendant");
                         assert_eq!(descendant.x0, 0.0);
                         assert_eq!(descendant.y0, 0.0);
                         let list = published
                             .entries
                             .iter()
                             .find(|entry| entry.id == id(LIST))
-                            .unwrap_or_else(|| unreachable!("list"));
+                            .expect("list");
                         assert_eq!(
                             published
                                 .entries
-                                .get(
-                                    list.children
-                                        .first()
-                                        .unwrap_or_else(|| unreachable!("children"))
-                                        .0
-                                )
-                                .unwrap_or_else(|| unreachable!("child index"))
+                                .get(list.children.first().expect("children").0)
+                                .expect("child index")
                                 .id,
                             id(FIRST)
                         );
@@ -427,7 +397,7 @@ fn million_rows_ten_thousand_sections_publish_bounded_unnamed_header_placeholder
             .filter(|entry| entry.node.role() == Role::Heading)
             .collect();
         assert_eq!(headers.len(), 1);
-        let header = headers.first().unwrap_or_else(|| unreachable!("header"));
+        let header = headers.first().expect("header");
         assert_eq!(header.node.level(), Some(1));
         assert!(header.node.is_busy());
         assert_eq!(header.node.label(), None);
@@ -539,17 +509,11 @@ fn far_focus_and_far_pin_keep_logical_order_and_plain_lists_match_inactive_metad
                 .entries
                 .iter()
                 .find(|entry| entry.id == id(LIST))
-                .unwrap_or_else(|| unreachable!("list"));
+                .expect("list");
             let ids: Vec<_> = list
                 .children
                 .iter()
-                .map(|index| {
-                    published
-                        .entries
-                        .get(index.0)
-                        .unwrap_or_else(|| unreachable!("child index"))
-                        .id
-                })
+                .map(|index| published.entries.get(index.0).expect("child index").id)
                 .collect();
             assert_eq!(ids.first(), Some(&id(FIRST)));
             assert_eq!(ids.last(), Some(&id(FIRST + 900)));
@@ -666,14 +630,10 @@ fn pushed_header_bounds_and_descendants_share_the_occupied_clip() -> TestResult 
                 )?;
                 scroll(cx, entity, 90.0);
                 let published = snapshot(cx, entity);
-                let bounds = entry(&published, FIRST)
-                    .bounds()
-                    .unwrap_or_else(|| unreachable!("header"));
+                let bounds = entry(&published, FIRST).bounds().expect("header");
                 assert_eq!(if horizontal { bounds.x0 } else { bounds.y0 }, 0.0);
                 assert_eq!(if horizontal { bounds.x1 } else { bounds.y1 }, 10.0);
-                let child = entry(&published, 90_000)
-                    .bounds()
-                    .unwrap_or_else(|| unreachable!("child"));
+                let child = entry(&published, 90_000).bounds().expect("child");
                 assert_eq!(if horizontal { child.x0 } else { child.y0 }, 0.0);
                 assert_eq!(
                     if horizontal { child.x1 } else { child.y1 },
@@ -816,7 +776,7 @@ fn pinned_and_unlaid_headers_are_named_by_their_title_not_their_controls() -> Te
                 // Rows 985..990 fill the viewport: row 0 is pinned and translated, and
                 // header row 990 is the trailing neighbour, published without layout.
                 scroll(cx, entity, 19_700.0);
-                let pin = placement(cx, entity).unwrap_or_else(|| unreachable!("pin"));
+                let pin = placement(cx, entity).expect("pin");
                 assert_eq!(pin.row, LogicalRow(0));
                 let published = snapshot(cx, entity);
                 let pinned = entry(&published, FIRST);

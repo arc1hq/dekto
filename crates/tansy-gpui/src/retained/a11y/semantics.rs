@@ -12,7 +12,7 @@ use tansy_core::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 pub(super) fn text(value: &str) -> Option<AccessibilityText> {
-    AccessibilityText::new(value.into()).unwrap_or_else(|error| unreachable!("test text: {error}"))
+    AccessibilityText::new(value.into()).expect("test text")
 }
 
 pub(super) fn declared(role: Option<AccessibilityRole>, label: Option<&str>) -> Accessibility {
@@ -38,8 +38,7 @@ pub(super) fn image(props: Props) -> Kind {
     Kind::Image(Box::new(ImageProps {
         props,
         source: ImageRequest {
-            request: ImageRequestId::new(1)
-                .unwrap_or_else(|error| unreachable!("test request: {error}")),
+            request: ImageRequestId::new(1).expect("test request"),
             value: ImageSource::Bundle("a.png".into()),
         }
         .into(),
@@ -188,7 +187,7 @@ fn a_calendar_grid_publishes_grid_with_button_cells_through_the_consumer() -> Te
         cell.focusable = true;
         cell.accessibility
             .as_mut()
-            .unwrap_or_else(|| unreachable!("cell has a declaration"))
+            .expect("cell has a declaration")
             .state
             .selected = selected.then_some(true);
         // DateCalendar's cells are pressable, focusable paragraphs of the day number.
@@ -587,10 +586,7 @@ fn an_unlabelled_switch_is_named_by_its_subtree_text_and_a_labelled_one_keeps_it
     ));
     let tree = super::tests::tree(ops);
     let checkbox = Snapshot::build(&tree, &Renderer::new(&tree, id(0)), Bounds::default(), 1.0);
-    let published = checkbox
-        .entries
-        .first()
-        .unwrap_or_else(|| unreachable!("the checkbox is published"));
+    let published = checkbox.entries.first().expect("the checkbox is published");
     assert_eq!(published.node.role(), Role::CheckBox);
     assert_eq!(published.node.label(), None);
     let consumer = load(&tree, &Renderer::new(&tree, id(0)));
@@ -671,7 +667,7 @@ pub(super) fn apply(
             version: PROTOCOL_VERSION,
             ops,
         })
-        .unwrap_or_else(|error| unreachable!("test batch: {error}"));
+        .expect("test batch");
     renderer.apply(tree, &changes);
     renderer.counters() - before
 }
@@ -721,7 +717,7 @@ fn paragraph_text_is_published_from_its_cache_and_reread_only_on_text_change() {
             text: "two".into(),
         }],
     })
-    .unwrap_or_else(|error| unreachable!("test batch: {error}"));
+    .expect("test batch");
     assert_eq!(value(&tree, &renderer).as_deref(), Some("one"));
     let mut renderer = Renderer::new(&tree, id(0));
     assert_eq!(value(&tree, &renderer).as_deref(), Some("two"));
@@ -822,9 +818,7 @@ mod random {
             hidden: other & 0x1C == 0x1C,
             style: Style {
                 overflow: (other & 0x20 != 0).then_some(Overflow::Hidden),
-                width: Some(Length::Points(
-                    NonNegative::new(10.0).unwrap_or_else(|error| unreachable!("{error}")),
-                )),
+                width: Some(Length::Points(NonNegative::new(10.0).unwrap())),
                 ..Style::default()
             }
             .into(),
@@ -959,13 +953,9 @@ mod random {
         /// The snapshot is a valid AccessKit tree and publishes only what it may.
         fn check(&mut self) -> Result<(), TestCaseError> {
             let snapshot = Snapshot::build(&self.tree, &self.renderer, Bounds::default(), 1.0);
-            let focus = snapshot.focus.map(|index| {
-                snapshot
-                    .entries
-                    .get(index.0)
-                    .unwrap_or_else(|| unreachable!("focus index"))
-                    .id
-            });
+            let focus = snapshot
+                .focus
+                .map(|index| snapshot.entries.get(index.0).expect("focus index").id);
             let update = update(snapshot);
             let mut parents: HashMap<accesskit::NodeId, usize> = HashMap::new();
             for (_, node) in &update.nodes {
@@ -1010,10 +1000,7 @@ mod random {
         }
 
         fn check_publishable(&self, node: NodeId, published: &Node) -> Result<(), TestCaseError> {
-            let core = self
-                .tree
-                .get(node)
-                .unwrap_or_else(|| unreachable!("published nodes are live"));
+            let core = self.tree.get(node).expect("published nodes are live");
             prop_assert!(
                 !matches!(core.kind(), NodeKind::Element(Kind::Raw(_)))
                     && !matches!(
@@ -1314,7 +1301,7 @@ fn an_unlabelled_header_view_is_named_by_its_content_and_a_button_by_the_consume
         .entries
         .iter()
         .find(|entry| entry.id == id(65_539))
-        .unwrap_or_else(|| unreachable!("the button is published"));
+        .expect("the button is published");
     assert_eq!(entry.node.role(), Role::Button);
     assert_eq!(entry.node.label(), None);
     assert_eq!(
@@ -1415,10 +1402,7 @@ fn focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer() {
                 let mut item = with(declared(Some(item_role), Some("Option")));
                 item.press = true;
                 item.focusable = true;
-                let declaration = item
-                    .accessibility
-                    .as_mut()
-                    .unwrap_or_else(|| unreachable!("item has a declaration"));
+                let declaration = item.accessibility.as_mut().expect("item has a declaration");
                 if item_role == AccessibilityRole::Radio {
                     declaration.state.checked = value.map(|checked| {
                         if checked {
@@ -1619,8 +1603,7 @@ fn live_regions_respect_hidden_and_explicitly_transparent_declarations() {
     .into_iter()
     .enumerate()
     {
-        let parent =
-            65_536 + u64::try_from(offset).unwrap_or_else(|_| unreachable!("three nodes")) * 2;
+        let parent = 65_536 + u64::try_from(offset).expect("three nodes") * 2;
         ops.extend(create(parent, view(props), 0));
         ops.extend(create(parent + 1, view(with(live.clone())), parent));
     }

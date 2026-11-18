@@ -1,10 +1,8 @@
-// Test vectors use locally bounded positions to compare the complete tree with a naive model.
-#![allow(clippy::indexing_slicing)]
 use super::*;
 
 fn id(position: usize) -> NodeId {
-    NodeId::new(u64::try_from(position + 2).unwrap_or_else(|_| unreachable!("bounded test value")))
-        .unwrap_or_else(|_| unreachable!("bounded test value"))
+    NodeId::new(u64::try_from(position + 2).expect("bounded test value"))
+        .expect("bounded test value")
 }
 
 fn close(actual: f64, expected: f64) {
@@ -87,17 +85,14 @@ fn deterministic_edit_stream_matches_naive() {
         random = random
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1);
-        usize::try_from(random >> 32).unwrap_or_else(|_| unreachable!("bounded test value"))
+        usize::try_from(random >> 32).expect("bounded test value")
     };
     let mut rows: Vec<_> = (0..97)
         .map(|position| {
             (
                 id(position),
                 position % 3 != 0,
-                f64::from(
-                    u32::try_from(position % 13)
-                        .unwrap_or_else(|_| unreachable!("bounded test value")),
-                ) / 8.0,
+                f64::from(u32::try_from(position % 13).expect("bounded test value")) / 8.0,
             )
         })
         .collect();
@@ -110,10 +105,8 @@ fn deterministic_edit_stream_matches_naive() {
                 index.set_visible(rows[position].0, rows[position].1);
             }
             1 if !rows.is_empty() => {
-                rows[position].2 = f64::from(
-                    u32::try_from(next() % 97)
-                        .unwrap_or_else(|_| unreachable!("bounded test value")),
-                ) / 8.0;
+                rows[position].2 =
+                    f64::from(u32::try_from(next() % 97).expect("bounded test value")) / 8.0;
                 assert!(index.set_extent(rows[position].0, rows[position].2));
                 assert!(index.recomputations <= index.capacity.ilog2() as usize);
             }
@@ -123,10 +116,7 @@ fn deterministic_edit_stream_matches_naive() {
                     (
                         id(1000 + edit),
                         next() % 2 == 0,
-                        f64::from(
-                            u32::try_from(next() % 17)
-                                .unwrap_or_else(|_| unreachable!("bounded test value")),
-                        ) / 8.0,
+                        f64::from(u32::try_from(next() % 17).expect("bounded test value")) / 8.0,
                     ),
                 );
                 index = RowIndex::build_extents(rows.iter().copied());
@@ -218,9 +208,7 @@ fn fifty_thousand_precision_and_history_independent_updates() {
             .sum();
         // This integer is < 2^53, so the conversion and rational division are exact
         // up to a single final f64 rounding, not an accumulated naive sum.
-        let rational = f64::from(
-            u32::try_from(numerator).unwrap_or_else(|_| unreachable!("bounded test value")),
-        ) / 7.0;
+        let rational = f64::from(u32::try_from(numerator).expect("bounded test value")) / 7.0;
         close(index.prefix_summary(RowPosition(end)).extent_sum, rational);
     }
     let original: Vec<_> = index
@@ -394,10 +382,7 @@ fn signatures_invalidate_lazily_and_keep_provisional_extents() {
         },
         Constraints {
             inherited: vec![Style {
-                font_size: Some(
-                    tansy_core::NonNegative::new(30.0)
-                        .unwrap_or_else(|error| unreachable!("test font: {error}")),
-                ),
+                font_size: Some(tansy_core::NonNegative::new(30.0).expect("test font")),
                 ..Style::default()
             }],
             ..Constraints::default()

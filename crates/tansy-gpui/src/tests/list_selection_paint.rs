@@ -75,12 +75,10 @@ const RED: Color = Color {
 };
 
 fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
+    NodeId::new(value).expect("test identity")
 }
 fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test dimension: {error}")),
-    )
+    Length::Points(NonNegative::new(value).expect("test dimension"))
 }
 fn config(windowed: bool, native: bool) -> ListConfig {
     ListConfig {
@@ -97,9 +95,7 @@ fn config(windowed: bool, native: bool) -> ListConfig {
                 SelectionHighlight::None
             },
         }),
-        extent: ListExtent::Fixed(
-            ItemExtent::new(20.0).unwrap_or_else(|error| unreachable!("test extent: {error}")),
-        ),
+        extent: ListExtent::Fixed(ItemExtent::new(20.0).expect("test extent")),
         overscan: None,
         row_metadata: ListMetadata::default(),
     }
@@ -119,8 +115,7 @@ fn test_app(palette: Rc<Cell<SelectionColors>>, reads: Rc<Cell<usize>>) -> TestA
 fn test_surface(window: &mut gpui::Window, cx: &mut gpui::Context<Surface>) -> Surface {
     window.set_scale_factor(1.0);
     let mut tree = Tree::default();
-    tree.add_root(id(0))
-        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    tree.add_root(id(0)).expect("test root");
     Surface::new(
         tree,
         id(0),
@@ -568,10 +563,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
     assert_eq!(after.measures, before.measures);
     harness.read(|surface| {
         let paragraph = crate::paragraph::styled(
-            surface
-                .tree
-                .get(id(80_000))
-                .unwrap_or_else(|| unreachable!("test paragraph")),
+            surface.tree.get(id(80_000)).expect("test paragraph"),
             crate::selection_colors::TextInks::LIGHT.label,
             |node| surface.renderer.interaction.activity(node),
         );
@@ -770,7 +762,7 @@ fn selected_recordings_reuse_viewport_rank_and_highlight_buffers() -> TestResult
                 .pointer_selection
                 .as_deref()
                 .and_then(|state| state.paint.as_deref())
-                .unwrap_or_else(|| unreachable!("visible selection buffers"));
+                .expect("visible selection buffers");
             let capacity = buffers.capacity();
             let growths = renderer.paint.selection_growths;
             assert!(capacity > 0);
@@ -781,7 +773,7 @@ fn selected_recordings_reuse_viewport_rank_and_highlight_buffers() -> TestResult
                     .pointer_selection
                     .as_deref_mut()
                     .and_then(|state| state.paint.as_deref_mut())
-                    .unwrap_or_else(|| unreachable!("retained buffers"));
+                    .expect("retained buffers");
                 for entry in buffers.highlights.values_mut() {
                     entry.stamp = None;
                 }
@@ -790,7 +782,7 @@ fn selected_recordings_reuse_viewport_rank_and_highlight_buffers() -> TestResult
                     .pointer_selection
                     .as_deref()
                     .and_then(|state| state.paint.as_deref())
-                    .unwrap_or_else(|| unreachable!("retained buffers"));
+                    .expect("retained buffers");
                 assert_eq!(buffers.capacity(), capacity);
                 assert_eq!(
                     renderer.paint.selection_growths, growths,
@@ -814,7 +806,7 @@ fn selected_recordings_reuse_viewport_rank_and_highlight_buffers() -> TestResult
                 .pointer_selection
                 .as_deref()
                 .and_then(|state| state.paint.as_deref())
-                .unwrap_or_else(|| unreachable!("reselected buffers"));
+                .expect("reselected buffers");
             assert_eq!(buffers.capacity(), capacity);
             assert_eq!(
                 renderer.paint.selection_growths, growths,
