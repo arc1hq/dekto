@@ -60,8 +60,10 @@ fn common(kind: &NodeKind) -> Option<&Props> {
 }
 
 fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
+    // One shared bit reports the group and its entry position (v52).
     if change.focus_group() {
         old.focus_group = new.focus_group;
+        old.focus_entry = new.focus_entry;
     }
     if change.drop_style() {
         old.drop_style = new.drop_style.clone();

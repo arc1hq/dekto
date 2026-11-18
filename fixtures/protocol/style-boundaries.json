@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 51,
+        "version": 52,
         "ops": [
           {
             "op": "create",
@@ -110,7 +110,7 @@
     },
     {
       "batch": {
-        "version": 51,
+        "version": 52,
         "ops": [
           {
             "op": "patch",
@@ -146,7 +146,7 @@
     },
     {
       "batch": {
-        "version": 51,
+        "version": 52,
         "ops": [
           {
             "op": "patch",
@@ -165,7 +165,7 @@
     },
     {
       "batch": {
-        "version": 51,
+        "version": 52,
         "ops": [
           {
             "op": "patch",
@@ -192,7 +192,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 51
+          "expected": 52
         }
       }
     }

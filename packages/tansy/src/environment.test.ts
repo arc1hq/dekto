@@ -552,7 +552,7 @@ test("an unstable subscribing parent does rerender every List row", () => {
   expect(result.counts.rows).toBe(6_000);
 });
 
-test("environment facades add at most 1,057 B gzip and are dropped when unused", async () => {
+test("environment facades add at most 1,079 B gzip and are dropped when unused", async () => {
   async function bundle(contents: string) {
     const result = await build({
       stdin: { resolveDir: new URL(".", import.meta.url).pathname, contents },
@@ -620,7 +620,11 @@ test("environment facades add at most 1,057 B gzip and are dropped when unused",
   // 1,057 B (with 61,470, without 60,413) against 1,047 B (61,456 / 60,409) with no
   // change to the facades. Restoring v50's `modal.ts` alone (no appearance read, one
   // fill style) measures 1,047 B again; the Menu and Picker ink pins move nothing.
-  expect(added).toBeLessThanOrEqual(1057);
+  // CAL-ENTRY (v52) measured 1,079 B (with 61,584, without 60,505) against 1,057 B
+  // (61,471 / 60,414) with no change to the facades: the shared `focusEntry`
+  // validation and patch in the op emitter. With the base emitter swapped back in it
+  // measures 1,057 B.
+  expect(added).toBeLessThanOrEqual(1079);
   // The public barrel drops them when an app uses none.
   const unused = await bundle("export { View, render } from './index.ts'");
   expect(unused).not.toContain("listenEnvironment");

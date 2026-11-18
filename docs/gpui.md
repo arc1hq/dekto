@@ -2885,6 +2885,20 @@ Start normalization walks ancestors once, and leaving a group skips its subtree.
 Tests in `src/tests/focus_group.rs` cover native entry, scope and List integration,
 the unchanged no-group Tab sequence, and visit counts over 1,000 members.
 
+**Declared entry (CAL-ENTRY, protocol v52).** A group View may also declare
+`focus_entry`, the position of one of its direct children. Entry tries that cell first,
+for Tab and Shift+Tab alike, and takes its stop as a grid cell's: the cell itself, a
+nested group's entry, or the first stop inside it in forward pre-order. Hidden children
+and children with no stop count as positions. A position past the last child, or a
+cell with no stop (hidden, unfocusable, closed, passive), yields nothing, and the rule
+above decides unchanged. `group_entry` reads the declaration once per group entry: a
+group without one costs no extra visit, and its walks are the ones above. A declared
+group costs one visit per sibling hop plus the cell's stop walk, so entry stays linear
+in the position, never a scan of the group; the hops end at the last child whatever the
+position. Every entry path shares it: Tab, Shift+Tab, a scope that is itself a group,
+modal initial focus and an arrow onto a nested group. Tests in
+`src/tests/focus_entry.rs`.
+
 ## Native focus-group arrows and automatic activation (SEG-3)
 
 Declared groups handle Left/Right for horizontal orientation, Up/Down for vertical,
@@ -5791,19 +5805,17 @@ new value off the grid (`cal/native-03-right-key.png`); Tansy shows the value's 
 as decided in AMENDMENTS-CUA2 C3-8.
 
 Calendar focus never rests on a grey day (CAL-GREY, AMENDMENTS-CUA2 C5-4). Tab and
-Shift+Tab enter the grid through native's group entry (`focus.rs` `group_entry`): the
-first focusable cell that declares `selected`, scanning forward both ways, else the
-first stop, or the last on Shift+Tab. So the inline calendar declares `selected` on the
-value only while its month is shown; in a month paged away from it (header paging with
-focus elsewhere: the buttons never take focus, so no node moves) it declares it on the
-shown month's first day in range instead, and the value, which may show there as a grey
-day, declares none. Tab and Shift+Tab both land on that day. Before, Tab landed on the
-first stop, usually a leading grey day (Nov 29 in December), or on the value's grey
-cell, and Shift+Tab on the last stop, a trailing grey day. That day has no fill and no
-overlay, so nothing is marked, as AppKit marks nothing in a paged calendar; the value's
-grey cell keeps its grey fill but loses the accent while the grid holds focus, because
-the overlay follows the declaration. The first arrow from that day still moves from the
-value (C3-8). The overlay calendar, which focus never enters, keeps declaring the value.
+Shift+Tab enter the grid through native's group entry (`focus.rs` `group_entry`). The
+value's cell always declares `selected`. While its month is shown, entry lands on it.
+In a month paged away from it (header paging with focus elsewhere: the buttons never
+take focus, so no node moves), the grid declares `focus_entry` (v52, CAL-ENTRY) on the
+shown month's first day in range, and Tab and Shift+Tab both land on that day. Before
+CAL-GREY, Tab landed on the first stop, usually a leading grey day (Nov 29 in
+December), or on the value's grey cell, and Shift+Tab on the last stop, a trailing grey
+day. That day has no fill and no overlay. The value's grey cell, if the paged grid shows
+it, keeps its grey fill and its accent while the grid holds focus, because the overlay
+follows `selected`. The first arrow from that day still moves from the value (C3-8).
+The overlay calendar, which focus never enters, declares no entry.
 **Deviation:** AppKit's Tab into a mouse-paged calendar rings the whole calendar and
 marks no cell (CUA-5); Tansy rings that first day (R9: Tansy rings a day, not the
 calendar). Any pick of another month's day, by click, native arrow, Home or End, or
@@ -6785,7 +6797,9 @@ and puts it on the paged month's first day in range.
 - **Tab entry (audit item 3).** In a month paged away from the value, the shown month's
   first day in range declares `selected`, so native's group entry lands on it for Tab
   and Shift+Tab alike. Before, Shift+Tab fell back to the last stop, a trailing grey
-  day. The value in its own month is still the target.
+  day. The value in its own month is still the target. Since CAL-ENTRY (v52) the
+  grid declares that day as its `focus_entry` instead, and `selected` stays on the
+  value; see "Declared focus-group entry" below.
 - **Refused picks (items 1 and 2).** A pick while paged, or of another month's day,
   shows the value's month with the pressed node on the value at once. An accepting
   app's value wins in the same commit, so the accepted case still sends one batch.
@@ -6805,10 +6819,9 @@ and puts it on the paged month's first day in range.
 Items 1 to 3 cost 24, 23 and 30 B. Item 4 costs 33, 45 and 29 B, with the paged month
 folded into the state that records the last value. No path sends an extra batch.
 
-**Accessibility cost.** While paged away, the first day reports `selected` to
-assistive technology although it is not the value. Native entry reads only
-`selected`/`checked`, so JS has no other lever. A native entry hint, such as a focus
-group's own entry cell, would let the calendar keep `selected` on the value.
+**Accessibility cost.** While paged away, the first day reported `selected` to
+assistive technology although it was not the value. CAL-ENTRY (v52) removed this cost:
+the grid declares its entry cell, and `selected` stays on the value.
 
 **Remaining gaps.**
 
@@ -7194,3 +7207,55 @@ paint path is untouched. Only the cached template's constants change.
     half a pixel";
   - `stepper::tests::date_chevrons_fill_the_7_5_by_4_5_box_with_a_1_32_point_stroke`:
     the box position asserted is now AppKit's, where it used to be the 0.15 pt anchor.
+
+## Declared focus-group entry (CAL-ENTRY, protocol v52)
+
+CAL-GREY moved the calendar's `selected` declaration to a stand-in day while the grid
+was paged, because native entry read only `selected`/`checked`. Its report and C5-4
+recorded the cost: the tree and the accessibility mirror said a non-value day was
+selected (CUA-6 C6-3 found it was not exposed as AXSelected on screen), and the value's
+grey cell lost its accent while the grid held focus. Protocol v52 adds the View-only
+`focus_entry` position (docs/protocol.md "Version 52"), and the calendar declares it
+on the grid instead, so `selected` stays on the value.
+
+**Why a group-level position.** The brief preferred a per-cell boolean. A cell flag
+cannot keep an undeclared group's entry cost unchanged: the selected value can precede
+the entry cell in tree order (a leading grey day), so a merged walk could no longer stop
+at the first selected cell, and every group with an early selection would scan to its
+end. A position on the group is read before any walk. It needs no Pressable forwarding
+and adds nothing to the per-node walk loop. JS knows the position: the calendar's cells
+are its 42 direct children in grid order. The cost is that the declaration is
+positional and counts direct children only.
+
+**Native.** See "Native Tab entry into declared focus groups" above. `group_entry`
+tries the declared cell first and otherwise runs exactly the v32 walks, so a group
+without the declaration visits the same nodes as before (a test pins 2 visits for a
+1,000-member group selected first, and 1,001 selected last, as the v32 test does).
+The `focus_siblings` rows Tab across plain siblings and never reach `group_entry`;
+`tab_from`, `next`, `previous` and `can_focus` are unchanged.
+
+**Change reporting.** A real change sets the existing `NodeChange::focus_group` bit,
+which now covers both declarations, because the 32-byte record has no free bit and the
+change-set contract reports every prop change. Its native consumers are the cached
+accessibility snapshot rebuild and the v49 selected-style ownership (the group's cells
+are re-owned once, O(cells)). Neither is per frame, and there is no layout or paint
+invalidation.
+
+**Costs.** Gzip level 9 against the v51 base (4,197 B, 3,509 B and 4,375 B; field
+902 B; environment facades 1,057 B):
+
+| Path                | CAL-ENTRY | Shared plumbing only | Calendar only |
+| ------------------- | --------- | -------------------- | ------------- |
+| DatePicker field    | 906 B     | 906 B                | 902 B         |
+| DatePicker overlay  | 4,236 B   | 4,223 B              | 4,198 B       |
+| DateCalendar        | 3,530 B   | 3,529 B              | 3,524 B       |
+| Both                | 4,397 B   | 4,386 B              | 4,378 B       |
+| Environment facades | 1,079 B   | 1,079 B              | 1,057 B       |
+
+The shared plumbing is the `focusEntry` validation and the patch in the op emitter, in
+every app. Its render-phase check runs inside `validateContextMenu`, which
+`createInstance` already calls: a separate call in `host-config.ts` shifted esbuild's
+frequency-based minified names (`r` and `s` swapped) in the toolbar, Table, Sheet and
+SearchField "unused leaves 0 B" equality checks, and cost the locale hooks 4 B over
+their 250 B ceiling. The calendar's own change is +1 to +15 B. The ceilings take the
+CAL-ENTRY numbers; the field reaches its 906 B ceiling exactly.

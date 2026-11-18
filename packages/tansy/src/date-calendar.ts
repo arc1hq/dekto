@@ -393,11 +393,14 @@ function Calendar(spec: CalendarSpec): ReactNode {
   const first = dayIn(shown, 1);
   const { year, month } = civilFromDays(first);
   const start = first - ((weekday(first) - locale.first_weekday + 8) % 7);
-  // The day that declares `selected`, where native's Tab and Shift+Tab enter the
-  // grid: the value in its own month; in a month paged away from it, the shown
-  // month's first day in range, never a grey day of an adjacent month (CAL-GREY).
-  const mark =
-    focusable && shown - monthOf(days) ? clamp(first, min, max) : days;
+  // Native's Tab and Shift+Tab enter the grid on its `selected` day, the value. In a
+  // month paged away from it they enter on the shown month's first day in range,
+  // never on a grey day of an adjacent month (CAL-GREY), through the grid's declared
+  // entry cell (v52), so `selected` stays on the value.
+  const entry =
+    focusable && shown - monthOf(days)
+      ? clamp(first, min, max) - start
+      : undefined;
   // AppKit shows "Nov 2026"; spoken labels keep the full month name.
   const yearText = digits(locale, year);
   const title = `${locale.months_standalone_abbreviated[month - 1] ?? ""} ${yearText}`;
@@ -452,10 +455,9 @@ function Calendar(spec: CalendarSpec): ReactNode {
     const props: HostProps = {
       accessibilityRole: "button",
       accessibilityLabel: longDate(locale, day),
-      accessibilityState:
-        day === mark
-          ? { selected: true, disabled: !enabled }
-          : { disabled: !enabled },
+      accessibilityState: selected
+        ? { selected: true, disabled: !enabled }
+        : { disabled: !enabled },
       focusable: enabled && focusable,
       focusStyle: styles.ring,
       style: [
@@ -596,6 +598,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
           wrap: false,
           activation: "automatic",
         },
+        focusEntry: entry,
         accessibilityRole: "grid",
         accessibilityLabel: spec.label ?? spoken,
         style: styles.grid,

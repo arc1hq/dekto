@@ -613,6 +613,18 @@ pub struct ViewDeclarations {
         )
     )]
     pub chevron: Option<crate::Chevron>,
+    /// View-only focus-group entry (v52): the position, among this View's direct
+    /// children, of the cell where Tab and Shift+Tab enter the group this View
+    /// declares. Inert without `focus_group`; absence keeps the selection rule.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub focus_entry: Option<u32>,
 }
 
 #[cfg(feature = "serde")]
@@ -674,6 +686,8 @@ pub struct ViewPatch {
     pub chevron: Patch<crate::Chevron>,
     /// Keep, remove or replace the View-only native focus-group declaration.
     pub focus_group: Patch<FocusGroup>,
+    /// Keep, remove or replace the View-only focus-group entry position (v52).
+    pub focus_entry: Patch<u32>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -1421,6 +1435,7 @@ mod text_props {
             || props.table.is_some()
             || props.table_cell.is_some()
             || props.chevron.is_some()
+            || props.focus_entry.is_some()
         {
             return Err(serde::ser::Error::custom(
                 "text has no scroll, list, layer or focus_group prop",
@@ -3095,6 +3110,8 @@ mod props_patch {
         table_cell: Patch<crate::TableCell>,
         #[serde(default)]
         chevron: Patch<crate::Chevron>,
+        #[serde(default)]
+        focus_entry: Patch<u32>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -3192,6 +3209,7 @@ mod props_patch {
                     table: wire.table,
                     table_cell: wire.table_cell,
                     chevron: wire.chevron,
+                    focus_entry: wire.focus_entry,
                 }
                 .into(),
             }
@@ -3294,6 +3312,7 @@ mod props_patch {
                 table: patch.view.table.clone(),
                 table_cell: patch.view.table_cell.clone(),
                 chevron: patch.view.chevron.clone(),
+                focus_entry: patch.view.focus_entry.clone(),
             }
         }
     }

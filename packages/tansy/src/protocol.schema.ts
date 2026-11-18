@@ -335,6 +335,8 @@ export const styleSchema = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
+/** A focus group's entry position (v52): any u32, as native decodes it. */
+const focusEntry = z.number().int().min(0).max(4_294_967_295);
 const focusGroupOptions = {
   wrap: z.boolean(),
   activation: z.enum(["manual", "automatic"]),
@@ -431,6 +433,7 @@ export const props = z
     table,
     table_cell: tableCell,
     chevron,
+    focus_entry: focusEntry,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -653,6 +656,7 @@ export const propsPatch = z
     table: patch(table),
     table_cell: patch(tableCell),
     chevron: patch(chevron),
+    focus_entry: patch(focusEntry),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));

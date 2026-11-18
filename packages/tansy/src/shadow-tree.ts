@@ -133,6 +133,8 @@ export interface HostProps
     input: "pointer" | "keyboard";
   }) => void;
   focusGroup?: import("./protocol.js").FocusGroup;
+  /** View only: the `focus_entry` position of a focus group's entry cell (v52). */
+  focusEntry?: number;
   /** Set by SplitView on its container View: the canonical `split` declaration. */
   split?: import("./protocol.js").Split;
   /**

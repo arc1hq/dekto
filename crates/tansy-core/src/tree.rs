@@ -631,7 +631,9 @@ impl NodeChange {
         self.declaration_changes & Self::LAYER_CHANGED != 0
     }
 
-    /// Whether the native focus-group declaration changed, without layout or paint invalidation.
+    /// Whether the native focus-group declaration or its `focus_entry` position (v52)
+    /// changed, net over the commit, without layout or paint invalidation. The two
+    /// share one bit to keep the 32-byte record.
     #[must_use]
     pub const fn focus_group(self) -> bool {
         self.declaration_changes & Self::FOCUS_GROUP_CHANGED != 0
@@ -3867,6 +3869,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.table_cell, update.table_cell);
     patch_optional(&mut current.chevron, update.chevron);
     patch_optional(&mut current.focus_group, update.focus_group);
+    patch_optional(&mut current.focus_entry, update.focus_entry);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}
@@ -3943,7 +3946,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.tooltip = change.accessibility && tooltip(props) != tooltip(current);
     change.declaration_changes = (u8::from(props.layer != current.layer)
         * NodeChange::LAYER_CHANGED)
-        | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED)
+        | (u8::from(
+            props.focus_group != current.focus_group || props.focus_entry != current.focus_entry,
+        ) * NodeChange::FOCUS_GROUP_CHANGED)
         | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
         | (u8::from(props.selected_style != current.selected_style)
             * NodeChange::SELECTED_STYLE_CHANGED)
@@ -4158,6 +4163,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.table.is_some()
                 || props.table_cell.is_some()
                 || props.chevron.is_some()
+                || props.focus_entry.is_some()
         })
     {
         return Err(Reason::Kind { id });
@@ -4302,10 +4308,11 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
 /// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
-/// `chevron`) unchanged, as a patch must on every other kind with props.
+/// `chevron`, `focus_entry`) unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
         && props.chevron == Patch::Keep
+        && props.focus_entry == Patch::Keep
         && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep

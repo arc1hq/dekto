@@ -746,15 +746,18 @@ function title(runtime: Runtime): string {
 }
 
 /**
- * Native's Tab entry into the grid (`group_entry`, focus.rs): the first focusable
- * cell that declares `selected`, scanning forward on Tab and Shift+Tab alike, else
- * the first focusable cell, or the last on Shift+Tab.
+ * Native's Tab entry into the grid (`group_entry`, focus.rs): the cell at the grid's
+ * declared `focus_entry` position when it is focusable (v52), on Tab and Shift+Tab
+ * alike; else the first focusable cell that declares `selected`, scanning forward
+ * both ways; else the first focusable cell, or the last on Shift+Tab.
  */
 function entry(runtime: Runtime, reverse = false): string | undefined {
-  const stops = runtime
-    .cells()
-    .filter((id) => runtime.node(id).props.focusable === true);
+  const cells = runtime.cells();
+  const position = runtime.node(runtime.grid()).props.focus_entry;
+  const declared = typeof position === "number" ? cells[position] : undefined;
+  const stops = cells.filter((id) => runtime.node(id).props.focusable === true);
   const target =
+    stops.find((id) => id === declared) ??
     stops.find((id) => runtime.state(id)?.selected === true) ??
     (reverse ? stops.at(-1) : stops[0]);
   return target === undefined ? undefined : runtime.label(target);
@@ -790,19 +793,25 @@ test("header buttons change only the shown month; the value and onChange stay (R
     "Nov 2026",
   ]);
   expect(calls).toEqual([]);
-  // The app's readout still holds the value. November marks no day: only its
-  // first declares `selected`, with no fill or overlay, for native's Tab entry.
+  // The app's readout still holds the value. November does not show it, so no day
+  // declares `selected` (v52): the grid names its first day as the Tab entry, which
+  // has no fill or overlay.
   expect(
     runtime.find((entry) => entry.props.raw === "2026-01-31"),
   ).toHaveLength(1);
-  const declared = runtime
-    .cells()
-    .filter((id) => runtime.state(id)?.selected === true);
-  expect(declared.map(runtime.label)).toEqual([spoken("2026-11-01")]);
-  for (const id of declared) {
-    expect(runtime.node(id).props.style).not.toHaveProperty("background");
-    expect(runtime.node(id).props).not.toHaveProperty("selected_style");
-  }
+  expect(
+    runtime.cells().filter((id) => runtime.state(id)?.selected === true),
+  ).toEqual([]);
+  const cells = runtime.cells();
+  const declared =
+    cells[Number(runtime.node(runtime.grid()).props.focus_entry)];
+  expect(runtime.label(declared ?? 0)).toBe(spoken("2026-11-01"));
+  expect(runtime.node(declared ?? 0).props.style).not.toHaveProperty(
+    "background",
+  );
+  expect(runtime.node(declared ?? 0).props).not.toHaveProperty(
+    "selected_style",
+  );
   // Today in today's month does nothing.
   const before = runtime.batches.length;
   press("Today");
@@ -822,15 +831,16 @@ test("a new value, a pick or a click on the shown selected day shows the value's
   runtime.press(headerButton(runtime, "Next month"));
   expect(title(runtime)).toBe("Dec 2026");
   // December's grid opens on November 29: the value shows there grey with its
-  // grey fill, and December 1 declares `selected` for Tab entry (CAL-GREY).
+  // grey fill, keeps `selected` and its accent overlay (v52), and the grid names
+  // December 1 as the Tab entry (CAL-GREY).
   const shownValue = runtime.cell(spoken("2026-11-30"));
-  expect(runtime.state(shownValue)).toBeUndefined();
+  expect(runtime.state(shownValue)).toEqual({ selected: true });
   expect(runtime.node(shownValue).props.style).toMatchObject({
     background: [220, 220, 220, 255],
   });
-  expect(runtime.state(runtime.cell(spoken("2026-12-01")))).toEqual({
-    selected: true,
-  });
+  expect(runtime.node(shownValue).props).toHaveProperty("selected_style");
+  expect(runtime.state(runtime.cell(spoken("2026-12-01")))).toBeUndefined();
+  expect(entry(runtime)).toBe(spoken("2026-12-01"));
   // Clicking it picks nothing new but shows November again.
   runtime.press(shownValue);
   expect(calls).toEqual([]);
@@ -1075,15 +1085,27 @@ test("Tab and Shift+Tab into a paged grid land on the value in its month, else t
   // CUA-5's sequence: the header is pressed while focus is elsewhere, so no node
   // moves, and Tab then enters the paged grid.
   const both = (runtime: Runtime) => [entry(runtime), entry(runtime, true)];
+  // Only the value's cell declares `selected`, paged or not (v52).
+  const selected = (runtime: Runtime) =>
+    runtime
+      .cells()
+      .filter((id) => runtime.state(id)?.selected === true)
+      .map(runtime.label);
   const runtime = realm();
   runtime.render("calendar", { defaultValue: "2026-11-10" });
   expect(both(runtime)).toEqual([spoken("2026-11-10"), spoken("2026-11-10")]);
+  expect(runtime.node(runtime.grid()).props).not.toHaveProperty("focus_entry");
   runtime.press(headerButton(runtime, "Next month"));
-  // December's first stop is grey November 29 and its last grey January 9.
+  // December's first stop is grey November 29 and its last grey January 9; the grid
+  // names December 1, the third cell, and no cell shows the value.
   expect(both(runtime)).toEqual([spoken("2026-12-01"), spoken("2026-12-01")]);
-  // Paged back to the value's month, the value again.
+  expect(runtime.node(runtime.grid()).props.focus_entry).toBe(2);
+  expect(selected(runtime)).toEqual([]);
+  // Paged back to the value's month, the value again, and the grid's entry resets.
   runtime.press(headerButton(runtime, "Previous month"));
   expect(both(runtime)).toEqual([spoken("2026-11-10"), spoken("2026-11-10")]);
+  expect(runtime.node(runtime.grid()).props).not.toHaveProperty("focus_entry");
+  expect(selected(runtime)).toEqual([spoken("2026-11-10")]);
   // A value shown as a leading grey day (November 30 in December) or a trailing
   // one (January 2 in December) is not a target either.
   for (const [value, label] of [
@@ -1096,6 +1118,7 @@ test("Tab and Shift+Tab into a paged grid land on the value in its month, else t
     expect(title(paged)).toBe("Dec 2026");
     expect(paged.cells().map(paged.label)).toContain(spoken(value));
     expect(both(paged)).toEqual([spoken("2026-12-01"), spoken("2026-12-01")]);
+    expect(selected(paged)).toEqual([spoken(value)]);
     expectClean(paged);
   }
   // A minimum inside the shown month: its first day in range.
@@ -1106,6 +1129,7 @@ test("Tab and Shift+Tab into a paged grid land on the value in its month, else t
   });
   bounded.press(headerButton(bounded, "Previous month"));
   expect(both(bounded)).toEqual([spoken("2026-12-15"), spoken("2026-12-15")]);
+  expect(selected(bounded)).toEqual([]);
   // Paged while focused, then Tab out and back in: the same target, and the
   // first arrow from it still moves from the value (C3-8).
   const calls: string[] = [];
@@ -1142,6 +1166,8 @@ test("Tab and Shift+Tab into a paged grid land on the value in its month, else t
       .filter((id) => overlay.state(id)?.selected === true)
       .map(overlay.label),
   ).toEqual([spoken("2026-11-30")]);
+  // Nor does it declare an entry: its value can be off the paged grid.
+  expect(overlay.node(overlay.grid()).props).not.toHaveProperty("focus_entry");
   expectClean(runtime);
   expectClean(bounded);
   expectClean(focused);

@@ -276,6 +276,7 @@ pub(crate) struct Keys {
     table: Persistent<Atom<'static>>,
     table_cell: Persistent<Atom<'static>>,
     chevron: Persistent<Atom<'static>>,
+    focus_entry: Persistent<Atom<'static>>,
     alternating: Persistent<Atom<'static>>,
     column: Persistent<Atom<'static>>,
     expandable: Persistent<Atom<'static>>,
@@ -509,6 +510,7 @@ impl Keys {
             table: key("table")?,
             table_cell: key("table_cell")?,
             chevron: key("chevron")?,
+            focus_entry: key("focus_entry")?,
             alternating: key("alternating")?,
             column: key("column")?,
             expandable: key("expandable")?,
@@ -631,6 +633,10 @@ fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
     Ok(number as u64)
 }
 fn version(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+/// A focus group's entry position: any `u32`, like serde's.
+fn focus_entry(value: Value<'_>) -> Result<u32, DecodeError> {
     u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
 fn id(value: Value<'_>) -> Result<NodeId, DecodeError> {
@@ -1628,8 +1634,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     /// The View props scan list. Keys shared with Text come first, so their presence
-    /// bits agree between the two shapes; rare declarations follow at bits 16..=22.
-    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 23] {
+    /// bits agree between the two shapes; rare declarations follow at bits 16..=23.
+    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 24] {
         [
             &self.keys.style,
             &self.keys.hover_style,
@@ -1654,6 +1660,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.table_cell,
             &self.keys.window_drag,
             &self.keys.chevron,
+            &self.keys.focus_entry,
         ]
     }
 
@@ -1761,7 +1768,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(props)
     }
 
-    /// Decodes rare View declarations at presence bits 16 through 20 and 22.
+    /// Decodes rare View declarations at presence bits 16 through 20, 22 and 23.
     fn view_declarations(
         &self,
         object: &Object<'_>,
@@ -1803,6 +1810,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 self.chevron(self.get(object, &self.keys.chevron)?)
                     .field("chevron")?,
             );
+        }
+        if present & (1 << 23) != 0 {
+            props.focus_entry =
+                Some(focus_entry(self.get(object, &self.keys.focus_entry)?).field("focus_entry")?);
         }
         Ok(())
     }
@@ -2958,6 +2969,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.combobox,
                 &self.keys.date,
                 &self.keys.chevron,
+                &self.keys.focus_entry,
             ],
         )
     }
@@ -3065,8 +3077,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
-    /// Decodes rare View declaration patches at presence bits 40 through 42, 45, 46 and
-    /// 52 of the `props_patch` scan list.
+    /// Decodes rare View declaration patches at presence bits 40 through 42, 45, 46, 52
+    /// and 53 of the `props_patch` scan list.
     fn view_declarations_patch(
         &mut self,
         object: &Object<'_>,
@@ -3117,6 +3129,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     decoder.chevron(value)
                 })
                 .field("chevron")?;
+        }
+        if present & (1 << 53) != 0 {
+            result.focus_entry = self
+                .patch(self.get(object, &self.keys.focus_entry)?, |_, value| {
+                    focus_entry(value)
+                })
+                .field("focus_entry")?;
         }
         Ok(())
     }

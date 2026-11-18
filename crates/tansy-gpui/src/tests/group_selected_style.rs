@@ -328,6 +328,71 @@ fn the_overlay_follows_the_declared_selected_state_and_its_removal() -> TestResu
 }
 
 #[test]
+fn tab_onto_a_declared_entry_keeps_the_accent_on_the_selected_cell() -> TestResult {
+    // v52: the grid enters on its third cell while the second keeps `selected`, as a
+    // paged calendar's value does.
+    let mut harness = Harness::calendar()?;
+    harness.commit(vec![Op::Patch {
+        id: id(GROUP),
+        props: PropsPatch {
+            view: tansy_core::ViewPatch {
+                focus_entry: Patch::Set(2),
+                ..tansy_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    harness.focus(OUTSIDE);
+    assert_eq!(harness.quads(ACCENT), 0);
+    let target = |harness: &mut Harness| {
+        harness
+            .cx
+            .update(|_, cx| harness.view.read(cx).renderer.focus.target)
+    };
+    for reverse in [true, false] {
+        harness.update(|renderer, tree| {
+            let modifiers = Modifiers {
+                shift: reverse,
+                ..Modifiers::default()
+            };
+            renderer.key(tree, "tab", modifiers, true, false);
+            renderer.key(tree, "tab", modifiers, false, false);
+        });
+        assert_eq!(target(&mut harness), Some(id(CELL + 2)));
+        assert!(harness.active(CELL + 1));
+        assert!(!harness.active(CELL + 2));
+        assert_eq!(harness.quads(ACCENT), 1);
+        harness.focus(OUTSIDE);
+        assert_eq!(harness.quads(ACCENT), 0);
+    }
+    // Setting and resetting the entry while the group holds focus re-owns its cells
+    // (the shared focus-group change bit) and keeps the accent and the layout.
+    harness.focus(CELL);
+    for entry in [Patch::Set(0), Patch::Reset, Patch::Set(2)] {
+        harness.commit(vec![Op::Patch {
+            id: id(GROUP),
+            props: PropsPatch {
+                view: tansy_core::ViewPatch {
+                    focus_entry: entry,
+                    ..tansy_core::ViewPatch::default()
+                }
+                .into(),
+                ..PropsPatch::default()
+            },
+        }])?;
+        let layout_dirty = harness
+            .cx
+            .update(|_, cx| harness.view.read(cx).renderer.layout_dirty());
+        assert!(!layout_dirty);
+        assert_eq!(target(&mut harness), Some(id(CELL)));
+        assert!(harness.active(CELL + 1));
+        assert_eq!(harness.quads(ACCENT), 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_group_cell_inside_a_list_row_is_owned_by_the_nearer_group() -> TestResult {
     let mut harness = Harness::new();
     let list = tansy_core::ListConfig {

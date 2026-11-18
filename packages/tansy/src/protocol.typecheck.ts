@@ -19,6 +19,10 @@ export type ContractTypeChecks = [
   Reject<
     "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
   >,
+  Reject<"focus_entry" extends keyof TextNodeProps ? true : false>,
+  Reject<
+    "focusEntry" extends keyof import("./renderer.js").TextProps ? true : false
+  >,
   // A grid (v47) is `both`-only at the wire and View prop types.
   Reject<
     { orientation: "horizontal"; columns: 7 } extends FocusGroup ? true : false

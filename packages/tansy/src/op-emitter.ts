@@ -290,6 +290,19 @@ function columnsOf(group: CanonicalFocusGroup | undefined): number | undefined {
   return group?.orientation === "both" ? group.columns : undefined;
 }
 
+/** A declared `focusEntry`: View only, and a u32 as native decodes it (v52). */
+function focusEntryOf(type: string, entry: number | undefined) {
+  if (
+    entry !== undefined &&
+    (type !== "View" ||
+      !Number.isInteger(entry) ||
+      entry < 0 ||
+      entry >= 2 ** 32)
+  )
+    throw new TypeError(`Invalid focusEntry on ${type}`);
+  return entry;
+}
+
 /** Canonical declaration used for equality and wire emission. */
 export function normalizeFocusGroup(
   type: string,
@@ -424,6 +437,8 @@ const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
 /** Rejects View-only declarations and context menus on unsupported host kinds. */
 export function validateContextMenu(type: string, props: HostProps): void {
+  // The render-phase check of `focusEntry` (v52) rides on this existing call.
+  focusEntryOf(type, props.focusEntry);
   if (
     props.windowDrag !== undefined &&
     (type !== "View" || props.windowDrag !== true)
@@ -728,6 +743,8 @@ export function createEmitter(
           current.props.focusGroup,
         );
         if (focusGroup) props.focus_group = focusGroup;
+        const focusEntry = focusEntryOf(current.type, current.props.focusEntry);
+        if (focusEntry !== undefined) props.focus_entry = focusEntry;
         const token = current.props.anchor;
         if (token) {
           token.target = current;
@@ -1090,6 +1107,8 @@ export function createEmitter(
       focusGroup?.wrap !== oldFocusGroup?.wrap ||
       focusGroup?.activation !== oldFocusGroup?.activation ||
       columnsOf(focusGroup) !== columnsOf(oldFocusGroup);
+    const focusEntry = focusEntryOf(instance.type, props.focusEntry);
+    const focusEntryChanged = focusEntry !== instance.props.focusEntry;
     const layerChanged = !equalLayer(props.layer, instance.props.layer);
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged
@@ -1399,6 +1418,7 @@ export function createEmitter(
         scrollChanged ||
         listChanged ||
         focusGroupChanged ||
+        focusEntryChanged ||
         splitChanged ||
         splitPaneChanged ||
         outlineRowChanged ||
@@ -1420,6 +1440,9 @@ export function createEmitter(
           : "reset";
       if (focusGroupChanged)
         patch.focus_group = focusGroup ? { set: focusGroup } : "reset";
+      if (focusEntryChanged)
+        patch.focus_entry =
+          focusEntry === undefined ? "reset" : { set: focusEntry };
       if (styleChanged)
         patch.style = Object.keys(style).length ? { set: style } : "reset";
       if (hoverChanged)

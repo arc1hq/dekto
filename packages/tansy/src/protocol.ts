@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 51 as const;
+export const PROTOCOL_VERSION = 52 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -245,6 +245,11 @@ export interface Props {
   table_cell?: TableCell;
   /** View-only native chevron mark (v50). */
   chevron?: Chevron;
+  /**
+   * View-only focus-group entry (v52): the direct child, by position, where Tab and
+   * Shift+Tab enter the group this View declares. Inert without `focus_group`.
+   */
+  focus_entry?: number;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -262,6 +267,7 @@ export type TextNodeProps = Omit<
   | "table"
   | "table_cell"
   | "chevron"
+  | "focus_entry"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -364,6 +370,7 @@ export interface PropsPatch {
   table?: Patch<Table>;
   table_cell?: Patch<TableCell>;
   chevron?: Patch<Chevron>;
+  focus_entry?: Patch<number>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }

@@ -3002,6 +3002,66 @@ test("focusGroup rejects Text before a batch is submitted", () => {
   );
 });
 
+test("focusEntry is sent as declared, patched and reset, and an equal value sends nothing (v52)", () => {
+  const runtime = realm(script);
+  const focusGroup = { columns: 7 };
+  runtime.api.accessible({ view: { focusGroup, focusEntry: 3 } });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({
+    kind: { view: { focus_entry: 3 } },
+  });
+  runtime.api.accessible({ view: { focusGroup, focusEntry: 3 } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.accessible({ view: { focusGroup, focusEntry: 0 } });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_entry: { set: 0 } } },
+  ]);
+  runtime.api.accessible({ view: { focusGroup } });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_entry: "reset" } },
+  ]);
+  // Pressable forwards it like focusGroup.
+  runtime.api.accessible({
+    view: { focusGroup },
+    pressable: { focusGroup, focusEntry: 4294967295 },
+  });
+  runtime.drain();
+  expect(
+    runtime.batches[3]?.ops.some(
+      (op) =>
+        op.op === "patch" &&
+        JSON.stringify(op.props.focus_entry) ===
+          JSON.stringify({ set: 4294967295 }),
+    ),
+  ).toBe(true);
+});
+
+test.each([-1, 2 ** 32, 7.5, "7", null, Number.NaN, Number.POSITIVE_INFINITY])(
+  "invalid focusEntry %j fails before a batch",
+  (focusEntry) => {
+    const runtime = realm(script);
+    runtime.api.accessible({ view: { focusGroup: {}, focusEntry } });
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(0);
+    expect(runtime.errors.flat().join(" ")).toContain(
+      "Invalid focusEntry on View",
+    );
+  },
+);
+
+test("focusEntry rejects Text before a batch is submitted", () => {
+  const runtime = realm(script);
+  runtime.api.accessible({ text: { focusEntry: 0 } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(0);
+  expect(runtime.errors.flat().join(" ")).toContain(
+    "Invalid focusEntry on Text",
+  );
+});
+
 test.each([
   null,
   [],

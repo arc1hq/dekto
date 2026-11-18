@@ -643,7 +643,9 @@ test("DatePicker's field adds at most 906 B gzip, the calendar paths their measu
   // measured the field at 906 B against 903 B with no change to these modules (parts
   // 59,990 B against 59,987 B). Restoring v50's `modal.ts` alone (no appearance read,
   // one fill style) measures 903 B again. The other three paths measured 4,143, 3,454
-  // and 4,305 B, inside their ceilings.
+  // and 4,305 B, inside their ceilings. CAL-ENTRY (v52) measured the field at 906 B
+  // against 902 B on its base (parts 60,087 B against 59,991 B): the shared
+  // `focusEntry` validation and patch, with no change to these modules.
   expect(field).toBeLessThanOrEqual(906);
   // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
   // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
@@ -682,10 +684,15 @@ test("DatePicker's field adds at most 906 B gzip, the calendar paths their measu
   // month folded into the state that records the last value (33, 45 and 29 B).
   // Dark's own today ink (CUA-7) measured 4,198 B, 3,510 B and 4,375 B: one palette
   // entry per appearance, and gzip's window moving the rest by -12 to +11 B.
-  expect(overlay).toBeLessThanOrEqual(4200);
-  expect(calendar).toBeLessThanOrEqual(3525);
+  // CAL-ENTRY (v52) measured 4,236 B, 3,530 B and 4,397 B against 4,197 B, 3,509 B
+  // and 4,375 B on its base. The shared `focusEntry` validation and patch in the op
+  // emitter alone, with the base calendar, measure 4,223 B, 3,529 B and 4,386 B (+26,
+  // +20, +11 B); the calendar's declared entry in place of the moved `selected`, with
+  // the base emitter, 4,198 B, 3,524 B and 4,378 B (+1, +15, +3 B).
+  expect(overlay).toBeLessThanOrEqual(4236);
+  expect(calendar).toBeLessThanOrEqual(3530);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4375);
+  expect(both).toBeLessThanOrEqual(4397);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

@@ -1047,6 +1047,9 @@ impl Renderer {
     }
 
     fn group_entry(&mut self, root: NodeRef<'_>, reverse: bool) -> Option<NodeId> {
+        if let Some(target) = self.declared_entry(root) {
+            return Some(target);
+        }
         // Selection always uses forward order, including on Shift+Tab. Nested
         // selections matter only if fallback actually enters that nested group.
         let mut cursor = next(root, root, Walk::Stops);
@@ -1074,6 +1077,22 @@ impl Renderer {
             };
         }
         can_focus(root).then_some(root.id())
+    }
+
+    /// The stop of the direct child `focus_entry` names (v52), for Tab and Shift+Tab
+    /// alike: the cell itself, a nested group's entry or the first stop inside it, as
+    /// for a grid cell. A group without the declaration costs no visit, so its entry
+    /// walk is exactly the selection rule's. A position past the last child or a cell
+    /// with no stop yields nothing, and the selection rule decides. Each hop is one
+    /// sibling link and one visit, so the cost is linear in the position.
+    fn declared_entry(&mut self, group: NodeRef<'_>) -> Option<NodeId> {
+        let position = props(group)?.focus_entry?;
+        let mut cell = group.children().next()?;
+        for _ in 0..position {
+            self.focus.visits += 1;
+            cell = cell.next_sibling()?;
+        }
+        self.cell_stop(cell)
     }
 
     fn finish_traversal(&mut self, tree: &Tree) {
@@ -1765,6 +1784,10 @@ mod menu_checked_tests;
 #[cfg(test)]
 #[path = "../tests/focus_group.rs"]
 mod focus_group_tests;
+
+#[cfg(test)]
+#[path = "../tests/focus_entry.rs"]
+mod focus_entry_tests;
 
 #[cfg(test)]
 #[path = "../tests/reorder_keys.rs"]

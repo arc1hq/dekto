@@ -1,4 +1,4 @@
-# Tansy protocol version 51
+# Tansy protocol version 52
 
 ## Ownership and transport
 
@@ -2173,7 +2173,8 @@ JS `View.focusGroup` (also forwarded by Pressable) accepts the same optional fie
 The emitter fills all defaults before comparing and sending; removal sends reset,
 and an equal canonical declaration sends nothing. Text rejects this prop at both
 the type and runtime boundaries. Natively, a group is one Tab stop entered on its
-checked, then selected, member (else first/last); arrow keys along its orientation,
+declared `focus_entry` cell (Version 52), else its checked, then selected, member
+(else first/last); arrow keys along its orientation,
 Home and End move within it (wrapping when declared); `activation: "automatic"`
 presses the newly focused member; its orientation is published to accessibility.
 See docs/gpui.md (SEG-2, SEG-3, SEG-4).
@@ -3363,3 +3364,56 @@ records the contract change in what native draws for it.
   app in Dark therefore shows near-white text on the Dark window colour. A host that
   sets `Options.background` gets exactly that colour in every appearance, white
   included; text it draws there follows the rule above.
+
+## Version 52: focus-group entry cell
+
+Host interface remains 3. Version 51 bundles and hosts are incompatible with version 52.
+This amends the Version 32 `focus_group` entry rule. There is no new op, event, error
+code or host channel. `Props` stays 64 bytes and `PropsPatch` 120: the declaration
+lives in the shared rare View declarations and their patch.
+
+```json
+{ "focus_group": { "columns": 7 }, "focus_entry": 2 }
+```
+
+- **Shape.** View-only `focus_entry` is an integer in `0..=4294967295` (a u32): the
+  position, among the View's direct children, of the cell where Tab and Shift+Tab enter
+  the group the View declares. Hidden children and children with no focus stop count
+  as positions, as Version 47 grid cells do. Without `focus_group` it is inert.
+  Absence keeps the Version 32 rule.
+- **Decode.** Negative, too large, fractional, string, `null`, boolean, array and
+  object values fail decode in create props and in a patch `set`, in both languages,
+  through the existing decode path. The patch is `"keep"`, `"reset"` (no entry) or
+  `{"set": N}`; a bare number, `null` and other strings fail decode.
+- **Kinds.** Text and the leaf kinds have no `focus_entry` key, so a create naming it
+  fails decode, and a Rust-built non-View carrying one fails with `kind`. A non-keep
+  patch on any kind but View, on a root or on Raw is an apply `kind` error.
+- **Changes.** A real change sets `NodeChange::focus_group`, which reports both
+  declarations; equal values, keep and net-zero changes set nothing. It is no layout,
+  paint or accessibility change: nothing is published. Atomic rollback restores the
+  previous value.
+- **Native rule.** On entry into a group (Tab, Shift+Tab, a blocking scope that is
+  itself a group, modal initial focus, an arrow onto a nested group), the cell at the
+  declared position is tried first, for both directions alike. Its stop is a grid
+  cell's: the cell itself, a nested group's entry, or the first stop inside it in
+  forward pre-order. A nested group's own `focus_entry` applies only when that group is
+  entered; positions count the declaring View's children only. A position past the
+  last child, or a cell with no stop (hidden, unfocusable, closed, passive), yields
+  nothing, and the Version 32 rule decides unchanged: the first focusable checked or
+  selected member in forward order, else the first stop (Shift+Tab: the last).
+- **Cost.** A group without the declaration costs exactly the Version 32 walks, with no
+  extra visit. A declared one costs one sibling hop per position plus the cell's stop,
+  bounded by the number of children whatever the position, and never a scan of the
+  group. Nothing runs outside entry.
+- **JS.** `View.focusEntry` (also forwarded by Pressable) has the same rules. Text has
+  no such prop at the type boundary; at runtime a non-View, or a value that is not a
+  u32, throws `Invalid focusEntry on <type>`: in the render phase for a new node, so
+  before any batch, and at commit for an update. The emitter sends the
+  value when declared, `"reset"` when removed, and nothing when unchanged.
+  `DateCalendar` declares it on its grid only while the grid is paged away from the
+  value's month: the shown month's first day in range. The value's cell keeps
+  `selected` (and its v49 accent) throughout.
+- **Shared fixture.** `fixtures/protocol/focus-entry.json` holds the accept cases
+  (create with and without a group, set to 4294967295, keep, reset), a Text patch that
+  fails with `kind` and rolls back an earlier op, and the reject cases, each in a create
+  and in a patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.

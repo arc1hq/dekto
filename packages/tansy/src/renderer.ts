@@ -70,6 +70,13 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
   dropStyle?: StyleInput<ViewStyle>;
   /** Declares native group navigation; defaults to both axes, wrapping, manual activation. */
   focusGroup?: import("./protocol.js").FocusGroup;
+  /**
+   * With `focusGroup`: the position, among this View's children, of the cell where
+   * Tab and Shift+Tab enter the group, such as a calendar's day. Hidden children
+   * count. When that cell has no focus stop, the group enters on its checked or
+   * selected member, else its first (Shift+Tab: last) stop.
+   */
+  focusEntry?: number;
   children?: ReactNode;
   style?: StyleInput<ViewStyle>;
   /**
