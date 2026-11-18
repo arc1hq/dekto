@@ -27,7 +27,6 @@ fn empty_index_and_queries_outside_metadata() {
         assert_eq!(bounded(0, || index.drawable_active(row)), None);
         assert_eq!(bounded(0, || index.next_boundary(row)), None);
         assert_eq!(bounded(0, || index.non_item_rank(row)), 0);
-        assert_eq!(bounded(0, || index.item_rank(row)), ItemRank(row.0));
         assert!(!bounded(0, || index.set_drawable(row, false)));
     }
 }
@@ -59,7 +58,6 @@ fn headers_terminate_intervals_but_decorations_do_not() -> Result<(), ValueError
     assert_eq!(index.next_boundary(LogicalRow(0)), Some(LogicalRow(5)));
     assert_eq!(index.non_item_rank(LogicalRow(9)), 5);
     assert_eq!(index.non_item_rank(LogicalRow(12)), 5);
-    assert_eq!(index.item_rank(LogicalRow(12)), ItemRank(7));
     assert!(!index.set_drawable(LogicalRow(3), false));
     assert!(!index.set_drawable(LogicalRow(1_000_000), false));
     Ok(())
@@ -73,7 +71,6 @@ fn sticky_items_have_predecessor_semantics_and_remain_items() -> Result<(), Valu
     assert_eq!(index.active(LogicalRow(7)), Some(LogicalRow(4)));
     assert_eq!(index.next_boundary(LogicalRow(4)), Some(LogicalRow(8)));
     assert_eq!(index.non_item_rank(LogicalRow(100)), 0);
-    assert_eq!(index.item_rank(LogicalRow(100)), ItemRank(100));
     assert!(index.set_drawable(LogicalRow(8), false));
     assert_eq!(index.active(LogicalRow(9)), Some(LogicalRow(8)));
     assert_eq!(index.drawable_active(LogicalRow(9)), None);
@@ -203,10 +200,6 @@ fn seeded_random_tables_match_linear_model_through_maximum_metadata_size() -> Re
             assert_eq!(
                 bounded(count, || index.non_item_rank(row)),
                 expected.non_items
-            );
-            assert_eq!(
-                bounded(count, || index.item_rank(row)),
-                ItemRank(row.0 - expected.non_items)
             );
         }
     }

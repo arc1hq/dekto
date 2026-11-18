@@ -260,11 +260,9 @@ impl RowIndex {
         self.sticky.as_ref().and_then(|state| state.placement)
     }
 
-    /// Builds counts in O(n) with zero extents, for model tests of visibility.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "native lists always build with their extents")
-    )]
+    /// Builds counts in O(n) with zero extents. Test-only: model tests of visibility
+    /// need no geometry, while native lists always build with their extents.
+    #[cfg(test)]
     pub(super) fn build(rows: impl Iterator<Item = (NodeId, bool)>) -> Self {
         Self::build_extents(rows.map(|(id, visible)| (id, visible, 0.0)))
     }

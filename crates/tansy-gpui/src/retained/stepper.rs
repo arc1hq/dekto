@@ -123,24 +123,6 @@ impl Renderer {
             .map(|hold| hold.direction)
     }
 
-    /// Hover half from the current pointer and last painted geometry, without tracking.
-    // Unused by paint: the ST-0 captures show no hover look on an NSStepper arrow.
-    #[allow(dead_code)]
-    pub(crate) fn stepper_hovered_half(&self, tree: &Tree, id: NodeId) -> Option<StepperDirection> {
-        if !self.interaction.hovered.contains(id) || declaration(tree, id)?.disabled {
-            return None;
-        }
-        let position = self.interaction.pointer?;
-        let (bounds, divider) = self.stepper_geometry(tree, id)?;
-        bounds
-            .contains(&position)
-            .then_some(if position.y < divider {
-                StepperDirection::Increment
-            } else {
-                StepperDirection::Decrement
-            })
-    }
-
     /// The held Stepper and the half paint shows pressed, if any.
     pub(super) fn stepper_pressed(&self) -> Option<(NodeId, StepperDirection)> {
         let id = self.stepper_hold.as_ref()?.node;

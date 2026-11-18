@@ -531,8 +531,9 @@ impl InputState {
         nearest_grapheme(&shaped.line, text, local)
     }
 
-    /// Window x of the caret before UTF-16 offset `offset`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
+    /// Window x of the caret before UTF-16 offset `offset`. Test-only: tests probe the
+    /// painted line geometry through it; no production path asks for a bare caret x.
+    #[cfg(test)]
     pub(super) fn x_for_utf16(
         &self,
         edit: &EditState,
@@ -636,9 +637,10 @@ impl InputState {
         ))
     }
 
-    /// The caret bar at the selection head in window coordinates, for IME candidate
-    /// placement. `None` when the latest frame did not paint the current text.
-    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
+    /// The caret bar at the selection head in window coordinates. `None` when the
+    /// latest frame did not paint the current text. Test-only: tests observe the
+    /// painted caret through it; IME placement goes through the range bounds instead.
+    #[cfg(test)]
     pub(super) fn caret_bounds(&self, edit: &EditState, frame: u64) -> Option<Bounds<Pixels>> {
         let (placement, shaped) = self.current(edit, frame)?;
         Some(Self::caret_rect(placement, shaped, edit.selection().head.0))

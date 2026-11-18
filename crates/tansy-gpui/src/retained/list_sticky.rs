@@ -139,7 +139,8 @@ impl StickyIndex {
 
     /// Drawable governing marker, with no fallback across a hidden/empty boundary.
     /// One binary search and one visibility probe suffice even for 10,000 hidden
-    /// markers. Callers must update visibility when collapse or extent changes.
+    /// markers. Test-only: it lets tests observe the flag `set_drawable` records;
+    /// sticky selection checks the row's visibility and extent itself instead.
     #[cfg(test)]
     pub(super) fn drawable_active(&self, row: LogicalRow) -> Option<LogicalRow> {
         self.governing(row)
@@ -154,7 +155,9 @@ impl StickyIndex {
     }
 
     /// First header boundary or sticky item strictly after `row`. Decorations
-    /// never push a marker. Hidden and zero-extent boundaries still do.
+    /// never push a marker. Hidden and zero-extent boundaries still do. Test-only:
+    /// an independent check of the successor `interval` returns, which also answers
+    /// for rows that no sticky marker governs.
     #[cfg(test)]
     pub(super) fn next_boundary(&self, row: LogicalRow) -> Option<LogicalRow> {
         let position = partition(&self.boundaries, |boundary| boundary.row <= row);
@@ -211,12 +214,6 @@ impl StickyIndex {
         #[allow(clippy::cast_possible_truncation)]
         let rank = rank as u32;
         rank
-    }
-
-    /// Number of declared item rows strictly before `row`, including hidden rows.
-    /// Sticky items retain item membership. This is not a visible-layout rank.
-    pub(super) fn item_rank(&self, row: LogicalRow) -> ItemRank {
-        ItemRank(row.0 - self.non_item_rank(row))
     }
 }
 

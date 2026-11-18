@@ -42,11 +42,9 @@ mod list_binding;
 mod list_index;
 mod list_logical;
 mod list_selection;
-mod outline;
-// SEC-4 exposes queries for the subsequent sticky realization stage (S5).
-#[allow(dead_code)]
 mod list_sticky;
 mod nodes;
+mod outline;
 mod paint;
 mod popover;
 mod scroll;
