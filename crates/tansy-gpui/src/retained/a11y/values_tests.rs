@@ -1,5 +1,5 @@
 //! Declared values are separate from names and never replace native control state.
-use super::semantics::{children, declared, load, node, paragraph, text, view, with};
+use super::semantics_tests::{children, declared, load, node, paragraph, text, view, with};
 use super::tests::{create, id, tree};
 use super::*;
 use tansy_core::{AccessibilityValue, Kind, Props, SliderProps, TextInputProps};
