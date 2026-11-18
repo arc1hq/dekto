@@ -138,8 +138,31 @@ fn ops(windowed: bool) -> Vec<Op> {
 }
 
 fn native(windowed: bool) -> Result<crate::headless::Headless, Box<dyn std::error::Error>> {
+    native_with(windowed, false)
+}
+
+/// An input laid out right under the input, so the popup's first row lies over it.
+const UNDER: u64 = 65_560;
+
+/// `native`, with `under` adding a `TextInput` beneath the popup's first row.
+fn native_with(
+    windowed: bool,
+    under: bool,
+) -> Result<crate::headless::Headless, Box<dyn std::error::Error>> {
     let mut native = crate::headless::Headless::new()?;
     let mut operations = ops(windowed);
+    if under {
+        operations.extend([
+            Op::Create {
+                id: id(UNDER),
+                kind: Kind::TextInput(Box::new(TextInputProps {
+                    value: Some(String::new()),
+                    ..TextInputProps::default()
+                })),
+            },
+            append(0, UNDER),
+        ]);
+    }
     for operation in &mut operations {
         if let Op::Create { id: node, kind, .. } = operation {
             let properties = match kind {
@@ -147,7 +170,7 @@ fn native(windowed: bool) -> Result<crate::headless::Headless, Box<dyn std::erro
                 Kind::TextInput(input) => &mut input.props,
                 _ => continue,
             };
-            let height = if *node == id(65536) || *node == id(65537) {
+            let height = if *node == id(65536) || *node == id(65537) || *node == id(UNDER) {
                 24.0
             } else {
                 40.0
@@ -212,6 +235,50 @@ fn press_selects_release_commits_once_in_order_without_moving_focus() -> TestRes
     assert!(native.painted_bounds(id(65538)).is_none());
     native.release(position);
     assert!(native.take_events().is_empty());
+    Ok(())
+}
+
+/// CB-FIX-5's probe for CUA-5 C5-1: a row lying over another input highlights and
+/// commits exactly as a row over empty page does, and the input beneath gets nothing.
+#[test]
+fn a_row_over_another_input_tracks_and_commits_like_any_row() -> TestResult {
+    for (under, index) in [(false, 0_u16), (true, 0), (true, 1)] {
+        let mut native = native_with(false, under)?;
+        let position = row(&mut native, index)?;
+        let beneath = native.painted_bounds(id(UNDER));
+        assert_eq!(under, beneath.is_some());
+        if let Some(beneath) = beneath.filter(|_| index == 0) {
+            assert!(position.1 >= beneath.y && position.1 < beneath.y + beneath.height);
+        }
+        native.move_pointer(position);
+        let events = native.take_events();
+        assert!(
+            matches!(events.as_slice(), [Event { kind: EventKind::SelectionChange(selection), .. }] if selection.cursor == Some(u32::from(index))),
+            "under={under} row {index}: {events:?}"
+        );
+        native.press_down(position);
+        assert!(native.take_events().is_empty());
+        assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+        native.release(position);
+        assert_eq!(
+            native.take_events(),
+            vec![
+                Event {
+                    node: id(65539),
+                    kind: EventKind::RowAction(RowAction {
+                        row: id(65540 + u64::from(index)),
+                        index: u32::from(index),
+                    })
+                },
+                Event {
+                    node: id(65538),
+                    kind: EventKind::RequestClose
+                },
+            ],
+            "under={under} row {index}"
+        );
+        assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    }
     Ok(())
 }
 

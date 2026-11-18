@@ -47,6 +47,14 @@
 //! presses, cursors and context-menu presses never see it, so it occludes nothing and
 //! a disabled node without pointer interest stays transparent to them.
 //!
+//! A shown passive popover (a `ComboBox` popup) records its placed box as an ordinary
+//! occluding region right before its content, so it lies above everything painted
+//! before it. Hover, presses, cursors and context-menu presses over it resolve to the
+//! popover or a region inside it, as over any opaque surface, and the box also stops
+//! wheel input from reaching scroll containers painted before it. It takes no press and
+//! consumes none: unlike a blocking popover's box it leaves light dismiss and focus to
+//! their own rules.
+//!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
 use super::{
@@ -237,6 +245,15 @@ fn cell_of(offset: Pixels, limit: usize) -> usize {
     ((offset / CELL).floor().max(0.0) as usize).min(limit - 1)
 }
 
+/// A passive popover's box, which wheel input inside it does not cross to the scroll
+/// containers painted before it.
+struct WheelBarrier {
+    /// The box clipped to the viewport.
+    bounds: Bounds<Pixels>,
+    /// How many scroll containers were recorded before it: it lies above those.
+    above: u32,
+}
+
 /// Index of a scroll region in paint order within one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ScrollerIndex(u32);
@@ -265,6 +282,8 @@ pub(super) struct HitIndex {
     disclosures: Vec<PaintedDisclosure>,
     /// Disabled boxes painted this frame, in paint order; empty without disabled nodes.
     disabled: Vec<DisabledBox>,
+    /// Passive popover boxes painted this frame; empty without a shown passive popover.
+    wheel_barriers: Vec<WheelBarrier>,
 }
 
 impl HitIndex {
@@ -298,6 +317,7 @@ impl HitIndex {
         self.grid = None;
         self.disclosures.clear();
         self.disabled.clear();
+        self.wheel_barriers.clear();
     }
 
     /// The window's content mask for this frame, the outermost clip.
@@ -448,6 +468,23 @@ impl HitIndex {
             .role = Role::PopoverBox;
     }
 
+    /// Records passive popover `node`'s placed box, `bounds`, as an opaque surface over
+    /// everything painted before it. Hover, presses, cursors and context-menu presses
+    /// there resolve to the popover or a region inside it, never to what lies beneath,
+    /// and wheel input there reaches only scroll containers painted inside it. Unlike
+    /// `popover_box` it is an ordinary region: no press is consumed before normal
+    /// handling, so a row with no region of its own resolves through `scroll_chain` to
+    /// its list, which the popover encloses (`Renderer::list_press_target`).
+    pub(super) fn passive_popover_box(&mut self, node: NodeId, bounds: Bounds<Pixels>) {
+        self.occlude_sticky(node, bounds, self.viewport);
+        let above = u32::try_from(self.scrollers.len())
+            .unwrap_or_else(|_| unreachable!("core caps nodes far below u32::MAX"));
+        self.wheel_barriers.push(WheelBarrier {
+            bounds: bounds.intersect(&self.viewport),
+            above,
+        });
+    }
+
     /// Only the topmost region can consume a popover press; descendants win normally.
     pub(super) fn popover_press(&mut self, position: Point<Pixels>) -> Option<PopoverPress> {
         let index = self.under(position).first().copied()?;
@@ -583,8 +620,9 @@ impl HitIndex {
     }
 
     /// The scroll containers wheel input at `position` is offered to, innermost first:
-    /// the topmost painted container under the pointer, then each enclosing one.
-    /// O(painted scroll containers), once per wheel event.
+    /// the topmost painted container under the pointer, then each enclosing one. None
+    /// when that container lies under a passive popover's box containing `position`.
+    /// O(painted scroll containers + passive popover boxes), once per wheel event.
     pub(super) fn scroll_chain(&self, position: Point<Pixels>) -> Vec<Ticket> {
         let mut chain = Vec::new();
         if !self.viewport.contains(&position) {
@@ -594,7 +632,12 @@ impl HitIndex {
             .scrollers
             .iter()
             .rposition(|region| region.bounds.contains(&position))
-            .filter(|index| *index >= self.scroll_floor);
+            .filter(|index| *index >= self.scroll_floor)
+            .filter(|index| {
+                !self.wheel_barriers.iter().any(|barrier| {
+                    barrier.above as usize > *index && barrier.bounds.contains(&position)
+                })
+            });
         while let Some(index) = next {
             let Some(region) = self.scrollers.get(index) else {
                 unreachable!("outer links name earlier regions of the same frame");
@@ -923,6 +966,10 @@ impl super::Renderer {
         Some((list, self.list_row_at(tree, list, position)))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/popover_hit.rs"]
+mod popover_hit_tests;
 
 #[cfg(test)]
 mod size_tests {

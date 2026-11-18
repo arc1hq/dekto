@@ -1749,14 +1749,20 @@ fn place_popover(
     )?;
     context.parent = placed.origin;
     let placement = placed.layout;
-    if blocks {
+    let passive = popover.passive();
+    if blocks || passive {
         let snapped = layout::snapped(
             context.parent.x + placement.x,
             context.parent.y + placement.y,
             placement,
             traversal.scale,
         );
-        traversal.hits.popover_box(state.id, snapped);
+        if blocks {
+            traversal.hits.popover_box(state.id, snapped);
+        } else {
+            // A passive popup is opaque to the pointer without blocking the window.
+            traversal.hits.passive_popover_box(state.id, snapped);
+        }
     }
     // Pinned enters take an absolute origin; descendants inherit the translation.
     context.parent.x += placement.x;

@@ -6549,3 +6549,76 @@ an on-screen check. That Dock Quit sends this event, rather than calling `termin
 comes from the event's documented role, not a measurement. `AppKit`'s default handler
 also does work that Tansy does not use: it consults `NSDocumentController` and passes
 the quit reason on. Tansy's replacement drops both.
+
+## A passive popover occludes what lies under it (POP-HIT, CUA-5 C5-1)
+
+**Cause.** `place_popover` recorded a hit box only for the topmost blocking popover.
+A passive one (the ComboBox popup, `navigation: "none"`) recorded nothing, and its
+rows (plain Views and Text) record no region of their own. Every hit query over the
+popup therefore resolved to whatever was painted beneath it. A row over a TextInput
+then made `list_press_target` refuse the press: no hover highlight, no `row_action`,
+and the popup stayed open. A row over a Button pressed the Button.
+
+**Fix.** `place_popover` now records the passive popover's snapped placed box, the
+same box the blocking path records, with `HitIndex::passive_popover_box`. It is an
+ordinary occluding region (`Role::Plain`, no press) whose node is the popover. It is
+recorded right before the popover's own visit, so it lies above everything painted
+before it and below the popover's content and later layers. Consequences:
+
+- Hover, cursor, tooltip owner, file-drop target and the press, slider, stepper and
+  divider steps resolve to the popover there, or to a region inside it, never to a
+  node beneath.
+- A row with no region resolves through `scroll_chain` to its list. The popover
+  encloses that list, so `list_press_target` passes its enclosure check, and hover
+  highlight, press and release commit as over empty page.
+- Press-down marks nothing beneath. Context-menu presses stop at the box.
+- A window-drag claim walks from the popover, meets its layer and claims nothing.
+- Not `Role::PopoverBox`: `consume_layer_press` absorbs no press on it, light dismiss
+  of a passive popup is unchanged (`passive_outside_press` still uses painted
+  geometry), and there is no focus scope. Pointer focus keeps its `passive_at` guard.
+
+**Wheel.** `scroll_chain` reads scroll containers, not regions, so the box also records
+a `WheelBarrier`: its bounds and how many scroll containers were recorded before it.
+Wheel input inside the box whose topmost container was painted before the box gets an
+empty chain. The popup's own list is painted after the box and still scrolls. A modal's
+window-wide `scroll_floor` was not used, because it would stop wheel input everywhere.
+
+**Layer order.** A passive popup painted above a blocking popover lies above that
+popover's full-window dismiss region. A press on the popup is not the blocking layer's
+outside, so it no longer light-dismisses it. A newer modal or blocking popover painted
+later lies above the passive box, as before.
+
+**Cost.** One 56-byte region and one 20-byte barrier per frame per shown passive
+popover, both only on the cold `place_popover` path. Nothing changes without one: the
+barrier vector stays empty, and `scroll_chain`'s extra check is one empty-slice `any`
+per wheel event. The region adds at most `LARGE_CELLS` grid entries, or one entry in
+the large list. The per-node paint loop is untouched. Not timed, because release
+builds were out of scope.
+
+**Tests.** `tests/popover_hit.rs` (module of `hit.rs`) checks these cases over a page
+holding a TextInput and a pressable View under the popup:
+
+- a row over the TextInput highlights (`SelectionChange`), shows the arrow, takes no
+  hover or press beneath and commits `RowAction` then `RequestClose`;
+- a row over the pressable never presses it;
+- the padding presses, hovers and focuses nothing and keeps the popup open;
+- wheel over the padding never scrolls the page, the list still scrolls, and the page
+  scrolls again there once the popup is gone;
+- presses outside close the popup and reach what they hit, exactly as before;
+- `HitIndex`-level: context-menu, hover and press stop at the box and
+  `popover_press` consumes nothing; a passive box above a blocking popover is not
+  its outside.
+
+`combobox_pointer.rs` now carries CB-FIX-5's probe as
+`a_row_over_another_input_tracks_and_commits_like_any_row`. Without the
+`place_popover` change, every end-to-end case fails except the two "outside"
+controls. Without the per-frame barrier clear, the wheel test fails.
+
+**Not covered by the index.** Overlay scroll-indicator hover strips
+(`indicator.rs`, `Indicators::hover`) test raw geometry, so a page indicator under the
+popup is still held visible while the pointer is over the popup. This is visual only.
+There is no native accessibility hit test to fix.
+
+**On-screen only.** The CUA-5 C5-1 repro (completing Fruit field, click Cherry over
+the Catalogue input), the arrow cursor and row highlight over rows that lie over
+inputs, and wheel over the popup padding against a scrolled gallery.
