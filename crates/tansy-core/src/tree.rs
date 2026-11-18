@@ -740,35 +740,10 @@ pub struct Tree {
     // Empty outside apply; retain the allocation so tiny commits avoid journal malloc.
     journal: Vec<Undo>,
     ids: NodeMap<Slot>,
-    // Inputs that received `set_input_state` in the batch being applied. Empty outside
-    // apply; the allocation is retained across commits like the journal's.
-    requested: NodeSet,
-    scroll_requested: NodeSet,
-    scrolls: Vec<crate::ListScroll>,
-    metadata_touched: NodeSet,
+    batch: BatchState,
     // Counts only nonempty list parents, including detached subtrees.
     child_counts: ListChildCounts,
-    selection_requests: Vec<crate::ListSelectionRequest>,
-    selection_requested: NodeSet,
-    // Panes that received `set_split_pane` in the batch being applied; empty outside apply.
-    split_requested: NodeSet,
-    split_requests: Vec<NodeId>,
-    split_touched: NodeSet,
-    // Nodes that may hold an `outline_row` whose final parent is unverified: created or
-    // set with one, or detached from an outline list. Empty outside apply.
-    outline_rows_touched: NodeSet,
-    // Lists whose `outline` flag was removed in this batch; their final children must
-    // carry no `outline_row`. Empty outside apply.
-    outline_lists_touched: NodeSet,
-    // Views whose table shape may have changed: created or set with `table`, whose
-    // children changed, or a direct child of which changed `split` or `list`. Entries
-    // may have lost the declaration or died since. Empty outside apply.
-    tables_touched: NodeSet,
     panes: crate::split::PaneStates,
-    rows_children_changed: NodeSet,
-    selection_edges: Vec<SelectionEdge>,
-    rows_requested: NodeSet,
-    rows_touched: NodeSet,
     rows: NodeMap<crate::ListRowsState>,
     selections: NodeMap<crate::ListSelection>,
     total_selection_ranges: usize,
@@ -779,6 +754,181 @@ pub struct Tree {
     text_bytes: usize,
     image_bytes: usize,
     list_metadata_entries: usize,
+}
+
+/// State that lives only while one batch is applied: empty outside `apply`, with its
+/// allocations retained across commits like the journal's. Each part has one role,
+/// and a new field must pick one, which puts it under `is_empty`.
+#[derive(Debug, Clone, Default)]
+struct BatchState {
+    requests: Requests,
+    touched: Touched,
+    outputs: Outputs,
+}
+
+impl BatchState {
+    fn is_empty(&self) -> bool {
+        self.requests.is_empty() && self.touched.is_empty() && self.outputs.is_empty()
+    }
+}
+
+/// Requests the batch's ops admitted, at most one per node and kind. Cleared at the end
+/// of every batch, accepted or not.
+#[derive(Debug, Clone, Default)]
+struct Requests {
+    /// Targets of `Op::SetInputState`, `Op::SetSliderValue` and `Op::SetStepperValue`.
+    values: NodeSet,
+    /// Targets of `Op::ScrollList`.
+    scrolls: NodeSet,
+    /// Targets of `Op::SetListSelection`.
+    selections: NodeSet,
+    /// `Op::SetListSelection` requests, applied once every op has run.
+    selection_queue: Vec<crate::ListSelectionRequest>,
+    /// Targets of `Op::SetSplitPane`.
+    splits: NodeSet,
+    /// Targets of `Op::ListRows`.
+    rows: NodeSet,
+}
+
+impl Requests {
+    fn is_empty(&self) -> bool {
+        let Self {
+            values,
+            scrolls,
+            selections,
+            selection_queue,
+            splits,
+            rows,
+        } = self;
+        values.is_empty()
+            && scrolls.is_empty()
+            && selections.is_empty()
+            && selection_queue.is_empty()
+            && splits.is_empty()
+            && rows.is_empty()
+    }
+
+    fn clear(&mut self) {
+        let Self {
+            values,
+            scrolls,
+            selections,
+            selection_queue,
+            splits,
+            rows,
+        } = self;
+        values.clear();
+        scrolls.clear();
+        selections.clear();
+        selection_queue.clear();
+        splits.clear();
+        rows.clear();
+    }
+}
+
+/// Nodes that ops, `link` and `detach` marked for a batch-end check. Rollback's own
+/// `link` and `detach` mark them again, so rollback clears them once it has run.
+#[derive(Debug, Clone, Default)]
+struct Touched {
+    /// Splits whose direct children changed.
+    splits: NodeSet,
+    /// Views whose table shape may have changed: created or set with `table`, whose
+    /// children changed, or a direct child of which changed `split` or `list`. Entries
+    /// may have lost the declaration or died since.
+    tables: NodeSet,
+    /// Nodes that may hold an `outline_row` whose final parent is unverified: created
+    /// or set with one, or detached from an outline list.
+    outline_rows: NodeSet,
+    /// Lists whose `outline` flag was removed in this batch; their final children must
+    /// carry no `outline_row`.
+    outline_lists: NodeSet,
+    /// Fixed selectable lists whose children changed.
+    rows_children: NodeSet,
+    /// Lists whose row metadata must be checked against their final rows.
+    metadata: NodeSet,
+    /// Windowed lists whose rows state or child count changed.
+    rows: NodeSet,
+}
+
+impl Touched {
+    fn is_empty(&self) -> bool {
+        let Self {
+            splits,
+            tables,
+            outline_rows,
+            outline_lists,
+            rows_children,
+            metadata,
+            rows,
+        } = self;
+        splits.is_empty()
+            && tables.is_empty()
+            && outline_rows.is_empty()
+            && outline_lists.is_empty()
+            && rows_children.is_empty()
+            && metadata.is_empty()
+            && rows.is_empty()
+    }
+
+    fn clear(&mut self) {
+        let Self {
+            splits,
+            tables,
+            outline_rows,
+            outline_lists,
+            rows_children,
+            metadata,
+            rows,
+        } = self;
+        splits.clear();
+        tables.clear();
+        outline_rows.clear();
+        outline_lists.clear();
+        rows_children.clear();
+        metadata.clear();
+        rows.clear();
+    }
+}
+
+/// What an accepted batch hands to its `ChangeSet`; a failed batch discards it.
+#[derive(Debug, Clone, Default)]
+struct Outputs {
+    /// Admitted `Op::ScrollList` requests.
+    scrolls: Vec<crate::ListScroll>,
+    /// Panes whose `Op::SetSplitPane` request was admitted.
+    splits: Vec<NodeId>,
+    /// Rows that joined, left or moved within a selectable list.
+    selection_edges: Vec<SelectionEdge>,
+}
+
+impl Outputs {
+    fn is_empty(&self) -> bool {
+        let Self {
+            scrolls,
+            splits,
+            selection_edges,
+        } = self;
+        scrolls.is_empty() && splits.is_empty() && selection_edges.is_empty()
+    }
+
+    fn clear(&mut self) {
+        let Self {
+            scrolls,
+            splits,
+            selection_edges,
+        } = self;
+        scrolls.clear();
+        splits.clear();
+        selection_edges.clear();
+    }
+
+    /// Moves the accepted batch's queued scroll and split requests and its selection
+    /// edge records into `changes`, leaving the per-batch buffers empty.
+    fn hand_off(&mut self, changes: &mut ChangeSet) {
+        changes.list_scrolls.append(&mut self.scrolls);
+        changes.selection_edges = std::mem::take(&mut self.selection_edges);
+        changes.split_requests.append(&mut self.splits);
+    }
 }
 
 /// Tree totals a failed batch restores; the journal restores everything else.
@@ -792,22 +942,42 @@ struct Totals {
 
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
-        // Reusable scratch allocations and marks are not retained application state.
-        self.declarations == other.declarations
-            && self.child_counts == other.child_counts
-            && self.list_metadata_entries == other.list_metadata_entries
-            && self.rows == other.rows
-            && self.panes == other.panes
-            && self.selections == other.selections
-            && self.total_selection_ranges == other.total_selection_ranges
-            && self.slots == other.slots
-            && self.ids == other.ids
-            && self.free == other.free
-            && self.roots == other.roots
-            && self.high_water == other.high_water
-            && self.revision == other.revision
-            && self.text_bytes == other.text_bytes
-            && self.image_bytes == other.image_bytes
+        let Self {
+            declarations,
+            slots,
+            // Reusable scratch allocations and marks are not retained application state.
+            marks: _,
+            journal: _,
+            batch: _,
+            ids,
+            child_counts,
+            panes,
+            rows,
+            selections,
+            total_selection_ranges,
+            free,
+            roots,
+            high_water,
+            revision,
+            text_bytes,
+            image_bytes,
+            list_metadata_entries,
+        } = self;
+        *declarations == other.declarations
+            && *child_counts == other.child_counts
+            && *list_metadata_entries == other.list_metadata_entries
+            && *rows == other.rows
+            && *panes == other.panes
+            && *selections == other.selections
+            && *total_selection_ranges == other.total_selection_ranges
+            && *slots == other.slots
+            && *ids == other.ids
+            && *free == other.free
+            && *roots == other.roots
+            && *high_water == other.high_water
+            && *revision == other.revision
+            && *text_bytes == other.text_bytes
+            && *image_bytes == other.image_bytes
     }
 }
 
@@ -1211,7 +1381,10 @@ impl Tree {
         let mut journal = std::mem::take(&mut self.journal);
         debug_assert!(journal.is_empty());
         journal.reserve(batch.ops.len());
-        self.debug_assert_scratch_empty();
+        debug_assert!(
+            self.batch.is_empty(),
+            "per-batch state survived the last apply"
+        );
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
                 self.abort(journal, saved);
@@ -1228,66 +1401,30 @@ impl Tree {
             self.abort(journal, saved);
             return Err(fail(reason));
         }
-        self.clear_requests();
+        self.batch.requests.clear();
+        self.batch.touched.clear();
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
-        self.hand_off_requests(&mut changes);
+        self.batch.outputs.hand_off(&mut changes);
         changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
         Ok(changes)
     }
 
-    /// Per-batch request scratch starts every apply empty.
-    fn debug_assert_scratch_empty(&self) {
-        debug_assert!(self.requested.is_empty());
-        debug_assert!(self.scrolls.is_empty());
-        debug_assert!(self.scroll_requested.is_empty());
-        debug_assert!(self.split_requested.is_empty());
-        debug_assert!(self.split_requests.is_empty());
-        debug_assert!(self.split_touched.is_empty());
-        debug_assert!(self.outline_rows_touched.is_empty());
-        debug_assert!(self.outline_lists_touched.is_empty());
-        debug_assert!(self.tables_touched.is_empty());
-    }
-
-    fn clear_requests(&mut self) {
-        self.metadata_touched.clear();
-        self.rows_requested.clear();
-        self.rows_children_changed.clear();
-        self.selection_requests.clear();
-        self.selection_requested.clear();
-        self.split_requested.clear();
-        self.split_touched.clear();
-        self.outline_rows_touched.clear();
-        self.outline_lists_touched.clear();
-        self.tables_touched.clear();
-        self.rows_touched.clear();
-        self.requested.clear();
-        self.scroll_requested.clear();
-    }
-
-    /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
-    /// back and restores the totals saved before its first op.
-    /// Moves the accepted batch's queued scroll and split requests and its selection
-    /// edge records into `changes`, leaving the per-batch buffers empty.
-    fn hand_off_requests(&mut self, changes: &mut ChangeSet) {
-        changes.list_scrolls.append(&mut self.scrolls);
-        changes.selection_edges = std::mem::take(&mut self.selection_edges);
-        changes.split_requests.append(&mut self.split_requests);
-    }
-
+    /// Undoes a failed batch: clears the per-batch state, rolls the journal back and
+    /// restores the totals saved before its first op.
     fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
-        self.clear_requests();
-        self.scrolls.clear();
-        self.split_requests.clear();
+        // Cleared before rollback, whose `detach` reads `touched.outline_lists`.
+        self.batch.requests.clear();
+        self.batch.touched.clear();
+        self.batch.outputs.clear();
         self.rollback(&mut journal);
         self.journal = journal;
         self.high_water = saved.high_water;
         self.text_bytes = saved.text_bytes;
         self.image_bytes = saved.image_bytes;
         self.list_metadata_entries = saved.list_metadata_entries;
-        self.metadata_touched.clear();
     }
 
     /// Retained sparse entries across all live lists, including detached lists.
@@ -1297,7 +1434,9 @@ impl Tree {
     }
 
     fn metadata_mismatch(&self) -> Option<NodeId> {
-        self.metadata_touched
+        self.batch
+            .touched
+            .metadata
             .iter()
             .copied()
             .filter(|id| {
@@ -1345,7 +1484,9 @@ impl Tree {
             return Err(Reason::ListRows { id });
         }
         if let Some(id) = self
-            .selection_requests
+            .batch
+            .requests
+            .selection_queue
             .iter()
             .filter(|request| self.selection_request_invalid(request))
             .map(|request| request.id)
@@ -1393,7 +1534,9 @@ impl Tree {
     }
 
     fn scroll_mismatch(&self) -> Option<NodeId> {
-        self.scrolls
+        self.batch
+            .outputs
+            .scrolls
             .iter()
             .filter(|request| {
                 let Some(&slot) = self.ids.get(&request.id) else {
@@ -1423,7 +1566,9 @@ impl Tree {
     }
 
     fn rows_mismatch(&self) -> Option<NodeId> {
-        self.rows_touched
+        self.batch
+            .touched
+            .rows
             .iter()
             .copied()
             .filter(|id| {
@@ -1436,8 +1581,8 @@ impl Tree {
                     let selectable_fixed = list_config(&self.node(slot).kind)
                         .is_some_and(|config| !config.windowed && config.selection.is_some());
                     (selectable_fixed
-                        && !self.rows_requested.contains(id)
-                        && self.rows_children_changed.contains(id))
+                        && !self.batch.requests.rows.contains(id)
+                        && self.batch.touched.rows_children.contains(id))
                         || state
                             .mounted
                             .iter()
@@ -1450,7 +1595,7 @@ impl Tree {
     }
 
     fn text_only_changes(&self, journal: &[Undo]) -> Option<ChangeSet> {
-        if !self.scrolls.is_empty() {
+        if !self.batch.outputs.scrolls.is_empty() {
             return None;
         }
         if let [Undo::Text { slot, text }] = journal {
@@ -2247,7 +2392,7 @@ impl Tree {
             });
         }
         if metadata_changed {
-            self.metadata_touched.insert(id);
+            self.batch.touched.metadata.insert(id);
             self.list_metadata_entries =
                 self.metadata_total(old_metadata, metadata_len(&self.node(slot).kind))?;
         }
@@ -2434,7 +2579,7 @@ impl Tree {
             return;
         }
         if windowed {
-            self.rows_touched.insert(id);
+            self.batch.touched.rows.insert(id);
         }
         if windowed != self.rows.contains_key(&id) {
             let previous = self.rows.remove(&id);
@@ -2448,7 +2593,7 @@ impl Tree {
                     },
                 );
             }
-            self.rows_touched.insert(id);
+            self.batch.touched.rows.insert(id);
             journal.push(Undo::Rows {
                 id,
                 slot,
@@ -2488,7 +2633,7 @@ impl Tree {
             return Err(Reason::ListRows { id });
         }
         let state = self.rows.get_mut(&id).ok_or(Reason::Kind { id })?;
-        if !self.rows_requested.insert(id) {
+        if !self.batch.requests.rows.insert(id) {
             return Err(Reason::ListRows { id });
         }
         let previous = state.clone();
@@ -2523,8 +2668,8 @@ impl Tree {
             self.total_selection_ranges =
                 self.total_selection_ranges - previous_count + selection.ranges().len();
         }
-        self.rows_touched.insert(id);
-        self.metadata_touched.insert(id);
+        self.batch.touched.rows.insert(id);
+        self.batch.touched.metadata.insert(id);
         Ok(())
     }
 
@@ -2584,7 +2729,7 @@ impl Tree {
             .map_or(0, |config| config.row_metadata.entries().len());
         self.list_metadata_entries = self.metadata_total(0, entries)?;
         if entries > 0 {
-            self.metadata_touched.insert(id);
+            self.batch.touched.metadata.insert(id);
         }
         // Read once from the owned kind: ordinary creates then skip the split and
         // outline paths without re-reading the arena slot or calling into pane
@@ -2610,17 +2755,17 @@ impl Tree {
         });
         journal.push(Undo::Created { slot, reused });
         if declares_split {
-            self.split_touched.insert(id);
+            self.batch.touched.splits.insert(id);
         }
         if declares_pane {
             self.sync_pane_declaration(slot, None, false, journal);
         }
         if declares_outline_row {
-            self.outline_rows_touched.insert(id);
+            self.batch.touched.outline_rows.insert(id);
         }
         // A new node has no parent yet; attaching it marks the table it joins.
         if declares_table {
-            self.tables_touched.insert(id);
+            self.batch.touched.tables.insert(id);
         }
         self.sync_rows_mode(
             slot,
@@ -2652,7 +2797,7 @@ impl Tree {
     }
 
     fn validate_split_counts(&self) -> Result<(), Reason> {
-        for id in &self.split_touched {
+        for id in &self.batch.touched.splits {
             let Some(node) = self.get(*id).filter(|node| is_split(node.kind())) else {
                 continue;
             };
@@ -2677,25 +2822,33 @@ impl Tree {
     fn validate_outline_rows(&self) -> Result<(), Reason> {
         let declares =
             |node: &Node| common_props(&node.kind).is_some_and(|props| props.outline_row.is_some());
-        let rows = self.outline_rows_touched.iter().copied().filter(|id| {
-            let Some(&slot) = self.ids.get(id) else {
-                return false;
-            };
-            #[cfg(test)]
-            OUTLINE_VALIDATIONS.with(|count| count.set(count.get() + 1));
-            let node = self.node(slot);
-            declares(node)
-                && !node.parent.is_some_and(|parent| {
-                    list_config(&self.node(parent).kind).is_some_and(|config| {
-                        // The conflict rule rejects row metadata on outline lists, so
-                        // every direct child is an item row.
-                        debug_assert!(!config.outline || config.row_metadata.is_empty());
-                        config.outline
+        let rows = self
+            .batch
+            .touched
+            .outline_rows
+            .iter()
+            .copied()
+            .filter(|id| {
+                let Some(&slot) = self.ids.get(id) else {
+                    return false;
+                };
+                #[cfg(test)]
+                OUTLINE_VALIDATIONS.with(|count| count.set(count.get() + 1));
+                let node = self.node(slot);
+                declares(node)
+                    && !node.parent.is_some_and(|parent| {
+                        list_config(&self.node(parent).kind).is_some_and(|config| {
+                            // The conflict rule rejects row metadata on outline lists, so
+                            // every direct child is an item row.
+                            debug_assert!(!config.outline || config.row_metadata.is_empty());
+                            config.outline
+                        })
                     })
-                })
-        });
+            });
         let orphaned = self
-            .outline_lists_touched
+            .batch
+            .touched
+            .outline_lists
             .iter()
             .filter_map(|id| self.get(*id))
             .filter(|list| !list_config(list.kind()).is_some_and(|config| config.outline))
@@ -2717,7 +2870,9 @@ impl Tree {
     /// a table's children, or a `split` or `list` change on one of them can break an
     /// accepted table, so this reads the children of touched tables once each.
     fn validate_tables(&self) -> Result<(), Reason> {
-        self.tables_touched
+        self.batch
+            .touched
+            .tables
             .iter()
             .filter_map(|id| self.get(*id))
             .filter(|node| is_table(node.kind()))
@@ -2777,7 +2932,7 @@ impl Tree {
     }
 
     fn apply_selection_requests(&mut self, journal: &mut Vec<Undo>) -> Result<(), Reason> {
-        for request in std::mem::take(&mut self.selection_requests) {
+        for request in std::mem::take(&mut self.batch.requests.selection_queue) {
             let slot = self.slot(request.id)?;
             let selection = self
                 .selections
@@ -2898,10 +3053,12 @@ impl Tree {
             .get(&request.id)
             .unwrap_or_else(|| unreachable!("selectable list owns state"))
             .revision();
-        if !self.selection_requested.insert(request.id) || request.expected_revision > revision {
+        if !self.batch.requests.selections.insert(request.id)
+            || request.expected_revision > revision
+        {
             return Err(Reason::ListSelection { id: request.id });
         }
-        self.selection_requests.push(request);
+        self.batch.requests.selection_queue.push(request);
         Ok(())
     }
 
@@ -2920,7 +3077,7 @@ impl Tree {
         ) {
             return Err(Reason::Kind { id });
         }
-        if !self.split_requested.insert(id) {
+        if !self.batch.requests.splits.insert(id) {
             return Err(Reason::SplitRequest { id });
         }
         let previous = *self
@@ -2936,7 +3093,7 @@ impl Tree {
             id,
             previous: Some(previous),
         });
-        self.split_requests.push(id);
+        self.batch.outputs.splits.push(id);
         Ok(())
     }
 
@@ -2978,22 +3135,22 @@ impl Tree {
         };
         self.apply_props(id, props, journal)?;
         if split_changed && is_split(&self.node(slot).kind) {
-            self.split_touched.insert(id);
+            self.batch.touched.splits.insert(id);
         }
         if outline_row_set {
-            self.outline_rows_touched.insert(id);
+            self.batch.touched.outline_rows.insert(id);
         }
         if table_set {
-            self.tables_touched.insert(id);
+            self.batch.touched.tables.insert(id);
         }
         if shape_changed
             && let Some(parent) = self.node(slot).parent
             && is_table(&self.node(parent).kind)
         {
-            self.tables_touched.insert(self.node(parent).id);
+            self.batch.touched.tables.insert(self.node(parent).id);
         }
         if was_outline && !list_config(&self.node(slot).kind).is_some_and(|config| config.outline) {
-            self.outline_lists_touched.insert(id);
+            self.batch.touched.outline_lists.insert(id);
         }
         if pane_changed {
             self.sync_pane_declaration(slot, previous_pane, pane_reset, journal);
@@ -3083,10 +3240,10 @@ impl Tree {
                 if !self.ids.contains_key(&request.id) {
                     return Err(Reason::Missing { id: request.id });
                 }
-                if !self.scroll_requested.insert(request.id) {
+                if !self.batch.requests.scrolls.insert(request.id) {
                     return Err(Reason::ScrollRequest { id: request.id });
                 }
-                self.scrolls.push(request);
+                self.batch.outputs.scrolls.push(request);
             }
             Op::ListRows(request) => self.apply_rows(&request, journal)?,
             Op::SetListSelection(request) => self.request_list_selection(*request)?,
@@ -3154,7 +3311,9 @@ impl Tree {
             return Err(Reason::SliderMode { id });
         }
         let current = current.clone();
-        if !self.requested.insert(id) || request.expected_revision > current.state.revision() {
+        if !self.batch.requests.values.insert(id)
+            || request.expected_revision > current.state.revision()
+        {
             return Err(Reason::SliderRevision { id });
         }
         if request.expected_revision < current.state.revision() {
@@ -3202,7 +3361,9 @@ impl Tree {
             return Err(Reason::StepperMode { id });
         }
         let current = current.clone();
-        if !self.requested.insert(id) || request.expected_revision > current.state.revision() {
+        if !self.batch.requests.values.insert(id)
+            || request.expected_revision > current.state.revision()
+        {
             return Err(Reason::StepperRevision { id });
         }
         if request.expected_revision < current.state.revision() {
@@ -3265,7 +3426,7 @@ impl Tree {
         // A second request could only name a revision this batch produced, which JS has
         // never observed; refusing it also bounds per-batch selection scans by the
         // retained text budget.
-        if !self.requested.insert(id) {
+        if !self.batch.requests.values.insert(id) {
             return Err(Reason::InputRevision { id });
         }
         let state = self
@@ -3527,7 +3688,7 @@ impl Tree {
     ) {
         let list = self.node(parent).id;
         for slot in [Some(child), previous, next].into_iter().flatten() {
-            self.selection_edges.push(SelectionEdge {
+            self.batch.outputs.selection_edges.push(SelectionEdge {
                 list,
                 row: self.node(slot).id,
             });
@@ -3544,10 +3705,10 @@ impl Tree {
         let (split, table) = (props.split.is_some(), props.table.is_some());
         let id = node.id;
         if split {
-            self.split_touched.insert(id);
+            self.batch.touched.splits.insert(id);
         }
         if table {
-            self.tables_touched.insert(id);
+            self.batch.touched.tables.insert(id);
         }
     }
 
@@ -3569,11 +3730,11 @@ impl Tree {
                 );
             }
             if track_children {
-                self.rows_children_changed.insert(id);
+                self.batch.touched.rows_children.insert(id);
             }
             self.child_counts.increment(id);
             if has_metadata {
-                self.metadata_touched.insert(id);
+                self.batch.touched.metadata.insert(id);
             }
         }
         // Keep the windowed declaration in sync with the authoritative child count.
@@ -3581,7 +3742,7 @@ impl Tree {
             let id = self.node(parent).id;
             if let Some(state) = self.rows.get_mut(&id) {
                 state.children += 1;
-                self.rows_touched.insert(id);
+                self.batch.touched.rows.insert(id);
             }
         }
         debug_assert!(self.node(child).parent.is_none());
@@ -3610,9 +3771,11 @@ impl Tree {
         // The parent's flags decide, so detaching ordinary rows reads no child
         // declaration. A list that lost the flag earlier in this batch may still hold
         // declared rows, and may no longer be a list at all.
-        if !self.outline_lists_touched.is_empty() && self.outline_lists_touched.contains(&id) {
+        if !self.batch.touched.outline_lists.is_empty()
+            && self.batch.touched.outline_lists.contains(&id)
+        {
             let row = self.node(child).id;
-            self.outline_rows_touched.insert(row);
+            self.batch.touched.outline_rows.insert(row);
         }
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
@@ -3620,7 +3783,7 @@ impl Tree {
             let track_edges = config.selection.is_some();
             if config.outline {
                 let row = self.node(child).id;
-                self.outline_rows_touched.insert(row);
+                self.batch.touched.outline_rows.insert(row);
             }
             if track_edges {
                 self.note_selection_edges(
@@ -3631,11 +3794,11 @@ impl Tree {
                 );
             }
             if track_children {
-                self.rows_children_changed.insert(id);
+                self.batch.touched.rows_children.insert(id);
             }
             self.child_counts.decrement(id);
             if has_metadata {
-                self.metadata_touched.insert(id);
+                self.batch.touched.metadata.insert(id);
             }
         }
         // Keep the windowed declaration in sync with the authoritative child count.
@@ -3643,7 +3806,7 @@ impl Tree {
             let id = self.node(parent).id;
             if let Some(state) = self.rows.get_mut(&id) {
                 state.children -= 1;
-                self.rows_touched.insert(id);
+                self.batch.touched.rows.insert(id);
             }
         }
         debug_assert_eq!(self.node(child).parent, Some(parent));
@@ -3822,14 +3985,9 @@ impl Tree {
                 | Undo::InputResync { .. } => {}
             }
         }
-        self.rows_touched.clear();
-        self.rows_children_changed.clear();
-        self.selection_edges.clear();
-        self.metadata_touched.clear();
-        self.split_touched.clear();
-        self.outline_rows_touched.clear();
-        self.outline_lists_touched.clear();
-        self.tables_touched.clear();
+        // The `link` and `detach` calls above recorded these again.
+        self.batch.touched.clear();
+        self.batch.outputs.selection_edges.clear();
     }
 }
 
@@ -4482,13 +4640,19 @@ mod tests {
             let child_slot = *tree.ids.get(&child).ok_or("child missing")?;
             // Inspect before batch cleanup so an unnecessary insertion cannot be hidden.
             tree.link(parent_slot, child_slot, None);
-            assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
-            assert_eq!(!tree.selection_edges.is_empty(), tracks_edges);
-            tree.selection_edges.clear();
-            tree.rows_children_changed.clear();
+            assert_eq!(
+                tree.batch.touched.rows_children.contains(&parent),
+                needs_tracking
+            );
+            assert_eq!(!tree.batch.outputs.selection_edges.is_empty(), tracks_edges);
+            tree.batch.outputs.selection_edges.clear();
+            tree.batch.touched.rows_children.clear();
             tree.detach(parent_slot, child_slot);
-            assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
-            assert_eq!(!tree.selection_edges.is_empty(), tracks_edges);
+            assert_eq!(
+                tree.batch.touched.rows_children.contains(&parent),
+                needs_tracking
+            );
+            assert_eq!(!tree.batch.outputs.selection_edges.is_empty(), tracks_edges);
         }
         Ok(())
     }
@@ -4534,7 +4698,7 @@ mod tests {
             tree.apply(batch(vec![attach.clone(), attach.clone()]))
                 .is_err()
         );
-        assert!(tree.selection_edges.is_empty());
+        assert!(tree.batch.outputs.selection_edges.is_empty());
         assert!(tree.get(child).ok_or("child missing")?.parent().is_none());
         assert!(tree.apply(batch(Vec::new()))?.selection_edges.is_empty());
         let changes = tree.apply(batch(vec![
@@ -4559,9 +4723,73 @@ mod tests {
                 row: child
             }]
         );
-        assert!(tree.selection_edges.is_empty());
+        assert!(tree.batch.outputs.selection_edges.is_empty());
         assert!(tree.apply(batch(Vec::new()))?.selection_edges.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn every_per_batch_field_counts_until_its_part_is_cleared()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let selection = crate::ListSelectionRequest {
+            id,
+            expected_revision: 0,
+            ranges: Box::default(),
+            anchor: None,
+            cursor: None,
+        };
+        let scroll = crate::ListScroll {
+            id,
+            target: crate::ScrollTarget::End,
+        };
+        let edge = SelectionEdge { list: id, row: id };
+        let marks: [&dyn Fn(&mut BatchState); 16] = [
+            &|batch| _ = batch.requests.values.insert(id),
+            &|batch| _ = batch.requests.scrolls.insert(id),
+            &|batch| _ = batch.requests.selections.insert(id),
+            &|batch| batch.requests.selection_queue.push(selection.clone()),
+            &|batch| _ = batch.requests.splits.insert(id),
+            &|batch| _ = batch.requests.rows.insert(id),
+            &|batch| _ = batch.touched.splits.insert(id),
+            &|batch| _ = batch.touched.tables.insert(id),
+            &|batch| _ = batch.touched.outline_rows.insert(id),
+            &|batch| _ = batch.touched.outline_lists.insert(id),
+            &|batch| _ = batch.touched.rows_children.insert(id),
+            &|batch| _ = batch.touched.metadata.insert(id),
+            &|batch| _ = batch.touched.rows.insert(id),
+            &|batch| batch.outputs.scrolls.push(scroll),
+            &|batch| batch.outputs.splits.push(id),
+            &|batch| batch.outputs.selection_edges.push(edge),
+        ];
+        for mark in marks {
+            let mut batch = BatchState::default();
+            mark(&mut batch);
+            assert!(!batch.is_empty());
+            batch.requests.clear();
+            batch.touched.clear();
+            batch.outputs.clear();
+            assert!(batch.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "per-batch state survived the last apply")]
+    fn apply_asserts_that_no_per_batch_state_is_left_over() {
+        let mut tree = Tree::new();
+        // Any dirty field trips the assertion; `touched.metadata` stands in for all of them.
+        tree.batch
+            .touched
+            .metadata
+            .insert(NodeId::new(FIRST_NODE_ID).unwrap());
+        let applied = tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: Vec::new(),
+        });
+        // Reached only if the assertion did not fire.
+        assert!(applied.is_err(), "{applied:?}");
     }
 
     #[test]

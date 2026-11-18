@@ -109,77 +109,285 @@ impl EnvironmentSlot {
     }
 }
 
-struct PendingAlert {
-    id: tansy_core::AlertRequestId,
-    buttons: usize,
-    result: Option<Result<tansy_core::AlertResult, tansy_core::AlertServiceError>>,
+/// A native service whose one admitted request is answered through a [`ReplySlot`].
+/// Only the marker types below implement it. The module is private, so nothing outside
+/// this crate can name or implement it.
+pub trait Service {
+    /// Request token that a completion must echo.
+    type Id: Copy + PartialEq + std::fmt::Debug;
+
+    /// What admission recorded about the request, used to check its completion.
+    type Operation;
+
+    /// Completion handed to JS: the backend result or a service error.
+    type Outcome;
+
+    /// Refusal returned to the native caller; the reservation stays as it was.
+    type Rejection: Into<Error>;
+
+    /// Refusal for a token that is not the pending, unanswered request.
+    const STALE: Self::Rejection;
+
+    /// Whether an accepted completion wakes JS from the slot itself.
+    const WAKES: bool;
+
+    /// Prefix of the completion endpoint's name in `Debug` output.
+    const NAME: &'static str;
+
+    /// Checks a completion against its admitted operation and may rewrite it in place.
+    /// It borrows the outcome so that a refused one, which may be a large string, is
+    /// dropped by the caller after the slot lock is released.
+    ///
+    /// # Errors
+    /// Returns the refusal for a completion that the native side must not deliver.
+    fn admit(
+        operation: &Self::Operation,
+        outcome: &mut Self::Outcome,
+    ) -> Result<(), Self::Rejection>;
 }
 
-#[derive(Default)]
-pub(super) struct AlertSlot(Mutex<Option<PendingAlert>>);
+/// `alert()`: completed through [`Handle::alert_result`] only.
+pub struct Alert;
 
-impl AlertSlot {
-    pub(super) fn reserve(
-        &self,
-        id: tansy_core::AlertRequestId,
-        buttons: usize,
-    ) -> Result<(), Error> {
-        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
-        debug_assert!(slot.is_none(), "JS admission owns the single reservation");
-        *slot = Some(PendingAlert {
+impl Service for Alert {
+    type Id = tansy_core::AlertRequestId;
+
+    /// The request's button count.
+    type Operation = usize;
+
+    type Outcome = Result<tansy_core::AlertResult, tansy_core::AlertServiceError>;
+
+    type Rejection = tansy_core::AlertReplyError;
+
+    const STALE: Self::Rejection = tansy_core::AlertReplyError;
+
+    // `Handle::alert_result`, the only completion path, sends the wake itself.
+    const WAKES: bool = false;
+
+    const NAME: &'static str = "Alert";
+
+    // JS is told: `docs/host.md` maps an index past the request's buttons to the
+    // `invalid_button` rejection, so the slot stores that error instead of refusing.
+    fn admit(buttons: &usize, outcome: &mut Self::Outcome) -> Result<(), Self::Rejection> {
+        if let Ok(tansy_core::AlertResult::Button { index }) = *outcome
+            && index >= *buttons
+        {
+            *outcome = Err(tansy_core::AlertServiceError::InvalidButton);
+        }
+        Ok(())
+    }
+}
+
+/// Clipboard requests: completed through a [`ClipboardReply`] endpoint.
+pub struct Clipboard;
+
+impl Service for Clipboard {
+    type Id = tansy_core::ClipboardRequestId;
+
+    /// True for `get_string`, false for `set_string`.
+    type Operation = bool;
+
+    type Outcome = Result<tansy_core::ClipboardResult, tansy_core::HostApiError>;
+
+    type Rejection = tansy_core::HostApiReplyError;
+
+    const STALE: Self::Rejection = tansy_core::HostApiReplyError::Token;
+
+    // The endpoint is used without a `Handle`, so the slot must wake JS.
+    const WAKES: bool = true;
+
+    const NAME: &'static str = "Clipboard";
+
+    // The native backend is told: a wrong-kind or oversized result is its own bug.
+    fn admit(reads: &bool, outcome: &mut Self::Outcome) -> Result<(), Self::Rejection> {
+        match (&*outcome, *reads) {
+            (Err(_), _) | (Ok(tansy_core::ClipboardResult::Written), false) => Ok(()),
+            (Ok(tansy_core::ClipboardResult::String(text)), true)
+                if text.len() <= tansy_core::MAX_CLIPBOARD_BYTES =>
+            {
+                Ok(())
+            }
+            (Ok(tansy_core::ClipboardResult::String(_)), true) => {
+                Err(tansy_core::HostApiReplyError::TooLarge)
+            }
+            _ => Err(tansy_core::HostApiReplyError::Kind),
+        }
+    }
+}
+
+/// Linking requests: completed through a [`LinkReply`] endpoint.
+pub struct Link;
+
+impl Service for Link {
+    type Id = tansy_core::LinkRequestId;
+
+    type Operation = tansy_core::LinkOperation;
+
+    type Outcome = Result<tansy_core::LinkResult, tansy_core::HostApiError>;
+
+    type Rejection = tansy_core::HostApiReplyError;
+
+    const STALE: Self::Rejection = tansy_core::HostApiReplyError::Token;
+
+    // The endpoint is used without a `Handle`, so the slot must wake JS.
+    const WAKES: bool = true;
+
+    const NAME: &'static str = "Link";
+
+    // The native backend is told: a wrong-kind result is its own bug.
+    fn admit(
+        operation: &tansy_core::LinkOperation,
+        outcome: &mut Self::Outcome,
+    ) -> Result<(), Self::Rejection> {
+        match outcome {
+            Ok(result) => result.validate(*operation),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+struct Pending<S: Service> {
+    id: S::Id,
+    operation: S::Operation,
+    result: Option<S::Outcome>,
+}
+
+/// Holds the one admitted request of a service and its completion until JS takes it.
+/// Completion never blocks on JS or on event capacity.
+pub(super) struct ReplySlot<S: Service> {
+    pending: Mutex<Option<Pending<S>>>,
+    // Installed by `connect` only when `S::WAKES`; stays empty otherwise.
+    wake: Mutex<Option<SyncSender<Message>>>,
+}
+
+pub(super) type AlertSlot = ReplySlot<Alert>;
+
+pub(super) type ClipboardSlot = ReplySlot<Clipboard>;
+
+pub(super) type LinkSlot = ReplySlot<Link>;
+
+impl<S: Service> Default for ReplySlot<S> {
+    fn default() -> Self {
+        Self {
+            pending: Mutex::new(None),
+            wake: Mutex::new(None),
+        }
+    }
+}
+
+impl<S: Service> ReplySlot<S> {
+    /// Gives the slot the runtime's wake channel when `S::WAKES`, and does nothing
+    /// otherwise, so `S::WAKES` alone decides whether the slot wakes JS.
+    pub(super) fn connect(&self, sender: &SyncSender<Message>) -> Result<(), Error> {
+        if S::WAKES {
+            *self.wake.lock().map_err(|_| Error::Thread)? = Some(sender.clone());
+        }
+        Ok(())
+    }
+
+    /// Takes the pending lock once.
+    pub(super) fn reserve(&self, id: S::Id, operation: S::Operation) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        debug_assert!(held.is_none(), "admission owns the single reservation");
+        *held = Some(Pending {
             id,
-            buttons,
+            operation,
             result: None,
         });
         Ok(())
     }
 
-    pub(super) fn complete(
-        &self,
-        id: tansy_core::AlertRequestId,
-        mut result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
-    ) -> Result<(), Error> {
-        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
-        let pending = slot
+    /// Checks and stores the completion under the pending lock, then, when `S::WAKES`,
+    /// releases it before taking the wake lock. The two locks never nest.
+    pub(super) fn complete(&self, id: S::Id, mut result: S::Outcome) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let pending = held
             .as_mut()
             .filter(|pending| pending.id == id && pending.result.is_none())
-            .ok_or(tansy_core::AlertReplyError)?;
-        if let Ok(tansy_core::AlertResult::Button { index }) = result
-            && index >= pending.buttons
-        {
-            result = Err(tansy_core::AlertServiceError::InvalidButton);
-        }
+            .ok_or(S::STALE)
+            .map_err(Into::into)?;
+        S::admit(&pending.operation, &mut result).map_err(Into::into)?;
         pending.result = Some(result);
+        drop(held);
+        if S::WAKES
+            && let Some(sender) = self.wake.lock().map_err(|_| Error::Thread)?.as_ref()
+        {
+            let _ = sender.try_send(Message::Wake);
+        }
         Ok(())
     }
 
-    pub(super) fn take(
-        &self,
-    ) -> Result<Option<Result<tansy_core::AlertResult, tansy_core::AlertServiceError>>, Error> {
-        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
-        let result = match slot.as_mut() {
-            Some(pending) => pending.result.take(),
-            None => None,
-        };
+    /// Takes the pending lock once; a taken completion frees the reservation.
+    pub(super) fn take(&self) -> Result<Option<S::Outcome>, Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let result = held.as_mut().and_then(|pending| pending.result.take());
         if result.is_some() {
-            *slot = None;
+            *held = None;
         }
         Ok(result)
     }
 
+    /// Takes the pending lock once.
     fn ready(&self) -> Result<bool, Error> {
         Ok(self
-            .0
+            .pending
             .lock()
             .map_err(|_| Error::Thread)?
             .as_ref()
             .is_some_and(|pending| pending.result.is_some()))
     }
 
+    /// Takes the pending lock once.
     pub(super) fn clear(&self) {
-        if let Ok(mut slot) = self.0.lock() {
-            *slot = None;
+        if let Ok(mut held) = self.pending.lock() {
+            *held = None;
         }
+    }
+}
+
+/// Reliable completion endpoint for one admitted request of service `S`.
+/// Retaining an endpoint does not retain a JS resolver or permit another request.
+pub struct Reply<S: Service> {
+    pub(super) slot: Arc<ReplySlot<S>>,
+    pub(super) id: S::Id,
+}
+
+/// Completion endpoint of one admitted clipboard request. `complete` takes a
+/// `Result<ClipboardResult, HostApiError>`.
+pub type ClipboardReply = Reply<Clipboard>;
+
+/// Completion endpoint of one admitted linking request. `complete` takes a
+/// `Result<LinkResult, HostApiError>`.
+pub type LinkReply = Reply<Link>;
+
+impl<S: Service> Clone for Reply<S> {
+    fn clone(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            id: self.id,
+        }
+    }
+}
+
+impl<S: Service> std::fmt::Debug for Reply<S> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Prints `ClipboardReply { .. }` and `LinkReply { .. }`, the alias names hosts use.
+        formatter.write_str(S::NAME)?;
+        formatter
+            .debug_struct("Reply")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: Service> Reply<S> {
+    /// Stores a validated completion without blocking on JS or event queue capacity.
+    ///
+    /// # Errors
+    /// Returns a typed host reply error for stale, duplicate, oversized or wrong-kind results,
+    /// or Thread if an unexpected Rust failure poisoned transport storage.
+    pub fn complete(&self, result: S::Outcome) -> Result<(), Error> {
+        self.slot.complete(self.id, result)
     }
 }
 
@@ -474,8 +682,9 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
     let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
     inbox.environment.initialize(&options.startup.environment)?;
-    *inbox.clipboard.wake.lock().map_err(|_| Error::Thread)? = Some(sender.clone());
-    *inbox.linking.wake.lock().map_err(|_| Error::Thread)? = Some(sender.clone());
+    inbox.alerts.connect(&sender)?;
+    inbox.clipboard.connect(&sender)?;
+    inbox.linking.connect(&sender)?;
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();
@@ -791,227 +1000,133 @@ mod alert_tests {
     }
 }
 
-struct PendingClipboard {
-    id: tansy_core::ClipboardRequestId,
-    operation: bool,
-    result: Option<Result<tansy_core::ClipboardResult, tansy_core::HostApiError>>,
-}
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+    use tansy_core::{
+        AlertRequestId, AlertResult, AlertServiceError, ClipboardRequestId, ClipboardResult,
+        HostApiError, HostApiReplyError, LinkOperation, LinkRequestId, LinkResult,
+    };
 
-#[derive(Default)]
-pub(super) struct ClipboardSlot {
-    pending: Mutex<Option<PendingClipboard>>,
-    wake: Mutex<Option<SyncSender<Message>>>,
-}
+    // Connects the slot exactly as `spawn` does.
+    fn connect<S: Service>(slot: &ReplySlot<S>) -> Result<Receiver<Message>, Error> {
+        let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        slot.connect(&sender)?;
+        Ok(receiver)
+    }
 
-impl ClipboardSlot {
-    pub(super) fn reserve(
-        &self,
-        id: tansy_core::ClipboardRequestId,
-        operation: bool,
-    ) -> Result<(), Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        debug_assert!(held.is_none(), "admission owns the single reservation");
-        *held = Some(PendingClipboard {
-            id,
-            operation,
-            result: None,
-        });
+    fn wakes(receiver: &Receiver<Message>) -> usize {
+        receiver
+            .try_iter()
+            .filter(|message| matches!(message, Message::Wake))
+            .count()
+    }
+
+    #[test]
+    fn alert_slot_leaves_the_wake_to_the_handle() -> Result<(), Box<dyn std::error::Error>> {
+        let slot = AlertSlot::default();
+        // Connected like `spawn` connects it, the slot stays silent:
+        // `Handle::alert_result` wakes JS.
+        let receiver = connect(&slot)?;
+        slot.reserve(AlertRequestId::FIRST, 1)?;
+        slot.complete(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 0 }))?;
+        assert_eq!(wakes(&receiver), 0);
+        assert!(slot.ready()?);
         Ok(())
     }
 
-    pub(super) fn complete(
-        &self,
-        id: tansy_core::ClipboardRequestId,
-        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
-    ) -> Result<(), Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        let pending = held
-            .as_mut()
-            .filter(|pending| pending.id == id && pending.result.is_none())
-            .ok_or(tansy_core::HostApiReplyError::Token)?;
-        if let Ok(result) = &result {
-            match (result, pending.operation) {
-                (tansy_core::ClipboardResult::Written, false) => Ok(()),
-                (tansy_core::ClipboardResult::String(text), true)
-                    if text.len() <= tansy_core::MAX_CLIPBOARD_BYTES =>
-                {
-                    Ok(())
-                }
-                (tansy_core::ClipboardResult::String(_), true) => {
-                    Err(tansy_core::HostApiReplyError::TooLarge)
-                }
-                _ => Err(tansy_core::HostApiReplyError::Kind),
-            }?;
-        }
-        pending.result = Some(result);
-        drop(held);
-        if let Some(sender) = self.wake.lock().map_err(|_| Error::Thread)?.as_ref() {
-            let _ = sender.try_send(Message::Wake);
-        }
+    #[test]
+    fn clipboard_slot_wakes_once_per_accepted_completion() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let slot = ClipboardSlot::default();
+        let receiver = connect(&slot)?;
+        let first = ClipboardRequestId::FIRST;
+        let stale = first.next().ok_or("identity exhausted")?;
+        slot.reserve(first, true)?;
+        assert!(
+            slot.complete(stale, Ok(ClipboardResult::String(String::new())))
+                .is_err()
+        );
+        assert!(slot.complete(first, Ok(ClipboardResult::Written)).is_err());
+        assert_eq!(wakes(&receiver), 0);
+        slot.complete(first, Err(HostApiError::Unavailable))?;
+        assert_eq!(wakes(&receiver), 1);
+        assert!(
+            slot.complete(first, Err(HostApiError::Unavailable))
+                .is_err()
+        );
+        assert_eq!(wakes(&receiver), 0);
         Ok(())
     }
 
-    pub(super) fn take(
-        &self,
-    ) -> Result<Option<Result<tansy_core::ClipboardResult, tansy_core::HostApiError>>, Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        let result = held.as_mut().and_then(|pending| pending.result.take());
-        if result.is_some() {
-            *held = None;
-        }
-        Ok(result)
-    }
-
-    fn ready(&self) -> Result<bool, Error> {
-        Ok(self
-            .pending
-            .lock()
-            .map_err(|_| Error::Thread)?
-            .as_ref()
-            .is_some_and(|pending| pending.result.is_some()))
-    }
-
-    pub(super) fn clear(&self) {
-        if let Ok(mut held) = self.pending.lock() {
-            *held = None;
-        }
-    }
-}
-
-/// Reliable completion endpoint for one admitted clipboard request.
-/// Retaining an endpoint does not retain a JS resolver or permit another request.
-#[derive(Clone)]
-pub struct ClipboardReply {
-    pub(super) slot: Arc<ClipboardSlot>,
-    pub(super) id: tansy_core::ClipboardRequestId,
-}
-
-impl std::fmt::Debug for ClipboardReply {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ClipboardReply")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ClipboardReply {
-    /// Stores a validated completion without blocking on JS or event queue capacity.
-    ///
-    /// # Errors
-    /// Returns a typed host reply error for stale, duplicate, oversized or wrong-kind results,
-    /// or Thread if an unexpected Rust failure poisoned transport storage.
-    pub fn complete(
-        &self,
-        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
-    ) -> Result<(), Error> {
-        self.slot.complete(self.id, result)
-    }
-}
-
-struct PendingLink {
-    id: tansy_core::LinkRequestId,
-    operation: tansy_core::LinkOperation,
-    result: Option<Result<tansy_core::LinkResult, tansy_core::HostApiError>>,
-}
-
-#[derive(Default)]
-pub(super) struct LinkSlot {
-    pending: Mutex<Option<PendingLink>>,
-    wake: Mutex<Option<SyncSender<Message>>>,
-}
-
-impl LinkSlot {
-    pub(super) fn reserve(
-        &self,
-        id: tansy_core::LinkRequestId,
-        operation: tansy_core::LinkOperation,
-    ) -> Result<(), Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        debug_assert!(held.is_none(), "admission owns the single reservation");
-        *held = Some(PendingLink {
-            id,
-            operation,
-            result: None,
-        });
+    #[test]
+    fn link_slot_wakes_once_per_accepted_completion() -> Result<(), Box<dyn std::error::Error>> {
+        let slot = LinkSlot::default();
+        let receiver = connect(&slot)?;
+        let first = LinkRequestId::FIRST;
+        let stale = first.next().ok_or("identity exhausted")?;
+        slot.reserve(first, LinkOperation::OpenUrl)?;
+        assert!(slot.complete(stale, Ok(LinkResult::Opened)).is_err());
+        assert!(slot.complete(first, Ok(LinkResult::CanOpen(true))).is_err());
+        assert_eq!(wakes(&receiver), 0);
+        slot.complete(first, Ok(LinkResult::Opened))?;
+        assert_eq!(wakes(&receiver), 1);
+        assert!(slot.complete(first, Ok(LinkResult::Opened)).is_err());
+        assert_eq!(wakes(&receiver), 0);
         Ok(())
     }
 
-    pub(super) fn complete(
-        &self,
-        id: tansy_core::LinkRequestId,
-        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
-    ) -> Result<(), Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        let pending = held
-            .as_mut()
-            .filter(|pending| pending.id == id && pending.result.is_none())
-            .ok_or(tansy_core::HostApiReplyError::Token)?;
-        if let Ok(result) = &result {
-            result.validate(pending.operation)?;
-        }
-        pending.result = Some(result);
-        drop(held);
-        if let Some(sender) = self.wake.lock().map_err(|_| Error::Thread)?.as_ref() {
-            let _ = sender.try_send(Message::Wake);
-        }
+    #[test]
+    fn alert_button_past_the_count_is_stored_as_invalid_button()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let slot = AlertSlot::default();
+        let first = AlertRequestId::FIRST;
+        let next = first.next().ok_or("identity exhausted")?;
+        slot.reserve(first, 2)?;
+        slot.complete(first, Ok(AlertResult::Button { index: 2 }))?;
+        assert_eq!(slot.take()?, Some(Err(AlertServiceError::InvalidButton)));
+        slot.reserve(next, 2)?;
+        slot.complete(next, Ok(AlertResult::Button { index: 1 }))?;
+        assert_eq!(slot.take()?, Some(Ok(AlertResult::Button { index: 1 })));
         Ok(())
     }
 
-    pub(super) fn take(
-        &self,
-    ) -> Result<Option<Result<tansy_core::LinkResult, tansy_core::HostApiError>>, Error> {
-        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
-        let result = held.as_mut().and_then(|pending| pending.result.take());
-        if result.is_some() {
-            *held = None;
-        }
-        Ok(result)
+    #[test]
+    fn link_refusal_leaves_the_reservation_pending() -> Result<(), Box<dyn std::error::Error>> {
+        let slot = LinkSlot::default();
+        let first = LinkRequestId::FIRST;
+        slot.reserve(first, LinkOperation::CanOpenUrl)?;
+        assert!(matches!(
+            slot.complete(first, Ok(LinkResult::Opened)),
+            Err(Error::HostApiReply(HostApiReplyError::Kind))
+        ));
+        assert!(slot.take()?.is_none());
+        slot.complete(first, Ok(LinkResult::CanOpen(false)))?;
+        assert_eq!(slot.take()?, Some(Ok(LinkResult::CanOpen(false))));
+        Ok(())
     }
 
-    fn ready(&self) -> Result<bool, Error> {
-        Ok(self
-            .pending
-            .lock()
-            .map_err(|_| Error::Thread)?
-            .as_ref()
-            .is_some_and(|pending| pending.result.is_some()))
-    }
-
-    pub(super) fn clear(&self) {
-        if let Ok(mut held) = self.pending.lock() {
-            *held = None;
-        }
-    }
-}
-
-/// Reliable completion endpoint for one admitted linking request.
-/// Retaining an endpoint does not retain a JS resolver or permit another request.
-#[derive(Clone)]
-pub struct LinkReply {
-    pub(super) slot: Arc<LinkSlot>,
-    pub(super) id: tansy_core::LinkRequestId,
-}
-
-impl std::fmt::Debug for LinkReply {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("LinkReply")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
-impl LinkReply {
-    /// Stores a validated completion without blocking on JS or event queue capacity.
-    ///
-    /// # Errors
-    /// Returns a typed host reply error for stale, duplicate, oversized or wrong-kind results,
-    /// or Thread if an unexpected Rust failure poisoned transport storage.
-    pub fn complete(
-        &self,
-        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
-    ) -> Result<(), Error> {
-        self.slot.complete(self.id, result)
+    #[test]
+    fn reply_debug_names_the_public_endpoint() {
+        let clipboard = ClipboardReply {
+            slot: Arc::default(),
+            id: ClipboardRequestId::FIRST,
+        };
+        let link = LinkReply {
+            slot: Arc::default(),
+            id: LinkRequestId::FIRST,
+        };
+        assert_eq!(
+            format!("{clipboard:?}"),
+            format!(
+                "ClipboardReply {{ id: {:?}, .. }}",
+                ClipboardRequestId::FIRST
+            )
+        );
+        assert_eq!(
+            format!("{link:?}"),
+            format!("LinkReply {{ id: {:?}, .. }}", LinkRequestId::FIRST)
+        );
+        assert!(format!("{link:#?}").starts_with("LinkReply {\n    id: LinkRequestId("));
     }
 }
