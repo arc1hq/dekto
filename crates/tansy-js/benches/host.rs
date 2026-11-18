@@ -79,30 +79,19 @@ fn measurements() -> Result<()> {
             let value: Value = ctx.eval(expression(count))?;
             ctx.globals().set("retainedBatch", value.clone())?;
             std::hint::black_box(decode::batch(value.clone(), &keys)?);
-            let mut strict = Vec::new();
-            let mut loose = Vec::new();
+            let mut samples = Vec::new();
             let repeats = if count == 0 { 1000 } else { 1 };
             for sample in 0..41 {
                 let start = Instant::now();
                 for _ in 0..repeats {
-                    std::hint::black_box(decode::benchmark_batch::<true>(value.clone(), &keys)?);
+                    std::hint::black_box(decode::batch(value.clone(), &keys)?);
                 }
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
-                let start = Instant::now();
-                for _ in 0..repeats {
-                    std::hint::black_box(decode::benchmark_batch::<false>(value.clone(), &keys)?);
-                }
-                let unchecked = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
                 if sample >= 10 {
-                    strict.push(elapsed);
-                    loose.push(unchecked);
+                    samples.push(elapsed);
                 }
             }
-            println!(
-                "nodes={count} decode_ms={:.6} unchecked_ms={:.6} samples=31",
-                median(strict),
-                median(loose)
-            );
+            println!("nodes={count} decode_ms={:.6} samples=31", median(samples));
             Ok(())
         })?;
         println!(

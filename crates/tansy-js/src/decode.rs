@@ -11,9 +11,140 @@ use tansy_core::{
     TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
-/// One presence bit per key of a scan list, in list order. The props patch list has
-/// 34 keys, so the mask is wider than 32 bits.
-type Presence = u64;
+/// The keys of one scan list that an object carries, one bit per key in list order.
+/// By convention decoders take single-key values only from `scan_list!`, which derives
+/// each bit from the key's place in the list, so no presence test names a bit by
+/// number; only the scan machinery (`scan_object`, `fields_object`) works on places.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Presence(u64);
+
+impl Presence {
+    /// The widest scan list a mask can describe.
+    const BITS: usize = u64::BITS as usize;
+
+    /// The bit of the key at `position` in its list. `scan_list!` calls it in a
+    /// constant, so a position past the mask fails compilation.
+    const fn at(position: u32) -> Self {
+        Self(1 << position)
+    }
+
+    /// The keys of both sets.
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether any key of `keys` is present; for one key, whether it is present.
+    const fn has(self, keys: Self) -> bool {
+        self.0 & keys.0 != 0
+    }
+
+    /// Whether no key of `keys` is present; for one key, whether it is absent.
+    const fn lacks(self, keys: Self) -> bool {
+        self.0 & keys.0 == 0
+    }
+
+    /// Whether every key of `keys` is present.
+    const fn has_all(self, keys: Self) -> bool {
+        self.0 & keys.0 == keys.0
+    }
+
+    /// Whether no key outside `keys` is present.
+    const fn only(self, keys: Self) -> bool {
+        self.0 & !keys.0 == 0
+    }
+
+    /// The present keys that are also in `keys`.
+    const fn intersection(self, keys: Self) -> Self {
+        Self(self.0 & keys.0)
+    }
+
+    /// The present keys that are not in `keys`.
+    const fn without(self, keys: Self) -> Self {
+        Self(self.0 & !keys.0)
+    }
+
+    /// How many keys are present.
+    const fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
+
+/// Declares the scan list of one object shape: a module holding its keys in scan order
+/// (`keys`, the slice `scan` takes) and one `Presence` constant per key, named after
+/// it, whose bit is the key's place in the list. Both come from the one list, so
+/// inserting a key cannot re-map another key's bit. A repeated key is a duplicate
+/// definition and a list wider than the mask fails const evaluation, so no two keys
+/// share a bit. `name: prefix { .. }` also checks at compile time that the list begins
+/// with every key of `prefix` in the same order, so code shared between shapes may
+/// test the prefix's bits on this list's presence.
+macro_rules! scan_list {
+    ($name:ident $(: $prefix:ident)? { $($key:ident),+ $(,)? }) => {
+        mod $name {
+            use super::{Atom, Keys, Persistent, Presence};
+
+            /// The place of each key in the list.
+            #[allow(non_camel_case_types, reason = "each place is named after its wire key")]
+            #[repr(u32)]
+            enum Place {
+                $($key,)+
+            }
+
+            /// The wire keys, in scan order.
+            pub(super) const NAMES: [&str; [$(stringify!($key)),+].len()] =
+                [$(stringify!($key)),+];
+
+            const _: () = assert!(
+                NAMES.len() <= Presence::BITS,
+                "a scan list must fit the presence mask"
+            );
+
+            $(
+                const _: () = assert!(
+                    super::starts_with(&NAMES, &super::$prefix::NAMES),
+                    "a scan list must begin with its prefix's keys, in order"
+                );
+            )?
+
+            $(
+                #[allow(
+                    non_upper_case_globals,
+                    reason = "a presence bit is named after its wire key"
+                )]
+                #[allow(dead_code, reason = "a required key is read without a presence test")]
+                pub(super) const $key: Presence = Presence::at(Place::$key as u32);
+            )+
+
+            /// The interned keys, in scan order, for `scan`.
+            #[allow(dead_code, reason = "a list that only serves as a prefix is never scanned")]
+            pub(super) fn keys(keys: &Keys) -> [&Persistent<Atom<'static>>; NAMES.len()] {
+                [$(&keys.$key),+]
+            }
+        }
+    };
+}
+
+/// Whether `list` begins with every name of `prefix`, in order; `scan_list!` asserts it
+/// in a constant.
+const fn starts_with(list: &[&str], prefix: &[&str]) -> bool {
+    match (list, prefix) {
+        (_, []) => true,
+        ([name, list @ ..], [expected, prefix @ ..]) => {
+            same_bytes(name.as_bytes(), expected.as_bytes()) && starts_with(list, prefix)
+        }
+        ([], [_, ..]) => false,
+    }
+}
+
+/// Byte equality usable in a constant.
+const fn same_bytes(left: &[u8], right: &[u8]) -> bool {
+    match (left, right) {
+        ([], []) => true,
+        ([left_byte, left @ ..], [right_byte, right @ ..]) => {
+            *left_byte == *right_byte && same_bytes(left, right)
+        }
+        _ => false,
+    }
+}
 
 #[derive(Debug)]
 enum Segment {
@@ -32,6 +163,7 @@ pub(crate) enum Budget {
     ArrayEntries,
     BatchListMetadataEntries,
 }
+
 impl std::fmt::Display for Budget {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -87,6 +219,7 @@ pub(crate) struct DecodeError {
     path: Vec<Segment>,
     reason: Reason,
 }
+
 impl std::error::Error for DecodeError {}
 impl std::fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -110,16 +243,19 @@ impl std::fmt::Display for DecodeError {
         write!(formatter, ": {}", self.reason)
     }
 }
+
 fn fail(reason: Reason) -> DecodeError {
     DecodeError {
         path: Vec::new(),
         reason,
     }
 }
+
 trait At<T> {
     fn field(self, name: &'static str) -> Result<T, DecodeError>;
     fn index(self, index: usize) -> Result<T, DecodeError>;
 }
+
 impl<T> At<T> for Result<T, DecodeError> {
     fn field(self, name: &'static str) -> Self {
         self.map_err(|mut error| {
@@ -127,6 +263,7 @@ impl<T> At<T> for Result<T, DecodeError> {
             error
         })
     }
+
     fn index(self, index: usize) -> Self {
         self.map_err(|mut error| {
             error.path.push(Segment::Index(index));
@@ -134,482 +271,407 @@ impl<T> At<T> for Result<T, DecodeError> {
         })
     }
 }
+
 fn engine(error: rquickjs::Error) -> DecodeError {
     fail(Reason::Engine(error))
 }
 
-pub(crate) struct Keys {
-    array_is_array: Persistent<rquickjs::Function<'static>>,
-    root: Persistent<Atom<'static>>,
-    title: Persistent<Atom<'static>>,
-    message: Persistent<Atom<'static>>,
-    buttons: Persistent<Atom<'static>>,
-    level: Persistent<Atom<'static>>,
-    accessibility: Persistent<Atom<'static>>,
-    role: Persistent<Atom<'static>>,
-    label: Persistent<Atom<'static>>,
-    hint: Persistent<Atom<'static>>,
-    tooltip: Persistent<Atom<'static>>,
-    state: Persistent<Atom<'static>>,
-    disabled: Persistent<Atom<'static>>,
-    selected: Persistent<Atom<'static>>,
-    checked: Persistent<Atom<'static>>,
-    expanded: Persistent<Atom<'static>>,
-    busy: Persistent<Atom<'static>>,
-
-    stepper: Persistent<Atom<'static>>,
-    set_stepper_value: Persistent<Atom<'static>>,
-    wraps: Persistent<Atom<'static>>,
-    date: Persistent<Atom<'static>>,
-    arrows: Persistent<Atom<'static>>,
-    autorepeat: Persistent<Atom<'static>>,
-    slider: Persistent<Atom<'static>>,
-    now: Persistent<Atom<'static>>,
-    min: Persistent<Atom<'static>>,
-    max: Persistent<Atom<'static>>,
-    step: Persistent<Atom<'static>>,
-    value_change: Persistent<Atom<'static>>,
-    slide: Persistent<Atom<'static>>,
-    track_color: Persistent<Atom<'static>>,
-    fill_color: Persistent<Atom<'static>>,
-    thumb_color: Persistent<Atom<'static>>,
-    activity_indicator: Persistent<Atom<'static>>,
-    animating: Persistent<Atom<'static>>,
-    image: Persistent<Atom<'static>>,
-    source: Persistent<Atom<'static>>,
-    request: Persistent<Atom<'static>>,
-    bundle: Persistent<Atom<'static>>,
-    file: Persistent<Atom<'static>>,
-    data: Persistent<Atom<'static>>,
-    resize_mode: Persistent<Atom<'static>>,
-    load_start: Persistent<Atom<'static>>,
-    load: Persistent<Atom<'static>>,
-    error: Persistent<Atom<'static>>,
-
-    row_metadata: Persistent<Atom<'static>>,
-    sticky: Persistent<Atom<'static>>,
-    index: Persistent<Atom<'static>>,
-    menu_bar: Persistent<Atom<'static>>,
-    window: Persistent<Atom<'static>>,
-    menu: Persistent<Atom<'static>>,
-    edited: Persistent<Atom<'static>>,
-    app_items: Persistent<Atom<'static>>,
-    menus: Persistent<Atom<'static>>,
-    standard: Persistent<Atom<'static>>,
-    items: Persistent<Atom<'static>>,
-    item: Persistent<Atom<'static>>,
-    shortcut: Persistent<Atom<'static>>,
-    key: Persistent<Atom<'static>>,
-    mods: Persistent<Atom<'static>>,
-    separator: Persistent<Atom<'static>>,
-    scroll_list: Persistent<Atom<'static>>,
-    view_position: Persistent<Atom<'static>>,
-    view_offset: Persistent<Atom<'static>>,
-    end: Persistent<Atom<'static>>,
-    list_rows: Persistent<Atom<'static>>,
-    windowed: Persistent<Atom<'static>>,
-    mounted: Persistent<Atom<'static>>,
-    splices: Persistent<Atom<'static>>,
-    count: Persistent<Atom<'static>>,
-    start: Persistent<Atom<'static>>,
-    at: Persistent<Atom<'static>>,
-    create: Persistent<Atom<'static>>,
-    patch: Persistent<Atom<'static>>,
-    append: Persistent<Atom<'static>>,
-    insert: Persistent<Atom<'static>>,
-    remove: Persistent<Atom<'static>>,
-    destroy: Persistent<Atom<'static>>,
-    set_slider_value: Persistent<Atom<'static>>,
-    set_input_state: Persistent<Atom<'static>>,
-    revision: Persistent<Atom<'static>>,
-    expected_revision: Persistent<Atom<'static>>,
-    selection: Persistent<Atom<'static>>,
-    anchor: Persistent<Atom<'static>>,
-    head: Persistent<Atom<'static>>,
-
-    version: Persistent<Atom<'static>>,
-    ops: Persistent<Atom<'static>>,
-    length: Persistent<Atom<'static>>,
-    op: Persistent<Atom<'static>>,
-    id: Persistent<Atom<'static>>,
-    kind: Persistent<Atom<'static>>,
-    props: Persistent<Atom<'static>>,
-    text: Persistent<Atom<'static>>,
-    parent: Persistent<Atom<'static>>,
-    child: Persistent<Atom<'static>>,
-    before: Persistent<Atom<'static>>,
-    view: Persistent<Atom<'static>>,
-    text_input: Persistent<Atom<'static>>,
-    default_value: Persistent<Atom<'static>>,
-    placeholder: Persistent<Atom<'static>>,
-    editable: Persistent<Atom<'static>>,
-    max_length_utf16: Persistent<Atom<'static>>,
-    value: Persistent<Atom<'static>>,
-    change_text: Persistent<Atom<'static>>,
-    multiline: Persistent<Atom<'static>>,
-    combobox: Persistent<Atom<'static>>,
-    button: Persistent<Atom<'static>>,
-    enter: Persistent<Atom<'static>>,
-    min_lines: Persistent<Atom<'static>>,
-    max_lines: Persistent<Atom<'static>>,
-    submit: Persistent<Atom<'static>>,
-    raw: Persistent<Atom<'static>>,
-    style: Persistent<Atom<'static>>,
-    focus_style: Persistent<Atom<'static>>,
-    focusable: Persistent<Atom<'static>>,
-    hover_style: Persistent<Atom<'static>>,
-    pressed_style: Persistent<Atom<'static>>,
-    hidden: Persistent<Atom<'static>>,
-    press: Persistent<Atom<'static>>,
-    context_menu: Persistent<Atom<'static>>,
-    selectable: Persistent<Atom<'static>>,
-    number_of_lines: Persistent<Atom<'static>>,
-    ellipsize_mode: Persistent<Atom<'static>>,
-    list: Persistent<Atom<'static>>,
-    window_drag: Persistent<Atom<'static>>,
-    drop: Persistent<Atom<'static>>,
-    files: Persistent<Atom<'static>>,
-    selected_style: Persistent<Atom<'static>>,
-    inactive_style: Persistent<Atom<'static>>,
-    split: Persistent<Atom<'static>>,
-    outline: Persistent<Atom<'static>>,
-    outline_row: Persistent<Atom<'static>>,
-    table: Persistent<Atom<'static>>,
-    table_cell: Persistent<Atom<'static>>,
-    chevron: Persistent<Atom<'static>>,
-    focus_entry: Persistent<Atom<'static>>,
-    alternating: Persistent<Atom<'static>>,
-    column: Persistent<Atom<'static>>,
-    expandable: Persistent<Atom<'static>>,
-    split_pane: Persistent<Atom<'static>>,
-    thickness: Persistent<Atom<'static>>,
-    divider_color: Persistent<Atom<'static>>,
-    split_change: Persistent<Atom<'static>>,
-    drag: Persistent<Atom<'static>>,
-    divider_inset: Persistent<Atom<'static>>,
-    priority: Persistent<Atom<'static>>,
-    collapsible: Persistent<Atom<'static>>,
-    default_size: Persistent<Atom<'static>>,
-    default_collapsed: Persistent<Atom<'static>>,
-    set_split_pane: Persistent<Atom<'static>>,
-    size: Persistent<Atom<'static>>,
-    collapsed: Persistent<Atom<'static>>,
-    set_list_selection: Persistent<Atom<'static>>,
-    ranges: Persistent<Atom<'static>>,
-    allow_empty: Persistent<Atom<'static>>,
-    highlight: Persistent<Atom<'static>>,
-    mode: Persistent<Atom<'static>>,
-    drop_style: Persistent<Atom<'static>>,
-    reorder: Persistent<Atom<'static>>,
-    dropped: Persistent<Atom<'static>>,
-    live: Persistent<Atom<'static>>,
-    focus_group: Persistent<Atom<'static>>,
-    orientation: Persistent<Atom<'static>>,
-    wrap: Persistent<Atom<'static>>,
-    activation: Persistent<Atom<'static>>,
-    columns: Persistent<Atom<'static>>,
-    layer: Persistent<Atom<'static>>,
-    popover: Persistent<Atom<'static>>,
-    point: Persistent<Atom<'static>>,
-    side: Persistent<Atom<'static>>,
-    offset: Persistent<Atom<'static>>,
-    match_width: Persistent<Atom<'static>>,
-    navigation: Persistent<Atom<'static>>,
-    initial_focus: Persistent<Atom<'static>>,
-    node: Persistent<Atom<'static>>,
-    sheet: Persistent<Atom<'static>>,
-    modal: Persistent<Atom<'static>>,
-    animation: Persistent<Atom<'static>>,
-    open: Persistent<Atom<'static>>,
-    axis: Persistent<Atom<'static>>,
-    estimated_item_extent: Persistent<Atom<'static>>,
-    item_extent: Persistent<Atom<'static>>,
-    overscan: Persistent<Atom<'static>>,
-    scroll: Persistent<Atom<'static>>,
-    set: Persistent<Atom<'static>>,
-    points: Persistent<Atom<'static>>,
-    percent: Persistent<Atom<'static>>,
-    direction: Persistent<Atom<'static>>,
-    justify: Persistent<Atom<'static>>,
-    align: Persistent<Atom<'static>>,
-    gap: Persistent<Atom<'static>>,
-    padding: Persistent<Atom<'static>>,
-    margin: Persistent<Atom<'static>>,
-    position: Persistent<Atom<'static>>,
-    inset: Persistent<Atom<'static>>,
-    width: Persistent<Atom<'static>>,
-    height: Persistent<Atom<'static>>,
-    min_width: Persistent<Atom<'static>>,
-    min_height: Persistent<Atom<'static>>,
-    max_width: Persistent<Atom<'static>>,
-    max_height: Persistent<Atom<'static>>,
-    basis: Persistent<Atom<'static>>,
-    grow: Persistent<Atom<'static>>,
-    shrink: Persistent<Atom<'static>>,
-    border_width: Persistent<Atom<'static>>,
-    border_radius: Persistent<Atom<'static>>,
-    font_size: Persistent<Atom<'static>>,
-    line_height: Persistent<Atom<'static>>,
-    background: Persistent<Atom<'static>>,
-    border_color: Persistent<Atom<'static>>,
-    color: Persistent<Atom<'static>>,
-    opacity: Persistent<Atom<'static>>,
-    font_weight: Persistent<Atom<'static>>,
-    text_align: Persistent<Atom<'static>>,
-    overflow: Persistent<Atom<'static>>,
-    transition_duration: Persistent<Atom<'static>>,
-    transition_easing: Persistent<Atom<'static>>,
-    cursor: Persistent<Atom<'static>>,
-}
 fn persistent_key(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<Persistent<Atom<'static>>> {
     Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
 }
 
-impl Keys {
-    // Keep all interned wire keys in one auditable schema table.
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
-        let key = |name: &str| persistent_key(ctx, name);
-        Ok(Self {
-            array_is_array: Persistent::save(
-                ctx,
-                ctx.eval::<rquickjs::Function, _>("Array.isArray")?,
-            ),
-            root: key("root")?,
-            title: key("title")?,
-            message: key("message")?,
-            buttons: key("buttons")?,
-            level: key("level")?,
-            accessibility: key("accessibility")?,
-            role: key("role")?,
-            label: key("label")?,
-            hint: key("hint")?,
-            tooltip: key("tooltip")?,
-            state: key("state")?,
-            disabled: key("disabled")?,
-            selected: key("selected")?,
-            checked: key("checked")?,
-            expanded: key("expanded")?,
-            busy: key("busy")?,
+/// Generates `Keys` and `Keys::new` from one list of wire keys. Each field is named
+/// after its wire key, so `stringify!` gives the string the engine interns.
+macro_rules! keys {
+    ($($name:ident),+ $(,)?) => {
+        /// The engine atoms of every wire key, interned once per context so decoding
+        /// compares atoms instead of strings.
+        pub(crate) struct Keys {
+            array_is_array: Persistent<rquickjs::Function<'static>>,
+            $($name: Persistent<Atom<'static>>,)+
+        }
 
-            stepper: key("stepper")?,
-            set_stepper_value: key("set_stepper_value")?,
-            wraps: key("wraps")?,
-            date: key("date")?,
-            arrows: key("arrows")?,
-            autorepeat: key("autorepeat")?,
-            slider: key("slider")?,
-            now: key("now")?,
-            min: key("min")?,
-            max: key("max")?,
-            step: key("step")?,
-            value_change: key("value_change")?,
-            slide: key("slide")?,
-            track_color: key("track_color")?,
-            fill_color: key("fill_color")?,
-            thumb_color: key("thumb_color")?,
-            activity_indicator: key("activity_indicator")?,
-            animating: key("animating")?,
-            image: key("image")?,
-            source: key("source")?,
-            request: key("request")?,
-            bundle: key("bundle")?,
-            file: key("file")?,
-            data: key("data")?,
-            resize_mode: key("resize_mode")?,
-            load_start: key("load_start")?,
-            load: key("load")?,
-            error: key("error")?,
-
-            row_metadata: key("row_metadata")?,
-            sticky: key("sticky")?,
-            index: key("index")?,
-            menu_bar: key("menu_bar")?,
-            window: key("window")?,
-            menu: key("menu")?,
-            edited: key("edited")?,
-            app_items: key("app_items")?,
-            menus: key("menus")?,
-            standard: key("standard")?,
-            items: key("items")?,
-            item: key("item")?,
-            shortcut: key("shortcut")?,
-            key: key("key")?,
-            mods: key("mods")?,
-            separator: key("separator")?,
-            scroll_list: key("scroll_list")?,
-            view_position: key("view_position")?,
-            view_offset: key("view_offset")?,
-            end: key("end")?,
-            list_rows: key("list_rows")?,
-            windowed: key("windowed")?,
-            mounted: key("mounted")?,
-            splices: key("splices")?,
-            count: key("count")?,
-            start: key("start")?,
-            at: key("at")?,
-            create: key("create")?,
-            patch: key("patch")?,
-            append: key("append")?,
-            insert: key("insert")?,
-            remove: key("remove")?,
-            destroy: key("destroy")?,
-            set_slider_value: key("set_slider_value")?,
-            set_input_state: key("set_input_state")?,
-            revision: key("revision")?,
-            expected_revision: key("expected_revision")?,
-            selection: key("selection")?,
-            anchor: key("anchor")?,
-            head: key("head")?,
-
-            version: key("version")?,
-            ops: key("ops")?,
-            length: key("length")?,
-            op: key("op")?,
-            id: key("id")?,
-            kind: key("kind")?,
-            props: key("props")?,
-            text: key("text")?,
-            parent: key("parent")?,
-            child: key("child")?,
-            before: key("before")?,
-            view: key("view")?,
-            text_input: key("text_input")?,
-            default_value: key("default_value")?,
-            placeholder: key("placeholder")?,
-            editable: key("editable")?,
-            max_length_utf16: key("max_length_utf16")?,
-            value: key("value")?,
-            change_text: key("change_text")?,
-            multiline: key("multiline")?,
-            combobox: key("combobox")?,
-            button: key("button")?,
-            enter: key("enter")?,
-            min_lines: key("min_lines")?,
-            max_lines: key("max_lines")?,
-            submit: key("submit")?,
-            raw: key("raw")?,
-            style: key("style")?,
-            focus_style: key("focus_style")?,
-            focusable: key("focusable")?,
-            hover_style: key("hover_style")?,
-            pressed_style: key("pressed_style")?,
-            hidden: key("hidden")?,
-            press: key("press")?,
-            context_menu: key("context_menu")?,
-            selectable: key("selectable")?,
-            number_of_lines: key("number_of_lines")?,
-            ellipsize_mode: key("ellipsize_mode")?,
-            list: key("list")?,
-            window_drag: key("window_drag")?,
-            drop: key("drop")?,
-            files: key("files")?,
-            selected_style: key("selected_style")?,
-            inactive_style: key("inactive_style")?,
-            split: key("split")?,
-            outline: key("outline")?,
-            outline_row: key("outline_row")?,
-            table: key("table")?,
-            table_cell: key("table_cell")?,
-            chevron: key("chevron")?,
-            focus_entry: key("focus_entry")?,
-            alternating: key("alternating")?,
-            column: key("column")?,
-            expandable: key("expandable")?,
-            split_pane: key("split_pane")?,
-            thickness: key("thickness")?,
-            divider_color: key("divider_color")?,
-            split_change: key("split_change")?,
-            drag: key("drag")?,
-            divider_inset: key("divider_inset")?,
-            priority: key("priority")?,
-            collapsible: key("collapsible")?,
-            default_size: key("default_size")?,
-            default_collapsed: key("default_collapsed")?,
-            set_split_pane: key("set_split_pane")?,
-            size: key("size")?,
-            collapsed: key("collapsed")?,
-            set_list_selection: key("set_list_selection")?,
-            ranges: key("ranges")?,
-            allow_empty: key("allow_empty")?,
-            highlight: key("highlight")?,
-            mode: key("mode")?,
-            drop_style: key("drop_style")?,
-            reorder: key("reorder")?,
-            dropped: key("dropped")?,
-            live: key("live")?,
-            focus_group: key("focus_group")?,
-            orientation: key("orientation")?,
-            wrap: key("wrap")?,
-            activation: key("activation")?,
-            columns: key("columns")?,
-            layer: key("layer")?,
-            popover: key("popover")?,
-            point: key("point")?,
-            side: key("side")?,
-            offset: key("offset")?,
-            match_width: key("match_width")?,
-            navigation: key("navigation")?,
-            initial_focus: key("initial_focus")?,
-            node: key("node")?,
-            sheet: key("sheet")?,
-            modal: key("modal")?,
-            animation: key("animation")?,
-            open: key("open")?,
-            axis: key("axis")?,
-            item_extent: key("item_extent")?,
-            estimated_item_extent: key("estimated_item_extent")?,
-            overscan: key("overscan")?,
-            scroll: key("scroll")?,
-            set: key("set")?,
-            points: key("points")?,
-            percent: key("percent")?,
-            direction: key("direction")?,
-            justify: key("justify")?,
-            align: key("align")?,
-            gap: key("gap")?,
-            padding: key("padding")?,
-            margin: key("margin")?,
-            position: key("position")?,
-            inset: key("inset")?,
-            width: key("width")?,
-            height: key("height")?,
-            min_width: key("min_width")?,
-            min_height: key("min_height")?,
-            max_width: key("max_width")?,
-            max_height: key("max_height")?,
-            basis: key("basis")?,
-            grow: key("grow")?,
-            shrink: key("shrink")?,
-            border_width: key("border_width")?,
-            border_radius: key("border_radius")?,
-            font_size: key("font_size")?,
-            line_height: key("line_height")?,
-            background: key("background")?,
-            border_color: key("border_color")?,
-            color: key("color")?,
-            opacity: key("opacity")?,
-            font_weight: key("font_weight")?,
-            text_align: key("text_align")?,
-            overflow: key("overflow")?,
-            transition_duration: key("transition_duration")?,
-            transition_easing: key("transition_easing")?,
-            cursor: key("cursor")?,
-        })
-    }
+        impl Keys {
+            /// Interns every wire key and saves `Array.isArray`; fails only when the
+            /// engine does.
+            pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+                Ok(Self {
+                    array_is_array: Persistent::save(
+                        ctx,
+                        ctx.eval::<rquickjs::Function, _>("Array.isArray")?,
+                    ),
+                    $($name: persistent_key(ctx, stringify!($name))?,)+
+                })
+            }
+        }
+    };
 }
+
+keys! {
+    root,
+    title,
+    message,
+    buttons,
+    level,
+    accessibility,
+    role,
+    label,
+    hint,
+    tooltip,
+    state,
+    disabled,
+    selected,
+    checked,
+    expanded,
+    busy,
+
+    stepper,
+    set_stepper_value,
+    wraps,
+    date,
+    arrows,
+    autorepeat,
+    slider,
+    now,
+    min,
+    max,
+    step,
+    value_change,
+    slide,
+    track_color,
+    fill_color,
+    thumb_color,
+    activity_indicator,
+    animating,
+    image,
+    source,
+    request,
+    bundle,
+    file,
+    data,
+    resize_mode,
+    load_start,
+    load,
+    error,
+
+    row_metadata,
+    sticky,
+    index,
+    menu_bar,
+    window,
+    menu,
+    edited,
+    app_items,
+    menus,
+    standard,
+    items,
+    item,
+    shortcut,
+    key,
+    mods,
+    separator,
+    scroll_list,
+    view_position,
+    view_offset,
+    end,
+    list_rows,
+    windowed,
+    mounted,
+    splices,
+    count,
+    start,
+    at,
+    create,
+    patch,
+    append,
+    insert,
+    remove,
+    destroy,
+    set_slider_value,
+    set_input_state,
+    revision,
+    expected_revision,
+    selection,
+    anchor,
+    head,
+
+    version,
+    ops,
+    length,
+    op,
+    id,
+    kind,
+    props,
+    text,
+    parent,
+    child,
+    before,
+    view,
+    text_input,
+    default_value,
+    placeholder,
+    editable,
+    max_length_utf16,
+    value,
+    change_text,
+    multiline,
+    combobox,
+    button,
+    enter,
+    min_lines,
+    max_lines,
+    submit,
+    raw,
+    style,
+    focus_style,
+    focusable,
+    hover_style,
+    pressed_style,
+    hidden,
+    press,
+    context_menu,
+    selectable,
+    number_of_lines,
+    ellipsize_mode,
+    list,
+    window_drag,
+    drop,
+    files,
+    selected_style,
+    inactive_style,
+    split,
+    outline,
+    outline_row,
+    table,
+    table_cell,
+    chevron,
+    focus_entry,
+    alternating,
+    column,
+    expandable,
+    split_pane,
+    thickness,
+    divider_color,
+    split_change,
+    drag,
+    divider_inset,
+    priority,
+    collapsible,
+    default_size,
+    default_collapsed,
+    set_split_pane,
+    size,
+    collapsed,
+    set_list_selection,
+    ranges,
+    allow_empty,
+    highlight,
+    mode,
+    drop_style,
+    reorder,
+    dropped,
+    live,
+    focus_group,
+    orientation,
+    wrap,
+    activation,
+    columns,
+    layer,
+    popover,
+    point,
+    side,
+    offset,
+    match_width,
+    navigation,
+    initial_focus,
+    node,
+    sheet,
+    modal,
+    animation,
+    open,
+    axis,
+    estimated_item_extent,
+    item_extent,
+    overscan,
+    scroll,
+    set,
+    points,
+    percent,
+    direction,
+    justify,
+    align,
+    gap,
+    padding,
+    margin,
+    position,
+    inset,
+    width,
+    height,
+    min_width,
+    min_height,
+    max_width,
+    max_height,
+    basis,
+    grow,
+    shrink,
+    border_width,
+    border_radius,
+    font_size,
+    line_height,
+    background,
+    border_color,
+    color,
+    opacity,
+    font_weight,
+    text_align,
+    overflow,
+    transition_duration,
+    transition_easing,
+    cursor,
+}
+
 /// Whether a props shape includes the View-only `scroll` key.
 #[derive(Clone, Copy)]
 enum Scrollable {
     Yes,
     No,
 }
-struct Decoder<'keys, const STRICT: bool = true> {
+
+// The keys every props shape lists first, in this order: `common_props` reads these
+// bits on the presence of any shape that declares `common` as its prefix.
+scan_list! {
+    common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+    }
+}
+
+// View props. The `common` keys come first; `common_props` also reads `scroll` and
+// `list` from this list when the shape is scrollable.
+scan_list! {
+    view: common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        scroll,
+        list,
+        accessibility,
+        layer,
+        context_menu,
+        focus_group,
+        drop,
+        drop_style,
+        selected_style,
+        split,
+        split_pane,
+        outline_row,
+        table,
+        table_cell,
+        window_drag,
+        chevron,
+        focus_entry,
+        inactive_style,
+    }
+}
+
+// Text props: View's shape without `scroll`, so a Text that names one fails as an
+// unknown field.
+scan_list! {
+    text: common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        accessibility,
+        context_menu,
+        selectable,
+        selected_style,
+        number_of_lines,
+        ellipsize_mode,
+        inactive_style,
+    }
+}
+
+// Every key a props patch may carry; 55 keys, so the mask is wider than 32 bits.
+scan_list! {
+    props_patch {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        scroll,
+        list,
+        default_value,
+        placeholder,
+        editable,
+        max_length_utf16,
+        value,
+        change_text,
+        submit,
+        source,
+        resize_mode,
+        load_start,
+        load,
+        error,
+        accessibility,
+        animating,
+        min,
+        max,
+        step,
+        disabled,
+        value_change,
+        slide,
+        track_color,
+        fill_color,
+        thumb_color,
+        layer,
+        multiline,
+        context_menu,
+        selectable,
+        focus_group,
+        drop,
+        drop_style,
+        selected_style,
+        split,
+        split_pane,
+        outline_row,
+        wraps,
+        autorepeat,
+        table,
+        table_cell,
+        number_of_lines,
+        ellipsize_mode,
+        window_drag,
+        combobox,
+        date,
+        chevron,
+        focus_entry,
+        inactive_style,
+    }
+}
+
+struct Decoder<'keys> {
     keys: &'keys Keys,
     text_left: usize,
     image_left: usize,
     metadata_left: std::cell::Cell<usize>,
 }
+
 fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
     if value.is_array() || value.is_function() {
         return Err(fail(Reason::Type("object")));
@@ -618,6 +680,7 @@ fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
         .into_object()
         .ok_or_else(|| fail(Reason::Type("object")))
 }
+
 // All scalar decoders share an owning signature for tuple/patch composition.
 #[allow(clippy::needless_pass_by_value)]
 fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
@@ -634,21 +697,26 @@ fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(number as u64)
 }
+
 fn version(value: Value<'_>) -> Result<u32, DecodeError> {
     u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
+
 /// A focus group's entry position: any `u32`, like serde's.
 fn focus_entry(value: Value<'_>) -> Result<u32, DecodeError> {
     u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
+
 fn id(value: Value<'_>) -> Result<NodeId, DecodeError> {
     NodeId::new(integer(value)?).map_err(|error| fail(error.into()))
 }
+
 // All scalar decoders share an owning signature for tuple/patch composition.
 #[allow(clippy::needless_pass_by_value)]
 fn boolean(value: Value<'_>) -> Result<bool, DecodeError> {
     value.as_bool().ok_or_else(|| fail(Reason::Type("boolean")))
 }
+
 // All scalar decoders share an owning signature for tuple/patch composition.
 #[allow(clippy::needless_pass_by_value)]
 fn number(value: Value<'_>) -> Result<f64, DecodeError> {
@@ -656,15 +724,19 @@ fn number(value: Value<'_>) -> Result<f64, DecodeError> {
         .as_number()
         .ok_or_else(|| fail(Reason::Type("number")))
 }
+
 fn nonnegative(value: Value<'_>) -> Result<NonNegative, DecodeError> {
     NonNegative::new(number(value)?).map_err(|error| fail(error.into()))
 }
+
 fn finite(value: Value<'_>) -> Result<Finite, DecodeError> {
     Finite::new(number(value)?).map_err(|error| fail(error.into()))
 }
+
 fn opacity(value: Value<'_>) -> Result<Opacity, DecodeError> {
     Opacity::new(number(value)?).map_err(|error| fail(error.into()))
 }
+
 fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
     let string = value
         .into_string()
@@ -676,7 +748,8 @@ fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
     // Use its checked conversion until upstream exposes checked borrowed bytes.
     string.to_string().map_err(engine)
 }
-impl<const STRICT: bool> Decoder<'_, STRICT> {
+
+impl Decoder<'_> {
     // Stateless field access keeps call sites uniform with schema readers.
     #[allow(clippy::unused_self)]
     fn get<'js>(
@@ -688,6 +761,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .get(key.clone().restore(object.ctx()).map_err(engine)?)
             .map_err(engine)
     }
+
     fn scan<'js>(
         &self,
         value: Value<'js>,
@@ -695,7 +769,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     ) -> Result<(Object<'js>, Presence), DecodeError> {
         self.scan_object(object(value)?, allowed)
     }
-    // The STRICT const selects schema enforcement without runtime branching.
+
+    // Stateless scanning keeps call sites uniform with schema readers.
     #[allow(clippy::unused_self)]
     fn scan_object<'js>(
         &self,
@@ -703,7 +778,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         allowed: &[&Persistent<Atom<'static>>],
     ) -> Result<(Object<'js>, Presence), DecodeError> {
         debug_assert!(
-            allowed.len() <= Presence::BITS as usize,
+            allowed.len() <= Presence::BITS,
             "a scan list must fit the presence mask"
         );
         let mut present = 0;
@@ -711,7 +786,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             let key = Persistent::save(object.ctx(), key.map_err(engine)?);
             if let Some(index) = allowed.iter().position(|allowed| **allowed == key) {
                 present |= 1 << index;
-            } else if STRICT {
+            } else {
                 let atom = key.restore(object.ctx()).map_err(engine)?;
                 let name = text(atom.to_js_string().map_err(engine)?.into_value(), 32)?;
                 let mut error = fail(Reason::UnknownField);
@@ -719,8 +794,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 return Err(error);
             }
         }
-        Ok((object, present))
+        Ok((object, Presence(present)))
     }
+
     fn fields<'js>(
         &self,
         value: Value<'js>,
@@ -728,19 +804,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     ) -> Result<Object<'js>, DecodeError> {
         self.fields_object(object(value)?, allowed)
     }
+
     fn fields_object<'js>(
         &self,
         object: Object<'js>,
         allowed: &[&Persistent<Atom<'static>>],
     ) -> Result<Object<'js>, DecodeError> {
-        if !STRICT {
-            return Ok(object);
-        }
         let (object, present) = self.scan_object(object, allowed)?;
         if let Some((index, key)) = allowed
             .iter()
             .enumerate()
-            .find(|(index, _)| present & (1 << index) == 0)
+            .find(|(index, _)| present.0 & (1 << index) == 0)
         {
             debug_assert!(index < allowed.len());
             let mut error = fail(Reason::MissingField);
@@ -756,6 +830,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         Ok(object)
     }
+
     fn array<'js>(
         &self,
         value: Value<'js>,
@@ -776,6 +851,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         Ok((object, length))
     }
+
     fn raw(&mut self, value: Value<'_>) -> Result<String, DecodeError> {
         let limit = MAX_TEXT_BYTES.min(self.text_left);
         let text = text(value, limit).map_err(|mut error| {
@@ -791,6 +867,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         self.text_left -= text.len();
         Ok(text)
     }
+
     fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
         let object = object(value)?;
         let tag_value = self.get(&object, &self.keys.op).field("op")?;
@@ -920,6 +997,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
 
     fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
         use tansy_core::{Menu, MenuBar, StandardMenu};
+
+        scan_list! { menu_bar { standard, label, items } }
+
         let object =
             self.fields_object(object, &[&self.keys.op, &self.keys.root, &self.keys.menu])?;
         let root = id(self.get(&object, &self.keys.root)?)?;
@@ -942,11 +1022,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             let value: Value<'_> = menus
                 .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
                 .map_err(engine)?;
-            let (object, present) = self.scan(
-                value,
-                &[&self.keys.standard, &self.keys.label, &self.keys.items],
-            )?;
-            decoded.push(if present == 1 {
+            let (object, present) = self.scan(value, &menu_bar::keys(self.keys))?;
+            decoded.push(if present == menu_bar::standard {
                 let standard = text(self.get(&object, &self.keys.standard)?, 16)?;
                 Menu::Standard {
                     standard: match standard.as_str() {
@@ -955,7 +1032,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                         _ => return Err(fail(Reason::UnknownVariant)),
                     },
                 }
-            } else if present == 6 {
+            } else if present == menu_bar::label.union(menu_bar::items) {
                 Menu::Custom {
                     label: menu_label(self.get(&object, &self.keys.label)?, &mut label_bytes)?,
                     items: self.menu_items(
@@ -988,6 +1065,27 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         label_bytes: &mut usize,
     ) -> Result<Vec<tansy_core::MenuItem>, DecodeError> {
         use tansy_core::{MenuBarError, MenuItem, MenuRole};
+
+        scan_list! {
+            menu_items {
+                item,
+                label,
+                shortcut,
+                checked,
+                disabled,
+                role,
+                separator,
+                items,
+            }
+        }
+
+        // A command carries its token and label and may carry only the optional
+        // command keys besides.
+        const COMMAND_REQUIRED: Presence = menu_items::item.union(menu_items::label);
+        const COMMAND: Presence = COMMAND_REQUIRED
+            .union(menu_items::shortcut)
+            .union(menu_items::checked)
+            .union(menu_items::disabled);
         if depth > 4 {
             return Err(fail(Reason::Menu(MenuBarError::Depth)));
         }
@@ -998,20 +1096,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             let value: Value<'_> = array
                 .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
                 .map_err(engine)?;
-            let (object, present) = self.scan(
-                value,
-                &[
-                    &self.keys.item,
-                    &self.keys.label,
-                    &self.keys.shortcut,
-                    &self.keys.checked,
-                    &self.keys.disabled,
-                    &self.keys.role,
-                    &self.keys.separator,
-                    &self.keys.items,
-                ],
-            )?;
-            let decoded = if present == 32 {
+            let (object, present) = self.scan(value, &menu_items::keys(self.keys))?;
+            let decoded = if present == menu_items::role {
                 let role = text(self.get(&object, &self.keys.role)?, 16)?;
                 MenuItem::Role {
                     role: match role.as_str() {
@@ -1033,14 +1119,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                         _ => return Err(fail(Reason::UnknownVariant)),
                     },
                 }
-            } else if present == 64 {
+            } else if present == menu_items::separator {
                 if !boolean(self.get(&object, &self.keys.separator)?)? {
                     return Err(fail(Reason::UnknownVariant));
                 }
                 MenuItem::Separator {
                     separator: tansy_core::MenuSeparator,
                 }
-            } else if present == 130 {
+            } else if present == menu_items::label.union(menu_items::items) {
                 MenuItem::Submenu {
                     label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
                     items: self.menu_items(
@@ -1050,20 +1136,21 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                         label_bytes,
                     )?,
                 }
-            } else if present & 3 == 3 && present & !31 == 0 {
+            } else if present.has_all(COMMAND_REQUIRED) && present.only(COMMAND) {
                 MenuItem::Command {
                     item: tansy_core::MenuItemToken::new(integer(
                         self.get(&object, &self.keys.item)?,
                     )?)
                     .map_err(|error| fail(error.into()))?,
                     label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
-                    shortcut: if present & 4 != 0 {
+                    shortcut: if present.has(menu_items::shortcut) {
                         Some(self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)?)
                     } else {
                         None
                     },
-                    checked: present & 8 != 0 && boolean(self.get(&object, &self.keys.checked)?)?,
-                    disabled: present & 16 != 0
+                    checked: present.has(menu_items::checked)
+                        && boolean(self.get(&object, &self.keys.checked)?)?,
+                    disabled: present.has(menu_items::disabled)
                         && boolean(self.get(&object, &self.keys.disabled)?)?,
                 }
             } else {
@@ -1098,39 +1185,27 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
     /// alignment), `offset` or `end: true`, each bounded by the core constructors.
     fn scroll_list(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        // Bits follow the allowed-key slice passed to `scan_object` below.
-        const INDEX: Presence = 1 << 2;
-        const VIEW_POSITION: Presence = 1 << 3;
-        const VIEW_OFFSET: Presence = 1 << 4;
-        const OFFSET: Presence = 1 << 5;
-        const END: Presence = 1 << 6;
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.index,
-                &self.keys.view_position,
-                &self.keys.view_offset,
-                &self.keys.offset,
-                &self.keys.end,
-            ],
-        )?;
+        scan_list! { scroll_list { op, id, index, view_position, view_offset, offset, end } }
+
+        // Exactly one target key; the view keys refine only an index target.
+        const TARGETS: Presence = scroll_list::index
+            .union(scroll_list::offset)
+            .union(scroll_list::end);
+        const VIEW: Presence = scroll_list::view_position.union(scroll_list::view_offset);
+        let (object, present) = self.scan_object(object, &scroll_list::keys(self.keys))?;
         let target_id = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
-        let targets = present & (INDEX | OFFSET | END);
-        if targets.count_ones() != 1
-            || (targets != INDEX && present & (VIEW_POSITION | VIEW_OFFSET) != 0)
-        {
+        let targets = present.intersection(TARGETS);
+        if targets.count() != 1 || (targets != scroll_list::index && present.has(VIEW)) {
             return Err(fail(Reason::VariantCount));
         }
-        let target = if targets == INDEX {
+        let target = if targets == scroll_list::index {
             let row = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
-            let position = if present & VIEW_POSITION != 0 {
+            let position = if present.has(scroll_list::view_position) {
                 number(self.get(&object, &self.keys.view_position)?).field("view_position")?
             } else {
                 0.0
             };
-            let offset = if present & VIEW_OFFSET != 0 {
+            let offset = if present.has(scroll_list::view_offset) {
                 number(self.get(&object, &self.keys.view_offset)?).field("view_offset")?
             } else {
                 0.0
@@ -1149,7 +1224,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 _ => "view_offset",
             };
             tansy_core::ScrollTarget::Index(target.field(field)?)
-        } else if targets == OFFSET {
+        } else if targets == scroll_list::offset {
             tansy_core::ScrollTarget::Offset(
                 tansy_core::ScrollOffset::new(
                     number(self.get(&object, &self.keys.offset)?).field("offset")?,
@@ -1172,17 +1247,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     /// Decodes `list_rows` with required identity, revision, count and mounted runs,
     /// plus optional splices; rejects unknown fields and unbounded collections.
     fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.revision,
-                &self.keys.count,
-                &self.keys.mounted,
-                &self.keys.splices,
-            ],
-        )?;
+        scan_list! { list_rows { op, id, revision, count, mounted, splices } }
+
+        let (object, present) = self.scan_object(object, &list_rows::keys(self.keys))?;
         let target = id(self.get(&object, &self.keys.id)?).field("id")?;
         let revision = integer(self.get(&object, &self.keys.revision)?).field("revision")?;
         let count = list_integer(self.get(&object, &self.keys.count)?).field("count")?;
@@ -1210,7 +1277,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             mounted.push(tansy_core::ListRun { start, count });
         }
         let mut splices = Vec::new();
-        if present & (1 << 5) != 0 {
+        if present.has(list_rows::splices) {
             let (array, length) = self
                 .array(
                     self.get(&object, &self.keys.splices)?,
@@ -1249,25 +1316,20 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         &self,
         value: Value<'_>,
     ) -> Result<tansy_core::SelectionConfig, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.mode,
-                &self.keys.allow_empty,
-                &self.keys.highlight,
-            ],
-        )?;
+        scan_list! { selection_config { mode, allow_empty, highlight } }
+
+        let (object, present) = self.scan(value, &selection_config::keys(self.keys))?;
         let mode = match text(self.get(&object, &self.keys.mode)?, 32)?.as_str() {
             "single" => tansy_core::SelectionMode::Single,
             "multiple" => tansy_core::SelectionMode::Multiple,
             _ => return Err(fail(Reason::UnknownVariant)),
         };
-        let allow_empty = if present & 2 != 0 {
+        let allow_empty = if present.has(selection_config::allow_empty) {
             boolean(self.get(&object, &self.keys.allow_empty)?)?
         } else {
             true
         };
-        let highlight = if present & 4 != 0 {
+        let highlight = if present.has(selection_config::highlight) {
             match text(self.get(&object, &self.keys.highlight)?, 32)?.as_str() {
                 "native" => tansy_core::SelectionHighlight::Native,
                 "none" => tansy_core::SelectionHighlight::None,
@@ -1284,17 +1346,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn list_selection(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.expected_revision,
-                &self.keys.ranges,
-                &self.keys.anchor,
-                &self.keys.cursor,
-            ],
-        )?;
+        scan_list! { list_selection { op, id, expected_revision, ranges, anchor, cursor } }
+
+        let (object, present) = self.scan_object(object, &list_selection::keys(self.keys))?;
         let target = id(self.get(&object, &self.keys.id)?).field("id")?;
         let revision =
             integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
@@ -1320,12 +1374,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             previous_end = Some(u64::from(start) + u64::from(count));
             ranges.push(tansy_core::SelectionRange { start, count });
         }
-        let anchor = if present & (1 << 4) != 0 {
+        let anchor = if present.has(list_selection::anchor) {
             Some(list_integer(self.get(&object, &self.keys.anchor)?)?)
         } else {
             None
         };
-        let cursor = if present & (1 << 5) != 0 {
+        let cursor = if present.has(list_selection::cursor) {
             Some(list_integer(self.get(&object, &self.keys.cursor)?)?)
         } else {
             None
@@ -1342,25 +1396,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn split_pane_request(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.size,
-                &self.keys.collapsed,
-            ],
-        )?;
-        if present & (1 << 1) == 0 {
+        scan_list! { split_pane_request { op, id, size, collapsed } }
+
+        let (object, present) = self.scan_object(object, &split_pane_request::keys(self.keys))?;
+        if present.lacks(split_pane_request::id) {
             return Err(fail(Reason::MissingField)).field("id");
         }
         let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let size = if present & (1 << 2) != 0 {
+        let size = if present.has(split_pane_request::size) {
             Some(nonnegative(self.get(&object, &self.keys.size)?).field("size")?)
         } else {
             None
         };
-        let collapsed = if present & (1 << 3) != 0 {
+        let collapsed = if present.has(split_pane_request::collapsed) {
             Some(boolean(self.get(&object, &self.keys.collapsed)?).field("collapsed")?)
         } else {
             None
@@ -1371,39 +1419,40 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn split(&self, value: Value<'_>) -> Result<tansy_core::Split, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.direction,
-                &self.keys.thickness,
-                &self.keys.divider_color,
-                &self.keys.split_change,
-                &self.keys.drag,
-                &self.keys.divider_inset,
-            ],
-        )?;
+        scan_list! {
+            split {
+                direction,
+                thickness,
+                divider_color,
+                split_change,
+                drag,
+                divider_inset,
+            }
+        }
+
+        let (object, present) = self.scan(value, &split::keys(self.keys))?;
         let mut split = tansy_core::Split::default();
-        if present & 1 != 0 {
+        if present.has(split::direction) {
             split.direction =
                 direction(self.get(&object, &self.keys.direction)?).field("direction")?;
         }
-        if present & 2 != 0 {
+        if present.has(split::thickness) {
             split.thickness =
                 split_thickness(self.get(&object, &self.keys.thickness)?).field("thickness")?;
         }
-        if present & 4 != 0 {
+        if present.has(split::divider_color) {
             split.divider_color = self
                 .color(self.get(&object, &self.keys.divider_color)?)
                 .field("divider_color")?;
         }
-        if present & 8 != 0 {
+        if present.has(split::split_change) {
             split.split_change =
                 boolean(self.get(&object, &self.keys.split_change)?).field("split_change")?;
         }
-        if present & 16 != 0 {
+        if present.has(split::drag) {
             split.drag = divider_drag(self.get(&object, &self.keys.drag)?).field("drag")?;
         }
-        if present & 32 != 0 {
+        if present.has(split::divider_inset) {
             split.divider_inset =
                 nonnegative(self.get(&object, &self.keys.divider_inset)?).field("divider_inset")?;
         }
@@ -1411,38 +1460,39 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn split_pane(&self, value: Value<'_>) -> Result<tansy_core::SplitPane, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.min,
-                &self.keys.max,
-                &self.keys.priority,
-                &self.keys.collapsible,
-                &self.keys.default_size,
-                &self.keys.default_collapsed,
-            ],
-        )?;
+        scan_list! {
+            split_pane {
+                min,
+                max,
+                priority,
+                collapsible,
+                default_size,
+                default_collapsed,
+            }
+        }
+
+        let (object, present) = self.scan(value, &split_pane::keys(self.keys))?;
         let mut pane = tansy_core::SplitPane::default();
-        if present & 1 != 0 {
+        if present.has(split_pane::min) {
             pane.min = nonnegative(self.get(&object, &self.keys.min)?).field("min")?;
         }
-        if present & 2 != 0 {
+        if present.has(split_pane::max) {
             pane.max = Some(nonnegative(self.get(&object, &self.keys.max)?).field("max")?);
         }
-        if present & 4 != 0 {
+        if present.has(split_pane::priority) {
             pane.priority =
                 split_priority(self.get(&object, &self.keys.priority)?).field("priority")?;
         }
-        if present & 8 != 0 {
+        if present.has(split_pane::collapsible) {
             pane.collapsible =
                 boolean(self.get(&object, &self.keys.collapsible)?).field("collapsible")?;
         }
-        if present & 16 != 0 {
+        if present.has(split_pane::default_size) {
             pane.default_size = Some(
                 nonnegative(self.get(&object, &self.keys.default_size)?).field("default_size")?,
             );
         }
-        if present & 32 != 0 {
+        if present.has(split_pane::default_collapsed) {
             pane.default_collapsed = boolean(self.get(&object, &self.keys.default_collapsed)?)
                 .field("default_collapsed")?;
         }
@@ -1450,17 +1500,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.expected_revision,
-                &self.keys.value,
-            ],
-        )?;
-        for (bit, name) in [(1, "id"), (2, "expected_revision"), (3, "value")] {
-            if present & (1 << bit) == 0 {
+        scan_list! { slider_value { op, id, expected_revision, value } }
+
+        let (object, present) = self.scan_object(object, &slider_value::keys(self.keys))?;
+        for (key, name) in [
+            (slider_value::id, "id"),
+            (slider_value::expected_revision, "expected_revision"),
+            (slider_value::value, "value"),
+        ] {
+            if present.lacks(key) {
                 return Err(fail(Reason::MissingField)).field(name);
             }
         }
@@ -1474,17 +1522,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn stepper_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.expected_revision,
-                &self.keys.value,
-            ],
-        )?;
-        for (bit, name) in [(1, "id"), (2, "expected_revision"), (3, "value")] {
-            if present & (1 << bit) == 0 {
+        scan_list! { stepper_value { op, id, expected_revision, value } }
+
+        let (object, present) = self.scan_object(object, &stepper_value::keys(self.keys))?;
+        for (key, name) in [
+            (stepper_value::id, "id"),
+            (stepper_value::expected_revision, "expected_revision"),
+            (stepper_value::value, "value"),
+        ] {
+            if present.lacks(key) {
                 return Err(fail(Reason::MissingField)).field(name);
             }
         }
@@ -1498,32 +1544,25 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let (object, present) = self.scan_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.id,
-                &self.keys.expected_revision,
-                &self.keys.text,
-                &self.keys.selection,
-            ],
-        )?;
-        let required = |bit: u32, name: &'static str| {
-            if present & (1 << bit) == 0 {
+        scan_list! { input_state { op, id, expected_revision, text, selection } }
+
+        let (object, present) = self.scan_object(object, &input_state::keys(self.keys))?;
+        let required = |key: Presence, name: &'static str| {
+            if present.lacks(key) {
                 Err(fail(Reason::MissingField)).field(name)
             } else {
                 Ok(())
             }
         };
-        required(1, "id")?;
-        required(2, "expected_revision")?;
+        required(input_state::id, "id")?;
+        required(input_state::expected_revision, "expected_revision")?;
         let target = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
         let expected_revision = integer(
             self.get(&object, &self.keys.expected_revision)
                 .field("expected_revision")?,
         )
         .field("expected_revision")?;
-        let text = if present & (1 << 3) != 0 {
+        let text = if present.has(input_state::text) {
             Some(
                 self.raw(self.get(&object, &self.keys.text).field("text")?)
                     .field("text")?,
@@ -1531,7 +1570,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         } else {
             None
         };
-        let selection = if present & (1 << 4) != 0 {
+        let selection = if present.has(input_state::selection) {
             Some(
                 self.text_selection(self.get(&object, &self.keys.selection).field("selection")?)
                     .field("selection")?,
@@ -1559,58 +1598,59 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn kind(&mut self, value: Value<'_>) -> Result<Kind, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.view,
-                &self.keys.text,
-                &self.keys.raw,
-                &self.keys.text_input,
-                &self.keys.image,
-                &self.keys.activity_indicator,
-                &self.keys.slider,
-                &self.keys.stepper,
-            ],
-        )?;
+        scan_list! {
+            kind {
+                view,
+                text,
+                raw,
+                text_input,
+                image,
+                activity_indicator,
+                slider,
+                stepper,
+            }
+        }
+
+        let (object, present) = self.scan(value, &kind::keys(self.keys))?;
         let kind = match present {
-            128 => self
+            kind::stepper => self
                 .stepper(self.get(&object, &self.keys.stepper)?)
                 .map(|stepper| Kind::Stepper(Box::new(stepper)))
                 .field("stepper"),
-            64 => self
+            kind::slider => self
                 .slider(self.get(&object, &self.keys.slider)?)
                 .map(|slider| Kind::Slider(Box::new(slider)))
                 .field("slider"),
-            32 => self
+            kind::activity_indicator => self
                 .indicator(self.get(&object, &self.keys.activity_indicator)?)
                 .map(|indicator| Kind::ActivityIndicator(Box::new(indicator)))
                 .field("activity_indicator"),
-            16 => self
+            kind::image => self
                 .image(self.get(&object, &self.keys.image)?)
                 .map(|image| Kind::Image(Box::new(image)))
                 .field("image"),
-            1 => Ok(Kind::View(
+            kind::view => Ok(Kind::View(
                 self.props(
                     self.get(&object, &self.keys.view).field("view")?,
                     Scrollable::Yes,
                 )
                 .field("view")?,
             )),
-            2 => Ok(Kind::Text(
+            kind::text => Ok(Kind::Text(
                 self.props(
                     self.get(&object, &self.keys.text).field("text")?,
                     Scrollable::No,
                 )
                 .field("text")?,
             )),
-            8 => self
+            kind::text_input => self
                 .input(
                     self.get(&object, &self.keys.text_input)
                         .field("text_input")?,
                 )
                 .map(|input| Kind::TextInput(Box::new(input)))
                 .field("text_input"),
-            4 => Ok(Kind::Raw(
+            kind::raw => Ok(Kind::Raw(
                 self.raw(self.get(&object, &self.keys.raw).field("raw")?)
                     .field("raw")?,
             )),
@@ -1635,69 +1675,38 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(kind)
     }
 
-    /// The View props scan list. Keys shared with Text come first, so their presence
-    /// bits agree between the two shapes; rare declarations follow at bits 16..=24.
-    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 25] {
-        [
-            &self.keys.style,
-            &self.keys.hover_style,
-            &self.keys.pressed_style,
-            &self.keys.press,
-            &self.keys.hidden,
-            &self.keys.focus_style,
-            &self.keys.focusable,
-            &self.keys.scroll,
-            &self.keys.list,
-            &self.keys.accessibility,
-            &self.keys.layer,
-            &self.keys.context_menu,
-            &self.keys.focus_group,
-            &self.keys.drop,
-            &self.keys.drop_style,
-            &self.keys.selected_style,
-            &self.keys.split,
-            &self.keys.split_pane,
-            &self.keys.outline_row,
-            &self.keys.table,
-            &self.keys.table_cell,
-            &self.keys.window_drag,
-            &self.keys.chevron,
-            &self.keys.focus_entry,
-            &self.keys.inactive_style,
-        ]
-    }
-
     /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
     /// names one fails as an unknown field.
     fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
-        let view_keys = self.view_keys();
-        let text_keys = [
-            &self.keys.style,
-            &self.keys.hover_style,
-            &self.keys.pressed_style,
-            &self.keys.press,
-            &self.keys.hidden,
-            &self.keys.focus_style,
-            &self.keys.focusable,
-            &self.keys.accessibility,
-            &self.keys.context_menu,
-            &self.keys.selectable,
-            &self.keys.selected_style,
-            &self.keys.number_of_lines,
-            &self.keys.ellipsize_mode,
-            &self.keys.inactive_style,
-        ];
-        // Presence bits of `accessibility`, `context_menu` and `inactive_style` in each
-        // shape's list.
-        let (allowed, accessibility, context_menu, inactive): (&[_], u32, u32, u32) =
-            match scrollable {
-                Scrollable::Yes => (&view_keys, 9, 11, 24),
-                Scrollable::No => (&text_keys, 7, 8, 13),
-            };
+        let view_keys = view::keys(self.keys);
+        let text_keys = text::keys(self.keys);
+        // The keys both shapes carry, each at its own place in each shape's list.
+        let (allowed, accessibility, context_menu, inactive, selected): (
+            &[_],
+            Presence,
+            Presence,
+            Presence,
+            Presence,
+        ) = match scrollable {
+            Scrollable::Yes => (
+                &view_keys,
+                view::accessibility,
+                view::context_menu,
+                view::inactive_style,
+                view::selected_style,
+            ),
+            Scrollable::No => (
+                &text_keys,
+                text::accessibility,
+                text::context_menu,
+                text::inactive_style,
+                text::selected_style,
+            ),
+        };
         let (object, present) = self.scan(value, allowed)?;
         let mut props = self.common_props(&object, present, scrollable, false)?;
         props.accessibility = self.declaration(&object, present, accessibility)?;
-        if matches!(scrollable, Scrollable::No) && present & (1 << 9) != 0 {
+        if matches!(scrollable, Scrollable::No) && present.has(text::selectable) {
             props.selectable = boolean(
                 self.get(&object, &self.keys.selectable)
                     .field("selectable")?,
@@ -1705,32 +1714,32 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .field("selectable")?;
         }
         if matches!(scrollable, Scrollable::No) {
-            if present & (1 << 11) != 0 {
+            if present.has(text::number_of_lines) {
                 props.number_of_lines = Some(
                     number_of_lines(self.get(&object, &self.keys.number_of_lines)?)
                         .field("number_of_lines")?,
                 );
             }
-            if present & (1 << 12) != 0 {
+            if present.has(text::ellipsize_mode) {
                 props.ellipsize_mode =
                     ellipsize_mode(self.get(&object, &self.keys.ellipsize_mode)?)
                         .field("ellipsize_mode")?;
             }
         }
-        if present & (1 << context_menu) != 0 {
+        if present.has(context_menu) {
             props.context_menu = boolean(
                 self.get(&object, &self.keys.context_menu)
                     .field("context_menu")?,
             )
             .field("context_menu")?;
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 10) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::layer) {
             props.layer = Some(Box::new(
                 self.layer(self.get(&object, &self.keys.layer).field("layer")?)
                     .field("layer")?,
             ));
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 12) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::focus_group) {
             props.focus_group = Some(
                 self.focus_group(
                     self.get(&object, &self.keys.focus_group)
@@ -1739,13 +1748,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("focus_group")?,
             );
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 13) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop) {
             props.drop = Some(
                 self.drop(self.get(&object, &self.keys.drop).field("drop")?)
                     .field("drop")?,
             );
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 14) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop_style) {
             props.drop_style = self
                 .overlay(
                     self.get(&object, &self.keys.drop_style)
@@ -1753,18 +1762,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("drop_style")?;
         }
-        let selected_bit = if matches!(scrollable, Scrollable::Yes) {
-            15
-        } else {
-            10
-        };
-        if present & (1 << selected_bit) != 0 {
+        if present.has(selected) {
             props.selected_style = self
                 .overlay(self.get(&object, &self.keys.selected_style)?)
                 .field("selected_style")?;
         }
         self.inactive_style(&object, present, inactive, &mut props)?;
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 21) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::window_drag) {
             props.window_drag =
                 true_only(self.get(&object, &self.keys.window_drag)?).field("window_drag")?;
         }
@@ -1774,50 +1778,51 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(props)
     }
 
-    /// Decodes rare View declarations at presence bits 16 through 20, 22 and 23.
+    /// Decodes the rare View declarations: `split` through `table_cell`, `chevron` and
+    /// `focus_entry`.
     fn view_declarations(
         &self,
         object: &Object<'_>,
         present: Presence,
         props: &mut Props,
     ) -> Result<(), DecodeError> {
-        if present & (1 << 16) != 0 {
+        if present.has(view::split) {
             props.split = Some(
                 self.split(self.get(object, &self.keys.split)?)
                     .field("split")?,
             );
         }
-        if present & (1 << 17) != 0 {
+        if present.has(view::split_pane) {
             props.split_pane = Some(
                 self.split_pane(self.get(object, &self.keys.split_pane)?)
                     .field("split_pane")?,
             );
         }
-        if present & (1 << 18) != 0 {
+        if present.has(view::outline_row) {
             props.outline_row = Some(
                 self.outline_row(self.get(object, &self.keys.outline_row)?)
                     .field("outline_row")?,
             );
         }
-        if present & (1 << 19) != 0 {
+        if present.has(view::table) {
             props.table = Some(
                 self.table(self.get(object, &self.keys.table)?)
                     .field("table")?,
             );
         }
-        if present & (1 << 20) != 0 {
+        if present.has(view::table_cell) {
             props.table_cell = Some(
                 self.table_cell(self.get(object, &self.keys.table_cell)?)
                     .field("table_cell")?,
             );
         }
-        if present & (1 << 22) != 0 {
+        if present.has(view::chevron) {
             props.chevron = Some(
                 self.chevron(self.get(object, &self.keys.chevron)?)
                     .field("chevron")?,
             );
         }
-        if present & (1 << 23) != 0 {
+        if present.has(view::focus_entry) {
             props.focus_entry =
                 Some(focus_entry(self.get(object, &self.keys.focus_entry)?).field("focus_entry")?);
         }
@@ -1825,9 +1830,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn table(&self, value: Value<'_>) -> Result<tansy_core::Table, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.alternating])?;
+        scan_list! { table { alternating } }
+
+        let (object, present) = self.scan(value, &table::keys(self.keys))?;
         let mut table = tansy_core::Table::default();
-        if present & 1 != 0 {
+        if present.has(table::alternating) {
             table.alternating =
                 boolean(self.get(&object, &self.keys.alternating)?).field("alternating")?;
         }
@@ -1845,11 +1852,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     /// A `{direction?, color}` object: `color` is required, `direction` defaults to
     /// `down`.
     fn chevron(&self, value: Value<'_>) -> Result<tansy_core::Chevron, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.direction, &self.keys.color])?;
-        if present & 2 == 0 {
+        scan_list! { chevron { direction, color } }
+
+        let (object, present) = self.scan(value, &chevron::keys(self.keys))?;
+        if present.lacks(chevron::color) {
             return Err(fail(Reason::MissingField)).field("color");
         }
-        let direction = if present & 1 != 0 {
+        let direction = if present.has(chevron::direction) {
             chevron_direction(self.get(&object, &self.keys.direction)?).field("direction")?
         } else {
             tansy_core::ChevronDirection::Down
@@ -1882,19 +1891,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn focus_group(&self, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.orientation,
-                &self.keys.wrap,
-                &self.keys.activation,
-                &self.keys.columns,
-            ],
-        )?;
+        scan_list! { focus_group { orientation, wrap, activation, columns } }
+
+        let (object, present) = self.scan(value, &focus_group::keys(self.keys))?;
         let mut orientation = FocusGroupOrientation::default();
         let mut wrap = true;
         let mut activation = FocusGroupActivation::default();
-        if present & 1 != 0 {
+        if present.has(focus_group::orientation) {
             orientation =
                 (|| match text(self.get(&object, &self.keys.orientation)?, 32)?.as_str() {
                     "horizontal" => Ok(FocusGroupOrientation::Horizontal),
@@ -1904,10 +1907,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })()
                 .field("orientation")?;
         }
-        if present & 2 != 0 {
+        if present.has(focus_group::wrap) {
             wrap = boolean(self.get(&object, &self.keys.wrap).field("wrap")?).field("wrap")?;
         }
-        if present & 4 != 0 {
+        if present.has(focus_group::activation) {
             activation = (|| match text(self.get(&object, &self.keys.activation)?, 32)?.as_str() {
                 "manual" => Ok(FocusGroupActivation::Manual),
                 "automatic" => Ok(FocusGroupActivation::Automatic),
@@ -1916,7 +1919,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .field("activation")?;
         }
         let group = FocusGroup::new(orientation, wrap, activation);
-        if present & 8 == 0 {
+        if present.lacks(focus_group::columns) {
             return Ok(group);
         }
         (|| {
@@ -1930,15 +1933,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         .field("columns")
     }
 
-    /// Decodes the `accessibility` field at presence bit `bit` of a props shape into
-    /// its canonical form: an empty declaration is `None`.
+    /// Decodes the `accessibility` field, whose presence bit in the props shape's list
+    /// is `key`, into its canonical form: an empty declaration is `None`.
     fn declaration(
         &mut self,
         object: &Object<'_>,
         present: Presence,
-        bit: u32,
+        key: Presence,
     ) -> Result<Option<Box<Accessibility>>, DecodeError> {
-        if present & (1 << bit) == 0 {
+        if present.lacks(key) {
             return Ok(None);
         }
         let declaration = self
@@ -1951,54 +1954,44 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn accessibility(&mut self, value: Value<'_>) -> Result<Accessibility, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.role,
-                &self.keys.label,
-                &self.keys.hint,
-                &self.keys.hidden,
-                &self.keys.state,
-                &self.keys.tooltip,
-                &self.keys.value,
-                &self.keys.live,
-            ],
-        )?;
+        scan_list! { accessibility { role, label, hint, hidden, state, tooltip, value, live } }
+
+        let (object, present) = self.scan(value, &accessibility::keys(self.keys))?;
         let mut result = Accessibility::default();
-        if present & (1 << 0) != 0 {
+        if present.has(accessibility::role) {
             result.role =
                 Some(role(self.get(&object, &self.keys.role).field("role")?).field("role")?);
         }
-        if present & (1 << 1) != 0 {
+        if present.has(accessibility::label) {
             result.label = self
                 .accessibility_text(self.get(&object, &self.keys.label).field("label")?)
                 .field("label")?;
         }
-        if present & (1 << 2) != 0 {
+        if present.has(accessibility::hint) {
             result.hint = self
                 .accessibility_text(self.get(&object, &self.keys.hint).field("hint")?)
                 .field("hint")?;
         }
-        if present & (1 << 3) != 0 {
+        if present.has(accessibility::hidden) {
             result.hidden =
                 boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
         }
-        if present & (1 << 4) != 0 {
+        if present.has(accessibility::state) {
             result.state = self
                 .accessibility_state(self.get(&object, &self.keys.state).field("state")?)
                 .field("state")?;
         }
-        if present & (1 << 5) != 0 {
+        if present.has(accessibility::tooltip) {
             result.tooltip = self
                 .accessibility_text(self.get(&object, &self.keys.tooltip).field("tooltip")?)
                 .field("tooltip")?;
         }
-        if present & (1 << 6) != 0 {
+        if present.has(accessibility::value) {
             result.value = self
                 .accessibility_value(self.get(&object, &self.keys.value).field("value")?)
                 .field("value")?;
         }
-        if present & (1 << 7) != 0 {
+        if present.has(accessibility::live) {
             result.live = Some(
                 match text(self.get(&object, &self.keys.live).field("live")?, 16)
                     .field("live")?
@@ -2018,32 +2011,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         &mut self,
         value: Value<'_>,
     ) -> Result<Option<Box<AccessibilityValue>>, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.text,
-                &self.keys.now,
-                &self.keys.min,
-                &self.keys.max,
-            ],
-        )?;
-        let text = if present & 1 != 0 {
+        scan_list! { accessibility_value { text, now, min, max } }
+
+        let (object, present) = self.scan(value, &accessibility_value::keys(self.keys))?;
+        let text = if present.has(accessibility_value::text) {
             self.accessibility_text(self.get(&object, &self.keys.text).field("text")?)
                 .field("text")?
         } else {
             None
         };
-        let now = if present & 2 != 0 {
+        let now = if present.has(accessibility_value::now) {
             Some(number(self.get(&object, &self.keys.now).field("now")?).field("now")?)
         } else {
             None
         };
-        let min = if present & 4 != 0 {
+        let min = if present.has(accessibility_value::min) {
             Some(number(self.get(&object, &self.keys.min).field("min")?).field("min")?)
         } else {
             None
         };
-        let max = if present & 8 != 0 {
+        let max = if present.has(accessibility_value::max) {
             Some(number(self.get(&object, &self.keys.max).field("max")?).field("max")?)
         } else {
             None
@@ -2053,40 +2040,33 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.disabled,
-                &self.keys.selected,
-                &self.keys.checked,
-                &self.keys.expanded,
-                &self.keys.busy,
-            ],
-        )?;
+        scan_list! { accessibility_state { disabled, selected, checked, expanded, busy } }
+
+        let (object, present) = self.scan(value, &accessibility_state::keys(self.keys))?;
         let mut result = AccessibilityState::default();
-        if present & (1 << 0) != 0 {
+        if present.has(accessibility_state::disabled) {
             result.disabled = boolean(self.get(&object, &self.keys.disabled).field("disabled")?)
                 .field("disabled")?;
         }
-        if present & (1 << 1) != 0 {
+        if present.has(accessibility_state::selected) {
             result.selected = Some(
                 boolean(self.get(&object, &self.keys.selected).field("selected")?)
                     .field("selected")?,
             );
         }
-        if present & (1 << 2) != 0 {
+        if present.has(accessibility_state::checked) {
             result.checked = Some(
                 checked(self.get(&object, &self.keys.checked).field("checked")?)
                     .field("checked")?,
             );
         }
-        if present & (1 << 3) != 0 {
+        if present.has(accessibility_state::expanded) {
             result.expanded = Some(
                 boolean(self.get(&object, &self.keys.expanded).field("expanded")?)
                     .field("expanded")?,
             );
         }
-        if present & (1 << 4) != 0 {
+        if present.has(accessibility_state::busy) {
             result.busy =
                 boolean(self.get(&object, &self.keys.busy).field("busy")?).field("busy")?;
         }
@@ -2114,6 +2094,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         AccessibilityText::new(string).map_err(|error| fail(error.into()))
     }
 
+    /// Decodes the keys every props shape shares. The `common` bits are valid on any
+    /// shape declared `: common`; `scroll` and `list` are read with `view`'s bits, which
+    /// holds because only `props` passes `Scrollable::Yes`, and it scans the `view`
+    /// list. The reads stay here, between `hidden` and `focus_style`, because their
+    /// order decides which bad field is reported first.
     fn common_props(
         &mut self,
         object: &Object<'_>,
@@ -2125,13 +2110,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             focusable,
             ..Props::default()
         };
-        if present & (1 << 0) != 0 {
+        if present.has(common::style) {
             result.style = self
                 .style(self.get(object, &self.keys.style).field("style")?)
                 .map(Into::into)
                 .field("style")?;
         }
-        if present & (1 << 1) != 0 {
+        if present.has(common::hover_style) {
             result.hover_style = self
                 .overlay(
                     self.get(object, &self.keys.hover_style)
@@ -2139,7 +2124,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("hover_style")?;
         }
-        if present & (1 << 2) != 0 {
+        if present.has(common::pressed_style) {
             result.pressed_style = self
                 .overlay(
                     self.get(object, &self.keys.pressed_style)
@@ -2147,19 +2132,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("pressed_style")?;
         }
-        if present & (1 << 3) != 0 {
+        if present.has(common::press) {
             result.press =
                 boolean(self.get(object, &self.keys.press).field("press")?).field("press")?;
         }
-        if present & (1 << 4) != 0 {
+        if present.has(common::hidden) {
             result.hidden =
                 boolean(self.get(object, &self.keys.hidden).field("hidden")?).field("hidden")?;
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 7) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::scroll) {
             result.scroll =
                 scroll(self.get(object, &self.keys.scroll).field("scroll")?).field("scroll")?;
         }
-        if present & (1 << 5) != 0 {
+        if present.has(common::focus_style) {
             result.focus_style = self
                 .overlay(
                     self.get(object, &self.keys.focus_style)
@@ -2167,11 +2152,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("focus_style")?;
         }
-        if present & (1 << 6) != 0 {
+        if present.has(common::focusable) {
             result.focusable = boolean(self.get(object, &self.keys.focusable).field("focusable")?)
                 .field("focusable")?;
         }
-        if matches!(scrollable, Scrollable::Yes) && present & (1 << 8) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::list) {
             result.list = Some(
                 self.list(self.get(object, &self.keys.list).field("list")?)
                     .field("list")?,
@@ -2179,21 +2164,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         Ok(result)
     }
+
     fn image_source(&mut self, value: Value<'_>) -> Result<tansy_core::ImageRequest, DecodeError> {
+        scan_list! { image_source { bundle, file, data, dropped } }
+
         let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
         let request =
             tansy_core::ImageRequestId::new(integer(self.get(&object, &self.keys.request)?)?)
                 .map_err(|error| fail(error.into()))?;
         let (source, present) = self.scan(
             self.get(&object, &self.keys.value)?,
-            &[
-                &self.keys.bundle,
-                &self.keys.file,
-                &self.keys.data,
-                &self.keys.dropped,
-            ],
+            &image_source::keys(self.keys),
         )?;
-        if present == 8 {
+        if present == image_source::dropped {
             let raw = integer(self.get(&source, &self.keys.dropped)?)?;
             let handle = u32::try_from(raw)
                 .ok()
@@ -2205,9 +2188,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             });
         }
         let (key, cap) = match present {
-            1 => (&self.keys.bundle, tansy_core::MAX_IMAGE_PATH_BYTES),
-            2 => (&self.keys.file, tansy_core::MAX_IMAGE_PATH_BYTES),
-            4 => (&self.keys.data, tansy_core::MAX_IMAGE_DATA_BYTES),
+            image_source::bundle => (&self.keys.bundle, tansy_core::MAX_IMAGE_PATH_BYTES),
+            image_source::file => (&self.keys.file, tansy_core::MAX_IMAGE_PATH_BYTES),
+            image_source::data => (&self.keys.data, tansy_core::MAX_IMAGE_DATA_BYTES),
             _ => return Err(fail(Reason::VariantCount)),
         };
         let source =
@@ -2223,8 +2206,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             })?;
         self.image_left -= source.len();
         let value = match present {
-            1 => tansy_core::ImageSource::Bundle(source),
-            2 => tansy_core::ImageSource::File(source),
+            image_source::bundle => tansy_core::ImageSource::Bundle(source),
+            image_source::file => tansy_core::ImageSource::File(source),
             _ => tansy_core::ImageSource::Data(source),
         };
         Ok(tansy_core::ImageRequest { request, value })
@@ -2241,77 +2224,78 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn slider(&mut self, value: Value<'_>) -> Result<tansy_core::SliderProps, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.style,
-                &self.keys.hover_style,
-                &self.keys.pressed_style,
-                &self.keys.press,
-                &self.keys.hidden,
-                &self.keys.focus_style,
-                &self.keys.focusable,
-                &self.keys.accessibility,
-                &self.keys.default_value,
-                &self.keys.min,
-                &self.keys.max,
-                &self.keys.step,
-                &self.keys.disabled,
-                &self.keys.value_change,
-                &self.keys.slide,
-                &self.keys.track_color,
-                &self.keys.fill_color,
-                &self.keys.thumb_color,
-                &self.keys.value,
-            ],
-        )?;
+        scan_list! {
+            slider: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                accessibility,
+                default_value,
+                min,
+                max,
+                step,
+                disabled,
+                value_change,
+                slide,
+                track_color,
+                fill_color,
+                thumb_color,
+                value,
+            }
+        }
+
+        let (object, present) = self.scan(value, &slider::keys(self.keys))?;
         let mut result = tansy_core::SliderProps {
             props: self.common_props(&object, present, Scrollable::No, true)?,
             ..Default::default()
         };
-        if present & (1 << 18) != 0 {
+        if present.has(slider::value) {
             result.value =
                 Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
         }
-        result.props.accessibility = self.declaration(&object, present, 7)?;
-        if present & (1 << 8) != 0 {
+        result.props.accessibility = self.declaration(&object, present, slider::accessibility)?;
+        if present.has(slider::default_value) {
             result.default_value = Some(
                 slider_number(self.get(&object, &self.keys.default_value)?)
                     .field("default_value")?,
             );
         }
-        if present & (1 << 9) != 0 {
+        if present.has(slider::min) {
             result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
         }
-        if present & (1 << 10) != 0 {
+        if present.has(slider::max) {
             result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
         }
-        if present & (1 << 11) != 0 {
+        if present.has(slider::step) {
             result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
         }
-        if present & (1 << 12) != 0 {
+        if present.has(slider::disabled) {
             result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
         }
-        if present & (1 << 13) != 0 {
+        if present.has(slider::value_change) {
             result.value_change =
                 boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
         }
-        if present & (1 << 14) != 0 {
+        if present.has(slider::slide) {
             result.slide = boolean(self.get(&object, &self.keys.slide)?).field("slide")?;
         }
-        if present & (1 << 15) != 0 {
+        if present.has(slider::track_color) {
             result.track_color = Some(
                 self.color(self.get(&object, &self.keys.track_color)?)
                     .field("track_color")?,
             );
         }
-        if present & (1 << 16) != 0 {
+        if present.has(slider::fill_color) {
             result.fill_color = Some(
                 self.color(self.get(&object, &self.keys.fill_color)?)
                     .field("fill_color")?,
             );
         }
-        if present & (1 << 17) != 0 {
+        if present.has(slider::thumb_color) {
             result.thumb_color = Some(
                 self.color(self.get(&object, &self.keys.thumb_color)?)
                     .field("thumb_color")?,
@@ -2321,37 +2305,38 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn stepper(&mut self, value: Value<'_>) -> Result<tansy_core::StepperProps, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.style,
-                &self.keys.hover_style,
-                &self.keys.pressed_style,
-                &self.keys.press,
-                &self.keys.hidden,
-                &self.keys.focus_style,
-                &self.keys.focusable,
-                &self.keys.accessibility,
-                &self.keys.default_value,
-                &self.keys.min,
-                &self.keys.max,
-                &self.keys.step,
-                &self.keys.disabled,
-                &self.keys.value_change,
-                &self.keys.wraps,
-                &self.keys.autorepeat,
-                &self.keys.value,
-                &self.keys.date,
-            ],
-        )?;
-        if present & (1 << 3) != 0 {
+        scan_list! {
+            stepper: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                accessibility,
+                default_value,
+                min,
+                max,
+                step,
+                disabled,
+                value_change,
+                wraps,
+                autorepeat,
+                value,
+                date,
+            }
+        }
+
+        let (object, present) = self.scan(value, &stepper::keys(self.keys))?;
+        if present.has(stepper::press) {
             return Err(fail(Reason::UnknownField)).field("press");
         }
         let mut result = tansy_core::StepperProps {
             props: self.common_props(&object, present, Scrollable::No, true)?,
             ..Default::default()
         };
-        if present & (1 << 17) != 0 {
+        if present.has(stepper::date) {
             result.date = Some(
                 self.date_mode(self.get(&object, &self.keys.date)?)
                     .field("date")?,
@@ -2359,40 +2344,40 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.min = -719_162.0;
             result.max = 2_932_896.0;
         }
-        if present & (1 << 16) != 0 {
+        if present.has(stepper::value) {
             result.value =
                 Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
         }
-        result.props.accessibility = self.declaration(&object, present, 7)?;
-        if present & (1 << 8) != 0 {
+        result.props.accessibility = self.declaration(&object, present, stepper::accessibility)?;
+        if present.has(stepper::default_value) {
             result.default_value = Some(
                 slider_number(self.get(&object, &self.keys.default_value)?)
                     .field("default_value")?,
             );
         }
-        if present & (1 << 9) != 0 {
+        if present.has(stepper::min) {
             result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
         }
-        if present & (1 << 10) != 0 {
+        if present.has(stepper::max) {
             result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
         }
-        if present & (1 << 11) != 0 {
+        if present.has(stepper::step) {
             result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
             if result.step <= 0.0 {
                 return Err(fail(Reason::UnknownVariant)).field("step");
             }
         }
-        if present & (1 << 12) != 0 {
+        if present.has(stepper::disabled) {
             result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
         }
-        if present & (1 << 13) != 0 {
+        if present.has(stepper::value_change) {
             result.value_change =
                 boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
         }
-        if present & (1 << 14) != 0 {
+        if present.has(stepper::wraps) {
             result.wraps = boolean(self.get(&object, &self.keys.wraps)?).field("wraps")?;
         }
-        if present & (1 << 15) != 0 {
+        if present.has(stepper::autorepeat) {
             result.autorepeat =
                 boolean(self.get(&object, &self.keys.autorepeat)?).field("autorepeat")?;
         }
@@ -2400,9 +2385,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn date_mode(&mut self, value: Value<'_>) -> Result<Box<tansy_core::DateMode>, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.arrows])?;
+        scan_list! { date_mode { arrows } }
+
+        let (object, present) = self.scan(value, &date_mode::keys(self.keys))?;
         Ok(Box::new(tansy_core::DateMode {
-            arrows: if present & 1 != 0 {
+            arrows: if present.has(date_mode::arrows) {
                 boolean(self.get(&object, &self.keys.arrows)?).field("arrows")?
             } else {
                 true
@@ -2414,25 +2401,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         &mut self,
         value: Value<'_>,
     ) -> Result<tansy_core::ActivityIndicatorProps, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.style,
-                &self.keys.hover_style,
-                &self.keys.pressed_style,
-                &self.keys.press,
-                &self.keys.hidden,
-                &self.keys.focus_style,
-                &self.keys.focusable,
-                &self.keys.animating,
-                &self.keys.accessibility,
-            ],
-        )?;
+        scan_list! {
+            indicator: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                animating,
+                accessibility,
+            }
+        }
+
+        let (object, present) = self.scan(value, &indicator::keys(self.keys))?;
         let mut props = self.common_props(&object, present, Scrollable::No, false)?;
-        props.accessibility = self.declaration(&object, present, 8)?;
+        props.accessibility = self.declaration(&object, present, indicator::accessibility)?;
         Ok(tansy_core::ActivityIndicatorProps {
             props,
-            animating: if present & (1 << 7) != 0 {
+            animating: if present.has(indicator::animating) {
                 boolean(self.get(&object, &self.keys.animating)?).field("animating")?
             } else {
                 true
@@ -2441,79 +2429,83 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn image(&mut self, value: Value<'_>) -> Result<tansy_core::ImageProps, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.style,
-                &self.keys.hover_style,
-                &self.keys.pressed_style,
-                &self.keys.press,
-                &self.keys.hidden,
-                &self.keys.focus_style,
-                &self.keys.focusable,
-                &self.keys.source,
-                &self.keys.resize_mode,
-                &self.keys.load_start,
-                &self.keys.load,
-                &self.keys.error,
-                &self.keys.accessibility,
-                &self.keys.inactive_style,
-            ],
-        )?;
-        if present & (1 << 7) == 0 {
+        scan_list! {
+            image: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                source,
+                resize_mode,
+                load_start,
+                load,
+                error,
+                accessibility,
+                inactive_style,
+            }
+        }
+
+        let (object, present) = self.scan(value, &image::keys(self.keys))?;
+        if present.lacks(image::source) {
             return Err(fail(Reason::MissingField)).field("source");
         }
         let mut props = self.common_props(&object, present, Scrollable::No, false)?;
-        props.accessibility = self.declaration(&object, present, 12)?;
-        self.inactive_style(&object, present, 13, &mut props)?;
+        props.accessibility = self.declaration(&object, present, image::accessibility)?;
+        self.inactive_style(&object, present, image::inactive_style, &mut props)?;
         Ok(tansy_core::ImageProps {
             props,
             source: std::sync::Arc::new(
                 self.image_source(self.get(&object, &self.keys.source)?)
                     .field("source")?,
             ),
-            resize_mode: if present & (1 << 8) != 0 {
+            resize_mode: if present.has(image::resize_mode) {
                 Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)?
             } else {
                 tansy_core::ResizeMode::default()
             },
-            load_start: present & (1 << 9) != 0
+            load_start: present.has(image::load_start)
                 && boolean(self.get(&object, &self.keys.load_start)?)?,
-            load: present & (1 << 10) != 0 && boolean(self.get(&object, &self.keys.load)?)?,
-            error: present & (1 << 11) != 0 && boolean(self.get(&object, &self.keys.error)?)?,
+            load: present.has(image::load) && boolean(self.get(&object, &self.keys.load)?)?,
+            error: present.has(image::error) && boolean(self.get(&object, &self.keys.error)?)?,
         })
     }
 
     fn input(&mut self, value: Value<'_>) -> Result<tansy_core::TextInputProps, DecodeError> {
-        let input_keys = [
-            &self.keys.style,
-            &self.keys.hover_style,
-            &self.keys.pressed_style,
-            &self.keys.press,
-            &self.keys.hidden,
-            &self.keys.focus_style,
-            &self.keys.focusable,
-            &self.keys.default_value,
-            &self.keys.placeholder,
-            &self.keys.editable,
-            &self.keys.max_length_utf16,
-            &self.keys.value,
-            &self.keys.change_text,
-            &self.keys.submit,
-            &self.keys.accessibility,
-            &self.keys.multiline,
-            &self.keys.combobox,
-            &self.keys.inactive_style,
-        ];
-        let (object, present) = self.scan(value, &input_keys)?;
+        scan_list! {
+            input: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                default_value,
+                placeholder,
+                editable,
+                max_length_utf16,
+                value,
+                change_text,
+                submit,
+                accessibility,
+                multiline,
+                combobox,
+                inactive_style,
+            }
+        }
+
+        let (object, present) = self.scan(value, &input::keys(self.keys))?;
         let mut props = self.common_props(&object, present, Scrollable::No, true)?;
-        props.accessibility = self.declaration(&object, present, 14)?;
-        self.inactive_style(&object, present, 17, &mut props)?;
+        props.accessibility = self.declaration(&object, present, input::accessibility)?;
+        self.inactive_style(&object, present, input::inactive_style, &mut props)?;
         let mut result = tansy_core::TextInputProps {
             props,
             ..tansy_core::TextInputProps::default()
         };
-        if present & (1 << 7) != 0 {
+        if present.has(input::default_value) {
             result.default_value = self
                 .raw(
                     self.get(&object, &self.keys.default_value)
@@ -2521,7 +2513,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("default_value")?;
         }
-        if present & (1 << 8) != 0 {
+        if present.has(input::placeholder) {
             result.placeholder = self
                 .raw(
                     self.get(&object, &self.keys.placeholder)
@@ -2529,11 +2521,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("placeholder")?;
         }
-        if present & (1 << 9) != 0 {
+        if present.has(input::editable) {
             result.editable = boolean(self.get(&object, &self.keys.editable).field("editable")?)
                 .field("editable")?;
         }
-        if present & (1 << 10) != 0 {
+        if present.has(input::max_length_utf16) {
             result.max_length_utf16 = Some(
                 usize::try_from(
                     integer(
@@ -2546,30 +2538,30 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("max_length_utf16")?,
             );
         }
-        if present & (1 << 11) != 0 {
+        if present.has(input::value) {
             result.value = Some(
                 self.raw(self.get(&object, &self.keys.value).field("value")?)
                     .field("value")?,
             );
         }
-        if present & (1 << 12) != 0 {
+        if present.has(input::change_text) {
             result.change_text = boolean(
                 self.get(&object, &self.keys.change_text)
                     .field("change_text")?,
             )
             .field("change_text")?;
         }
-        if present & (1 << 13) != 0 {
+        if present.has(input::submit) {
             result.submit =
                 boolean(self.get(&object, &self.keys.submit).field("submit")?).field("submit")?;
         }
-        if present & (1 << 15) != 0 {
+        if present.has(input::multiline) {
             result.multiline = Some(
                 self.multiline(self.get(&object, &self.keys.multiline)?)
                     .field("multiline")?,
             );
         }
-        if present & (1 << 16) != 0 {
+        if present.has(input::combobox) {
             result.combobox = Some(
                 self.combobox(self.get(&object, &self.keys.combobox)?)
                     .field("combobox")?,
@@ -2579,14 +2571,16 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn combobox(&mut self, value: Value<'_>) -> Result<Box<tansy_core::Combobox>, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.list, &self.keys.button])?;
+        scan_list! { combobox { list, button } }
+
+        let (object, present) = self.scan(value, &combobox::keys(self.keys))?;
         Ok(Box::new(tansy_core::Combobox {
-            list: if present & 1 != 0 {
+            list: if present.has(combobox::list) {
                 Some(id(self.get(&object, &self.keys.list)?).field("list")?)
             } else {
                 None
             },
-            button: if present & 2 != 0 {
+            button: if present.has(combobox::button) {
                 Some(id(self.get(&object, &self.keys.button)?).field("button")?)
             } else {
                 None
@@ -2595,11 +2589,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn multiline(&mut self, value: Value<'_>) -> Result<tansy_core::Multiline, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[&self.keys.enter, &self.keys.min_lines, &self.keys.max_lines],
-        )?;
-        let enter = if present & 1 == 0 {
+        scan_list! { multiline { enter, min_lines, max_lines } }
+
+        let (object, present) = self.scan(value, &multiline::keys(self.keys))?;
+        let enter = if present.lacks(multiline::enter) {
             tansy_core::InputEnter::Newline
         } else {
             match text(self.get(&object, &self.keys.enter).field("enter")?, 16)
@@ -2611,13 +2604,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 _ => return Err(fail(Reason::UnknownVariant)),
             }
         };
-        let minimum = if present & 2 == 0 {
+        let minimum = if present.lacks(multiline::min_lines) {
             1
         } else {
             integer(self.get(&object, &self.keys.min_lines).field("min_lines")?)
                 .field("min_lines")?
         };
-        let maximum = if present & 4 == 0 {
+        let maximum = if present.lacks(multiline::max_lines) {
             None
         } else {
             Some(
@@ -2631,20 +2624,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
 
     /// Exact variant shapes keep live and serde decoding in agreement.
     fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[&self.keys.modal, &self.keys.popover, &self.keys.sheet],
-        )?;
+        scan_list! { layer { modal, popover, sheet } }
+
+        let (object, present) = self.scan(value, &layer::keys(self.keys))?;
         match present {
-            1 => self
+            layer::modal => self
                 .modal_layer(self.get(&object, &self.keys.modal)?)
                 .map(Layer::Modal)
                 .field("modal"),
-            2 => self
+            layer::popover => self
                 .popover_layer(self.get(&object, &self.keys.popover)?)
                 .map(Layer::Popover)
                 .field("popover"),
-            4 => self
+            layer::sheet => self
                 .sheet_layer(self.get(&object, &self.keys.sheet)?)
                 .map(Layer::Sheet)
                 .field("sheet"),
@@ -2653,12 +2645,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn popover_anchor(&self, value: Value<'_>) -> Result<PopoverAnchor, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.node, &self.keys.point])?;
+        scan_list! { popover_anchor { node, point } }
+
+        let (object, present) = self.scan(value, &popover_anchor::keys(self.keys))?;
         match present {
-            1 => id(self.get(&object, &self.keys.node)?)
+            popover_anchor::node => id(self.get(&object, &self.keys.node)?)
                 .map(PopoverAnchor::Node)
                 .field("node"),
-            2 => {
+            popover_anchor::point => {
                 let (point, length) = self
                     .array(self.get(&object, &self.keys.point)?, 2)
                     .field("point")?;
@@ -2679,18 +2673,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn popover_layer(&self, value: Value<'_>) -> Result<PopoverLayer, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.anchor,
-                &self.keys.side,
-                &self.keys.align,
-                &self.keys.offset,
-                &self.keys.match_width,
-                &self.keys.navigation,
-                &self.keys.initial_focus,
-            ],
-        )?;
+        scan_list! {
+            popover_layer {
+                anchor,
+                side,
+                align,
+                offset,
+                match_width,
+                navigation,
+                initial_focus,
+            }
+        }
+
+        let (object, present) = self.scan(value, &popover_layer::keys(self.keys))?;
         let anchor = self
             .popover_anchor(self.get(&object, &self.keys.anchor).field("anchor")?)
             .field("anchor")?;
@@ -2703,29 +2698,29 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             navigation: PopoverNavigation::default(),
             initial_focus: PopoverInitialFocus::default(),
         };
-        if present & (1 << 1) != 0 {
+        if present.has(popover_layer::side) {
             result.side =
                 popover_side(self.get(&object, &self.keys.side).field("side")?).field("side")?;
         }
-        if present & (1 << 2) != 0 {
+        if present.has(popover_layer::align) {
             result.align = popover_align(self.get(&object, &self.keys.align).field("align")?)
                 .field("align")?;
         }
-        if present & (1 << 3) != 0 {
+        if present.has(popover_layer::offset) {
             result.offset = nonnegative(self.get(&object, &self.keys.offset)?).field("offset")?;
         }
-        if present & (1 << 4) != 0 {
+        if present.has(popover_layer::match_width) {
             result.match_width =
                 boolean(self.get(&object, &self.keys.match_width)?).field("match_width")?;
         }
-        if present & (1 << 5) != 0 {
+        if present.has(popover_layer::navigation) {
             result.navigation = popover_navigation(
                 self.get(&object, &self.keys.navigation)
                     .field("navigation")?,
             )
             .field("navigation")?;
         }
-        if present & (1 << 6) != 0 {
+        if present.has(popover_layer::initial_focus) {
             result.initial_focus = popover_initial_focus(
                 self.get(&object, &self.keys.initial_focus)
                     .field("initial_focus")?,
@@ -2736,48 +2731,56 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn sheet_layer(&self, value: Value<'_>) -> Result<tansy_core::SheetLayer, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.open])?;
+        scan_list! { sheet_layer { open } }
+
+        let (object, present) = self.scan(value, &sheet_layer::keys(self.keys))?;
         let mut result = tansy_core::SheetLayer::default();
-        if present != 0 {
+        if present.has(sheet_layer::open) {
             result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
         }
         Ok(result)
     }
 
     fn modal_layer(&self, value: Value<'_>) -> Result<ModalLayer, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.animation, &self.keys.open])?;
+        scan_list! { modal_layer { animation, open } }
+
+        let (object, present) = self.scan(value, &modal_layer::keys(self.keys))?;
         let mut result = ModalLayer::default();
-        if present & (1 << 0) != 0 {
+        if present.has(modal_layer::animation) {
             result.animation =
                 layer_animation(self.get(&object, &self.keys.animation)?).field("animation")?;
         }
-        if present & (1 << 1) != 0 {
+        if present.has(modal_layer::open) {
             result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
         }
         Ok(result)
     }
 
     fn list(&self, value: Value<'_>) -> Result<Box<ListConfig>, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.axis,
-                &self.keys.item_extent,
-                &self.keys.overscan,
-                &self.keys.estimated_item_extent,
-                &self.keys.windowed,
-                &self.keys.row_metadata,
-                &self.keys.reorder,
-                &self.keys.selection,
-                &self.keys.outline,
-            ],
-        )?;
+        scan_list! {
+            list {
+                axis,
+                item_extent,
+                overscan,
+                estimated_item_extent,
+                windowed,
+                row_metadata,
+                reorder,
+                selection,
+                outline,
+            }
+        }
+
+        let (object, present) = self.scan(value, &list::keys(self.keys))?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
             "vertical" => ListAxis::Vertical,
             "horizontal" => ListAxis::Horizontal,
             _ => return Err(fail(Reason::UnknownVariant)),
         };
-        let extent = match (present & (1 << 1) != 0, present & (1 << 3) != 0) {
+        let extent = match (
+            present.has(list::item_extent),
+            present.has(list::estimated_item_extent),
+        ) {
             (true, false) => tansy_core::ListExtent::Fixed(
                 ItemExtent::new(number(
                     self.get(&object, &self.keys.item_extent)
@@ -2798,7 +2801,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             ),
             _ => return Err(fail(Reason::VariantCount)),
         };
-        let overscan = if present & (1 << 2) != 0 {
+        let overscan = if present.has(list::overscan) {
             Some(
                 Overscan::new(number(
                     self.get(&object, &self.keys.overscan).field("overscan")?,
@@ -2810,7 +2813,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         } else {
             None
         };
-        let selection = if present & (1 << 7) != 0 {
+        let selection = if present.has(list::selection) {
             Some(
                 self.selection_config(self.get(&object, &self.keys.selection)?)
                     .field("selection")?,
@@ -2819,7 +2822,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             None
         };
         Ok(Box::new(ListConfig {
-            outline: if present & (1 << 8) != 0 {
+            outline: if present.has(list::outline) {
                 if !boolean(self.get(&object, &self.keys.outline)?).field("outline")? {
                     return Err(fail(Reason::UnknownVariant)).field("outline");
                 }
@@ -2828,13 +2831,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 false
             },
             selection,
-            row_metadata: if present & (1 << 5) != 0 {
+            row_metadata: if present.has(list::row_metadata) {
                 self.metadata(self.get(&object, &self.keys.row_metadata)?)
                     .field("row_metadata")?
             } else {
                 tansy_core::ListMetadata::default()
             },
-            windowed: if present & (1 << 4) != 0 {
+            windowed: if present.has(list::windowed) {
                 if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
                     return Err(fail(Reason::UnknownVariant)).field("windowed");
                 }
@@ -2842,7 +2845,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             } else {
                 false
             },
-            reorder: if present & (1 << 6) != 0 {
+            reorder: if present.has(list::reorder) {
                 if !boolean(self.get(&object, &self.keys.reorder)?).field("reorder")? {
                     return Err(fail(Reason::UnknownVariant)).field("reorder");
                 }
@@ -2855,7 +2858,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             overscan,
         }))
     }
+
     fn metadata(&self, value: Value<'_>) -> Result<tansy_core::ListMetadata, DecodeError> {
+        scan_list! { metadata { index, kind, sticky } }
+
         let (array, length) = self.array(value, tansy_core::MAX_LIST_METADATA_ENTRIES)?;
         let remaining = self
             .metadata_left
@@ -2869,7 +2875,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 let position_u32 = u32::try_from(position).map_err(|_| fail(Reason::Integer))?;
                 let (object, present) = self.scan(
                     array.get(position_u32).map_err(engine)?,
-                    &[&self.keys.index, &self.keys.kind, &self.keys.sticky],
+                    &metadata::keys(self.keys),
                 )?;
                 let index = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
                 let kind =
@@ -2879,7 +2885,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                         "decoration" => tansy_core::ListRowKind::Decoration,
                         _ => return Err(fail(Reason::UnknownVariant)).field("kind"),
                     };
-                let sticky = if present & (1 << 2) != 0 {
+                let sticky = if present.has(metadata::sticky) {
                     if !boolean(self.get(&object, &self.keys.sticky)?).field("sticky")? {
                         return Err(fail(Reason::UnknownVariant)).field("sticky");
                     }
@@ -2903,22 +2909,23 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         self.style(value).map(Overlay::new)
     }
 
-    /// Decodes the inactive-window overlay (v53) when its presence `bit` is set in the
-    /// shape's scan list; View, Text, `TextInput` and Image each list the key.
+    /// Decodes the inactive-window overlay (v53) when `key`, its presence bit in the
+    /// shape's scan list, is set; View, Text, `TextInput` and Image each list the key.
     fn inactive_style(
         &self,
         object: &Object<'_>,
         present: Presence,
-        bit: u32,
+        key: Presence,
         props: &mut Props,
     ) -> Result<(), DecodeError> {
-        if present & (1 << bit) != 0 {
+        if present.has(key) {
             props.inactive_style = self
                 .overlay(self.get(object, &self.keys.inactive_style)?)
                 .field("inactive_style")?;
         }
         Ok(())
     }
+
     fn patch<T>(
         &mut self,
         value: Value<'_>,
@@ -2936,80 +2943,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             decode(self, self.get(&object, &self.keys.set).field("set")?).field("set")?,
         ))
     }
-    fn scan_props_patch<'js>(
-        &self,
-        value: Value<'js>,
-    ) -> Result<(Object<'js>, Presence), DecodeError> {
-        self.scan(
-            value,
-            &[
-                &self.keys.style,
-                &self.keys.hover_style,
-                &self.keys.pressed_style,
-                &self.keys.press,
-                &self.keys.hidden,
-                &self.keys.focus_style,
-                &self.keys.focusable,
-                &self.keys.scroll,
-                &self.keys.list,
-                &self.keys.default_value,
-                &self.keys.placeholder,
-                &self.keys.editable,
-                &self.keys.max_length_utf16,
-                &self.keys.value,
-                &self.keys.change_text,
-                &self.keys.submit,
-                &self.keys.source,
-                &self.keys.resize_mode,
-                &self.keys.load_start,
-                &self.keys.load,
-                &self.keys.error,
-                &self.keys.accessibility,
-                &self.keys.animating,
-                &self.keys.min,
-                &self.keys.max,
-                &self.keys.step,
-                &self.keys.disabled,
-                &self.keys.value_change,
-                &self.keys.slide,
-                &self.keys.track_color,
-                &self.keys.fill_color,
-                &self.keys.thumb_color,
-                &self.keys.layer,
-                &self.keys.multiline,
-                &self.keys.context_menu,
-                &self.keys.selectable,
-                &self.keys.focus_group,
-                &self.keys.drop,
-                &self.keys.drop_style,
-                &self.keys.selected_style,
-                &self.keys.split,
-                &self.keys.split_pane,
-                &self.keys.outline_row,
-                &self.keys.wraps,
-                &self.keys.autorepeat,
-                &self.keys.table,
-                &self.keys.table_cell,
-                &self.keys.number_of_lines,
-                &self.keys.ellipsize_mode,
-                &self.keys.window_drag,
-                &self.keys.combobox,
-                &self.keys.date,
-                &self.keys.chevron,
-                &self.keys.focus_entry,
-                &self.keys.inactive_style,
-            ],
-        )
-    }
 
-    /// The inactive-window overlay patch (v53), at presence bit 54 of the `props_patch`
-    /// scan list; absence keeps it.
+    /// The inactive-window overlay patch (v53); absence keeps it.
     fn inactive_style_patch(
         &mut self,
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Patch<Overlay>, DecodeError> {
-        if present & (1 << 54) == 0 {
+        if present.lacks(props_patch::inactive_style) {
             return Ok(Patch::Keep);
         }
         self.patch(
@@ -3020,9 +2961,9 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
-        let (object, present) = self.scan_props_patch(value)?;
+        let (object, present) = self.scan(value, &props_patch::keys(self.keys))?;
         let mut result = self.common_props_patch(&object, present)?;
-        if present & (1 << 49) != 0 {
+        if present.has(props_patch::window_drag) {
             result.window_drag = self
                 .patch(self.get(&object, &self.keys.window_drag)?, |_, value| {
                     true_only(value)
@@ -3030,13 +2971,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("window_drag")?;
         }
         let stepper = tansy_core::StepperPatch {
-            date: if present & (1 << 51) != 0 {
+            date: if present.has(props_patch::date) {
                 self.patch(self.get(&object, &self.keys.date)?, Decoder::date_mode)
                     .field("date")?
             } else {
                 Patch::Keep
             },
-            wraps: if present & (1 << 43) != 0 {
+            wraps: if present.has(props_patch::wraps) {
                 self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
                     boolean(value)
                 })
@@ -3044,7 +2985,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             } else {
                 Patch::Keep
             },
-            autorepeat: if present & (1 << 44) != 0 {
+            autorepeat: if present.has(props_patch::autorepeat) {
                 self.patch(self.get(&object, &self.keys.autorepeat)?, |_, value| {
                     boolean(value)
                 })
@@ -3059,7 +3000,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         result.image = self.image_patch(&object, present)?;
         result.layer = self.layer_patch(&object, present)?;
-        if present & (1 << 36) != 0 {
+        if present.has(props_patch::focus_group) {
             result.focus_group = self
                 .patch(
                     self.get(&object, &self.keys.focus_group)
@@ -3068,7 +3009,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("focus_group")?;
         }
-        if present & (1 << 37) != 0 {
+        if present.has(props_patch::drop) {
             result.drop = self
                 .patch(
                     self.get(&object, &self.keys.drop).field("drop")?,
@@ -3076,7 +3017,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("drop")?;
         }
-        if present & (1 << 38) != 0 {
+        if present.has(props_patch::drop_style) {
             result.drop_style = self
                 .patch(
                     self.get(&object, &self.keys.drop_style)
@@ -3085,7 +3026,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("drop_style")?;
         }
-        if present & (1 << 39) != 0 {
+        if present.has(props_patch::selected_style) {
             result.selected_style = self
                 .patch(
                     self.get(&object, &self.keys.selected_style)?,
@@ -3093,7 +3034,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("selected_style")?;
         }
-        if present & (1 << 47) != 0 {
+        if present.has(props_patch::number_of_lines) {
             result.number_of_lines = self
                 .patch(
                     self.get(&object, &self.keys.number_of_lines)?,
@@ -3101,7 +3042,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("number_of_lines")?;
         }
-        if present & (1 << 48) != 0 {
+        if present.has(props_patch::ellipsize_mode) {
             result.ellipsize_mode = self
                 .patch(self.get(&object, &self.keys.ellipsize_mode)?, |_, value| {
                     ellipsize_mode(value)
@@ -3110,7 +3051,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         self.view_declarations_patch(&object, present, &mut result)?;
         result.context_menu = self.context_menu_patch(&object, present)?;
-        if present & (1 << 35) != 0 {
+        if present.has(props_patch::selectable) {
             result.selectable = self
                 .patch(
                     self.get(&object, &self.keys.selectable)
@@ -3122,22 +3063,22 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
-    /// Decodes rare View declaration patches at presence bits 40 through 42, 45, 46, 52
-    /// and 53 of the `props_patch` scan list.
+    /// Decodes the rare View declaration patches: `split` through `outline_row`,
+    /// `table`, `table_cell`, `chevron` and `focus_entry`.
     fn view_declarations_patch(
         &mut self,
         object: &Object<'_>,
         present: Presence,
         result: &mut PropsPatch,
     ) -> Result<(), DecodeError> {
-        if present & (1 << 40) != 0 {
+        if present.has(props_patch::split) {
             result.split = self
                 .patch(self.get(object, &self.keys.split)?, |decoder, value| {
                     decoder.split(value)
                 })
                 .field("split")?;
         }
-        if present & (1 << 41) != 0 {
+        if present.has(props_patch::split_pane) {
             result.split_pane = self
                 .patch(
                     self.get(object, &self.keys.split_pane)?,
@@ -3145,7 +3086,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("split_pane")?;
         }
-        if present & (1 << 42) != 0 {
+        if present.has(props_patch::outline_row) {
             result.outline_row = self
                 .patch(
                     self.get(object, &self.keys.outline_row)?,
@@ -3153,14 +3094,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("outline_row")?;
         }
-        if present & (1 << 45) != 0 {
+        if present.has(props_patch::table) {
             result.table = self
                 .patch(self.get(object, &self.keys.table)?, |decoder, value| {
                     decoder.table(value)
                 })
                 .field("table")?;
         }
-        if present & (1 << 46) != 0 {
+        if present.has(props_patch::table_cell) {
             result.table_cell = self
                 .patch(
                     self.get(object, &self.keys.table_cell)?,
@@ -3168,14 +3109,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("table_cell")?;
         }
-        if present & (1 << 52) != 0 {
+        if present.has(props_patch::chevron) {
             result.chevron = self
                 .patch(self.get(object, &self.keys.chevron)?, |decoder, value| {
                     decoder.chevron(value)
                 })
                 .field("chevron")?;
         }
-        if present & (1 << 53) != 0 {
+        if present.has(props_patch::focus_entry) {
             result.focus_entry = self
                 .patch(self.get(object, &self.keys.focus_entry)?, |_, value| {
                     focus_entry(value)
@@ -3185,14 +3126,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(())
     }
 
-    /// Bit 34 is `context_menu` in the scan list of `props_patch`, past the 32-bit
-    /// boundary like `layer`.
+    /// The `context_menu` patch; absence keeps it.
     fn context_menu_patch(
         &mut self,
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Patch<bool>, DecodeError> {
-        if present & (1 << 34) == 0 {
+        if present.lacks(props_patch::context_menu) {
             return Ok(Patch::Keep);
         }
         self.patch(
@@ -3203,14 +3143,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         .field("context_menu")
     }
 
-    /// Bit 32 is `layer` in the scan list of `props_patch`. Explicit "keep" means no
-    /// change and allocates nothing, as the serde wire normalises it.
+    /// The `layer` patch. Explicit "keep" means no change and allocates nothing, as the
+    /// serde wire normalises it.
     fn layer_patch(
         &mut self,
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Option<Box<Patch<Layer>>>, DecodeError> {
-        if present & (1 << 32) == 0 {
+        if present.lacks(props_patch::layer) {
             return Ok(None);
         }
         let update = self
@@ -3228,7 +3168,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         present: Presence,
     ) -> Result<PropsPatch, DecodeError> {
         let mut result = PropsPatch::default();
-        if present & (1 << 0) != 0 {
+        if present.has(props_patch::style) {
             result.style = self
                 .patch(
                     self.get(object, &self.keys.style).field("style")?,
@@ -3236,7 +3176,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("style")?;
         }
-        if present & (1 << 1) != 0 {
+        if present.has(props_patch::hover_style) {
             result.hover_style = self
                 .patch(
                     self.get(object, &self.keys.hover_style)
@@ -3245,7 +3185,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("hover_style")?;
         }
-        if present & (1 << 2) != 0 {
+        if present.has(props_patch::pressed_style) {
             result.pressed_style = self
                 .patch(
                     self.get(object, &self.keys.pressed_style)
@@ -3254,7 +3194,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("pressed_style")?;
         }
-        if present & (1 << 3) != 0 {
+        if present.has(props_patch::press) {
             result.press = self
                 .patch(
                     self.get(object, &self.keys.press).field("press")?,
@@ -3262,7 +3202,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("press")?;
         }
-        if present & (1 << 4) != 0 {
+        if present.has(props_patch::hidden) {
             result.hidden = self
                 .patch(
                     self.get(object, &self.keys.hidden).field("hidden")?,
@@ -3270,7 +3210,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("hidden")?;
         }
-        if present & (1 << 8) != 0 {
+        if present.has(props_patch::list) {
             let update = self
                 .patch(
                     self.get(object, &self.keys.list).field("list")?,
@@ -3283,7 +3223,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
             };
         }
-        if present & (1 << 7) != 0 {
+        if present.has(props_patch::scroll) {
             result.scroll = self
                 .patch(
                     self.get(object, &self.keys.scroll).field("scroll")?,
@@ -3291,7 +3231,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("scroll")?;
         }
-        if present & (1 << 5) != 0 {
+        if present.has(props_patch::focus_style) {
             result.focus_style = self
                 .patch(
                     self.get(object, &self.keys.focus_style)
@@ -3300,7 +3240,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("focus_style")?;
         }
-        if present & (1 << 6) != 0 {
+        if present.has(props_patch::focusable) {
             result.focusable = self
                 .patch(
                     self.get(object, &self.keys.focusable).field("focusable")?,
@@ -3308,7 +3248,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("focusable")?;
         }
-        if present & (1 << 21) != 0 {
+        if present.has(props_patch::accessibility) {
             let update = self
                 .patch(
                     self.get(object, &self.keys.accessibility)
@@ -3319,7 +3259,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             // Explicit "keep" means no change; normalise as the serde wire does.
             result.accessibility = (update != Patch::Keep).then(|| Box::new(update));
         }
-        if present & (1 << 22) != 0 {
+        if present.has(props_patch::animating) {
             result.animating = self
                 .patch(self.get(object, &self.keys.animating)?, |_, value| {
                     boolean(value)
@@ -3338,52 +3278,52 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     ) -> Result<(), DecodeError> {
         let mut slider = tansy_core::SliderPatch::default();
         let mut input_default = Patch::Keep;
-        let input_present = present & !((1 << 9) | (1 << 13));
+        let input_present = present.without(props_patch::default_value.union(props_patch::value));
         let input_value = self.slider_value_patch(object, present, &mut slider)?;
         self.slider_default_patch(object, present, &mut slider, &mut input_default)?;
-        if present & (1 << 23) != 0 {
+        if present.has(props_patch::min) {
             slider.min = self
                 .patch(self.get(object, &self.keys.min)?, |_, value| {
                     slider_number(value)
                 })
                 .field("min")?;
         }
-        if present & (1 << 24) != 0 {
+        if present.has(props_patch::max) {
             slider.max = self
                 .patch(self.get(object, &self.keys.max)?, |_, value| {
                     slider_number(value)
                 })
                 .field("max")?;
         }
-        if present & (1 << 25) != 0 {
+        if present.has(props_patch::step) {
             slider.step = self
                 .patch(self.get(object, &self.keys.step)?, |_, value| {
                     slider_step(value)
                 })
                 .field("step")?;
         }
-        if present & (1 << 26) != 0 {
+        if present.has(props_patch::disabled) {
             slider.disabled = self
                 .patch(self.get(object, &self.keys.disabled)?, |_, value| {
                     boolean(value)
                 })
                 .field("disabled")?;
         }
-        if present & (1 << 27) != 0 {
+        if present.has(props_patch::value_change) {
             slider.value_change = self
                 .patch(self.get(object, &self.keys.value_change)?, |_, value| {
                     boolean(value)
                 })
                 .field("value_change")?;
         }
-        if present & (1 << 28) != 0 {
+        if present.has(props_patch::slide) {
             slider.slide = self
                 .patch(self.get(object, &self.keys.slide)?, |_, value| {
                     boolean(value)
                 })
                 .field("slide")?;
         }
-        if present & (1 << 29) != 0 {
+        if present.has(props_patch::track_color) {
             slider.track_color = self
                 .patch(
                     self.get(object, &self.keys.track_color)?,
@@ -3391,7 +3331,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("track_color")?;
         }
-        if present & (1 << 30) != 0 {
+        if present.has(props_patch::fill_color) {
             slider.fill_color = self
                 .patch(
                     self.get(object, &self.keys.fill_color)?,
@@ -3399,7 +3339,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("fill_color")?;
         }
-        if present & (1 << 31) != 0 {
+        if present.has(props_patch::thumb_color) {
             slider.thumb_color = self
                 .patch(
                     self.get(object, &self.keys.thumb_color)?,
@@ -3431,7 +3371,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         slider: &mut tansy_core::SliderPatch,
     ) -> Result<Patch<String>, DecodeError> {
         let mut input_value = Patch::Keep;
-        if present & (1 << 13) != 0 {
+        if present.has(props_patch::value) {
             let update = self
                 .patch(self.get(object, &self.keys.value)?, |decoder, value| {
                     if value.is_number() {
@@ -3458,7 +3398,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         slider: &mut tansy_core::SliderPatch,
         input_default: &mut Patch<String>,
     ) -> Result<(), DecodeError> {
-        if present & (1 << 9) != 0 {
+        if present.has(props_patch::default_value) {
             let value = self
                 .get(object, &self.keys.default_value)
                 .field("default_value")?;
@@ -3489,29 +3429,29 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         present: Presence,
     ) -> Result<Option<Box<tansy_core::ImagePatch>>, DecodeError> {
         let mut image = tansy_core::ImagePatch::default();
-        if present & (1 << 16) != 0 {
+        if present.has(props_patch::source) {
             image.source = self.patch(self.get(object, &self.keys.source)?, |decoder, value| {
                 decoder.image_source(value)
             })?;
         }
-        if present & (1 << 17) != 0 {
+        if present.has(props_patch::resize_mode) {
             image.resize_mode = self
                 .patch(self.get(object, &self.keys.resize_mode)?, |_, value| {
                     Self::resize_mode(value)
                 })?;
         }
-        if present & (1 << 18) != 0 {
+        if present.has(props_patch::load_start) {
             image.load_start = self
                 .patch(self.get(object, &self.keys.load_start)?, |_, value| {
                     boolean(value)
                 })?;
         }
-        if present & (1 << 19) != 0 {
+        if present.has(props_patch::load) {
             image.load = self.patch(self.get(object, &self.keys.load)?, |_, value| {
                 boolean(value)
             })?;
         }
-        if present & (1 << 20) != 0 {
+        if present.has(props_patch::error) {
             image.error = self.patch(self.get(object, &self.keys.error)?, |_, value| {
                 boolean(value)
             })?;
@@ -3526,13 +3466,20 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
-        // Bits 9 to 15, 33 and 50 are input keys in the `props_patch` scan list.
-        const INPUT_KEYS: Presence = (0x7f << 9) | (1 << 33) | (1 << 50);
-        if present & INPUT_KEYS == 0 {
+        const INPUT_KEYS: Presence = props_patch::default_value
+            .union(props_patch::placeholder)
+            .union(props_patch::editable)
+            .union(props_patch::max_length_utf16)
+            .union(props_patch::value)
+            .union(props_patch::change_text)
+            .union(props_patch::submit)
+            .union(props_patch::multiline)
+            .union(props_patch::combobox);
+        if present.lacks(INPUT_KEYS) {
             return Ok(None);
         }
         let mut result = TextInputPatch::default();
-        if present & (1 << 9) != 0 {
+        if present.has(props_patch::default_value) {
             result.default_value = self
                 .patch(
                     self.get(object, &self.keys.default_value)
@@ -3541,7 +3488,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("default_value")?;
         }
-        if present & (1 << 10) != 0 {
+        if present.has(props_patch::placeholder) {
             result.placeholder = self
                 .patch(
                     self.get(object, &self.keys.placeholder)
@@ -3550,7 +3497,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("placeholder")?;
         }
-        if present & (1 << 11) != 0 {
+        if present.has(props_patch::editable) {
             result.editable = self
                 .patch(
                     self.get(object, &self.keys.editable).field("editable")?,
@@ -3558,7 +3505,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("editable")?;
         }
-        if present & (1 << 12) != 0 {
+        if present.has(props_patch::max_length_utf16) {
             result.max_length_utf16 = self
                 .patch(
                     self.get(object, &self.keys.max_length_utf16)
@@ -3567,7 +3514,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("max_length_utf16")?;
         }
-        if present & (1 << 13) != 0 {
+        if present.has(props_patch::value) {
             result.value = self
                 .patch(
                     self.get(object, &self.keys.value).field("value")?,
@@ -3575,7 +3522,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("value")?;
         }
-        if present & (1 << 14) != 0 {
+        if present.has(props_patch::change_text) {
             result.change_text = self
                 .patch(
                     self.get(object, &self.keys.change_text)
@@ -3584,7 +3531,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("change_text")?;
         }
-        if present & (1 << 15) != 0 {
+        if present.has(props_patch::submit) {
             result.submit = self
                 .patch(
                     self.get(object, &self.keys.submit).field("submit")?,
@@ -3592,12 +3539,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("submit")?;
         }
-        if present & (1 << 33) != 0 {
+        if present.has(props_patch::multiline) {
             result.multiline = self
                 .patch(self.get(object, &self.keys.multiline)?, Decoder::multiline)
                 .field("multiline")?;
         }
-        if present & (1 << 50) != 0 {
+        if present.has(props_patch::combobox) {
             result.combobox = self
                 .patch(self.get(object, &self.keys.combobox)?, Decoder::combobox)
                 .field("combobox")?;
@@ -3605,7 +3552,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         // Explicit "keep" fields mean no change; normalise as the serde wire does.
         Ok((!result.is_keep()).then(|| Box::new(result)))
     }
+
     fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
+        scan_list! { length { points, percent } }
+
         if value.is_string() {
             return if text(value, 32)? == "auto" {
                 Ok(Length::Auto)
@@ -3613,13 +3563,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 Err(fail(Reason::UnknownVariant))
             };
         }
-        let (object, present) = self.scan(value, &[&self.keys.points, &self.keys.percent])?;
+        let (object, present) = self.scan(value, &length::keys(self.keys))?;
         match present {
-            1 => Ok(Length::Points(
+            length::points => Ok(Length::Points(
                 nonnegative(self.get(&object, &self.keys.points).field("points")?)
                     .field("points")?,
             )),
-            2 => Ok(Length::Percent(
+            length::percent => Ok(Length::Percent(
                 nonnegative(self.get(&object, &self.keys.percent).field("percent")?)
                     .field("percent")?,
             )),
@@ -3628,6 +3578,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     fn signed_length(&self, value: Value<'_>) -> Result<SignedLength, DecodeError> {
+        scan_list! { signed_length { points, percent } }
+
         if value.is_string() {
             return if text(value, 32)? == "auto" {
                 Ok(SignedLength::Auto)
@@ -3635,12 +3587,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 Err(fail(Reason::UnknownVariant))
             };
         }
-        let (object, present) = self.scan(value, &[&self.keys.points, &self.keys.percent])?;
+        let (object, present) = self.scan(value, &signed_length::keys(self.keys))?;
         match present {
-            1 => Ok(SignedLength::Points(
+            signed_length::points => Ok(SignedLength::Points(
                 finite(self.get(&object, &self.keys.points).field("points")?).field("points")?,
             )),
-            2 => Ok(SignedLength::Percent(
+            signed_length::percent => Ok(SignedLength::Percent(
                 finite(self.get(&object, &self.keys.percent).field("percent")?).field("percent")?,
             )),
             _ => Err(fail(Reason::VariantCount)),
@@ -3659,113 +3611,119 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         let item = |index: u32| decode(object.get(index).map_err(engine)?).index(index as usize);
         Ok([item(0)?, item(1)?, item(2)?, item(3)?])
     }
+
     fn color(&self, value: Value<'_>) -> Result<Color, DecodeError> {
         self.tuple(value, |value| {
             u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
         })
         .map(Color::from)
     }
+
     fn padding(&self, value: Value<'_>) -> Result<Edges<NonNegative>, DecodeError> {
         self.tuple(value, nonnegative).map(Edges::from)
     }
+
     fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
         self.tuple(value, finite).map(Edges::from)
     }
+
     fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
         self.tuple(value, |edge| self.signed_length(edge))
             .map(Edges::from)
     }
-    // Keep the complete fixed schema together so field order and presence bits agree.
+
+    // Keep the complete fixed schema together, read in scan-list order.
     #[allow(clippy::too_many_lines)]
     fn style(&self, value: Value<'_>) -> Result<Style, DecodeError> {
-        let (object, present) = self.scan(
-            value,
-            &[
-                &self.keys.direction,
-                &self.keys.justify,
-                &self.keys.align,
-                &self.keys.gap,
-                &self.keys.padding,
-                &self.keys.margin,
-                &self.keys.width,
-                &self.keys.height,
-                &self.keys.min_width,
-                &self.keys.min_height,
-                &self.keys.max_width,
-                &self.keys.max_height,
-                &self.keys.basis,
-                &self.keys.grow,
-                &self.keys.shrink,
-                &self.keys.border_width,
-                &self.keys.border_radius,
-                &self.keys.font_size,
-                &self.keys.line_height,
-                &self.keys.background,
-                &self.keys.border_color,
-                &self.keys.color,
-                &self.keys.opacity,
-                &self.keys.font_weight,
-                &self.keys.text_align,
-                &self.keys.overflow,
-                &self.keys.cursor,
-                &self.keys.transition_duration,
-                &self.keys.transition_easing,
-                &self.keys.position,
-                &self.keys.inset,
-            ],
-        )?;
+        scan_list! {
+            style {
+                direction,
+                justify,
+                align,
+                gap,
+                padding,
+                margin,
+                width,
+                height,
+                min_width,
+                min_height,
+                max_width,
+                max_height,
+                basis,
+                grow,
+                shrink,
+                border_width,
+                border_radius,
+                font_size,
+                line_height,
+                background,
+                border_color,
+                color,
+                opacity,
+                font_weight,
+                text_align,
+                overflow,
+                cursor,
+                transition_duration,
+                transition_easing,
+                position,
+                inset,
+            }
+        }
+
+        let (object, present) = self.scan(value, &style::keys(self.keys))?;
         let mut result = Style::default();
-        if present & (1 << 0) != 0 {
+        if present.has(style::direction) {
             result.direction = Some(
                 direction(self.get(&object, &self.keys.direction).field("direction")?)
                     .field("direction")?,
             );
         }
-        if present & (1 << 1) != 0 {
+        if present.has(style::justify) {
             result.justify = Some(
                 justify(self.get(&object, &self.keys.justify).field("justify")?)
                     .field("justify")?,
             );
         }
-        if present & (1 << 2) != 0 {
+        if present.has(style::align) {
             result.align =
                 Some(align(self.get(&object, &self.keys.align).field("align")?).field("align")?);
         }
-        if present & (1 << 3) != 0 {
+        if present.has(style::gap) {
             result.gap =
                 Some(nonnegative(self.get(&object, &self.keys.gap).field("gap")?).field("gap")?);
         }
-        if present & (1 << 4) != 0 {
+        if present.has(style::padding) {
             result.padding = Some(
                 self.padding(self.get(&object, &self.keys.padding).field("padding")?)
                     .field("padding")?,
             );
         }
-        if present & (1 << 5) != 0 {
+        if present.has(style::margin) {
             result.margin = Some(
                 self.margin(self.get(&object, &self.keys.margin).field("margin")?)
                     .field("margin")?,
             );
         }
-        if present & (1 << 6) != 0 {
+        if present.has(style::width) {
             result.width = Some(
                 self.length(self.get(&object, &self.keys.width).field("width")?)
                     .field("width")?,
             );
         }
-        if present & (1 << 7) != 0 {
+        if present.has(style::height) {
             result.height = Some(
                 self.length(self.get(&object, &self.keys.height).field("height")?)
                     .field("height")?,
             );
         }
-        if present & (1 << 8) != 0 {
+        if present.has(style::min_width) {
             result.min_width = Some(
                 self.length(self.get(&object, &self.keys.min_width).field("min_width")?)
                     .field("min_width")?,
             );
         }
-        if present & (1 << 9) != 0 {
+        if present.has(style::min_height) {
             result.min_height = Some(
                 self.length(
                     self.get(&object, &self.keys.min_height)
@@ -3774,13 +3732,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("min_height")?,
             );
         }
-        if present & (1 << 10) != 0 {
+        if present.has(style::max_width) {
             result.max_width = Some(
                 self.length(self.get(&object, &self.keys.max_width).field("max_width")?)
                     .field("max_width")?,
             );
         }
-        if present & (1 << 11) != 0 {
+        if present.has(style::max_height) {
             result.max_height = Some(
                 self.length(
                     self.get(&object, &self.keys.max_height)
@@ -3789,23 +3747,23 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("max_height")?,
             );
         }
-        if present & (1 << 12) != 0 {
+        if present.has(style::basis) {
             result.basis = Some(
                 self.length(self.get(&object, &self.keys.basis).field("basis")?)
                     .field("basis")?,
             );
         }
-        if present & (1 << 13) != 0 {
+        if present.has(style::grow) {
             result.grow =
                 Some(nonnegative(self.get(&object, &self.keys.grow).field("grow")?).field("grow")?);
         }
-        if present & (1 << 14) != 0 {
+        if present.has(style::shrink) {
             result.shrink = Some(
                 nonnegative(self.get(&object, &self.keys.shrink).field("shrink")?)
                     .field("shrink")?,
             );
         }
-        if present & (1 << 15) != 0 {
+        if present.has(style::border_width) {
             result.border_width = Some(
                 nonnegative(
                     self.get(&object, &self.keys.border_width)
@@ -3814,7 +3772,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("border_width")?,
             );
         }
-        if present & (1 << 16) != 0 {
+        if present.has(style::border_radius) {
             result.border_radius = Some(
                 nonnegative(
                     self.get(&object, &self.keys.border_radius)
@@ -3823,13 +3781,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("border_radius")?,
             );
         }
-        if present & (1 << 17) != 0 {
+        if present.has(style::font_size) {
             result.font_size = Some(
                 nonnegative(self.get(&object, &self.keys.font_size).field("font_size")?)
                     .field("font_size")?,
             );
         }
-        if present & (1 << 18) != 0 {
+        if present.has(style::line_height) {
             result.line_height = Some(
                 nonnegative(
                     self.get(&object, &self.keys.line_height)
@@ -3838,7 +3796,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("line_height")?,
             );
         }
-        if present & (1 << 19) != 0 {
+        if present.has(style::background) {
             result.background = Some(
                 self.color(
                     self.get(&object, &self.keys.background)
@@ -3847,7 +3805,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("background")?,
             );
         }
-        if present & (1 << 20) != 0 {
+        if present.has(style::border_color) {
             result.border_color = Some(
                 self.color(
                     self.get(&object, &self.keys.border_color)
@@ -3856,19 +3814,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("border_color")?,
             );
         }
-        if present & (1 << 21) != 0 {
+        if present.has(style::color) {
             result.color = Some(
                 self.color(self.get(&object, &self.keys.color).field("color")?)
                     .field("color")?,
             );
         }
-        if present & (1 << 22) != 0 {
+        if present.has(style::opacity) {
             result.opacity = Some(
                 opacity(self.get(&object, &self.keys.opacity).field("opacity")?)
                     .field("opacity")?,
             );
         }
-        if present & (1 << 23) != 0 {
+        if present.has(style::font_weight) {
             result.font_weight = Some(
                 font_weight(
                     self.get(&object, &self.keys.font_weight)
@@ -3877,7 +3835,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("font_weight")?,
             );
         }
-        if present & (1 << 24) != 0 {
+        if present.has(style::text_align) {
             result.text_align = Some(
                 text_align(
                     self.get(&object, &self.keys.text_align)
@@ -3886,18 +3844,18 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("text_align")?,
             );
         }
-        if present & (1 << 25) != 0 {
+        if present.has(style::overflow) {
             result.overflow = Some(
                 overflow(self.get(&object, &self.keys.overflow).field("overflow")?)
                     .field("overflow")?,
             );
         }
-        if present & (1 << 26) != 0 {
+        if present.has(style::cursor) {
             result.cursor = Some(
                 cursor(self.get(&object, &self.keys.cursor).field("cursor")?).field("cursor")?,
             );
         }
-        if present & (1 << 27) != 0 {
+        if present.has(style::transition_duration) {
             result.transition_duration = Some(
                 transition_duration(
                     self.get(&object, &self.keys.transition_duration)
@@ -3906,7 +3864,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("transition_duration")?,
             );
         }
-        if present & (1 << 28) != 0 {
+        if present.has(style::transition_easing) {
             result.transition_easing = Some(
                 transition_easing(
                     self.get(&object, &self.keys.transition_easing)
@@ -3915,13 +3873,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("transition_easing")?,
             );
         }
-        if present & (1 << 29) != 0 {
+        if present.has(style::position) {
             result.position = Some(
                 position(self.get(&object, &self.keys.position).field("position")?)
                     .field("position")?,
             );
         }
-        if present & (1 << 30) != 0 {
+        if present.has(style::inset) {
             result.inset = Some(
                 self.inset(self.get(&object, &self.keys.inset).field("inset")?)
                     .field("inset")?,
@@ -3930,9 +3888,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 }
+
 fn transition_duration(value: Value<'_>) -> Result<TransitionDuration, DecodeError> {
     TransitionDuration::new(number(value)?).map_err(|error| fail(Reason::Range(error)))
 }
+
 fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> {
     match text(value, 32)?.as_str() {
         "linear" => Ok(TransitionEasing::Linear),
@@ -3942,13 +3902,16 @@ fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> 
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn split_thickness(value: Value<'_>) -> Result<tansy_core::SplitThickness, DecodeError> {
     tansy_core::SplitThickness::new(number(value)?).map_err(|error| fail(error.into()))
 }
+
 fn split_priority(value: Value<'_>) -> Result<tansy_core::SplitPriority, DecodeError> {
     let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
     tansy_core::SplitPriority::new(value).map_err(|error| fail(error.into()))
 }
+
 fn divider_drag(value: Value<'_>) -> Result<tansy_core::DividerDrag, DecodeError> {
     match text(value, 32)?.as_str() {
         "adjacent" => Ok(tansy_core::DividerDrag::Adjacent),
@@ -3956,6 +3919,7 @@ fn divider_drag(value: Value<'_>) -> Result<tansy_core::DividerDrag, DecodeError
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn chevron_direction(value: Value<'_>) -> Result<tansy_core::ChevronDirection, DecodeError> {
     match text(value, 32)?.as_str() {
         "down" => Ok(tansy_core::ChevronDirection::Down),
@@ -3963,6 +3927,7 @@ fn chevron_direction(value: Value<'_>) -> Result<tansy_core::ChevronDirection, D
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
     match text(value, 32)?.as_str() {
         "row" => Ok(Direction::Row),
@@ -3970,6 +3935,7 @@ fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn justify(value: Value<'_>) -> Result<Justify, DecodeError> {
     match text(value, 32)?.as_str() {
         "start" => Ok(Justify::Start),
@@ -3981,6 +3947,7 @@ fn justify(value: Value<'_>) -> Result<Justify, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn align(value: Value<'_>) -> Result<Align, DecodeError> {
     match text(value, 32)?.as_str() {
         "start" => Ok(Align::Start),
@@ -3990,6 +3957,7 @@ fn align(value: Value<'_>) -> Result<Align, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
     match text(value, 32)?.as_str() {
         "normal" => Ok(FontWeight::Normal),
@@ -3999,6 +3967,7 @@ fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn position(value: Value<'_>) -> Result<Position, DecodeError> {
     match text(value, 32)?.as_str() {
         "relative" => Ok(Position::Relative),
@@ -4006,6 +3975,7 @@ fn position(value: Value<'_>) -> Result<Position, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn overflow(value: Value<'_>) -> Result<Overflow, DecodeError> {
     match text(value, 32)?.as_str() {
         "visible" => Ok(Overflow::Visible),
@@ -4013,6 +3983,7 @@ fn overflow(value: Value<'_>) -> Result<Overflow, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn cursor(value: Value<'_>) -> Result<Cursor, DecodeError> {
     match text(value, 32)?.as_str() {
         "default" => Ok(Cursor::Default),
@@ -4021,6 +3992,7 @@ fn cursor(value: Value<'_>) -> Result<Cursor, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(Scroll::None),
@@ -4030,6 +4002,7 @@ fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn layer_animation(value: Value<'_>) -> Result<LayerAnimation, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(LayerAnimation::None),
@@ -4038,6 +4011,7 @@ fn layer_animation(value: Value<'_>) -> Result<LayerAnimation, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn popover_side(value: Value<'_>) -> Result<PopoverSide, DecodeError> {
     match text(value, 32)?.as_str() {
         "top" => Ok(PopoverSide::Top),
@@ -4106,6 +4080,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
     if let Some(value) = value.as_bool() {
         return Ok(if value { Checked::True } else { Checked::False });
@@ -4118,6 +4093,7 @@ fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
     match text(value, 32)?.as_str() {
         "start" => Ok(TextAlign::Start),
@@ -4126,11 +4102,12 @@ fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+
 pub(crate) fn acknowledgement(
     value: Value<'_>,
     keys: &Keys,
 ) -> Result<Acknowledgement, DecodeError> {
-    let decoder = Decoder::<true> {
+    let decoder = Decoder {
         keys,
         text_left: 0,
         image_left: 0,
@@ -4145,18 +4122,9 @@ pub(crate) fn acknowledgement(
             .field("acknowledge")?,
     })
 }
+
 pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
-    batch_impl::<true>(value, keys)
-}
-#[cfg(test)]
-pub(crate) fn benchmark_batch<const STRICT: bool>(
-    value: Value<'_>,
-    keys: &Keys,
-) -> Result<Batch, DecodeError> {
-    batch_impl::<STRICT>(value, keys)
-}
-fn batch_impl<const STRICT: bool>(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
-    let mut decoder = Decoder::<STRICT> {
+    let mut decoder = Decoder {
         keys,
         text_left: MAX_BATCH_TEXT_BYTES,
         image_left: tansy_core::MAX_BATCH_IMAGE_BYTES,
@@ -4248,23 +4216,20 @@ pub(crate) fn alert(
     keys: &Keys,
     request_id: tansy_core::AlertRequestId,
 ) -> Result<tansy_core::AlertRequest, DecodeError> {
-    let decoder = Decoder::<true> {
+    scan_list! { alert { root, title, buttons, level, message } }
+
+    const REQUIRED: Presence = alert::root
+        .union(alert::title)
+        .union(alert::buttons)
+        .union(alert::level);
+    let decoder = Decoder {
         keys,
         text_left: 0,
         image_left: 0,
         metadata_left: std::cell::Cell::new(0),
     };
-    let (object, present) = decoder.alert_object(
-        value,
-        &[
-            &keys.root,
-            &keys.title,
-            &keys.buttons,
-            &keys.level,
-            &keys.message,
-        ],
-    )?;
-    if present & 15 != 15 {
+    let (object, present) = decoder.alert_object(value, &alert::keys(keys))?;
+    if !present.has_all(REQUIRED) {
         return Err(fail(Reason::MissingField));
     }
     let root = id(decoder.get(&object, &keys.root)?).field("root")?;
@@ -4281,7 +4246,7 @@ pub(crate) fn alert(
         &mut total,
     )
     .field("title")?;
-    let message = if present & 16 != 0 {
+    let message = if present.has(alert::message) {
         Some(
             alert_string(
                 decoder.get(&object, &keys.message)?,
@@ -4334,6 +4299,8 @@ impl Decoder<'_> {
         buttons_value: Value<'js>,
         total: &mut usize,
     ) -> Result<Vec<AlertButtonInput<'js>>, DecodeError> {
+        scan_list! { alert_button { text, style } }
+
         let keys = self.keys;
 
         let is_array: bool = keys
@@ -4363,14 +4330,14 @@ impl Decoder<'_> {
             let (button, fields) = self
                 .alert_object(
                     buttons.get(index_u32).map_err(engine)?,
-                    &[&keys.text, &keys.style],
+                    &alert_button::keys(keys),
                 )
                 .index(index)
                 .field("buttons")?;
-            if fields & 1 == 0 {
+            if fields.lacks(alert_button::text) {
                 return Err(fail(Reason::MissingField));
             }
-            let style = if fields & 2 == 0 {
+            let style = if fields.lacks(alert_button::style) {
                 tansy_core::AlertButtonStyle::Default
             } else {
                 match text(self.get(&button, &keys.style)?, 32)?.as_str() {

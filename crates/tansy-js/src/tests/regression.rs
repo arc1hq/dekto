@@ -178,8 +178,11 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             tansy_core::PROTOCOL_VERSION
         ))?;
         assert_eq!(
-            crate::decode::benchmark_batch::<false>(value.clone(), &keys)?,
-            crate::decode::batch(value, &keys)?
+            crate::decode::batch(value, &keys)?,
+            tansy_core::Batch {
+                version: tansy_core::PROTOCOL_VERSION,
+                ops: Vec::new(),
+            }
         );
         Ok(())
     })
