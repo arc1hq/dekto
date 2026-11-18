@@ -6830,7 +6830,9 @@ read offscreen. Its Dark placeholder read 154 on 30, white at about 0.55.
     127/255, the same pixel on white.
   - `DARK.placeholder` is white at 140/255.
 - **`input.rs`.** `Look` carries `color` and `placeholder_color`:
-  - an unset style takes `ink.label` for the value, caret and marked-text underline,
+  - an unset style takes `ink.label` for the value, caret and marked-text underline
+    (CARET-1 moved an editable input's caret to the insertion point colour; see the
+    end of this file),
     and `ink.placeholder` for the placeholder;
   - an explicit colour keeps its placeholder at `PLACEHOLDER_ALPHA` (0.5) of itself.
   - All three placeholder sites read `placeholder_color`: single-line shaping, the
@@ -6938,3 +6940,149 @@ in both functions gives the same `commit_frame` time. The other six rows are noi
 - Two default-mode list rows where main had a fast mode in some rounds and PF-2 matched
   v0: 20000 `first_mount` and 20000 `text_update_in_window`.
 - Four rows a 1 µs print step apart.
+
+## TextInput insertion point and native blink (CARET-1)
+
+CUA-7 (C7-2) found AppKit's caret accent blue and blinking on macOS 26, and Tansy's
+steady and in label ink. CARET-1 probed AppKit offscreen in its own process and its own
+window (`/tmp/tansy-caret1/probe/`), then matched it.
+
+**What AppKit does (probe, macOS 26, default accent):**
+
+- **Colour.** `NSColor.textInsertionPointColor` (macOS 14+) resolves to sRGB
+  (0, 122, 255), opaque, under `aqua`, `darkAqua` and both high-contrast forms. It is
+  the same as `controlAccentColor` (`colors.txt`). CUA-7's on-screen ≈ (52, 120, 246) is
+  this colour after display colour management.
+- **Independent of the text colour.** The field editor of a field whose `textColor` is
+  `systemRed`, and an `NSTextView` whose `textColor` is green, both keep
+  `insertionPointColor` = `textInsertionPointColor`. The text view's indicator `color`
+  is the same catalog colour (`probe2/colour.txt`).
+- **Shape.** The `NSTextInsertionIndicator` bar layer is 2 pt wide with corner radius
+  1.1. CUA-7 measured about 1 pt on screen. `CARET_WIDTH` (1 pt) is unchanged.
+- **Blink.** One repeating `CAAnimationGroup` of 1.0 s on `sublayers.indicator.opacity`,
+  two discrete `CAKeyframeAnimation`s (`blink.txt`):
+  - 0–0.65 s: 0, 0.25, 0.5, 0.75, 1 at 37.5 ms steps, then 1 held;
+  - 0.65–1.0 s: 1, 0.75, 0.5, 0.25, 0 at 37.5 ms steps, then 0 held.
+
+  This is a four-step ramp, not a hard toggle. The sampled presentation opacity
+  matches it.
+- **Defaults.** With `-NSTextInsertionPointBlinkPeriodOn 200
+  -NSTextInsertionPointBlinkPeriodOff 800` the segments become 0.2 s and 0.8 s. The
+  37.5 ms steps stay (`blink-defaults.txt`). Both keys are unset on the probe machine,
+  so 650 / 350 ms is the default.
+- **Restart.** `insertText:` removes the animation and shows the caret solid. The first
+  fade-out then starts about 0.70 s after the edit: the keyframes' 0.65 s plus about
+  50 ms before AppKit re-adds the group. Opacity 0.5 is crossed at about 0.74 s
+  (off) and 1.09 s (on).
+- **Inactive window.** A window that resigns key switches the indicator to
+  `displayMode` Hidden, opacity 0. Regaining key fades it in over about 0.2 s, then the
+  cycle restarts as after an edit.
+- **Range selection.** A non-empty selection hides the indicator (`displayMode`
+  Hidden).
+- **Non-blinking setting.** `AXPrefersNonBlinkingTextInsertionIndicator()` is a public
+  C function in `Accessibility.framework` (macOS 15+, `AXSettings.h`), with
+  `AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification`. It read `false`
+  here. Native does not read it yet (see gaps).
+
+**What native does:**
+
+- **Palette.** `SelectionColors::insertion_point` sits beside `ink`. It is resolved in
+  the same `performAsCurrentDrawingAppearance` block as the other colours, behind
+  `objc2::available!(macos = 14.0)`. A failed or missing read keeps the measured
+  `INSERTION_POINT`, one value for both appearances. It refreshes exactly where `ink`
+  does: install, appearance change and activation (accent changes arrive while another
+  app is frontmost). `set_selection_colors` compares the whole palette, so a change to
+  this member alone still repaints. It is not baked into `Look` or any shaping.
+- **Which caret takes it.** The caret of the focused editable `TextInput`, single-line
+  or multiline, whatever `color` its style declares. AppKit's insertion point does not
+  follow `textColor`. A read-only input's caret keeps today's rule: its value ink,
+  steady. So does an input whose accessibility state declares `disabled`. TextInput
+  has no `disabled` prop of its own, and that declaration still leaves it focusable. The marked-text underline keeps the value ink in both paint paths. They used
+  to share the caret's colour; they no longer do.
+- **Blink.** Native paints the caret on or off and switches where AppKit's ramp crosses
+  half opacity, so each toggle is one repaint. From a restart: shown 0–725 ms (the
+  650 ms hold plus 75 ms, half the ramp), hidden for 350 ms, then shown 650 ms and
+  hidden 350 ms per 1 s cycle. Phase 0 is solid. A boundary belongs to the phase it
+  starts, and the next deadline is always strictly later, so a wake at exactly the
+  deadline cannot re-arm a zero-length timer. The hidden share (35%) matches CUA-7's
+  5 of 14 frames with no caret.
+- **Restart.** The phase is keyed on (input, `EditState::revision`). Core bumps the
+  revision on every text, selection and marked-text change. So an edit, a caret move,
+  a selection change, an input-method update and a focus change all show the caret
+  solid and restart the phase. A window regaining key draws a solid caret and restarts
+  too, because an inactive frame draws no caret (`paint.rs`'s `focused` already
+  excludes inactive windows) and so clears the key.
+- **When it blinks.** Only when all of these hold: a focused editable input, an active
+  window, an empty selection, a caret the frame recorded (not culled, and the
+  multiline caret row in the viewport), and a renderer clock. The clock is read only
+  once the other conditions hold. Otherwise there is no deadline and no timer. A range
+  selection keeps today's steady caret.
+- **Per frame.** `Renderer::caret_frame` (`retained/input_caret.rs`, `#[inline(never)]`)
+  runs once, after the recording pass, before `emit`. It reads the clock once (the same
+  executor clock as tooltips) and returns a `Caret`. `emit` receives it in a `Marks`
+  struct with the text selection, and only the `PaintOp::Input` arm reads it. Nothing
+  was added to `Traversal`, `input::Frame`, `record_input` or `drain`. The palette
+  struct `Traversal` copies grew by one `Hsla` (16 bytes).
+- **Hidden phase.** A hidden phase skips only the caret quad. Caret geometry,
+  `caret_bounds`, `Coordinates` and every IME rectangle are unchanged, so a blink never
+  invalidates character coordinates.
+- **Timer.** `Surface::arm_caret_timer` follows `arm_indicator_timer`. It runs from the
+  element's paint, after the frame: at most one task, replaced when the deadline
+  changes and dropped when there is none. The wake clears it and calls `cx.notify()`,
+  nothing else. The frame that follows reads the phase from the clock and arms the
+  next toggle. So a blink lays out, shapes and measures nothing, sends no batch and runs
+  no JS, and a blocked JS thread does not stop it.
+- **Benchmarks.** `render_timing` drives the GPUI test executor, whose clock moves only
+  on `advance_clock`. The modes that advance it (sheet fade, Stepper ticks, the date
+  and Stepper idle gates, the 16 ms list drag frames) have no focused editable input
+  with an empty-range caret. The focus, multiline and date-keys rows never advance it
+  by 725 ms with a caret shown, so no blink wake fires in any measured row. There is no
+  bench-only switch.
+
+  Rows that edit or move a painted caret (`--modal-only` typing, the multiline typing
+  and navigation rows) still pay for the restart. Each such frame moves the deadline,
+  so `arm_caret_timer` drops one task and spawns one new timer task inside the measured
+  frame. Frames with no focused editable input pay only the focus lookup in
+  `caret_frame`.
+
+**Tests** (`src/tests/input_caret.rs`; phase units in `retained/input_caret.rs`):
+
+- Colour: single-line and multiline carets paint `INSERTION_POINT`, an explicit red
+  input's caret too, and a palette refresh repaints the new colour without a commit.
+  The marked-text underline stays in label ink, and a read-only caret keeps its red
+  value ink.
+- Blink at 724/725, 1074/1075 and 1724/1725 ms, with one frame and one timer per
+  toggle, zero layout writes, styles, shapes and measures, and no events.
+- Solid restart on an edit, a caret move, marked text and regaining key.
+- No frame and no timer over 5 s: with no focus, with a range selection, with focus
+  on a View, with a read-only input, with an input declared disabled, with a multiline
+  caret row wheeled out of the viewport, and with the window inactive.
+- `text_ink.rs`'s `editable_text_follows_the_label_ink_and_an_explicit_colour_wins`
+  now expects the caret in `INSERTION_POINT` in both appearances; it pinned label ink.
+- Mutations, run and restored:
+  - no range-selection check: 1 test fails;
+  - revision left out of the restart key: 2 fail;
+  - caret always shown: 5 fail;
+  - caret ink never applied: 7 fail;
+  - `drew_caret` ignored: 1 fails (the scrolled-out multiline caret);
+  - the disabled declaration ignored: 1 fails.
+
+**Gaps:**
+
+- **`NSTextInsertionPointBlinkPeriodOn/Off` are not honoured.** Reading them needs
+  `NSUserDefaults`, which is a feature the root `Cargo.toml` does not enable for
+  `objc2-foundation`. Fix: add `"NSUserDefaults"` there, read both keys at the palette
+  refresh points, and feed `phase()` an (on, off) pair. The ramp offset stays 75 ms.
+- **`AXPrefersNonBlinkingTextInsertionIndicator` is not honoured.** No locked crate binds
+  it, so calling it needs `unsafe` FFI and a weak lookup, because the framework symbol
+  is missing before macOS 15 and the binary targets older systems. AppKit's own
+  behaviour with the setting on was not measured.
+- **Not reproduced:** the four-step ramp, which would take eight repaints a second
+  instead of two; the ~0.2 s fade-in on regaining key; and about 50 ms of restart
+  latency. AppKit also hides the caret beside a range selection, while native keeps
+  today's steady caret there.
+- **Not measured:** whether AppKit restarts the phase on a key or click that leaves
+  the text and selection unchanged. Native does not restart then, because the revision
+  does not move.
+- **On screen:** not checked. Neither the blink nor the accent caret was captured
+  against `NSTextField`.

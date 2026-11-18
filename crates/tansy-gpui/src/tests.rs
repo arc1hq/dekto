@@ -313,3 +313,5 @@ mod table_a11y;
 mod window_drag;
 
 mod text_ink;
+
+mod input_caret;

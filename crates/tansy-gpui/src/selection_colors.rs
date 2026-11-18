@@ -1,9 +1,9 @@
-//! The system's selection, outline, default text and window background colours. They are
-//! resolved from the platform only when a surface installs, when its window's effective
-//! appearance changes and when the window becomes active (accent and contrast settings
-//! change while another app is in front), never from a render, layout or paint path. The
-//! renderer keeps the result as plain colours, including the appearance-specific sheet
-//! wash, that paint reads.
+//! The system's selection, outline, default text, insertion point and window background
+//! colours. They are resolved from the platform only when a surface installs, when its
+//! window's effective appearance changes and when the window becomes active (accent and
+//! contrast settings change while another app is in front), never from a render, layout
+//! or paint path. The renderer keeps the result as plain colours, including the
+//! appearance-specific sheet wash, that paint reads.
 
 use crate::application::Surface;
 use gpui::{App, Context, Hsla, Window};
@@ -32,10 +32,25 @@ pub(crate) struct SelectionColors {
     pub(crate) stripes: StripeColors,
     /// Inks of text that declares no colour (v51).
     pub(crate) ink: TextInks,
+    /// `NSColor.textInsertionPointColor`, alpha kept: the caret of an editable
+    /// `TextInput`, whatever colour its text declares (CARET-1).
+    pub(crate) insertion_point: Hsla,
     /// `NSColor.windowBackgroundColor`, alpha kept: the surface fill of a window whose
     /// options set no background (DARK-TEXT-2), so it flips with `ink` in one refresh.
     pub(crate) window_background: Hsla,
 }
+
+/// CARET-1's offscreen probe of `NSColor.textInsertionPointColor` with the default
+/// accent, macOS 26: sRGB (0, 122, 255) opaque under `aqua`, `darkAqua` and both
+/// high-contrast forms, so one fallback serves every appearance. The ink before display
+/// colour management: CUA-7 captured the caret on screen as about (52, 120, 246).
+/// Hue 449/765 is (4 - 122/255) / 6.
+pub(crate) const INSERTION_POINT: Hsla = Hsla {
+    h: 449.0 / 765.0,
+    s: 1.0,
+    l: 0.5,
+    a: 1.0,
+};
 
 /// DARK-TEXT-1's offscreen probe of `windowBackgroundColor`: 255 under `aqua`.
 const LIGHT_WINDOW_BACKGROUND: Hsla = grey(1.0);
@@ -49,8 +64,9 @@ const DARK_WINDOW_BACKGROUND: Hsla = grey(30.0 / 255.0);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TextInks {
     /// `NSColor.labelColor`, alpha kept: the root of an unset Text chain, and a
-    /// `TextInput`'s value, caret and marked-text underline. On screen an editable
-    /// `NSTextField` draws its value in this ink, not in the opaque `textColor` (CUA-6).
+    /// `TextInput`'s value and marked-text underline (an editable input's caret takes
+    /// `SelectionColors::insertion_point`). On screen an editable `NSTextField` draws
+    /// its value in this ink, not in the opaque `textColor` (CUA-6).
     pub(crate) label: Hsla,
     /// `NSColor.placeholderTextColor`, alpha kept: the placeholder of a `TextInput`
     /// whose style declares no colour.
@@ -257,6 +273,7 @@ impl SelectionColors {
         stepper: StepperColors::LIGHT,
         stripes: StripeColors::LIGHT,
         ink: TextInks::LIGHT,
+        insertion_point: INSERTION_POINT,
         window_background: LIGHT_WINDOW_BACKGROUND,
     };
 
@@ -335,6 +352,16 @@ impl SelectionColors {
         self
     }
 
+    /// The system insertion point colour, keeping the measured one when it failed to
+    /// convert or the system predates it (macOS 14).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    fn with_insertion_point(mut self, insertion_point: Option<Hsla>) -> Self {
+        if let Some(insertion_point) = insertion_point {
+            self.insertion_point = insertion_point;
+        }
+        self
+    }
+
     /// The system window background, keeping the appearance's measured value when it
     /// failed to convert.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
@@ -367,6 +394,7 @@ impl SelectionColors {
             stepper: StepperColors::LIGHT,
             stripes: StripeColors::LIGHT,
             ink: TextInks::LIGHT,
+            insertion_point: INSERTION_POINT,
             window_background: LIGHT_WINDOW_BACKGROUND,
         }
     }
@@ -424,7 +452,7 @@ mod native {
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all ten dynamic colours and the alternating content background pair
+    /// Resolves all eleven dynamic colours and the alternating content background pair
     /// under the window's effective appearance, which carries light or dark, Increase
     /// Contrast and the accent colour. A dynamic colour is converted inside that
     /// scope: outside it, it resolves for whatever appearance is current instead.
@@ -459,6 +487,10 @@ mod native {
                 convert(&NSColor::placeholderTextColor()),
             );
             let window_background = convert(&NSColor::windowBackgroundColor());
+            // macOS 14 added the colour; an older system has no such selector.
+            let insertion_point = objc2::available!(macos = 14.0)
+                .then(|| convert(&NSColor::textInsertionPointColor()))
+                .flatten();
             resolved.set(Some((
                 SelectionColors::resolved(
                     convert(&NSColor::selectedTextBackgroundColor()),
@@ -472,6 +504,7 @@ mod native {
                 stripes,
                 inks,
                 window_background,
+                insertion_point,
             )));
         });
         native
@@ -480,15 +513,16 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        let (colors, stripes, (label, placeholder), window_background) = resolved
+        let (colors, stripes, (label, placeholder), window_background, insertion_point) = resolved
             .get()
-            .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None));
+            .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None, None));
         // The system members replace the measured fallbacks `with_appearance` picks.
         colors
             .with_appearance(window.appearance())
             .with_stripes(stripes)
             .with_text_inks(label, placeholder)
             .with_window_background(window_background)
+            .with_insertion_point(insertion_point)
     }
 }
 

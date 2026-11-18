@@ -32,6 +32,7 @@ mod hit;
 pub(crate) mod image;
 mod indicator;
 mod input;
+mod input_caret;
 mod input_lines;
 mod interaction;
 mod layout;
@@ -458,7 +459,10 @@ pub(crate) struct Renderer {
     reorder: Option<Box<drag::ReorderSession>>,
     pointer_selection: Option<Box<list_selection::PointerSelection>>,
     outline_rows: Option<Box<outline::OutlineRows>>,
+    /// The executor clock tooltips and the caret blink read; tests advance it.
     tooltip_clock: Option<gpui::BackgroundExecutor>,
+    /// The focused editable input's caret blink, written once per frame.
+    blink: input_caret::Blink,
     counters: Counters,
     focus: focus::Focus,
     /// The input a primary press placed the caret in, while that press is held.
@@ -562,6 +566,7 @@ impl Renderer {
             pointer_selection: None,
             outline_rows: None,
             tooltip_clock: None,
+            blink: input_caret::Blink::default(),
             counters: Counters::default(),
             focus: focus::Focus::default(),
             input_drag: None,

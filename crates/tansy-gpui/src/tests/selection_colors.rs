@@ -227,3 +227,23 @@ fn the_window_background_follows_the_appearance_and_keeps_it_on_a_failed_read() 
         }
     );
 }
+
+#[test]
+fn the_system_insertion_point_replaces_the_measured_one_and_a_failed_read_keeps_it() {
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    assert_eq!(
+        dark.insertion_point,
+        crate::selection_colors::INSERTION_POINT
+    );
+    assert_eq!(dark.with_insertion_point(None), dark);
+    let Some(system) = srgb(0.6, 0.2, 0.8, 1.0) else {
+        unreachable!("finite components convert");
+    };
+    assert_eq!(
+        dark.with_insertion_point(Some(system)),
+        SelectionColors {
+            insertion_point: system,
+            ..dark
+        }
+    );
+}

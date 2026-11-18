@@ -35,6 +35,16 @@ pub(crate) struct IndicatorTimer {
     pub(crate) starts: usize,
 }
 
+/// The one wake of a blinking caret (CARET-1): its task and the toggle it was armed for.
+#[derive(Default)]
+pub(crate) struct CaretTimer {
+    task: Option<gpui::Task<()>>,
+    deadline: Option<std::time::Instant>,
+    /// Wakes armed since the surface began.
+    #[cfg(test)]
+    pub(crate) starts: usize,
+}
+
 /// The one pending-digit wake of the focused date field (A1): its task, and the
 /// buffer generation it was armed for.
 #[derive(Default)]
@@ -102,6 +112,7 @@ pub(crate) struct Surface {
     #[cfg(test)]
     pub(crate) tooltip_timer_starts: usize,
     pub(crate) indicator_timer: IndicatorTimer,
+    pub(crate) caret_timer: CaretTimer,
     #[cfg(test)]
     pub(crate) modal_timer_starts: usize,
     modal_timer_deadline: Option<std::time::Instant>,
@@ -235,6 +246,7 @@ impl Surface {
             #[cfg(test)]
             tooltip_timer_starts: 0,
             indicator_timer: IndicatorTimer::default(),
+            caret_timer: CaretTimer::default(),
             #[cfg(test)]
             modal_timer_starts: 0,
             modal_timer_deadline: None,
@@ -367,6 +379,40 @@ impl Surface {
                     // still running (it was extended) arms again rather than stopping.
                     surface.indicator_timer.task = None;
                     surface.indicator_timer.deadline = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Owns at most one wake, for the next toggle of the caret the latest frame blinked
+    /// (`Renderer::caret_frame`). The wake only requests a frame, whose paint reads the
+    /// phase from the clock and arms the toggle after it: no layout, batch or JS. A
+    /// frame with no blinking caret (no focused editable input, an inactive window, a
+    /// range selection, a caret scrolled or clipped out of view) drops the task, so an
+    /// idle window has no wake. Dropping a replaced task cancels its timer.
+    pub(crate) fn arm_caret_timer(&mut self, cx: &mut Context<Self>) {
+        let deadline = self.renderer.caret_deadline();
+        if deadline == self.caret_timer.deadline {
+            return;
+        }
+        self.caret_timer.task = None;
+        self.caret_timer.deadline = deadline;
+        if let Some(deadline) = deadline {
+            #[cfg(test)]
+            {
+                self.caret_timer.starts += 1;
+            }
+            let timer = cx
+                .background_executor()
+                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
+            self.caret_timer.task = Some(cx.spawn(async move |surface, cx| {
+                timer.await;
+                let _ = surface.update(cx, |surface, cx| {
+                    // Cleared first, so the frame re-arms even for the same toggle (a
+                    // window that drew no frame since keeps no stale deadline).
+                    surface.caret_timer.task = None;
+                    surface.caret_timer.deadline = None;
                     cx.notify();
                 });
             }));

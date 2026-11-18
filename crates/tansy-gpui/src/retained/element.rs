@@ -141,6 +141,7 @@ impl Element for SurfaceElement {
             surface.deliver_frame_output(cx);
             surface.arm_tooltip_timer(cx);
             surface.arm_indicator_timer(cx);
+            surface.arm_caret_timer(cx);
             // Modal show is produced by the first recorded frame. Deliver after the
             // frame and entity lease end, like range requests and apply-time events.
             let events = surface.renderer.focus_events();

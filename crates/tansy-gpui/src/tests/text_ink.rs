@@ -3,9 +3,10 @@
 //! placeholder in the placeholder ink, all re-resolved natively on an appearance change without a
 //! commit, while any explicit colour (black included) wins at every nesting depth. A window
 //! whose options set no background fills with the system window colour of the same palette
-//! (DARK-TEXT-2), so the fill and the ink flip together.
+//! (DARK-TEXT-2), so the fill and the ink flip together. An editable input's caret takes
+//! the insertion point colour instead (CARET-1, `input_caret.rs`).
 use super::{fixtures::*, *};
-use crate::selection_colors::{SelectionColors, TestReader, TextInks};
+use crate::selection_colors::{INSERTION_POINT, SelectionColors, TestReader, TextInks};
 use gpui::{Entity, Hsla, WindowAppearance};
 use std::cell::Cell;
 use tansy_core::{Color, EllipsizeMode, Patch, PropsPatch, TextInputProps};
@@ -281,7 +282,8 @@ fn input_ink(cx: &mut VisualTestContext, entity: &Entity<Surface>, node: u64) ->
         .map(|painted| painted.color)
 }
 
-/// The multiline input's caret quad colour: the caret paints in the value's ink.
+/// The multiline input's caret quad colour: an editable caret paints in the palette's
+/// insertion point, not the value's ink (CARET-1).
 fn caret_ink(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> Option<Hsla> {
     let caret = cx
         .update(|_, cx| {
@@ -323,13 +325,13 @@ fn editable_text_follows_the_label_ink_and_an_explicit_colour_wins() -> TestResu
     cx.run_until_parked();
     assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::LIGHT.label));
     assert_eq!(input_ink(cx, &entity, BLACK_INPUT), Some(gpui::black()));
-    assert_eq!(caret_ink(cx, &entity), Some(TextInks::LIGHT.label));
+    assert_eq!(caret_ink(cx, &entity), Some(INSERTION_POINT));
     palette.set(dark());
     flip(cx, &entity);
     assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::DARK.label));
     assert_ne!(TextInks::DARK.label, TextInks::LIGHT.label);
     assert_eq!(input_ink(cx, &entity, BLACK_INPUT), Some(gpui::black()));
-    assert_eq!(caret_ink(cx, &entity), Some(TextInks::DARK.label));
+    assert_eq!(caret_ink(cx, &entity), Some(INSERTION_POINT));
     Ok(())
 }
 

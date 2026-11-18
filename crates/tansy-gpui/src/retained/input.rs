@@ -52,7 +52,8 @@ const PLACEHOLDER_ALPHA: f32 = 0.5;
 #[derive(Clone, Debug, PartialEq)]
 struct Look {
     metrics: Metrics,
-    /// The value, caret and marked-text underline colour.
+    /// The value and marked-text underline colour, and a read-only input's caret; an
+    /// editable input's caret takes the palette's insertion point (`input_caret`).
     color: Hsla,
     /// The placeholder colour, before opacity.
     placeholder_color: Hsla,
@@ -680,11 +681,35 @@ impl InputState {
         }
     }
 
+    /// Whether the recording of `frame` placed a caret: this input is the focus target of
+    /// an active window and, when multiline, its caret row is inside the viewport.
+    pub(super) fn drew_caret(&self, frame: u64) -> bool {
+        match &self.multiline {
+            Some(multiline) => {
+                multiline.caret.is_some()
+                    && multiline
+                        .frame
+                        .as_ref()
+                        .is_some_and(|recorded| recorded.number == frame)
+            }
+            None => self
+                .placement
+                .as_ref()
+                .is_some_and(|placement| placement.frame == frame && placement.head.is_some()),
+        }
+    }
+
     /// Paints the selection behind the line, the line, then the caret, all inside the
-    /// clipped content box recorded this frame.
-    pub(super) fn paint(&mut self, window: &mut Window, cx: &mut App) {
+    /// clipped content box recorded this frame. `caret` is the editable focused input's
+    /// ink and blink phase; without it the caret paints in the value ink.
+    pub(super) fn paint(
+        &mut self,
+        caret: Option<super::input_caret::CaretInk>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if let Some(multiline) = &self.multiline {
-            multiline.paint(window, cx);
+            multiline.paint(caret, window, cx);
             self.refresh_multiline_coordinates(window);
             return;
         }
@@ -716,10 +741,15 @@ impl InputState {
                 size: gpui::size(right - left, thickness),
             }
         });
-        let caret = placement
+        let caret_bounds = placement
             .head
             .map(|head| Self::caret_rect(placement, shaped, head));
-        let caret_color = self.look.color;
+        let underline_color = self.look.color.opacity(shaped.opacity);
+        let caret_color = caret.map_or(self.look.color, |caret| caret.color);
+        // A hidden blink phase skips the quad only; `caret_bounds` keeps the geometry.
+        let caret_quad = caret_bounds
+            .filter(|_| caret.is_none_or(|caret| caret.shown))
+            .map(|bounds| fill(bounds, caret_color.opacity(shaped.opacity)));
         window.with_content_mask(
             Some(ContentMask {
                 bounds: placement.clip,
@@ -738,10 +768,10 @@ impl InputState {
                     cx,
                 );
                 if let Some(bounds) = underline {
-                    window.paint_quad(fill(bounds, caret_color.opacity(shaped.opacity)));
+                    window.paint_quad(fill(bounds, underline_color));
                 }
-                if let Some(bounds) = caret {
-                    window.paint_quad(fill(bounds, caret_color.opacity(shaped.opacity)));
+                if let Some(quad) = caret_quad {
+                    window.paint_quad(quad);
                 }
             },
         );
@@ -778,7 +808,7 @@ impl InputState {
                 origin: placement.origin,
                 selection,
                 selection_color: placement.selection_color,
-                caret,
+                caret: caret_bounds,
                 underline,
                 scroll: self.scroll,
                 line: std::sync::Arc::clone(&*shaped.line),
@@ -2574,7 +2604,12 @@ impl MultilineState {
         }
     }
 
-    fn paint(&self, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &self,
+        caret: Option<super::input_caret::CaretInk>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(frame) = &self.frame else {
             unreachable!("record before paint")
         };
@@ -2596,8 +2631,12 @@ impl MultilineState {
                     window.paint_quad(fill(bounds, self.color.opacity(frame.opacity)));
                 }
             }
-            if let Some(bounds) = self.caret {
-                window.paint_quad(fill(bounds, self.color.opacity(frame.opacity)));
+            // A hidden blink phase skips the quad only; `self.caret` keeps the geometry.
+            if let Some(bounds) = self.caret
+                && caret.is_none_or(|caret| caret.shown)
+            {
+                let color = caret.map_or(self.color, |caret| caret.color);
+                window.paint_quad(fill(bounds, color.opacity(frame.opacity)));
             }
         });
     }

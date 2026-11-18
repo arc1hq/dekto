@@ -506,6 +506,7 @@ impl Renderer {
             self.refresh_reorder_frame(tree, fill, bounds, window, &text);
         }
         let color = self.text_selection_color();
+        let caret = self.caret_frame(tree);
         let Self {
             nodes,
             paint,
@@ -525,7 +526,10 @@ impl Renderer {
             nodes,
             counters,
             paint,
-            selected,
+            Marks {
+                selection: selected,
+                caret,
+            },
             window.scale_factor(),
             window,
             cx,
@@ -872,7 +876,18 @@ impl Renderer {
                 scratch.quad(ClippedQuad { quad, clip: None });
             }
         }
-        emit(nodes, counters, scratch, None, scale, window, cx);
+        emit(
+            nodes,
+            counters,
+            scratch,
+            Marks {
+                selection: None,
+                caret: super::input_caret::Caret::NONE,
+            },
+            scale,
+            window,
+            cx,
+        );
     }
 
     /// The input text rows the latest reorder preview drew: text, window origin and
@@ -2874,6 +2889,12 @@ struct Selected<'a> {
     color: Hsla,
 }
 
+/// What one emission draws over the recorded ops: the text selection and the caret.
+struct Marks<'a> {
+    selection: Option<Selected<'a>>,
+    caret: super::input_caret::Caret,
+}
+
 /// Emits recorded primitives, wrapping each run of two or more consecutive quads in one
 /// layer (see the module documentation for why that preserves GPUI's draw order). The
 /// selection owner's text op draws its selection first; other text ops pay one slot
@@ -2886,7 +2907,7 @@ fn emit(
     nodes: &mut Nodes,
     counters: &mut Counters,
     scratch: &mut Scratch,
-    mut selected: Option<Selected<'_>>,
+    mut marks: Marks<'_>,
     scale: f32,
     window: &mut Window,
     cx: &mut App,
@@ -2923,7 +2944,10 @@ fn emit(
                     .clips
                     .bounds(*clip)
                     .map(|bounds| ContentMask { bounds });
-                let mut owner = selected.as_mut().filter(|selected| selected.slot == *slot);
+                let mut owner = marks
+                    .selection
+                    .as_mut()
+                    .filter(|selected| selected.slot == *slot);
                 window.with_content_mask(mask, |window| {
                     if let Some(owner) = &mut owner {
                         // Behind the glyphs, in the same mask, alpha times ancestor
@@ -2989,7 +3013,7 @@ fn emit(
                 let Some(input) = nodes.get_mut(*slot).input_mut() else {
                     unreachable!("input ops are recorded for inputs");
                 };
-                input.paint(window, cx);
+                input.paint(marks.caret.of(*slot), window, cx);
             }
             PaintOp::PreviewInput { rows, clip } => {
                 paint_preview_rows(&scratch.preview_rows, rows.clone(), *clip, window, cx);
