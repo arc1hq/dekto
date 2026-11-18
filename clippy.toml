@@ -1,0 +1,21 @@
+# Clippy settings for the whole workspace. The workspace lint table in Cargo.toml denies
+# unwrap, expect, panic and panicking indexing; AGENTS.md bans them outside tests only,
+# because the rule protects against untrusted input and tests are not input.
+#
+# Clippy treats code as test code when it is inside a `#[test]` fn or under a
+# `#[cfg(test)]` item (a module, impl or fn, also through `#[path]` and nested modules).
+# Everything else stays denied: production code, `cfg(feature = "test-support")` and
+# `cfg(any(test, …))`/`cfg(all(test, …))` code, examples, benches, and helper fns in
+# `tests/*.rs` integration crates that carry no `#[cfg(test)]`.
+
+# Tests are not input: a failed unwrap is the test failing.
+allow-unwrap-in-tests = true
+
+# Tests are not input: a failed expect is the test failing, with its message.
+allow-expect-in-tests = true
+
+# Tests are not input: panic! is how a test reports an impossible state.
+allow-panic-in-tests = true
+
+# Tests are not input: an out-of-range index in a test is the test failing.
+allow-indexing-slicing-in-tests = true
