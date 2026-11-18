@@ -369,6 +369,13 @@ test.each(["light", "dark", null] as const)(
         direction: "column",
       },
     });
+    // v51: content Text sends no colour, so native draws it in the system label
+    // colour, near-white on the Dark panel and near-black on the Light one.
+    const texts = (runtime.batches[0]?.ops ?? []).flatMap((op) =>
+      op.op === "create" && op.kind.text !== undefined ? [op.kind.text] : [],
+    );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) expect(text.style?.color).toBeUndefined();
     expect(runtime.errors).toEqual([]);
   },
 );

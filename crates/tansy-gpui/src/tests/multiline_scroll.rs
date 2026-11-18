@@ -688,7 +688,12 @@ fn unit_frame(rows: f32, line: Pixels, scroll: Pixels) -> Frame {
 fn a_scrolled_paint_shapes_only_the_rows_in_its_window() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let mut edit = EditState::new_with_multiline(&"row\n".repeat(10_000), None, true)?;
     edit.home(false)?;
     let mut state = MultilineState::new(tansy_core::Multiline::new(
@@ -731,7 +736,12 @@ fn a_scrolled_paint_shapes_only_the_rows_in_its_window() -> TestResult {
 fn an_idle_empty_field_wraps_and_shapes_its_placeholder_once() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "p0\np1\np2\np3\np4\np5");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "p0\np1\np2\np3\np4\np5",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let edit = EditState::new_with_multiline("", None, true)?;
     let mut state = MultilineState::new(tansy_core::Multiline::new(InputEnter::Newline, 1, None)?);
     let line = look.metrics.snapped_line_height(2.);

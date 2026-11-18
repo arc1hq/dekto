@@ -613,7 +613,12 @@ fn single_line_inputs_keep_their_key_meanings() {
 fn a_vertical_move_in_ten_thousand_paragraphs_shapes_two_rows_at_most() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     // The caret starts at the end, far below the painted rows.
     let source = "one two three four five six seven\n".repeat(10_000) + "one two";
     let mut edit = EditState::new_with_multiline(&source, None, true)?;

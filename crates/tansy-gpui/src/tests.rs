@@ -311,3 +311,5 @@ mod stepper_a11y;
 mod table_a11y;
 
 mod window_drag;
+
+mod text_ink;

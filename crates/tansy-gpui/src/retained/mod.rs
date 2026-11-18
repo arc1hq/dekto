@@ -597,15 +597,41 @@ impl Renderer {
         renderer
     }
 
-    /// Replaces the selection colours. True when they changed, so a frame must redraw;
-    /// layout and shaping are unaffected.
+    /// Replaces the selection colours. True when they changed, so a frame must redraw.
+    /// New text inks re-read every paragraph and input from `tree`, so text that
+    /// declares no colour repaints in them without a commit: run colours change, glyph
+    /// geometry and layout do not.
     pub(crate) fn set_selection_colors(
         &mut self,
+        tree: &Tree,
         colors: &crate::selection_colors::SelectionColors,
     ) -> bool {
         let changed = self.selection_look.colors != *colors;
+        let inks_changed = self.selection_look.colors.ink != colors.ink;
         self.selection_look.colors = *colors;
+        if inks_changed {
+            self.refresh_text_inks(tree);
+        }
         changed
+    }
+
+    /// Re-reads every paragraph and input with the current text inks. Only an
+    /// appearance change calls it, so one pass over the live nodes is the whole cost.
+    fn refresh_text_inks(&mut self, tree: &Tree) {
+        let slots: Vec<Slot> = self.nodes.slots().collect();
+        for slot in slots {
+            let state = self.nodes.get(slot);
+            match state.content {
+                Content::Paragraph(_) => {
+                    self.rebuild_paragraph(tree, slot);
+                }
+                Content::Input(_) => {
+                    let node = live(tree, state.id);
+                    self.refresh_input(slot, node);
+                }
+                Content::Root | Content::View | Content::Image(_) => {}
+            }
+        }
     }
 
     /// Records whether the surface holds GPUI focus, for the frames that follow.
@@ -1610,6 +1636,7 @@ impl Renderer {
     /// Re-reads one paragraph; returns whether its measured size may have changed.
     fn rebuild_paragraph(&mut self, tree: &Tree, slot: Slot) -> bool {
         self.a11y_dirty = true;
+        let ink = self.selection_look.colors.ink.label;
         let Self {
             nodes,
             layout,
@@ -1629,7 +1656,7 @@ impl Renderer {
             .as_ref()
             .filter(|selection| selection.owner == node.id())
             .map(|_| paragraph.content_shared());
-        let remeasure = paragraph.rebuild(node, |id| {
+        let remeasure = paragraph.rebuild(node, ink, |id| {
             let mut activity = interaction.activity(id);
             activity.focused = self.focus.shows_ring_on(id);
             activity

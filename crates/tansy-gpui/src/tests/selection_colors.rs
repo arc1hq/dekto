@@ -163,3 +163,29 @@ fn the_date_bezel_pair_follows_the_appearance() {
         .stepper;
     assert_eq!((back.bezel, back.bezel_border), (grey(255.0), grey(243.0)));
 }
+
+/// Each system text ink replaces the appearance's measured member alone (v51).
+#[test]
+fn a_failed_text_ink_keeps_the_measured_member_alone() {
+    use super::TextInks;
+    let grey = srgb(0.5, 0.5, 0.5, 0.8);
+    let Some(grey_color) = grey else {
+        unreachable!("finite components convert");
+    };
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    assert_eq!(
+        dark.with_text_inks(grey, None).ink,
+        TextInks {
+            label: grey_color,
+            text: TextInks::DARK.text,
+        }
+    );
+    assert_eq!(
+        dark.with_text_inks(None, grey).ink,
+        TextInks {
+            label: TextInks::DARK.label,
+            text: grey_color,
+        }
+    );
+    assert_eq!(dark.with_text_inks(None, None).ink, TextInks::DARK);
+}

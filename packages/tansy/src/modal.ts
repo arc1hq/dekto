@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
+import { useColorScheme } from "./appearance.js";
 import type { LayerAnimation } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import { StyleSheet } from "./style.js";
@@ -29,7 +30,8 @@ export interface ModalProps {
   visible?: boolean;
   /**
    * Draws the modal over the window with no background of its own, so a translucent
-   * child can show the page beneath. Defaults to false: an opaque white background.
+   * child can show the page beneath. Defaults to false: an opaque background in the
+   * system window colour, white in Light and #1e1e1e in Dark.
    */
   transparent?: boolean;
   /** Native appearance and disappearance animation. Defaults to `"none"`. */
@@ -51,12 +53,13 @@ export interface ModalProps {
   "aria-label"?: string;
 }
 
-// React Native's default, and also the window's default background today: Tansy has
-// no dark mode yet. A native window-colour fill comes with a future appearance feature.
-const OPAQUE_LAYER_BACKGROUND = "#ffffff";
-
+// `NSColor.windowBackgroundColor` as DARK-TEXT-1 probed it offscreen: 255 in Light
+// (React Native's default too) and 30 in Dark. Text with no colour follows the system
+// label colour (v51), near-white in Dark, so the Dark fill keeps a modal's own text
+// readable with no app colour.
 const layerStyles = StyleSheet.create({
-  opaque: { backgroundColor: OPAQUE_LAYER_BACKGROUND },
+  light: { backgroundColor: "#ffffff" },
+  dark: { backgroundColor: "#1e1e1e" },
 });
 
 /**
@@ -98,6 +101,7 @@ export function Modal(props: ModalProps): ReactNode {
     throw new Error("Modal must be rendered inside a Tansy createRoot tree");
   const visible = props.visible ?? true;
   const status = useLayerStatus(visible, props.onDismiss);
+  const dark = useColorScheme() === "dark";
   if (!status.mounted) return null;
   const host: HostProps = {
     layer: {
@@ -105,7 +109,8 @@ export function Modal(props: ModalProps): ReactNode {
     },
     accessibilityRole: props.accessibilityRole ?? "dialog",
   };
-  if (!props.transparent) host.style = layerStyles.opaque;
+  if (!props.transparent)
+    host.style = dark ? layerStyles.dark : layerStyles.light;
   if (props.accessibilityLabel !== undefined)
     host.accessibilityLabel = props.accessibilityLabel;
   if (props["aria-label"] !== undefined)

@@ -5,6 +5,9 @@ use tansy_core::{
     ActivityIndicatorProps, Color, Opacity, Patch, PropsPatch, TransitionDuration, TransitionEasing,
 };
 
+/// Alpha of the label ink unset text paints in, in the test window's Light appearance.
+const LABEL_ALPHA: f32 = crate::selection_colors::TextInks::LIGHT.label.a;
+
 fn spinner(value: u64, props: Props) -> Op {
     Op::Create {
         id: id(value),
@@ -735,7 +738,7 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     assert!(
         underlines
             .iter()
-            .all(|line| (line.color.a - 0.8).abs() < 0.001)
+            .all(|line| (line.color.a - 0.8 * LABEL_ALPHA).abs() < 0.001)
     );
     let work = counters(cx, &view) - before;
     assert_eq!(work.shapes, 0);
@@ -758,7 +761,7 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     assert!(
         underlines
             .iter()
-            .all(|line| (line.color.a - 0.2).abs() < 0.001)
+            .all(|line| (line.color.a - 0.2 * LABEL_ALPHA).abs() < 0.001)
     );
     assert_eq!((counters(cx, &view) - before).shapes, 0);
     assert_eq!(next(cx), 0);

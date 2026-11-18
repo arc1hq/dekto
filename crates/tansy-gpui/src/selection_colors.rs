@@ -1,8 +1,9 @@
-//! The system's selection and outline colours. They are resolved from the platform only when a
-//! surface installs, when its window's effective appearance changes and when the window
-//! becomes active (accent and contrast settings change while another app is in front),
-//! never from a render, layout or paint path. The renderer keeps the result as plain
-//! colours, including the appearance-specific sheet wash, that paint reads.
+//! The system's selection, outline and default text colours. They are resolved from the
+//! platform only when a surface installs, when its window's effective appearance changes
+//! and when the window becomes active (accent and contrast settings change while another
+//! app is in front), never from a render, layout or paint path. The renderer keeps the
+//! result as plain colours, including the appearance-specific sheet wash, that paint
+//! reads.
 
 use crate::application::Surface;
 use gpui::{App, Context, Hsla, Window};
@@ -29,6 +30,46 @@ pub(crate) struct SelectionColors {
     pub(crate) stepper: StepperColors,
     /// Alternating table row backgrounds for this appearance.
     pub(crate) stripes: StripeColors,
+    /// Inks of text that declares no colour (v51).
+    pub(crate) ink: TextInks,
+}
+
+/// The inks native draws text in when neither the text nor an ancestor Text declares a
+/// colour (protocol v51), so unset text follows the window's appearance as `AppKit`
+/// labels and fields do. An explicit colour, black included, never reads these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TextInks {
+    /// `NSColor.labelColor`, alpha kept: the root of an unset Text chain.
+    pub(crate) label: Hsla,
+    /// `NSColor.textColor`, alpha kept: a `TextInput`'s value, caret, marked-text
+    /// underline and, at the input's placeholder alpha, its placeholder.
+    pub(crate) text: Hsla,
+}
+
+impl TextInks {
+    /// DARK-TEXT-1's offscreen probe of `aqua` (and of the high-contrast `aqua`, which
+    /// read the same): label black at 216/255, text opaque black.
+    pub(crate) const LIGHT: Self = Self {
+        label: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 216.0 / 255.0,
+        },
+        text: grey(0.0),
+    };
+
+    /// The same probe of `darkAqua` (and its high-contrast form): label white at
+    /// 216/255, text opaque white.
+    pub(crate) const DARK: Self = Self {
+        label: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 1.0,
+            a: 216.0 / 255.0,
+        },
+        text: grey(1.0),
+    };
 }
 
 /// Alternating row backgrounds of a table body (TB-4), both opaque, so a table on a
@@ -192,10 +233,11 @@ impl SelectionColors {
         },
         stepper: StepperColors::LIGHT,
         stripes: StripeColors::LIGHT,
+        ink: TextInks::LIGHT,
     };
 
     /// Fits SH-7b's Dark dim while keeping the measured Light wash exact, and picks
-    /// the measured Stepper chrome and stripe fallbacks of the appearance.
+    /// the measured Stepper chrome, stripe and text ink fallbacks of the appearance.
     pub(crate) fn with_appearance(mut self, appearance: gpui::WindowAppearance) -> Self {
         let dark = matches!(
             appearance,
@@ -213,6 +255,11 @@ impl SelectionColors {
             StripeColors::DARK
         } else {
             StripeColors::LIGHT
+        };
+        self.ink = if dark {
+            TextInks::DARK
+        } else {
+            TextInks::LIGHT
         };
         self.sheet_backdrop = if dark {
             Hsla {
@@ -245,6 +292,19 @@ impl SelectionColors {
         self
     }
 
+    /// The system text inks, keeping the appearance's measured member for each one that
+    /// failed to convert.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves them.
+    fn with_text_inks(mut self, label: Option<Hsla>, text: Option<Hsla>) -> Self {
+        if let Some(label) = label {
+            self.ink.label = label;
+        }
+        if let Some(text) = text {
+            self.ink.text = text;
+        }
+        self
+    }
+
     /// Falls back each member alone, so one failed conversion never keeps a stale or
     /// substituted value for the other.
     fn resolved(
@@ -266,6 +326,7 @@ impl SelectionColors {
                 .unwrap_or(Self::FALLBACK.alternate_selected_text),
             stepper: StepperColors::LIGHT,
             stripes: StripeColors::LIGHT,
+            ink: TextInks::LIGHT,
         }
     }
 }
@@ -322,7 +383,7 @@ mod native {
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all seven dynamic colours and the alternating content background pair
+    /// Resolves all nine dynamic colours and the alternating content background pair
     /// under the window's effective appearance, which carries light or dark, Increase
     /// Contrast and the accent colour. A dynamic colour is converted inside that
     /// scope: outside it, it resolves for whatever appearance is current instead.
@@ -352,6 +413,10 @@ mod native {
                     )
                 })
                 .flatten();
+            let inks = (
+                convert(&NSColor::labelColor()),
+                convert(&NSColor::textColor()),
+            );
             resolved.set(Some((
                 SelectionColors::resolved(
                     convert(&NSColor::selectedTextBackgroundColor()),
@@ -363,6 +428,7 @@ mod native {
                 )
                 .with_focus_ring(convert(&NSColor::keyboardFocusIndicatorColor())),
                 stripes,
+                inks,
             )));
         });
         native
@@ -371,11 +437,15 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        let (colors, stripes) = resolved.get().unwrap_or((SelectionColors::FALLBACK, None));
-        // The system pair replaces the measured fallback `with_appearance` picks.
+        let (colors, stripes, (label, text)) =
+            resolved
+                .get()
+                .unwrap_or((SelectionColors::FALLBACK, None, (None, None)));
+        // The system members replace the measured fallbacks `with_appearance` picks.
         colors
             .with_appearance(window.appearance())
             .with_stripes(stripes)
+            .with_text_inks(label, text)
     }
 }
 
@@ -390,7 +460,8 @@ impl Surface {
     /// appearance change of `window`, independently of environment delivery.
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
-        self.renderer.set_selection_colors(&read(window));
+        self.renderer
+            .set_selection_colors(&self.tree, &read(window));
         let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
             surface.refresh_selection_colors(window, cx);
         });
@@ -416,7 +487,7 @@ impl Surface {
         };
         if self
             .renderer
-            .set_selection_colors(&(controller.reader)(window))
+            .set_selection_colors(&self.tree, &(controller.reader)(window))
         {
             cx.notify();
         }

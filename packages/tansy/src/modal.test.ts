@@ -3,7 +3,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
+import type { Host, ServiceHost } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
 import {
@@ -79,36 +79,40 @@ interface Api {
   unmount(): void;
 }
 
-function realm(code = script) {
+function realm(code = script, scheme: "light" | "dark" | null = null) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  // Modal reads the appearance, which a version 3 host serves.
+  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
+    {
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment() {},
+      startup: {
+        environment: {
+          root: 0,
+          revision: 0,
+          color_scheme: scheme,
+          titlebar: { style: "standard" as const, height: 0, leading: 0 },
+          locale: enUSLocale,
+          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+        },
+        version: PROTOCOL_VERSION,
+        roots: [0],
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
+      acknowledge() {},
+      caught() {},
+      commit(batch) {
+        batchSchema.parse(batch);
+        batches.push(JSON.parse(JSON.stringify(batch)));
+      },
+      listen(handlers) {
+        receivers = handlers;
+      },
+    };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
     return timer;
@@ -237,6 +241,30 @@ test("opening sends one batch that creates the layer and appends it to the root"
   expect(ops.at(-1)).toEqual({ op: "append", parent: 0, child: layer.id });
   expect(runtime.errors).toEqual([]);
 });
+
+// v51: the modal's own Text sends no colour, so native draws it in the system label
+// colour, near-white in Dark; the opaque fill is the window colour of the appearance.
+test.each(["light", "dark", null] as const)(
+  "the opaque fill follows the %s appearance and content text sends no colour",
+  (scheme) => {
+    const runtime = realm(script, scheme);
+    runtime.page([{ key: "a", accessibilityLabel: "A" }]);
+    const opening = runtime.batches[0];
+    expect(onlyLayer(opening).props.style).toEqual({
+      background: scheme === "dark" ? [30, 30, 30, 255] : WHITE,
+    });
+    const texts = (opening?.ops ?? []).flatMap((op) =>
+      op.op === "create" && op.kind.text !== undefined ? [op.kind.text] : [],
+    );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) expect(text.style?.color).toBeUndefined();
+    const transparent = realm(script, scheme);
+    transparent.page([
+      { key: "a", transparent: true, accessibilityLabel: "A" },
+    ]);
+    expect(onlyLayer(transparent.batches[0]).props.style).toBeUndefined();
+  },
+);
 
 test("a modal open on the first render joins the application's first batch", () => {
   const runtime = realm();
@@ -500,24 +528,28 @@ test("the missing-label warning is stripped from production bundles", async () =
 });
 
 function hostConfig() {
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  // Modal reads the appearance, which a version 3 host serves.
+  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
+    {
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment() {},
+      startup: {
+        environment: {
+          root: 0,
+          revision: 0,
+          color_scheme: null,
+          titlebar: { style: "standard" as const, height: 0, leading: 0 },
+          locale: enUSLocale,
+          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+        },
+        version: PROTOCOL_VERSION,
+        roots: [0],
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit() {},
-    listen() {},
-  };
+      acknowledge() {},
+      caught() {},
+      commit() {},
+      listen() {},
+    };
   const emitter = createEmitter(
     host,
     (error) => {

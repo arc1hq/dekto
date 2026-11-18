@@ -1,6 +1,9 @@
 use super::*;
 use crate::retained::Renderer;
 
+/// The ink of text that declares no colour in the test window's Light appearance (v51).
+const LABEL: gpui::Hsla = crate::selection_colors::TextInks::LIGHT.label;
+
 #[::core::prelude::v1::test]
 fn nested_utf8_runs_and_interest() -> TestResult {
     let mut tree = rooted_tree();
@@ -34,10 +37,7 @@ fn paragraph_defaults_partial_styles_and_opacity() -> TestResult {
     }
     let paragraph = paragraph(tree.get(id(65536)).ok_or("paragraph missing")?);
     let colors: Vec<_> = paragraph.runs.iter().map(|run| run.color).collect();
-    assert_eq!(
-        colors,
-        [gpui::black(), gpui::red().opacity(0.5), gpui::black()]
-    );
+    assert_eq!(colors, [LABEL, gpui::red().opacity(0.5), LABEL]);
     Ok(())
 }
 
@@ -57,7 +57,7 @@ fn ancestor_opacity_multiplies_text_paint() -> TestResult {
     colors.sort_by(|left, right| left.0.total_cmp(&right.0));
     assert_eq!(
         colors.iter().map(|(_, color)| *color).collect::<Vec<_>>(),
-        [gpui::black().opacity(0.25), gpui::black().opacity(0.125)]
+        [LABEL.opacity(0.25), LABEL.opacity(0.125)]
     );
     Ok(())
 }
@@ -184,9 +184,9 @@ fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
         assert_eq!(
             colors,
             [
-                gpui::black().opacity(alpha * 0.5),
+                LABEL.opacity(alpha * 0.5),
                 gpui::red().opacity(128.0 / 255.0 * alpha * 0.25),
-                gpui::black(),
+                LABEL,
             ]
         );
     }
@@ -259,7 +259,7 @@ fn opaque_paragraphs_bypass_adapter_including_after_a_fade() -> TestResult {
         assert_eq!(underlines.len(), 1);
         assert_eq!(
             underlines.first().ok_or("paragraph underline")?.color,
-            gpui::black().opacity(alpha)
+            LABEL.opacity(alpha)
         );
         let scopes = probe::text_opacity_scopes();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -586,7 +586,7 @@ fn assert_truncated_colors(cx: &mut gpui::VisualTestContext, head: bool) {
     if head {
         assert!(colors.iter().all(|color| *color == gpui::red()));
     } else {
-        assert!(colors.contains(&gpui::black()));
+        assert!(colors.contains(&LABEL));
     }
 }
 

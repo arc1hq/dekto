@@ -203,6 +203,9 @@ const styles = StyleSheet.create({
   },
   focus: { borderColor: "#007aff" },
   disabled: { opacity: 0.5, cursor: "default" },
+  // The trigger is white in both appearances, so its value pins the black that was
+  // the Text default before v51 instead of following the system label colour.
+  value: { color: "#000000" },
   placeholder: { color: "#808080" },
 });
 
@@ -329,10 +332,16 @@ export function Picker(props: PickerProps): ReactNode {
         },
         createElement(
           Text,
-          { style: [props.itemStyle, selected < 0 && styles.placeholder] },
+          {
+            style: [
+              styles.value,
+              props.itemStyle,
+              selected < 0 && styles.placeholder,
+            ],
+          },
           text,
         ),
-        // NSPopUpButton's up-and-down pair, in the Text default ink the glyph had.
+        // NSPopUpButton's up-and-down pair, in the value's pinned black.
         createElement("View", {
           chevron: { direction: "up_down", color: [0, 0, 0, 255] },
         }),

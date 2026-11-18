@@ -901,7 +901,8 @@ fn a_colour_hover_on_a_link_span_reshapes_only_its_paragraph() -> TestResult {
     commit(cx, &entity, linked_paragraph())?;
     let paragraph = bounds_of(cx, &entity, PARAGRAPH)?;
     let y = paragraph.center().y;
-    let black = gpui::black();
+    // Unset text takes the label ink (v51).
+    let black = crate::selection_colors::TextInks::LIGHT.label;
     let link = paragraph.left() + px(9.0 * 6.0 + 9.0);
     let before = counters(cx, &entity);
     move_to(cx, point(link, y));

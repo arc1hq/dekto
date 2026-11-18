@@ -62,6 +62,7 @@ const PALETTE: SelectionColors = SelectionColors {
     alternate_selected_text: gpui::hsla(0.6, 0.5, 0.4, 0.3),
     stepper: SelectionColors::FALLBACK.stepper,
     stripes: SelectionColors::FALLBACK.stripes,
+    ink: SelectionColors::FALLBACK.ink,
 };
 
 const RED: Color = Color {
@@ -569,6 +570,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
                 .tree
                 .get(id(80_000))
                 .unwrap_or_else(|| unreachable!("test paragraph")),
+            crate::selection_colors::TextInks::LIGHT.label,
             |node| surface.renderer.interaction.activity(node),
         );
         assert_eq!(

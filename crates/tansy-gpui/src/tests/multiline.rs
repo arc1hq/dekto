@@ -35,7 +35,12 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
     let app = TestAppContext::single();
     let text_system = WindowTextSystem::new(app.text_system().clone());
     let text = &text_system;
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let mut edit =
         EditState::new_with_multiline("one two three four five six seven\n\nlast", None, true)?;
     let mut state = MultilineState::new(config());
@@ -121,7 +126,12 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
 fn height_clamps_and_two_widths_reuse_the_wrap_index() -> TestResult {
     let app = TestAppContext::single();
     let text_system = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let mut state = MultilineState::new(config());
     let mut edit = EditState::new_with_multiline("a", None, true)?;
     let damage = edit.take_damage();
@@ -149,7 +159,12 @@ fn height_clamps_and_two_widths_reuse_the_wrap_index() -> TestResult {
 fn typing_ten_thousand_paragraphs_rewraps_locally_and_retains_shapes() -> TestResult {
     let app = TestAppContext::single();
     let text_system = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let mut edit = EditState::new_with_multiline(
         &"abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz abcde\n".repeat(10_000),
         None,
@@ -455,6 +470,7 @@ fn placeholder_wraps_at_the_top_and_disappears_on_typing() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "one two three four five\nlast",
+        crate::selection_colors::TextInks::LIGHT.text,
     );
     let mut edit = EditState::new_with_multiline("", None, true)?;
     let mut state = MultilineState::new(config());
@@ -480,7 +496,12 @@ fn incremental_damage_matches_full_rebuild_after_native_ime_and_undo() -> TestRe
     use super::super::input_lines::{InputLines, RowIndex};
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
-    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "",
+        crate::selection_colors::TextInks::LIGHT.text,
+    );
     let mut tree = Tree::new();
     let root = NodeId::new(0)?;
     let id = NodeId::new(65_536)?;

@@ -6277,3 +6277,62 @@ that comparison held only for one parity. It now asserts that each later frame c
 the favoured viewport. That check holds after 0 to 6 earlier frames, which covers the
 rotation's full period: `% 2` while discovering, `% 3` after. It still fails when
 rotation is removed.
+
+## Default text ink (DARK-TEXT-1, protocol v51)
+
+Text with no colour follows the system label colour. The SEL-COLOR palette
+(`selection_colors.rs`) gains `TextInks { label, text }`: `NSColor.labelColor` and
+`NSColor.textColor`, read in the same `performAsCurrentDrawingAppearance` block of the
+window's `effectiveAppearance` as the selection colours, converted to sRGB with alpha
+kept, and each falling back alone to the appearance's measured member. The offscreen
+probe (Swift, `NSAppearance(named:)`, no window) read:
+
+| Appearance                        | labelColor               | textColor            |
+| --------------------------------- | ------------------------ | -------------------- |
+| aqua                              | 0, 0, 0 at 216/255       | 0, 0, 0 opaque       |
+| darkAqua                          | 255, 255, 255 at 216/255 | 255, 255, 255 opaque |
+| accessibilityHighContrastAqua     | 0, 0, 0 at 216/255       | 0, 0, 0 opaque       |
+| accessibilityHighContrastDarkAqua | 255, 255, 255 at 216/255 | 255, 255, 255 opaque |
+
+The named high-contrast appearances read the same as the plain ones; whether a window
+under System Settings' Increase Contrast resolves `labelColor` differently was not
+measured. `TextInks::LIGHT` and `DARK` hold those values and are what GPUI's test
+window and non-macOS builds use.
+
+**Where the ink enters.** Core keeps `color: Option<Color>` to paint; nothing turns an
+absent colour into black before the renderer. `paragraph::styled` seeds the root span
+with `label` in place of `gpui::black()`; a span with no colour takes its parent span's
+colour, so an explicit ancestor colour still wins and only the root of an unset chain
+takes the label ink. `input::Look::of` takes `text` for a value with no colour; the
+caret, marked-text underline and placeholder (`PLACEHOLDER_ALPHA`, 0.5) derive from
+the look's colour as before. ActivityIndicator's grey default, the date field, Stepper
+and chevron inks, selection inks and every component that declares its own colour do
+not read either ink.
+
+**Refresh.** `Renderer::set_selection_colors` now takes the tree. When `ink` differs
+from the cached one it rebuilds every paragraph (`rebuild_paragraph`) and refreshes
+every input look (`refresh_input`), one pass over the live nodes. Paragraph rebuilds
+see changed run colours and no shaping change, so they return `Repaint` and mark both
+memoised shapings `colours_current = false`; the next paint reshapes the painted one
+for its colours, keeping the measured size. Inputs see a changed `Look` and drop their
+shaping and multiline row and placeholder caches. Nothing relays out and no JS runs.
+The trigger is the existing one: `install_selection_colors` before the first frame,
+`observe_window_appearance`, and window activation. A palette refresh whose inks did
+not change rebuilds nothing.
+
+**Tests.** `tests/text_ink.rs`: unset Text paints `LIGHT.label` and then `DARK.label`
+after a flip through the appearance callback, with more shapes and the same layout
+writes and measures; explicit black stays black in Dark; an explicit red parent's
+unset child stays red; an unset chain takes the label ink; a one-line truncated
+paragraph and a paragraph hidden during the flip show the new ink; TextInput values,
+a multiline caret and a placeholder follow `text`; a window already Dark before its
+first commit creates everything in Dark inks; a refresh with unchanged inks rebuilds
+no paragraph. `selection_colors` tests check the per-member fallback. With the
+refresh call removed, three of these fail; with the root seeded black again and
+`Look::of` falling back to black, three fail. Existing paragraph, hover and animation
+assertions that expected opaque black for unset text now expect the label ink (alpha
+216/255 times any opacity).
+
+**On-screen only.** Ink against a real NSTextField label and editable field in Light,
+Dark and with Increase Contrast; that a flip in System Settings repaints open windows;
+gallery cards in Dark.

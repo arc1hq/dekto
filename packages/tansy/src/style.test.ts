@@ -9,6 +9,16 @@ import {
   type ViewStyle,
 } from "./style.js";
 
+// v51: an absent colour is what native resolves to the system label colour, so an
+// explicit black must reach the wire as a value, never be elided as a default.
+test("explicit black is sent and an absent colour sends no key", () => {
+  for (const black of ["#000000", "#000", "#000000ff"])
+    expect(normalizeStyle({ color: black }, "Text").color).toEqual([
+      0, 0, 0, 255,
+    ]);
+  expect("color" in normalizeStyle({ fontSize: 12 }, "Text")).toBe(false);
+});
+
 test("all style keys normalize to exact wire values", () => {
   expect(
     normalizeStyle(

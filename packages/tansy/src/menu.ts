@@ -265,6 +265,9 @@ const styles = StyleSheet.create({
   },
   // Text colour does not inherit from a View, so the highlight keeps dark text.
   highlight: { backgroundColor: "#d5e3fb" },
+  // The panel is white in both appearances, so its text pins the black that was the
+  // Text default before v51 instead of following the system label colour.
+  ink: { color: "#000000" },
   disabled: { opacity: 0.4 },
   mark: { width: 20, alignItems: "center" },
   separator: { height: 1, marginVertical: 4, backgroundColor: BORDER },
@@ -346,10 +349,14 @@ function MenuItem(props: MenuItemProps): ReactNode {
     createElement(
       View,
       { style: styles.mark, accessibilityElementsHidden: true },
-      checked ? createElement(Text, null, "✓") : null,
+      checked ? createElement(Text, { style: styles.ink }, "✓") : null,
     ),
     props.children ??
-      createElement(Text, { style: props.titleStyle }, props.title),
+      createElement(
+        Text,
+        { style: [styles.ink, props.titleStyle] },
+        props.title,
+      ),
   );
 }
 

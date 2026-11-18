@@ -606,7 +606,7 @@ async function publicBundle(
   return { code, own };
 }
 
-test("DatePicker's field adds at most 903 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
+test("DatePicker's field adds at most 906 B gzip, the calendar paths their measured ceilings, and nothing when unused", async () => {
   const gzip = (code: string) => gzipSync(code, { level: 9 }).length;
   // As Picker and ComboBox were measured: a minimal app, then the same entry with
   // the component forced in. Its helpers count, since the component reaches them.
@@ -639,8 +639,12 @@ test("DatePicker's field adds at most 903 B gzip, the calendar paths their measu
   // shared op emitter grew by the chevron declaration (about 100 B in every app),
   // which moves this gzip difference. With the base emitter swapped back in, the same
   // tree measures 897, 4,077, 3,386 and 4,241 B; with CHEV-1's, 903, 4,097, 3,392
-  // and 4,265 B. The four ceilings below take those numbers.
-  expect(field).toBeLessThanOrEqual(903);
+  // and 4,265 B. The four ceilings below take those numbers. DARK-TEXT-1 (v51)
+  // measured the field at 906 B against 903 B with no change to these modules (parts
+  // 59,990 B against 59,987 B). Restoring v50's `modal.ts` alone (no appearance read,
+  // one fill style) measures 903 B again. The other three paths measured 4,143, 3,454
+  // and 4,305 B, inside their ceilings.
+  expect(field).toBeLessThanOrEqual(906);
   // DESIGN §6 aimed at 2,400 B and 1,600 B. Measured at DP-8: 3,591 B and 2,904 B,
   // of which about 1,030 B are the calendar's dependencies (useLocale 482 B against
   // the design's 250 B, useColorScheme, date-iso). These ceilings keep that from

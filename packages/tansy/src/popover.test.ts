@@ -3,7 +3,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
+import type { Host, ServiceHost } from "./host.js";
 import {
   type Batch,
   type Event,
@@ -103,29 +103,33 @@ function realm(code = script) {
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  // Modal reads the appearance, which a version 3 host serves.
+  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
+    {
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment() {},
+      startup: {
+        environment: {
+          root: 0,
+          revision: 0,
+          color_scheme: null,
+          titlebar: { style: "standard" as const, height: 0, leading: 0 },
+          locale: enUSLocale,
+          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+        },
+        version: PROTOCOL_VERSION,
+        roots: [0],
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
+      acknowledge() {},
+      caught() {},
+      commit(batch) {
+        batchSchema.parse(batch);
+        batches.push(JSON.parse(JSON.stringify(batch)));
+      },
+      listen(handlers) {
+        receivers = handlers;
+      },
+    };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
     return timer;

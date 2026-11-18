@@ -56,11 +56,13 @@ struct Look {
 }
 
 impl Look {
-    fn of(props: &Props, activity: Activity, placeholder: &str) -> Self {
+    /// The input's look in its effective style; `ink` (the window's `NSColor.textColor`)
+    /// colours a value whose style declares no colour. An explicit colour always wins.
+    fn of(props: &Props, activity: Activity, placeholder: &str, ink: Hsla) -> Self {
         let style = overlay::effective(props, activity);
         Self {
             metrics: Metrics::of(&style),
-            color: style.color.map_or_else(gpui::black, style::color),
+            color: style.color.map_or(ink, style::color),
             weight: style::weight(style.font_weight),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
@@ -235,7 +237,12 @@ impl InputState {
     pub(super) fn new() -> Self {
         Self {
             multiline: None,
-            look: Look::of(&Props::default(), Activity::IDLE, ""),
+            look: Look::of(
+                &Props::default(),
+                Activity::IDLE,
+                "",
+                crate::selection_colors::TextInks::LIGHT.text,
+            ),
             shaped: None,
             generations: 0,
             shape_dirty: true,
@@ -250,10 +257,17 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style and placeholder. Invalidates the shaping when they
-    /// changed; returns whether the line height changed, which changes the measure.
-    pub(super) fn refresh(&mut self, props: &Props, activity: Activity, placeholder: &str) -> bool {
-        let look = Look::of(props, activity, placeholder);
+    /// Re-reads the effective text style, placeholder and default `ink`. Invalidates the
+    /// shaping when they changed; returns whether the line height changed, which changes
+    /// the measure.
+    pub(super) fn refresh(
+        &mut self,
+        props: &Props,
+        activity: Activity,
+        placeholder: &str,
+        ink: Hsla,
+    ) -> bool {
+        let look = Look::of(props, activity, placeholder, ink);
         if look == self.look {
             return false;
         }
@@ -952,6 +966,7 @@ impl Renderer {
             unreachable!("input state belongs to a TextInput");
         };
         let activity = self.activity(node.id(), &input.props);
+        let ink = self.selection_look.colors.ink.text;
         let state = self.nodes.get_mut(slot);
         let layout = state.layout;
         let Some(input_state) = state.input_mut() else {
@@ -965,7 +980,7 @@ impl Renderer {
             multiline.config = config;
             multiline.fixed = input.props.style.height.is_some();
         }
-        if input_state.refresh(&input.props, activity, &input.placeholder)
+        if input_state.refresh(&input.props, activity, &input.placeholder, ink)
             && self.layout.mark_dirty(layout)
         {
             self.counters.layout_writes += 1;

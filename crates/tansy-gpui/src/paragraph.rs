@@ -2,7 +2,7 @@ use crate::{
     overlay::{self, Activity},
     style,
 };
-use gpui::{Font, TextRun, black};
+use gpui::{Font, TextRun};
 use std::ops::Range;
 use tansy_core::{Kind, NodeId, NodeKind, NodeRef};
 
@@ -39,17 +39,27 @@ struct Span<'a> {
     opacity: f32,
 }
 
-/// Builds the paragraph rooted at `node` with no node hovered or pressed.
+/// Builds the paragraph rooted at `node` with no node hovered or pressed, in the
+/// Light label ink.
 #[cfg(test)]
 pub(crate) fn paragraph(node: NodeRef<'_>) -> Paragraph {
-    styled(node, |_| Activity::IDLE)
+    styled(node, crate::selection_colors::TextInks::LIGHT.label, |_| {
+        Activity::IDLE
+    })
 }
 
 /// Builds the paragraph rooted at `node`, drawing each span with the effective style of
-/// its `activity`, which is asked only of spans that declare an overlay. Hidden spans
+/// its `activity`, which is asked only of spans that declare an overlay. A span with no
+/// colour takes its parent span's; the root, which has none to inherit, takes `ink`,
+/// the window's label colour, so only the root of an unset chain follows the system
+/// and an explicit ancestor colour, black included, always wins. Hidden spans
 /// contribute nothing; the walk uses an explicit stack, so nesting depth costs heap,
 /// not native stack.
-pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -> Paragraph {
+pub(crate) fn styled(
+    node: NodeRef<'_>,
+    ink: gpui::Hsla,
+    activity: impl Fn(NodeId) -> Activity,
+) -> Paragraph {
     let mut paragraph = Paragraph {
         content: String::new(),
         runs: Vec::new(),
@@ -63,7 +73,7 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
     let paragraph_id = node.id();
     let mut pending = vec![Span {
         node,
-        color: black(),
+        color: ink,
         weight: gpui::FontWeight::NORMAL,
         target: None,
         hover: None,

@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 50,
+      "version": 51,
       "ops": [
         {
           "op": "create",
@@ -113,7 +113,7 @@
       ]
     },
     {
-      "version": 50,
+      "version": 51,
       "ops": [
         {
           "op": "patch",
@@ -134,7 +134,7 @@
       ]
     },
     {
-      "version": 50,
+      "version": 51,
       "ops": [
         {
           "op": "remove",
@@ -241,7 +241,11 @@
           "op": "create",
           "id": 65547,
           "kind": {
-            "text": {}
+            "text": {
+              "style": {
+                "color": [0, 0, 0, 255]
+              }
+            }
           }
         },
         {
@@ -336,7 +340,11 @@
           "op": "create",
           "id": 65552,
           "kind": {
-            "text": {}
+            "text": {
+              "style": {
+                "color": [0, 0, 0, 255]
+              }
+            }
           }
         },
         {
@@ -376,7 +384,7 @@
       ]
     },
     {
-      "version": 50,
+      "version": 51,
       "ops": [
         {
           "op": "remove",
