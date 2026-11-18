@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import { RootPortalContext } from "./modal.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
@@ -50,8 +51,9 @@ interface MenuOptions extends Pick<AccessibilityProps, "accessibilityLabel"> {
    */
   onRequestClose?: () => void;
   /**
-   * Style of the menu box, over the default bordered box, which is white in both
-   * appearances (Menu's Dark look is not drawn yet).
+   * Style of the menu box, over the default bordered box, which follows the window's
+   * appearance: white in Light, dark grey in Dark. A `backgroundColor` here is used in
+   * both, and then the items' default ink should be overridden to match.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -73,13 +75,15 @@ export interface AnchoredMenuProps extends MenuOptions {
 
 export interface MenuItemProps
   extends Pick<AccessibilityProps, "accessibilityLabel"> {
-  /** The item's text, drawn in black on the white panel in both appearances. */
+  /**
+   * The item's text: black on the white Light panel, the Dark label colour on the
+   * Dark panel. `titleStyle` colours win.
+   */
   title?: string;
   /**
-   * A custom row that replaces `title`. Every Text in it must set its own `color`:
-   * colour does not inherit from a View, and Text with no colour follows the system
-   * label colour (protocol v51), which is near-white in Dark, on a panel that stays
-   * white in both appearances.
+   * A custom row that replaces `title`. Colour does not inherit from a View; Text in
+   * it with no colour follows the system label colour (protocol v51), which reads on
+   * the default panel in both appearances.
    */
   children?: ReactNode;
   /** Called on press, before the menu's `onRequestClose`. */
@@ -249,12 +253,25 @@ export function usePopoverLayer(spec: PopoverLayerSpec): ReactNode {
   );
 }
 
-/** Present inside a menu; `close` is the menu's `onRequestClose`. */
-const MenuContext = createContext<{ close: (() => void) | undefined } | null>(
-  null,
-);
+/**
+ * Present inside a menu; `close` is the menu's `onRequestClose` and `dark` whether it
+ * draws its Dark look. The menu reads the appearance once for all of its items.
+ */
+const MenuContext = createContext<{
+  close: (() => void) | undefined;
+  dark: boolean;
+} | null>(null);
 
 const BORDER = "#c6c6c8";
+
+// Dark values (PICKER-DARK, offscreen AppKit probe; docs/gpui.md): the panel is
+// NSVisualEffectView's `.menu` material as AppKit draws it offscreen behind a window
+// (66; the real vibrant panel was not measured), its border and separators are
+// NSColor.separatorColor (white at 25/255), text and marks NSColor.labelColor (white
+// at 216/255) and the highlight NSColor.selectedContentBackgroundColor (0,89,209).
+// The ink is explicit, not the native unset label ink, so a flip repaints the panel
+// and its text in the same batch.
+const DARK_SEPARATOR = "#ffffff19";
 
 const styles = StyleSheet.create({
   menu: {
@@ -265,6 +282,7 @@ const styles = StyleSheet.create({
     padding: 4,
     minWidth: 160,
   },
+  darkMenu: { backgroundColor: "#424242", borderColor: DARK_SEPARATOR },
   item: {
     flexDirection: "row",
     alignItems: "center",
@@ -272,14 +290,18 @@ const styles = StyleSheet.create({
     paddingRight: 12,
     borderRadius: 4,
   },
-  // Text colour does not inherit from a View, so the highlight keeps dark text.
+  // Text colour does not inherit from a View and cannot change with native focus, so
+  // each highlight is a fill the resting ink reads on: dark text on a pale accent in
+  // Light, the label ink on the selection accent in Dark.
   highlight: { backgroundColor: "#d5e3fb" },
-  // The panel is white in both appearances, so its text pins the black that was the
-  // Text default before v51 instead of following the system label colour.
+  darkHighlight: { backgroundColor: "#0059d1" },
+  // The Light panel keeps the black that was the Text default before v51.
   ink: { color: "#000000" },
+  darkInk: { color: "#ffffffd8" },
   disabled: { opacity: 0.4 },
   mark: { width: 20, alignItems: "center" },
   separator: { height: 1, marginVertical: 4, backgroundColor: BORDER },
+  darkSeparator: { backgroundColor: DARK_SEPARATOR },
 });
 
 /**
@@ -288,6 +310,7 @@ const styles = StyleSheet.create({
  */
 export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
   const { onRequestClose } = props;
+  const dark = useColorScheme() === "dark";
   return usePopoverLayer({
     component: "Menu",
     anchor: props.anchor,
@@ -296,7 +319,7 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
     matchAnchorWidth: props.matchAnchorWidth,
     navigation: "menu",
     initialFocus: props.initialFocus,
-    style: [styles.menu, props.style],
+    style: [styles.menu, dark && styles.darkMenu, props.style],
     // Native focuses the menu itself on a pointer open, so no item is highlighted.
     focusable: true,
     visible: props.visible,
@@ -304,7 +327,7 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
     onRequestClose,
     children: createElement(
       MenuContext.Provider,
-      { value: { close: onRequestClose } },
+      { value: { close: onRequestClose, dark } },
       props.children,
     ),
   });
@@ -327,6 +350,7 @@ function MenuItem(props: MenuItemProps): ReactNode {
   const menu = useContext(MenuContext);
   if (!menu) throw new TypeError("Menu.Item must be rendered inside a Menu");
   const { checked, onPress } = props;
+  const ink = menu.dark ? styles.darkInk : styles.ink;
   const disabled = props.disabled === true;
   const radio = props.role === "menuitemradio";
   const state: AccessibilityState = { disabled };
@@ -347,7 +371,7 @@ function MenuItem(props: MenuItemProps): ReactNode {
       onPress?.();
       close?.();
     };
-    row.focusStyle = styles.highlight;
+    row.focusStyle = menu.dark ? styles.darkHighlight : styles.highlight;
   }
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;
@@ -358,21 +382,18 @@ function MenuItem(props: MenuItemProps): ReactNode {
     createElement(
       View,
       { style: styles.mark, accessibilityElementsHidden: true },
-      checked ? createElement(Text, { style: styles.ink }, "✓") : null,
+      checked ? createElement(Text, { style: ink }, "✓") : null,
     ),
     props.children ??
-      createElement(
-        Text,
-        { style: [styles.ink, props.titleStyle] },
-        props.title,
-      ),
+      createElement(Text, { style: [ink, props.titleStyle] }, props.title),
   );
 }
 
 /** A non-focusable line between groups of items. */
 function MenuSeparator(props: MenuSeparatorProps): ReactNode {
+  const dark = useContext(MenuContext)?.dark === true;
   return createElement(View, {
-    style: [styles.separator, props.style],
+    style: [styles.separator, dark && styles.darkSeparator, props.style],
     accessibilityRole: "none",
   });
 }

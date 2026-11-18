@@ -3299,7 +3299,7 @@ CoreText font fallback and line-box metrics.
   omitted direction equals `"down"`), so a component that rebuilds the object each
   render sends nothing until a field changes. `ComboBox` declares it on its button
   (`{color}`, Light 34, Dark 230). `Picker` draws `up_down` in opaque black, the
-  Text default its "⌄" had.
+  Text default its "⌄" had (PICKER-DARK: white α216 in Dark).
 - **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
   `reset` and `keep`, the Text apply error and every decode reject in create and in
   patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
@@ -3339,7 +3339,8 @@ records the contract change in what native draws for it.
   on the old fill until that commit.
 - **Components.** ActivityIndicator keeps its own grey default. Menu items and their
   check mark, and Picker's value, sit on surfaces those components paint white in both
-  appearances, so they now declare `[0, 0, 0, 255]` and look as before. `Modal`'s
+  appearances, so they now declare `[0, 0, 0, 255]` and look as before (PICKER-DARK
+  later made Menu and Picker follow the appearance, below). `Modal`'s
   opaque fill follows the appearance: `NSColor.windowBackgroundColor` as probed, white
   in Light and `#1e1e1e` in Dark (it was white in both), so its own unset text stays
   readable. `Sheet`'s Dark panel was already `#2b2b2b`. Popover's default panel
@@ -3347,10 +3348,11 @@ records the contract change in what native draws for it.
   Dark, the window colour, because NSPopover's own vibrant panel could not be measured
   offscreen; its border, radius and padding are unchanged, and a Popover `style` that
   sets `backgroundColor` keeps that colour in both appearances. Like Modal's fill, it
-  changes only when JS commits. Menu and Picker panels stay white in both
-  appearances, so every Text in a Menu item's custom `children` must set its own
-  `color`: colour does not inherit from a View, and unset text there is near-white
-  on white in Dark. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
+  changes only when JS commits. Since PICKER-DARK (no wire change) Menu and Picker
+  panels, faces, text and chevrons also follow the appearance through
+  `useColorScheme` (Dark panel #424242, Picker face white α20, label ink α216), so
+  unset text in a Menu item's custom `children` reads on the default panel; an app
+  that paints a light Menu or Picker surface in Dark must set its text colours. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
   whatever the app draws and follow the label colour (DisclosureGroup's `markStyle`
   sets its marks' colour, JSP-1). Table, ComboBox, SearchField,
   SegmentedControl, DateCalendar, Toolbar and the native Stepper and date field

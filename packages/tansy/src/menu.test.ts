@@ -3,7 +3,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
+import type { Host, ServiceHost } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { parsePlacement } from "./menu.js";
 import { createEmitter } from "./op-emitter.js";
@@ -25,7 +25,7 @@ import {createRoot, Menu, Pressable, Text, TextInput, View} from './src/index.ts
 import {AnchoredMenu, anchorProps, useAnchorToken} from './src/menu.ts';
 const root = createRoot(0);
 const h = React.createElement;
-const item = (spec, index) => spec === 'separator' ? h(Menu.Separator, {key: index}) : h(Menu.Item, {key: index, ...spec});
+const item = (spec, index) => spec === 'separator' ? h(Menu.Separator, {key: index}) : spec.separator ? h(Menu.Separator, {key: index, style: spec.separator}) : h(Menu.Item, {key: index, ...spec});
 const menu = ({items = [], ...props}) => h(Menu, props, items.map(item));
 // The internal anchor API: the trigger Pressable carries the token itself.
 function Own({spec, trigger, menuFirst}) {
@@ -79,6 +79,12 @@ interface ItemSpec {
   checked?: boolean;
   role?: "menuitemradio";
   accessibilityLabel?: string;
+  style?: Record<string, unknown>;
+  titleStyle?: Record<string, unknown>;
+}
+/** A separator with an app style. */
+interface SeparatorSpec {
+  separator: Record<string, unknown>;
 }
 /** A Menu as `api.page` renders it; `point` replaces the default Pressable anchor. */
 interface MenuSpec {
@@ -89,7 +95,8 @@ interface MenuSpec {
   matchAnchorWidth?: boolean;
   onRequestClose?: () => void;
   accessibilityLabel?: string;
-  items?: (ItemSpec | "separator")[];
+  style?: Record<string, unknown>;
+  items?: (ItemSpec | SeparatorSpec | "separator")[];
 }
 interface ContextHandlers {
   view?: (event: unknown) => void;
@@ -111,36 +118,45 @@ interface Api {
   item(spec: ItemSpec): void;
 }
 
-function realm(code = script) {
+function realm(code = script, scheme: "light" | "dark" | null = null) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  let environmentListener:
+    | ((snapshot: Host["startup"]["environment"]) => void)
+    | undefined;
+  // Menu and Picker read the appearance, which a version 3 host serves.
+  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
+    {
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment(listener) {
+        environmentListener = listener;
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
+      startup: {
+        environment: {
+          root: 0,
+          revision: 0,
+          color_scheme: scheme,
+          titlebar: { style: "standard" as const, height: 0, leading: 0 },
+          locale: enUSLocale,
+          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+        },
+        version: PROTOCOL_VERSION,
+        roots: [0],
+      },
+      acknowledge() {},
+      caught() {},
+      commit(batch) {
+        batchSchema.parse(batch);
+        batches.push(JSON.parse(JSON.stringify(batch)));
+      },
+      listen(handlers) {
+        receivers = handlers;
+      },
+    };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
     return timer;
@@ -201,6 +217,18 @@ function realm(code = script) {
     item: run(api.item),
     post(event: Event) {
       receivers?.event(event);
+      drain();
+    },
+    /** A live appearance change, as native samples it, then its commits. */
+    flip(next: "light" | "dark" | null) {
+      if (!environmentListener)
+        throw new Error("nothing listens to appearance");
+      host.startup.environment = {
+        ...host.startup.environment,
+        revision: host.startup.environment.revision + 1,
+        color_scheme: next,
+      };
+      environmentListener(host.startup.environment);
       drain();
     },
     press(node: number) {
@@ -959,4 +987,165 @@ scenario("context-menu", (runtime) => {
   runtime.page({ ...fileMenu, visible: true, point: { x: 120.5, y: 44 } });
   runtime.page(null);
   expect(runtime.batches).toHaveLength(4);
+});
+
+/** Every node's props after replaying `batches`' creates and patches. */
+function replayed(batches: (Batch | undefined)[]): Map<number, Props> {
+  const nodes = new Map<number, Props>();
+  for (const node of created(batches)) nodes.set(node.id, node.props);
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "patch") continue;
+      const props: Record<string, unknown> = { ...nodes.get(op.id) };
+      for (const [key, change] of Object.entries(op.props)) {
+        if (change === "keep") continue;
+        if (change === "reset") delete props[key];
+        else props[key] = (change as { set: unknown }).set;
+      }
+      nodes.set(op.id, props as Props);
+    }
+  return nodes;
+}
+
+/** Text ID that holds the raw `text`, as its parent. */
+function textOf(batches: (Batch | undefined)[], text: string): number {
+  return parentOf(batches, rawId(batches, text));
+}
+
+/** What an open default menu paints, by part, after replaying `batches`. */
+function menuLook(batches: (Batch | undefined)[]) {
+  const nodes = replayed(batches);
+  const props = (id: number | undefined) =>
+    id === undefined ? undefined : nodes.get(id);
+  const layers = created(batches).filter((node) => node.props.layer);
+  const layer = layers.at(-1)?.id;
+  const items = [
+    ...withRole(batches, "menuitemcheckbox"),
+    ...withRole(batches, "menuitem"),
+  ].filter((item) => props(item.id)?.focusable);
+  return {
+    panel: props(layer)?.style,
+    title: props(textOf(batches, "Sidebar"))?.style?.color,
+    mark: props(textOf(batches, "✓"))?.style?.color,
+    disabled: props(textOf(batches, "Export"))?.style?.color,
+    highlights: items.map((item) => props(item.id)?.focus_style),
+    separator: props(withRole(batches, "none")[0]?.id)?.style?.background,
+  };
+}
+
+const lookMenu: MenuSpec = {
+  visible: true,
+  accessibilityLabel: "View",
+  items: [
+    { title: "Sidebar", checked: true },
+    { title: "Inspector" },
+    "separator",
+    { title: "Export", disabled: true },
+  ],
+};
+
+const PANEL = {
+  padding: [4, 4, 4, 4],
+  min_width: { points: 160 },
+  border_width: 1,
+  border_radius: 6,
+};
+
+const LIGHT_MENU = {
+  panel: {
+    ...PANEL,
+    background: [255, 255, 255, 255],
+    border_color: [198, 198, 200, 255],
+  },
+  title: [0, 0, 0, 255],
+  mark: [0, 0, 0, 255],
+  disabled: [0, 0, 0, 255],
+  highlights: [
+    { background: [213, 227, 251, 255] },
+    { background: [213, 227, 251, 255] },
+  ],
+  separator: [198, 198, 200, 255],
+};
+
+// PICKER-DARK's offscreen probe: the `.menu` material's offscreen fill (66),
+// separatorColor (white at 25), labelColor (white at 216) and
+// selectedContentBackgroundColor (0,89,209).
+const DARK_MENU = {
+  panel: {
+    ...PANEL,
+    background: [66, 66, 66, 255],
+    border_color: [255, 255, 255, 25],
+  },
+  title: [255, 255, 255, 216],
+  mark: [255, 255, 255, 216],
+  disabled: [255, 255, 255, 216],
+  highlights: [
+    { background: [0, 89, 209, 255] },
+    { background: [0, 89, 209, 255] },
+  ],
+  separator: [255, 255, 255, 25],
+};
+
+test.each([
+  ["light", LIGHT_MENU],
+  [null, LIGHT_MENU],
+  ["dark", DARK_MENU],
+] as const)("the default menu follows the %s appearance", (scheme, look) => {
+  const runtime = realm(script, scheme);
+  runtime.page(lookMenu);
+  expect(runtime.batches).toHaveLength(1);
+  expect(menuLook(runtime.batches)).toEqual(look);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a live flip repaints an open menu in one batch, both ways, and a closed one sends nothing", () => {
+  const runtime = realm(script, "light");
+  runtime.page(lookMenu);
+  runtime.flip("dark");
+  expect(runtime.batches).toHaveLength(2);
+  // Only patches: no node is created or rebuilt for a new appearance.
+  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(menuLook(runtime.batches)).toEqual(DARK_MENU);
+  runtime.flip("light");
+  expect(runtime.batches).toHaveLength(3);
+  expect(menuLook(runtime.batches)).toEqual(LIGHT_MENU);
+  // A closed menu has no layer to repaint.
+  const closed = realm(script, "light");
+  closed.page({ ...lookMenu, visible: false });
+  closed.flip("dark");
+  expect(closed.batches).toHaveLength(1);
+  closed.page(lookMenu);
+  expect(menuLook(closed.batches)).toEqual(DARK_MENU);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("app colours win over the Dark menu", () => {
+  const runtime = realm(script, "dark");
+  runtime.page({
+    visible: true,
+    accessibilityLabel: "Own",
+    style: { backgroundColor: "#fafafa", borderColor: "#123456" },
+    items: [
+      {
+        title: "Own",
+        style: { backgroundColor: "#eeeeee" },
+        titleStyle: { color: "#202020" },
+      },
+      { separator: { backgroundColor: "#cccccc" } },
+    ],
+  });
+  const nodes = replayed(runtime.batches);
+  const layer = onlyLayer(runtime.batches[0]);
+  expect(layer.props.style).toMatchObject({
+    background: [250, 250, 250, 255],
+    border_color: [18, 52, 86, 255],
+  });
+  const [item] = withRole(runtime.batches, "menuitem");
+  expect(item?.props.style?.background).toEqual([238, 238, 238, 255]);
+  expect(nodes.get(textOf(runtime.batches, "Own"))?.style?.color).toEqual([
+    32, 32, 32, 255,
+  ]);
+  expect(withRole(runtime.batches, "none")[0]?.props.style?.background).toEqual(
+    [204, 204, 204, 255],
+  );
 });

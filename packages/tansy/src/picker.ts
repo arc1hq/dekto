@@ -9,7 +9,9 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
+import type { Chevron } from "./protocol.js";
 import {
   Pressable,
   type PressableProps,
@@ -46,9 +48,12 @@ export interface PickerProps
   /** Defaults to true; false removes the trigger's press and focus. */
   enabled?: boolean;
   placeholder?: string;
-  /** Text style shared by item titles and the trigger's value. */
+  /** Text style shared by item titles and the trigger's value; its colour wins. */
   itemStyle?: StyleInput<TextStyle>;
-  /** Applied directly to the trigger Pressable, which is also the menu anchor. */
+  /**
+   * Applied directly to the trigger Pressable, which is also the menu anchor, over the
+   * default face, which follows the window's appearance; its colours win.
+   */
   style?: StyleInput<ViewStyle>;
 }
 
@@ -201,13 +206,33 @@ const styles = StyleSheet.create({
     cursor: "pointer",
     minWidth: 100,
   },
+  // NSPopUpButton's Dark face, measured offscreen (PICKER-DARK): white at 20/255 with
+  // no stroke, 47 on the 30 window as CUA-5 saw on screen. The 1 pt border stays for
+  // the focus ring and the Light geometry, in NSColor.separatorColor (white at 25/255).
+  darkTrigger: { backgroundColor: "#ffffff14", borderColor: "#ffffff19" },
+  // NSColor.controlAccentColor is the same in both appearances.
   focus: { borderColor: "#007aff" },
   disabled: { opacity: 0.5, cursor: "default" },
-  // The trigger is white in both appearances, so its value pins the black that was
-  // the Text default before v51 instead of following the system label colour.
+  // The Light face keeps the black that was the Text default before v51. Dark takes
+  // NSColor.labelColor (white at 216/255: 223 on the 47 face, AppKit's ink) as an
+  // explicit colour, so the face, text and chevron flip in one batch.
   value: { color: "#000000" },
+  darkValue: { color: "#ffffffd8" },
+  // NSColor.secondaryLabelColor: black at 127/255 is #808080 on white; white at
+  // 140/255 in Dark.
   placeholder: { color: "#808080" },
+  darkPlaceholder: { color: "#ffffff8c" },
 });
+
+// NSPopUpButton's up-and-down pair in the value's ink.
+const LIGHT_CHEVRON = {
+  direction: "up_down",
+  color: [0, 0, 0, 255],
+} as const satisfies Chevron;
+const DARK_CHEVRON = {
+  direction: "up_down",
+  color: [255, 255, 255, 216],
+} as const satisfies Chevron;
 
 /** A controlled, single-choice Picker; opening and navigation reuse Menu's native layer. */
 export function Picker(props: PickerProps): ReactNode {
@@ -230,10 +255,16 @@ export function Picker(props: PickerProps): ReactNode {
   const text = items[selected]?.label ?? props.placeholder ?? "";
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
+  const dark = useColorScheme() === "dark";
   // A closed pop-up button: the label names it, the value is the shown text, and its
   // content is hidden below so the published node is childless.
   const trigger: PressableProps = {
-    style: [styles.trigger, props.style, !enabled && styles.disabled],
+    style: [
+      styles.trigger,
+      dark && styles.darkTrigger,
+      props.style,
+      !enabled && styles.disabled,
+    ],
     focusable: enabled,
     accessibilityRole: "combobox",
     accessibilityValue: { text: boundedValue(text) },
@@ -334,16 +365,16 @@ export function Picker(props: PickerProps): ReactNode {
           Text,
           {
             style: [
-              styles.value,
+              dark ? styles.darkValue : styles.value,
               props.itemStyle,
-              selected < 0 && styles.placeholder,
+              selected < 0 &&
+                (dark ? styles.darkPlaceholder : styles.placeholder),
             ],
           },
           text,
         ),
-        // NSPopUpButton's up-and-down pair, in the value's pinned black.
         createElement("View", {
-          chevron: { direction: "up_down", color: [0, 0, 0, 255] },
+          chevron: dark ? DARK_CHEVRON : LIGHT_CHEVRON,
         }),
       ),
     ),

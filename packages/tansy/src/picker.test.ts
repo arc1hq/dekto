@@ -3,7 +3,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
+import type { Host, ServiceHost } from "./host.js";
 import type { PickerProps } from "./picker.js";
 import {
   type Batch,
@@ -89,7 +89,7 @@ interface Api {
   item(): void;
   stray(child: unknown): void;
 }
-function realm(code = script) {
+function realm(code = script, scheme: "light" | "dark" | null = null) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
@@ -97,29 +97,38 @@ function realm(code = script) {
   let timer = 0;
   let now = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
-  const host: Host = {
-    startup: {
-      environment: {
-        root: 0,
-        revision: 0,
-        color_scheme: null,
-        titlebar: { style: "standard" as const, height: 0, leading: 0 },
-        locale: enUSLocale,
-        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+  let environmentListener:
+    | ((snapshot: Host["startup"]["environment"]) => void)
+    | undefined;
+  // Menu and Picker read the appearance, which a version 3 host serves.
+  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
+    {
+      getEnvironment: () => host.startup.environment,
+      listenEnvironment(listener) {
+        environmentListener = listener;
       },
-      version: PROTOCOL_VERSION,
-      roots: [0],
-    },
-    acknowledge() {},
-    caught() {},
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
+      startup: {
+        environment: {
+          root: 0,
+          revision: 0,
+          color_scheme: scheme,
+          titlebar: { style: "standard" as const, height: 0, leading: 0 },
+          locale: enUSLocale,
+          window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+        },
+        version: PROTOCOL_VERSION,
+        roots: [0],
+      },
+      acknowledge() {},
+      caught() {},
+      commit(batch) {
+        batchSchema.parse(batch);
+        batches.push(JSON.parse(JSON.stringify(batch)));
+      },
+      listen(handlers) {
+        receivers = handlers;
+      },
+    };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
     return timer;
@@ -188,6 +197,18 @@ function realm(code = script) {
     stray: run(api.stray),
     post(event: Event) {
       receivers?.event(event);
+      drain();
+    },
+    /** A live appearance change, as native samples it, then its commits. */
+    flip(next: "light" | "dark" | null) {
+      if (!environmentListener)
+        throw new Error("nothing listens to appearance");
+      host.startup.environment = {
+        ...host.startup.environment,
+        revision: host.startup.environment.revision + 1,
+        color_scheme: next,
+      };
+      environmentListener(host.startup.environment);
       drain();
     },
     press(node: number) {
@@ -1210,4 +1231,178 @@ test("an overflowing unmatched prefix stays unmatched until expiry", () => {
   runtime.advance(1001);
   key(runtime, "a");
   expect(calls).toEqual([["ab", 0]]);
+});
+
+/** Every node's props after replaying `batches`' creates and patches. */
+function replayed(batches: (Batch | undefined)[]): Map<number, Props> {
+  const nodes = new Map<number, Props>();
+  for (const node of created(batches)) nodes.set(node.id, node.props);
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "patch") continue;
+      const props: Record<string, unknown> = { ...nodes.get(op.id) };
+      for (const [name, change] of Object.entries(op.props)) {
+        if (change === "keep") continue;
+        if (change === "reset") delete props[name];
+        else props[name] = (change as { set: unknown }).set;
+      }
+      nodes.set(op.id, props as Props);
+    }
+  return nodes;
+}
+
+/**
+ * The Text that holds the raw `text`: the first created (the trigger's value) or the
+ * last (a menu row of the latest open).
+ */
+function textOf(
+  batches: (Batch | undefined)[],
+  text: string,
+  which: "first" | "last" = "first",
+): number {
+  let found: number | undefined;
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if (
+        op.op === "create" &&
+        "raw" in op.kind &&
+        op.kind.raw === text &&
+        (which === "last" || found === undefined)
+      )
+        found = op.id;
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if ((op.op === "append" || op.op === "insert") && op.child === found)
+        return op.parent;
+  throw new Error(`no text ${text}`);
+}
+
+/** What the trigger and, when open, its menu paint, after replaying the batches. */
+function pickerLook(runtime: ReturnType<typeof realm>) {
+  const { batches } = runtime;
+  const nodes = replayed(batches);
+  const trigger = nodes.get(triggerOf(runtime).id)?.style;
+  const mark = created(batches).find((node) => node.props.chevron)?.id;
+  const layer = created(batches)
+    .filter((node) => node.props.layer)
+    .at(-1)?.id;
+  const items = withRole(batches, "menuitemradio")
+    .slice(-3)
+    .map((item) => nodes.get(item.id)?.focus_style);
+  return {
+    face: trigger?.background,
+    border: trigger?.border_color,
+    value: nodes.get(textOf(batches, "Medium"))?.style?.color,
+    chevron: mark === undefined ? undefined : nodes.get(mark)?.chevron,
+    panel:
+      layer === undefined ? undefined : nodes.get(layer)?.style?.background,
+    item:
+      layer === undefined
+        ? undefined
+        : nodes.get(textOf(batches, "Small", "last"))?.style?.color,
+    highlights: layer === undefined ? undefined : items,
+  };
+}
+
+const LIGHT_PICKER = {
+  face: [255, 255, 255, 255],
+  border: [198, 198, 200, 255],
+  value: [0, 0, 0, 255],
+  chevron: { direction: "up_down", color: [0, 0, 0, 255] },
+};
+// NSPopUpButton's Dark face measured offscreen (white at 20, no stroke), the
+// separatorColor rim, and labelColor ink (white at 216) for text and chevrons.
+const DARK_PICKER = {
+  face: [255, 255, 255, 20],
+  border: [255, 255, 255, 25],
+  value: [255, 255, 255, 216],
+  chevron: { direction: "up_down", color: [255, 255, 255, 216] },
+};
+const LIGHT_OPEN = {
+  panel: [255, 255, 255, 255],
+  item: [0, 0, 0, 255],
+  // Large is disabled: no highlight.
+  highlights: [
+    { background: [213, 227, 251, 255] },
+    { background: [213, 227, 251, 255] },
+    undefined,
+  ],
+};
+const DARK_OPEN = {
+  panel: [66, 66, 66, 255],
+  item: [255, 255, 255, 216],
+  highlights: [
+    { background: [0, 89, 209, 255] },
+    { background: [0, 89, 209, 255] },
+    undefined,
+  ],
+};
+const closedLook = { panel: undefined, item: undefined, highlights: undefined };
+
+test.each([
+  ["light", LIGHT_PICKER, LIGHT_OPEN, [128, 128, 128, 255]],
+  [null, LIGHT_PICKER, LIGHT_OPEN, [128, 128, 128, 255]],
+  ["dark", DARK_PICKER, DARK_OPEN, [255, 255, 255, 140]],
+] as const)(
+  "the trigger, chevrons, placeholder and menu follow the %s appearance",
+  (scheme, closed, opened, placeholder) => {
+    const runtime = realm(script, scheme);
+    runtime.page(spec);
+    expect(pickerLook(runtime)).toEqual({ ...closed, ...closedLook });
+    open(runtime);
+    expect(pickerLook(runtime)).toEqual({ ...closed, ...opened });
+    // The focus ring is the accent border in both appearances.
+    expect(triggerOf(runtime).props.focus_style).toEqual({
+      border_color: [0, 122, 255, 255],
+    });
+    const empty = realm(script, scheme);
+    const { selectedValue: _selected, ...withoutSelection } = spec;
+    empty.page({ ...withoutSelection, placeholder: "Choose" });
+    expect(
+      replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style
+        ?.color,
+    ).toEqual(placeholder);
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("a live flip repaints the closed and the open Picker in one batch each, both ways", () => {
+  const runtime = realm(script, "light");
+  runtime.page(spec);
+  runtime.flip("dark");
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
+  open(runtime);
+  expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
+  const before = runtime.batches.length;
+  runtime.flip("light");
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(runtime.batches.at(-1)?.ops.every((op) => op.op === "patch")).toBe(
+    true,
+  );
+  expect(pickerLook(runtime)).toEqual({ ...LIGHT_PICKER, ...LIGHT_OPEN });
+  runtime.flip("dark");
+  expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
+  // A flip to the same appearance sends nothing.
+  const settled = runtime.batches.length;
+  runtime.flip("dark");
+  expect(runtime.batches).toHaveLength(settled);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("app colours win over the Dark Picker", () => {
+  const runtime = realm(script, "dark");
+  runtime.page({
+    ...spec,
+    style: { backgroundColor: "#fafafa", borderColor: "#123456" },
+    itemStyle: { color: "#202020" },
+  });
+  open(runtime);
+  const look = pickerLook(runtime);
+  expect(look.face).toEqual([250, 250, 250, 255]);
+  expect(look.border).toEqual([18, 52, 86, 255]);
+  expect(look.value).toEqual([32, 32, 32, 255]);
+  expect(look.item).toEqual([32, 32, 32, 255]);
+  expect(runtime.errors).toEqual([]);
 });

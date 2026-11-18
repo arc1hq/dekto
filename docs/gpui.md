@@ -1683,6 +1683,9 @@ Unlike `--menu-open-only`, it measures creates rather than unhiding retained nod
 Headless text metrics exclude real font shaping and GPU presentation. The existing
 popover, key, type-ahead and checked-open benchmark rows are unchanged.
 
+The menu panel, its text, marks, separators and highlight follow the window's
+appearance; see "Picker and Menu follow the appearance (PICKER-DARK)" at the end.
+
 ## Controls retain their keys inside menus (MENU-S4b)
 
 `Renderer::key` reports consumption by menu navigation or type-ahead. The
@@ -1702,7 +1705,9 @@ Size (Medium selected, Large disabled), a disabled control, an unselected option
 size, 250 country/territory choices (ISO 3166-1 plus Kosovo), a Picker inside a
 Modal, and Pickers inside List rows. Each specimen has a named accessibility
 trigger and a visible `selected:` line. The production/development gallery heap
-tests exercise choosing, cancelling, lazy country-menu mounting and dialog use.
+tests exercise choosing, cancelling, lazy country-menu mounting and dialog use. The
+trigger's face, text, chevrons and placeholder follow the window's appearance; see
+"Picker and Menu follow the appearance (PICKER-DARK)" at the end.
 
 Run the new shapes with:
 
@@ -7259,3 +7264,136 @@ frequency-based minified names (`r` and `s` swapped) in the toolbar, Table, Shee
 SearchField "unused leaves 0 B" equality checks, and cost the locale hooks 4 B over
 their 250 B ceiling. The calendar's own change is +1 to +15 B. The ceilings take the
 CAL-ENTRY numbers; the field reaches its 906 B ceiling exactly.
+
+## Picker and Menu follow the appearance (PICKER-DARK)
+
+Until this stage Picker's trigger and every Menu panel (Picker's list included) were
+white with pinned black ink in both appearances (DARK-TEXT-1), and the Picker chevron was
+opaque black. They now follow the window's appearance the way Popover does: each reads
+`useColorScheme()` once (Picker for its trigger, `AnchoredMenu` for its panel, which
+hands `dark` to its items and separators through the existing menu context, so a
+250-row Picker list adds no subscription per row). `null` counts as Light. JS only; no
+native, wire or protocol change.
+
+**Light is unchanged byte for byte**: every Light and `null` reconciler golden and Light
+test assertion stays as it was. The probe below shows that NSPopUpButton's own Light face
+is 236 with label ink (36 on it), not Tansy's white bordered face with black ink; CUA-5
+recorded that before this stage, and Light keeps Tansy's bordered design.
+
+**Probe** (`/tmp/tansy-pickerdark/probe/probe.swift`: offscreen, activation policy
+prohibited, a never-ordered window, `cacheDisplay` at 2x, `NSAppearance(named:)` aqua and
+darkAqua, semantic colours read in `performAsCurrentDrawingAppearance` as sRGB). The
+NSPopUpButton images are read as raw RGBA (the flattening step of the probe did not
+composite), so on-screen values below are that alpha composited by arithmetic:
+
+| NSPopUpButton part  | Light raw       | Dark raw        | Dark composited               | CUA-5 on screen |
+| ------------------- | --------------- | --------------- | ----------------------------- | --------------- |
+| Face                | black at 20/255 | white at 20/255 | 47.6 on the 30 window         | 47 (Light 236)  |
+| Border stroke       | none            | none            |                               |                 |
+| Text and chevrons   | black, peak 219 | white, peak 219 | label ink 216: 223 on 47      | 223 (Light 36)  |
+| Disabled face / ink | black 10 / 73   | white 10 / 71   | not used: Tansy keeps opacity |                 |
+
+The coverage peak reads 219, but the on-screen inks (36 on 236, 223 on 47) are exactly
+`labelColor` at 216/255, so Tansy uses that.
+
+| Semantic colour (sRGB)                      | Light      | Dark             |
+| ------------------------------------------- | ---------- | ---------------- |
+| `labelColor`                                | 0,0,0 a216 | 255,255,255 a216 |
+| `secondaryLabelColor`                       | 0,0,0 a127 | 255,255,255 a140 |
+| `separatorColor`                            | 0,0,0 a25  | 255,255,255 a25  |
+| `selectedContentBackgroundColor`            | 0,100,225  | 0,89,209         |
+| `selectedMenuItemTextColor`                 | 255        | 255              |
+| `controlAccentColor`                        | 0,122,255  | 0,122,255        |
+| `NSVisualEffectView` `.menu`, behind window | 213        | 66               |
+| `NSVisualEffectView` `.menu`, within window | 237        | 38               |
+
+The two `.menu` rows are what AppKit draws for the material offscreen, where nothing is
+composited behind it; the real panel is vibrant and was not measured.
+
+**Picker trigger in Dark** (`packages/tansy/src/picker.ts`):
+
+- Face white at 20/255 (`#ffffff14`), NSPopUpButton's raw face: 47 on the window, 57 on
+  the gallery's 40 card. A translucent face keeps AppKit's relation to whatever is under
+  it, as an opaque 47 would nearly vanish on a 40 card.
+- The 1 pt border stays (geometry, and the focus border), in `separatorColor` (white at
+  25/255). AppKit draws no stroke, so this rim is Tansy's.
+- Value text and both chevrons in `labelColor` (white at 216/255), declared explicitly
+  rather than left to the native unset ink, so the face, text and chevron change in the
+  same JS batch on a flip. The chevron must be explicit on the wire anyway.
+- Placeholder `secondaryLabelColor` (white at 140/255). Light's `#808080` is the same
+  colour composited on white.
+- Focus border `#007aff` (`controlAccentColor`, the same in both) and disabled opacity
+  0.5, as in Light.
+
+**Menu panel in Dark** (`packages/tansy/src/menu.ts`; Picker's list is a Menu):
+
+- Fill 66 (`#424242`), the `.menu` material's offscreen behind-window fill. It is clearly
+  distinct from the 30 window, the 40 card and the Picker face.
+- Border and separators `separatorColor` (white at 25/255).
+- Titles and check marks `labelColor` (white at 216/255), explicit as for the Picker.
+- Highlight `selectedContentBackgroundColor` (0,89,209). Text cannot change colour with
+  native focus, so the highlight must be a fill the resting ink reads on: the Dark label
+  ink on it is about 5:1 and close to AppKit's white-on-accent row. Light keeps
+  `#d5e3fb` under black.
+- Disabled items keep opacity 0.4.
+- A Menu item's custom `children` no longer need their own colour: unset text takes the
+  native label ink, which reads on the default panel in both appearances.
+
+**App colours win.** Picker `style` and `itemStyle`, Menu `style`, `Menu.Item` `style`
+and `titleStyle` and `Menu.Separator` `style` merge after the defaults, as in Light. The
+chevron and the Dark highlight have no app hook. An app that gives a Picker or a Menu
+its own light surface in Dark can recolour the text through `itemStyle` or
+`titleStyle`, but its chevron stays white at 216 (about 1:1 on `#fafafa`) and its
+highlighted row stays 0,89,209 (about 2.6:1 under `#202020`). Before this stage both
+read in Dark. A fix (a chevron that follows the `itemStyle` colour, or a prop) is a
+separate decision.
+
+**Flip.** A live appearance change patches an open menu's panel, rows, titles, marks and
+separators and the Picker's face, text and chevron in one batch of patches only (no
+creates); a closed menu has no layer and sends nothing; a flip to the same appearance
+sends nothing. As with Popover and Modal, these surfaces change when JS commits, while
+the window fill and unset inks change natively.
+
+**Tests.**
+
+- `menu.test.ts`: the default menu in Light, `null` and Dark (panel, border, title,
+  mark, disabled title, highlights, separator); a live flip Light → Dark → Light on an
+  open menu (patches only) and on a closed one (nothing sent); app colours over the Dark
+  menu.
+- `picker.test.ts`: the trigger, chevrons, placeholder, focus border and open list in
+  Light, `null` and Dark; live flips of the closed and the open Picker both ways, and a
+  repeated flip that sends nothing; app colours over the Dark Picker.
+- `examples/gallery/src/text-ink.test.tsx`: presses the gallery's colour Picker and View
+  menu in both appearances, then checks the panels (255 Light, 66 Dark), that every
+  chevron in the gallery reads at least 3:1 on its face, that each menu row's ink reads
+  at least 3:1 on its highlight fill, that the opened layers add no Dark text miss
+  beyond Light's, and the Dark Picker face (57 on the card).
+- Mutations, run and restored: the base `menu.ts` and `picker.ts` fail the four Dark
+  and flip package tests and the gallery layer test; reading the scheme only once
+  (a frozen first value) fails both flip tests; a pale Dark highlight fails the
+  highlight audit (8 rows); a black Dark chevron fails the chevron audit (8 chevrons).
+  The app-colour tests pass on the base, which already let app colours win; moving the
+  Dark styles after the app's styles fails both of them.
+
+**Bundles.** No ceiling moved: environment facades 1,057, DatePicker 906/4,198/3,510/
+4,375, ComboBox 2,062 (was 2,093), Table 2,022, Stepper 138, Sheet 226, SearchField 564,
+Toolbar 514, window hooks 948, locale 219; Counter and the forced Alert bundle are
+unchanged. The full public barrel grew from 93,853 to 94,026 B. No ceiling covers Menu or
+Picker alone; a minified production bundle that renders only a Menu grew from 61,276 to
+61,759 B (+483) and one that renders only a Picker from 63,005 to 63,570 B (+565),
+because the appearance store becomes reachable from them, as it already is from Modal,
+Popover and ComboBox.
+
+**UNPROBED, for the next on-screen check:**
+
+1. A real NSMenu panel in Dark (fill, rim, separators) against Tansy's 66 panel, white at
+   25 rim and separators, over the window and over the 40 card; whether the menu
+   material's on-screen fill is near 66.
+2. NSMenu's Dark highlight: `selectedContentBackgroundColor` (0,89,209) or the accent
+   (0,122,255), and its text (opaque white versus Tansy's label ink at 216).
+3. The Dark Picker against an NSPopUpButton beside it: face 47 on 30, text and chevrons
+   223, and whether Tansy's white-at-25 rim reads heavier than AppKit's edge.
+4. A Light ↔ Dark flip in System Settings with a menu open, then with the Picker
+   focused: one repaint, no stale white panel or black chevron.
+5. The gallery's Picker and Menu cards in Dark, including disabled rows and the Picker
+   placeholder (white at 140).

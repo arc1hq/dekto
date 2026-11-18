@@ -26,10 +26,16 @@ if (!script) throw new Error("Missing gallery bundle");
 
 /**
  * The production gallery's mount batches in a bare realm with `scheme`, then, with
- * `flip`, the batches of a live appearance change to it.
+ * `flip`, the batches of a live appearance change to it, then those of a press on
+ * each control labelled in `presses`, in order.
  */
-function mount(scheme: "light" | "dark", flip?: "light" | "dark"): Batch[] {
+function mount(
+  scheme: "light" | "dark",
+  flip?: "light" | "dark",
+  presses: readonly string[] = [],
+): Batch[] {
   const batches: Batch[] = [];
+  let receivers: Parameters<ServiceHost["listen"]>[0] | undefined;
   let environmentListener:
     | ((snapshot: ServiceHost["startup"]["environment"]) => void)
     | undefined;
@@ -65,7 +71,9 @@ function mount(scheme: "light" | "dark", flip?: "light" | "dark"): Batch[] {
       batchSchema.parse(batch);
       batches.push(JSON.parse(JSON.stringify(batch)));
     },
-    listen() {},
+    listen(handlers) {
+      receivers = handlers;
+    },
   };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
@@ -108,6 +116,18 @@ function mount(scheme: "light" | "dark", flip?: "light" | "dark"): Batch[] {
     };
     host.startup.environment = flipped;
     environmentListener(flipped);
+    settle();
+  }
+  for (const label of presses) {
+    let node: number | undefined;
+    for (const batch of batches)
+      for (const op of batch.ops) {
+        if (op.op !== "create") continue;
+        const props = op.kind.view ?? op.kind.text;
+        if (props?.accessibility?.label === label) node = op.id;
+      }
+    if (node === undefined || !receivers) throw new Error(`No ${label}`);
+    receivers.event({ node, kind: "press", priority: "discrete" });
     settle();
   }
   return batches;
@@ -313,4 +333,89 @@ test("a live flip to Dark leaves no row or card on its Light ink or fill", () =>
     cardSurfaces(mounts.dark, "dark"),
   );
   expect(illegible(flipped, "dark")).toEqual(illegible(mounts.dark, "dark"));
+});
+
+/**
+ * The open Picker's and View menu's popover panels as painted, every chevron's ink
+ * against its face, and each menu row's resting ink against its highlight fill.
+ */
+function openLayers(batches: Batch[], scheme: "light" | "dark") {
+  const { parents, kinds, colors, firstRaw, surface } = tree(batches);
+  const native = NATIVE[scheme];
+  const panels: Rgba[] = [];
+  const chevrons: string[] = [];
+  const highlights: string[] = [];
+  for (const batch of batches)
+    for (const op of batch.ops) {
+      if (op.op !== "create" || !kinds.has(op.id)) continue;
+      const view = op.kind.view;
+      if (view?.layer && "popover" in view.layer && view.accessibility?.label)
+        panels.push(surface(op.id, native.window));
+      if (view?.chevron) {
+        const below = surface(op.id, native.window);
+        if (contrast(over(view.chevron.color, below), below) < 3)
+          chevrons.push(`chevron ${op.id}`);
+      }
+      const role = view?.accessibility?.role ?? "";
+      const fill = view?.focus_style?.background;
+      if (!role.startsWith("menuitem") || !fill) continue;
+      const lit = over(fill, surface(op.id, native.window));
+      for (const [node, kind] of kinds) {
+        if (kind !== "text" || kinds.get(parents.get(node) ?? -1) === "text")
+          continue;
+        let at = parents.get(node);
+        while (at !== undefined && at !== op.id) at = parents.get(at);
+        if (at === undefined) continue;
+        const ink = over(colors.get(node) ?? native.label, lit);
+        if (contrast(ink, lit) < 3)
+          highlights.push(`highlighted ${firstRaw.get(node) ?? node}`);
+      }
+    }
+  return { panels, chevrons, highlights };
+}
+
+test("open Picker and Menu layers follow the appearance and read on every fill", () => {
+  // The gallery's colour Picker and View menu (a checked item, radio items, a
+  // separator), opened by a native press.
+  const presses = ["Menu companion colour", "View"] as const;
+  const opened = {
+    light: mount("light", undefined, presses),
+    dark: mount("dark", undefined, presses),
+  };
+  for (const [scheme, panel] of [
+    ["light", [255, 255, 255, 255]],
+    // NSVisualEffectView's `.menu` material drawn offscreen in Dark (PICKER-DARK).
+    ["dark", [66, 66, 66, 255]],
+  ] as const) {
+    const layers = openLayers(opened[scheme], scheme);
+    expect([scheme, layers.panels]).toEqual([scheme, [panel, panel]]);
+    expect([scheme, layers.chevrons]).toEqual([scheme, []]);
+    expect([scheme, layers.highlights]).toEqual([scheme, []]);
+  }
+  // The rows are mounted, so the text audit covers the panels' text and marks.
+  for (const title of ["Green", "Red (unavailable)", "Show sidebar", "✓"])
+    expect(JSON.stringify(opened.dark)).toContain(JSON.stringify(title));
+  const remaining = illegible(opened.light, "light");
+  const added = illegible(opened.dark, "dark").filter((entry) => {
+    const index = remaining.indexOf(entry);
+    if (index < 0) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+  expect(added).toEqual([]);
+  // The Picker's face in Dark is NSPopUpButton's: white at 20/255 over the card.
+  const face = tree(opened.dark).surface(
+    (() => {
+      for (const batch of opened.dark)
+        for (const op of batch.ops)
+          if (
+            op.op === "create" &&
+            op.kind.view?.accessibility?.label === "Menu companion colour"
+          )
+            return op.id;
+      throw new Error("No Picker");
+    })(),
+    NATIVE.dark.window,
+  );
+  expect(face.map(Math.round)).toEqual([57, 57, 57, 255]);
 });
