@@ -79,7 +79,7 @@ pub(crate) struct Surface {
     pub(crate) tree: Tree,
     pub(crate) renderer: Renderer,
     pub(crate) root: NodeId,
-    pub(crate) background: tansy_core::Color,
+    pub(crate) background: Option<tansy_core::Color>,
     pub(crate) failed: bool,
     pub(crate) event: EventCallback,
     pub(crate) retired: crate::transport::Retired,
@@ -153,7 +153,7 @@ impl Surface {
     pub(crate) fn new(
         tree: Tree,
         root: NodeId,
-        background: tansy_core::Color,
+        background: Option<tansy_core::Color>,
         event: EventCallback,
         window: &mut Window,
         cx: &mut Context<Self>,

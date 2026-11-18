@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import {
   type MenuPlacement,
   type MenuPoint,
@@ -27,7 +28,10 @@ interface PopoverOptions
    * deactivation or a lost anchor. The popover stays open until `visible` is false.
    */
   onRequestClose?: () => void;
-  /** Style of the popover box, over the default white bordered box. */
+  /**
+   * Style of the popover box, over the default bordered box in the system window colour:
+   * white in Light and #1e1e1e in Dark. A `backgroundColor` here is used in both.
+   */
   style?: StyleInput<ViewStyle>;
 }
 
@@ -39,19 +43,26 @@ export interface PopoverProps extends PopoverOptions {
   anchor: ReactNode | MenuPoint;
 }
 
+// `NSColor.windowBackgroundColor` as DARK-TEXT-1 probed it offscreen, as Modal's opaque
+// fill uses: 255 in Light and 30 in Dark. An offscreen NSPopover never shows, so its own
+// vibrant panel was not measured. Text with no colour follows the system label colour
+// (v51), near-white in Dark, so the Dark panel keeps a popover's own text readable.
+const box = {
+  borderWidth: 1,
+  borderColor: "#c6c6c8",
+  borderRadius: 8,
+  padding: 12,
+} as const;
+
 const styles = StyleSheet.create({
-  popover: {
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#c6c6c8",
-    borderRadius: 8,
-    padding: 12,
-  },
+  light: { ...box, backgroundColor: "#ffffff" },
+  dark: { ...box, backgroundColor: "#1e1e1e" },
 });
 
 function AnchoredPopover(
   props: PopoverOptions & { anchor: AnchorToken | MenuPoint },
 ): ReactNode {
+  const dark = useColorScheme() === "dark";
   return usePopoverLayer({
     component: "Popover",
     anchor: props.anchor,
@@ -62,7 +73,7 @@ function AnchoredPopover(
     // layer the Dialog role.
     navigation: "tab",
     initialFocus: undefined,
-    style: [styles.popover, props.style],
+    style: [dark ? styles.dark : styles.light, props.style],
     // Not focusable itself, so native's modal initial focus lands on the first control.
     focusable: false,
     visible: props.visible,

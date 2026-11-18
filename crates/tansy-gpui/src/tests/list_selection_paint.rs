@@ -63,6 +63,7 @@ const PALETTE: SelectionColors = SelectionColors {
     stepper: SelectionColors::FALLBACK.stepper,
     stripes: SelectionColors::FALLBACK.stripes,
     ink: SelectionColors::FALLBACK.ink,
+    window_background: SelectionColors::FALLBACK.window_background,
 };
 
 const RED: Color = Color {

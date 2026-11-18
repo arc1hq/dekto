@@ -2216,7 +2216,7 @@ mod frame_tests {
                     } = &mut *state;
                     renderer.paint(
                         tree,
-                        crate::style::color(Options::default().background),
+                        renderer.window_fill(Options::default().background),
                         bounds,
                         window,
                         cx,

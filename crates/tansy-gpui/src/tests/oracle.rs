@@ -168,7 +168,9 @@ impl Oracle {
             legacy: window(|_, _| LegacySurface {
                 tree: rooted_tree(),
                 root: id(0),
-                background: Options::default().background,
+                // The retained surface's unset background under the test window's
+                // fallback palette, which is the Light window colour.
+                background: [255, 255, 255, 255].into(),
                 failed: false,
                 event: Rc::new(|_| {}),
             }),

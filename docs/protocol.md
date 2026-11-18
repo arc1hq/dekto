@@ -1280,7 +1280,7 @@ to restore the launch title and clear the edited dot.
 - `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
 - Text fields inherit through nested Text only.
-- An absent `color` (v51) is not black. A Text whose own style and every enclosing Text leave it unset draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. A TextInput without `color` draws its value, caret and marked-text underline in `NSColor.textColor` (opaque black in Light, opaque white in Dark) and its placeholder at half that alpha. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. Native re-resolves both inks when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.** The window itself is painted opaque white in both appearances today (`Options.background`), so an app with no background of its own must too; see the version 51 notes.
+- An absent `color` (v51) is not black. A Text whose own style and every enclosing Text leave it unset draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. A TextInput without `color` draws its value, caret and marked-text underline in `NSColor.textColor` (opaque black in Light, opaque white in Dark) and its placeholder at half that alpha. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. Native re-resolves both inks when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.** The window itself, unless the native host sets `Options.background`, is painted in the system window colour of its appearance (white in Light, `[30, 30, 30]` in Dark) and repaints with the inks, so an app with no background of its own needs no text colour; see the version 51 notes.
 - Opacity multiplies down the ancestor chain.
 - GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis and stretching absolute insets, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
@@ -3335,14 +3335,24 @@ records the contract change in what native draws for it.
   appearances, so they now declare `[0, 0, 0, 255]` and look as before. `Modal`'s
   opaque fill follows the appearance: `NSColor.windowBackgroundColor` as probed, white
   in Light and `#1e1e1e` in Dark (it was white in both), so its own unset text stays
-  readable. `Sheet`'s Dark panel was already `#2b2b2b`. Popover's panel stays white in
-  both appearances: unset text inside a popover is near-white there in Dark, so an app
-  must colour it. The same holds for a Menu item's custom `children`, which sit on the
-  white menu panel. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
+  readable. `Sheet`'s Dark panel was already `#2b2b2b`. Popover's default panel
+  follows the appearance the same way (DARK-TEXT-2): white in Light and `#1e1e1e` in
+  Dark, the window colour, because NSPopover's own vibrant panel could not be measured
+  offscreen; its border, radius and padding are unchanged, and a Popover `style` that
+  sets `backgroundColor` keeps that colour in both appearances. Like Modal's fill, it
+  changes only when JS commits. Menu and Picker panels stay white in both
+  appearances, so every Text in a Menu item's custom `children` must set its own
+  `color`: colour does not inherit from a View, and unset text there is near-white
+  on white in Dark. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
   whatever the app draws and follow the label colour. Table, ComboBox, SearchField,
   SegmentedControl, DateCalendar, Toolbar and the native Stepper and date field
   already declared or drew their own inks and are unchanged.
-- **Window background.** The surface still fills its window with `Options.background`,
-  opaque white by default in both appearances. A bare app in Dark therefore shows
-  near-white text on white until it paints its own background or sets text colours;
-  an appearance-aware window fill is a separate stage.
+- **Window background** (DARK-TEXT-2, no wire change). The native `Options.background`
+  is optional and unset by default. Unset, the surface fills its window, including
+  unoccupied space, with `NSColor.windowBackgroundColor` resolved under the window's
+  effective appearance (probed white in Light and `[30, 30, 30]` in Dark). Native
+  resolves it with the inks and re-resolves it on the same appearance changes, so the
+  fill and unset text flip in the same frame with no commit and no relayout. A bare
+  app in Dark therefore shows near-white text on the Dark window colour. A host that
+  sets `Options.background` gets exactly that colour in every appearance, white
+  included; text it draws there follows the rule above.

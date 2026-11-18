@@ -49,7 +49,10 @@ interface MenuOptions extends Pick<AccessibilityProps, "accessibilityLabel"> {
    * deactivation, a lost anchor, or a press on an enabled item (after its `onPress`).
    */
   onRequestClose?: () => void;
-  /** Style of the menu box, over the default white bordered box. */
+  /**
+   * Style of the menu box, over the default bordered box, which is white in both
+   * appearances (Menu's Dark look is not drawn yet).
+   */
   style?: StyleInput<ViewStyle>;
 }
 
@@ -70,8 +73,14 @@ export interface AnchoredMenuProps extends MenuOptions {
 
 export interface MenuItemProps
   extends Pick<AccessibilityProps, "accessibilityLabel"> {
-  /** The item's text. `children` replaces it for a custom row. */
+  /** The item's text, drawn in black on the white panel in both appearances. */
   title?: string;
+  /**
+   * A custom row that replaces `title`. Every Text in it must set its own `color`:
+   * colour does not inherit from a View, and Text with no colour follows the system
+   * label colour (protocol v51), which is near-white in Dark, on a panel that stays
+   * white in both appearances.
+   */
   children?: ReactNode;
   /** Called on press, before the menu's `onRequestClose`. */
   onPress?: () => void;

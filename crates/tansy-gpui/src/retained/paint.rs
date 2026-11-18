@@ -460,6 +460,16 @@ pub(super) fn padding_box(
 }
 
 impl Renderer {
+    /// The colour the window fill paints: `explicit` when the options set one, which no
+    /// appearance changes, else the system window background of the cached palette, so
+    /// it flips in the same refresh as the text inks.
+    pub(crate) fn window_fill(&self, explicit: Option<tansy_core::Color>) -> Hsla {
+        explicit.map_or(
+            self.selection_look.colors.window_background,
+            crate::style::color,
+        )
+    }
+
     /// Paints the tree laid out by `layout` into `bounds`, filling it with `fill` first.
     /// Visits every visible node that no clip culls once, records the frame's press,
     /// hover and scroll regions, and resolves hover at a stationary pointer against them

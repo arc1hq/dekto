@@ -3234,7 +3234,9 @@ function PopoverSection(): ReactNode {
           offset={4}
           onRequestClose={() => close("dismissed")}
           accessibilityLabel="Rename"
-          style={{ width: 240, gap: 8 }}
+          // The gallery stays light in Dark and pins its text black, so its panel
+          // stays white instead of taking the Dark window colour.
+          style={{ width: 240, gap: 8, backgroundColor: "#ffffff" }}
         >
           <Text style={pinnedInk}>Name</Text>
           <TextInput

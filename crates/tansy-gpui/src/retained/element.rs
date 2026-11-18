@@ -117,7 +117,7 @@ impl Element for SurfaceElement {
             .map(|snapshot| snapshot.take_targets(window.is_a11y_active()))
             .unwrap_or_default();
         let (cursor, divider, input) = self.surface.update(cx, |surface, cx| {
-            let fill = crate::style::color(surface.background);
+            let fill = surface.renderer.window_fill(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
             if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {

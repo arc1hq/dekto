@@ -1,6 +1,8 @@
 //! Protocol v51: text that declares no colour paints in the window's label ink, an editable
 //! value in its text ink, both re-resolved natively on an appearance change without a
-//! commit, while any explicit colour (black included) wins at every nesting depth.
+//! commit, while any explicit colour (black included) wins at every nesting depth. A window
+//! whose options set no background fills with the system window colour of the same palette
+//! (DARK-TEXT-2), so the fill and the ink flip together.
 use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, TestReader, TextInks};
 use gpui::{Entity, Hsla, WindowAppearance};
@@ -424,5 +426,125 @@ fn a_placeholder_follows_the_text_ink_across_a_flip() -> TestResult {
     let dark_painted = painted(cx).ok_or("placeholder repainted")?;
     assert!(dark_painted.placeholder);
     assert_eq!(dark_painted.color, TextInks::DARK.text.opacity(0.5));
+    Ok(())
+}
+
+/// A window over `background` whose palette reader returns whatever `palette` holds.
+fn window_over<'app>(
+    app: &'app mut TestAppContext,
+    palette: &Rc<Cell<SelectionColors>>,
+    background: Option<Color>,
+) -> (Entity<Surface>, &'app mut VisualTestContext) {
+    let read = palette.clone();
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.add_active_window_view(|window, cx| {
+        Surface::new(
+            rooted_tree(),
+            id(0),
+            background,
+            Rc::new(|_| {}),
+            window,
+            cx,
+        )
+    })
+}
+
+/// The latest frame's window fill, rounded to 8-bit sRGB: the earliest quad that covers
+/// the whole viewport with no border. Nothing else in these trees paints one.
+fn window_fill(cx: &mut VisualTestContext) -> Option<[u8; 4]> {
+    cx.update(|window, _| {
+        let viewport = Bounds {
+            origin: gpui::Point::default(),
+            size: window.viewport_size(),
+        }
+        .scale(window.scale_factor());
+        let quad = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds == viewport && quad.border_widths == gpui::Edges::default())
+            .min_by_key(|quad| quad.order)?;
+        let rgba = gpui::Rgba::from(quad.background.as_solid()?);
+        // Rounded channels in [0, 1] fit a byte.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let byte = |channel: f32| (channel * 255.0).round() as u8;
+        Some([byte(rgba.r), byte(rgba.g), byte(rgba.b), byte(rgba.a)])
+    })
+}
+
+fn label() -> Vec<Op> {
+    vec![
+        text(PARAGRAPH, Props::default()),
+        raw(PARAGRAPH_TEXT, "unset"),
+        append(PARAGRAPH, PARAGRAPH_TEXT),
+        append(0, PARAGRAPH),
+    ]
+}
+
+const WHITE_WINDOW: [u8; 4] = [255, 255, 255, 255];
+
+const DARK_WINDOW: [u8; 4] = [30, 30, 30, 255];
+
+/// An app with no background fills with the system window colour, and an appearance
+/// change repaints the fill and the unset ink in the same frame with no commit and no
+/// relayout.
+#[::core::prelude::v1::test]
+fn an_unset_window_background_follows_the_appearance_with_the_ink() -> TestResult {
+    let _probe = probe::enable();
+    let mut app = TestAppContext::single();
+    let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
+    let (entity, cx) = window_over(&mut app, &palette, None);
+    commit(cx, &entity, label())?;
+    assert_eq!(window_fill(cx), Some(WHITE_WINDOW));
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::LIGHT.label]);
+
+    palette.set(dark());
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    flip(cx, &entity);
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(window_fill(cx), Some(DARK_WINDOW));
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::DARK.label]);
+    assert_eq!(after.layout_writes, before.layout_writes);
+    assert_eq!(after.measures, before.measures);
+
+    palette.set(SelectionColors::FALLBACK.with_appearance(WindowAppearance::Light));
+    flip(cx, &entity);
+    assert_eq!(window_fill(cx), Some(WHITE_WINDOW));
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::LIGHT.label]);
+    Ok(())
+}
+
+/// A window that opens in Dark paints its first frame on the Dark window colour.
+#[::core::prelude::v1::test]
+fn a_window_launched_in_dark_fills_with_the_dark_window_colour() -> TestResult {
+    let mut app = TestAppContext::single();
+    let palette = Rc::new(Cell::new(dark()));
+    let (entity, cx) = window_over(&mut app, &palette, None);
+    commit(cx, &entity, label())?;
+    assert_eq!(window_fill(cx), Some(DARK_WINDOW));
+    Ok(())
+}
+
+/// An explicit background, white included, is the fill in every appearance.
+#[::core::prelude::v1::test]
+fn an_explicit_window_background_never_follows_the_appearance() -> TestResult {
+    for explicit in [WHITE_WINDOW, [12, 80, 160, 255]] {
+        let mut app = TestAppContext::single();
+        let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
+        let (entity, cx) = window_over(&mut app, &palette, Some(Color::from(explicit)));
+        commit(cx, &entity, label())?;
+        assert_eq!(window_fill(cx), Some(explicit));
+        palette.set(dark());
+        flip(cx, &entity);
+        assert_eq!(window_fill(cx), Some(explicit));
+        palette.set(SelectionColors::FALLBACK.with_appearance(WindowAppearance::Light));
+        flip(cx, &entity);
+        assert_eq!(window_fill(cx), Some(explicit));
+    }
+    // The same holds for a window that opens in Dark.
+    let mut app = TestAppContext::single();
+    let palette = Rc::new(Cell::new(dark()));
+    let (entity, cx) = window_over(&mut app, &palette, Some(Color::from(WHITE_WINDOW)));
+    commit(cx, &entity, label())?;
+    assert_eq!(window_fill(cx), Some(WHITE_WINDOW));
     Ok(())
 }

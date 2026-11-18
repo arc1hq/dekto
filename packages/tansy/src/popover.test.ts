@@ -96,14 +96,14 @@ interface Api {
   nest(spec: LayerSpec | null): void;
 }
 
-function realm(code = script) {
+function realm(code = script, scheme: "light" | "dark" | null = null) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
-  // Modal reads the appearance, which a version 3 host serves.
+  // Modal and Popover read the appearance, which a version 3 host serves.
   const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
     {
       getEnvironment: () => host.startup.environment,
@@ -112,7 +112,7 @@ function realm(code = script) {
         environment: {
           root: 0,
           revision: 0,
-          color_scheme: null,
+          color_scheme: scheme,
           titlebar: { style: "standard" as const, height: 0, leading: 0 },
           locale: enUSLocale,
           window: { width: 800, height: 600, scale: 1, font_scale: 1 },
@@ -299,6 +299,49 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
   expect(parentOf(runtime.batches, wrapper)).not.toBe(layer.id);
   expect(runtime.errors).toEqual([]);
 });
+
+// v51 text with no colour is near-white in Dark, so the default panel takes the system
+// window colour of the appearance; an app's own panel colour is kept in both.
+test.each(["light", "dark", null] as const)(
+  "the default panel follows the %s appearance and an app background wins",
+  (scheme) => {
+    const panel = scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255];
+    const runtime = realm(script, scheme);
+    runtime.page({ visible: true, accessibilityLabel: "Rename" });
+    expect(onlyLayer(runtime.batches[0]).props.style).toEqual({
+      ...DEFAULT_STYLE,
+      background: panel,
+    });
+    const texts = (runtime.batches[0]?.ops ?? []).flatMap((op) =>
+      op.op === "create" && op.kind.text !== undefined ? [op.kind.text] : [],
+    );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) expect(text.style?.color).toBeUndefined();
+    // A style without a colour keeps the appearance's panel under its own keys.
+    const sized = realm(script, scheme);
+    sized.page({
+      visible: true,
+      accessibilityLabel: "Rename",
+      style: { width: 240 },
+    });
+    expect(onlyLayer(sized.batches[0]).props.style).toEqual({
+      ...DEFAULT_STYLE,
+      background: panel,
+      width: { points: 240 },
+    });
+    const own = realm(script, scheme);
+    own.page({
+      visible: true,
+      accessibilityLabel: "Rename",
+      style: { backgroundColor: "#fafafa" },
+    });
+    expect(onlyLayer(own.batches[0]).props.style).toEqual({
+      ...DEFAULT_STYLE,
+      background: [250, 250, 250, 255],
+    });
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("a point anchor mounts only the layer, with every option on the wire", () => {
   const runtime = realm();

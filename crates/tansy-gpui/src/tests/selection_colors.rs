@@ -189,3 +189,41 @@ fn a_failed_text_ink_keeps_the_measured_member_alone() {
     );
     assert_eq!(dark.with_text_inks(None, None).ink, TextInks::DARK);
 }
+
+/// The window background follows the appearance, and a system value replaces the
+/// measured one only when it converted (DARK-TEXT-2).
+#[test]
+fn the_window_background_follows_the_appearance_and_keeps_it_on_a_failed_read() {
+    let to_255 = |color: Hsla| {
+        let rgb = rgba(color);
+        // Rounded channels in [0, 1] fit a byte.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        [rgb.r, rgb.g, rgb.b, rgb.a].map(|channel| (channel * 255.0).round() as u8)
+    };
+    let light = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Light);
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    assert_eq!(
+        to_255(SelectionColors::FALLBACK.window_background),
+        [255; 4]
+    );
+    assert_eq!(to_255(light.window_background), [255; 4]);
+    assert_eq!(to_255(dark.window_background), [30, 30, 30, 255]);
+    assert_eq!(
+        to_255(
+            dark.with_appearance(gpui::WindowAppearance::Light)
+                .window_background
+        ),
+        [255; 4]
+    );
+    assert_eq!(dark.with_window_background(None), dark);
+    let Some(system) = srgb(0.2, 0.1, 0.1, 1.0) else {
+        unreachable!("finite components convert");
+    };
+    assert_eq!(
+        dark.with_window_background(Some(system)),
+        SelectionColors {
+            window_background: system,
+            ..dark
+        }
+    );
+}

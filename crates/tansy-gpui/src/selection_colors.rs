@@ -1,9 +1,9 @@
-//! The system's selection, outline and default text colours. They are resolved from the
-//! platform only when a surface installs, when its window's effective appearance changes
-//! and when the window becomes active (accent and contrast settings change while another
-//! app is in front), never from a render, layout or paint path. The renderer keeps the
-//! result as plain colours, including the appearance-specific sheet wash, that paint
-//! reads.
+//! The system's selection, outline, default text and window background colours. They are
+//! resolved from the platform only when a surface installs, when its window's effective
+//! appearance changes and when the window becomes active (accent and contrast settings
+//! change while another app is in front), never from a render, layout or paint path. The
+//! renderer keeps the result as plain colours, including the appearance-specific sheet
+//! wash, that paint reads.
 
 use crate::application::Surface;
 use gpui::{App, Context, Hsla, Window};
@@ -32,7 +32,16 @@ pub(crate) struct SelectionColors {
     pub(crate) stripes: StripeColors,
     /// Inks of text that declares no colour (v51).
     pub(crate) ink: TextInks,
+    /// `NSColor.windowBackgroundColor`, alpha kept: the surface fill of a window whose
+    /// options set no background (DARK-TEXT-2), so it flips with `ink` in one refresh.
+    pub(crate) window_background: Hsla,
 }
+
+/// DARK-TEXT-1's offscreen probe of `windowBackgroundColor`: 255 under `aqua`.
+const LIGHT_WINDOW_BACKGROUND: Hsla = grey(1.0);
+
+/// The same probe under `darkAqua`: 30.
+const DARK_WINDOW_BACKGROUND: Hsla = grey(30.0 / 255.0);
 
 /// The inks native draws text in when neither the text nor an ancestor Text declares a
 /// colour (protocol v51), so unset text follows the window's appearance as `AppKit`
@@ -234,10 +243,12 @@ impl SelectionColors {
         stepper: StepperColors::LIGHT,
         stripes: StripeColors::LIGHT,
         ink: TextInks::LIGHT,
+        window_background: LIGHT_WINDOW_BACKGROUND,
     };
 
     /// Fits SH-7b's Dark dim while keeping the measured Light wash exact, and picks
-    /// the measured Stepper chrome, stripe and text ink fallbacks of the appearance.
+    /// the measured Stepper chrome, stripe, text ink and window background fallbacks
+    /// of the appearance.
     pub(crate) fn with_appearance(mut self, appearance: gpui::WindowAppearance) -> Self {
         let dark = matches!(
             appearance,
@@ -260,6 +271,11 @@ impl SelectionColors {
             TextInks::DARK
         } else {
             TextInks::LIGHT
+        };
+        self.window_background = if dark {
+            DARK_WINDOW_BACKGROUND
+        } else {
+            LIGHT_WINDOW_BACKGROUND
         };
         self.sheet_backdrop = if dark {
             Hsla {
@@ -305,6 +321,16 @@ impl SelectionColors {
         self
     }
 
+    /// The system window background, keeping the appearance's measured value when it
+    /// failed to convert.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    fn with_window_background(mut self, background: Option<Hsla>) -> Self {
+        if let Some(background) = background {
+            self.window_background = background;
+        }
+        self
+    }
+
     /// Falls back each member alone, so one failed conversion never keeps a stale or
     /// substituted value for the other.
     fn resolved(
@@ -327,6 +353,7 @@ impl SelectionColors {
             stepper: StepperColors::LIGHT,
             stripes: StripeColors::LIGHT,
             ink: TextInks::LIGHT,
+            window_background: LIGHT_WINDOW_BACKGROUND,
         }
     }
 }
@@ -383,7 +410,7 @@ mod native {
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all nine dynamic colours and the alternating content background pair
+    /// Resolves all ten dynamic colours and the alternating content background pair
     /// under the window's effective appearance, which carries light or dark, Increase
     /// Contrast and the accent colour. A dynamic colour is converted inside that
     /// scope: outside it, it resolves for whatever appearance is current instead.
@@ -417,6 +444,7 @@ mod native {
                 convert(&NSColor::labelColor()),
                 convert(&NSColor::textColor()),
             );
+            let window_background = convert(&NSColor::windowBackgroundColor());
             resolved.set(Some((
                 SelectionColors::resolved(
                     convert(&NSColor::selectedTextBackgroundColor()),
@@ -429,6 +457,7 @@ mod native {
                 .with_focus_ring(convert(&NSColor::keyboardFocusIndicatorColor())),
                 stripes,
                 inks,
+                window_background,
             )));
         });
         native
@@ -437,15 +466,16 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        let (colors, stripes, (label, text)) =
+        let (colors, stripes, (label, text), window_background) =
             resolved
                 .get()
-                .unwrap_or((SelectionColors::FALLBACK, None, (None, None)));
+                .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None));
         // The system members replace the measured fallbacks `with_appearance` picks.
         colors
             .with_appearance(window.appearance())
             .with_stripes(stripes)
             .with_text_inks(label, text)
+            .with_window_background(window_background)
     }
 }
 

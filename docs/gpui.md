@@ -6381,3 +6381,69 @@ no frame clock for it, requests no frame and arms no timer. 10 s later the windo
 still at rest. Each area then shows its bar on a wheel, which proves it overflows. All
 five fail on SC-1's code, as do the other tests whose helper now asserts a quiet first
 frame.
+
+## Window background follows the appearance (DARK-TEXT-2)
+
+Since v51, unset text is near-white in Dark, so the window fill must follow the
+appearance too. `Options::background` is now `Option<tansy_core::Color>` (public API of
+`tansy-gpui`), default `None`; `Surface::background` and `Surface::new` take the same
+`Option`. The runner and every example build `Options::default()` and set no
+background, so they all get the system colour.
+
+**Palette.** `SelectionColors` gains `window_background`: `NSColor.windowBackgroundColor`,
+read in the same `performAsCurrentDrawingAppearance` block as the text inks, converted to
+sRGB with alpha kept, and kept at the appearance's measured value when the conversion
+fails (`with_window_background`). `with_appearance` picks the measured value: 255 in
+Light and 30 in Dark, from DARK-TEXT-1's offscreen probe, which an offscreen
+`NSAppearance` re-read confirmed (`controlBackgroundColor` reads the same). `FALLBACK`
+is white, so GPUI's test window and non-macOS builds paint the Light window as before.
+
+**Where it enters.** `Renderer::window_fill(explicit)` in `retained/paint.rs` returns
+the explicit colour when the options set one, else the cached palette's
+`window_background`; `RetainedElement::paint` passes it as the `fill` that
+`record_frame` paints first. Paint reads only the cached `Hsla`, so no NSColor call
+happens per frame. The refresh is the palette's: install before the first frame,
+`observe_window_appearance`, window activation. A changed `window_background` makes
+`set_selection_colors` return true, so the surface notifies and the next frame paints
+the new fill in the same frame as the new inks. A background-only change rebuilds no
+paragraph. No JS commit and no relayout is involved. An explicit `Some(colour)`, white
+included, never reads the palette.
+
+**Popover.** Popover's default panel (JS, `packages/tansy/src/popover.ts`) follows
+`useColorScheme` as Modal's opaque fill does: `#ffffff` in Light and when the appearance
+is unknown, `#1e1e1e` in Dark, with border `#c6c6c8`, radius 8 and padding 12 as before.
+NSPopover's own panel was not measured. An offscreen probe
+(`/tmp/tansy-darktext2/probe/popover.swift`) cannot show an NSPopover from a window that
+is not on screen (`isShown` stays false), and the real panel is a vibrant
+`NSVisualEffectView` that the window server composites. So the panel uses the window
+colour. A Popover `style` with `backgroundColor` keeps that colour in both appearances.
+The panel flips only when JS commits. The gallery's Popover card now sets white, because
+its content is pinned black. Menu and Picker panels stay white with pinned black text.
+`Menu.Item` `children` documents that every Text inside must set a colour.
+
+**Tests.**
+
+- `tests/text_ink.rs` `an_unset_window_background_follows_the_appearance_with_the_ink`:
+  a window with no background paints a full-viewport fill of 255. After a flip through
+  the appearance callback, with no commit, it paints 30 and the unset label in Dark ink.
+  Layout writes and measures do not change. Flipping back gives 255 again.
+- `a_window_launched_in_dark_fills_with_the_dark_window_colour`: the window is already
+  Dark when it opens, and its first frame is 30.
+- `an_explicit_window_background_never_follows_the_appearance`: explicit white and
+  explicit blue stay put across Dark and back, and also in a window opened in Dark.
+- `tests/selection_colors.rs`
+  `the_window_background_follows_the_appearance_and_keeps_it_on_a_failed_read`.
+- Mutation checks: with the unset fill fixed at white, the flip and launch tests fail.
+  With the explicit colour ignored, the explicit test fails.
+- `popover.test.ts` "the default panel follows the %s appearance and an app background
+  wins": Light/null `[255,255,255,255]`, Dark `[30,30,30,255]`. A colourless `style`
+  keeps the appearance panel, and `backgroundColor` wins. With the panel reverted to
+  white, the Dark case fails.
+
+**On-screen only.**
+
+- That the real `windowBackgroundColor` fill matches an AppKit window beside it in
+  Light, Dark and Increase Contrast, under both titlebars, including during live resize.
+- That a flip in System Settings repaints the fill and the text together.
+- That a `#1e1e1e` Popover panel with the `#c6c6c8` border reads acceptably against a
+  real NSPopover in Dark.

@@ -49,8 +49,12 @@ pub struct Options {
     pub width: f32,
     /// Initial logical-point height; must be finite and positive.
     pub height: f32,
-    /// Root fill, including unoccupied window space; defaults to opaque white.
-    pub background: tansy_core::Color,
+    /// Root fill, including unoccupied window space. `None`, the default, fills with the
+    /// system window background (`NSColor.windowBackgroundColor` under the window's
+    /// effective appearance: white in Light, 30 grey in Dark) and repaints it natively,
+    /// with no JS commit, in the same frame as text with no colour when the appearance
+    /// changes. `Some` fills with exactly that colour in every appearance.
+    pub background: Option<tansy_core::Color>,
 }
 
 impl Options {
@@ -76,7 +80,7 @@ impl Default for Options {
             app_name: "Tansy".into(),
             width: 640.0,
             height: 480.0,
-            background: [255, 255, 255, 255].into(),
+            background: None,
         }
     }
 }
