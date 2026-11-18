@@ -48,16 +48,19 @@ const DARK_WINDOW_BACKGROUND: Hsla = grey(30.0 / 255.0);
 /// labels and fields do. An explicit colour, black included, never reads these.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TextInks {
-    /// `NSColor.labelColor`, alpha kept: the root of an unset Text chain.
+    /// `NSColor.labelColor`, alpha kept: the root of an unset Text chain, and a
+    /// `TextInput`'s value, caret and marked-text underline. On screen an editable
+    /// `NSTextField` draws its value in this ink, not in the opaque `textColor` (CUA-6).
     pub(crate) label: Hsla,
-    /// `NSColor.textColor`, alpha kept: a `TextInput`'s value, caret, marked-text
-    /// underline and, at the input's placeholder alpha, its placeholder.
-    pub(crate) text: Hsla,
+    /// `NSColor.placeholderTextColor`, alpha kept: the placeholder of a `TextInput`
+    /// whose style declares no colour.
+    pub(crate) placeholder: Hsla,
 }
 
 impl TextInks {
     /// DARK-TEXT-1's offscreen probe of `aqua` (and of the high-contrast `aqua`, which
-    /// read the same): label black at 216/255, text opaque black.
+    /// read the same): label black at 216/255. The placeholder keeps the pre-v51 Light
+    /// fallback, black at 0.5; the probe's 127/255 differs by less than one level.
     pub(crate) const LIGHT: Self = Self {
         label: Hsla {
             h: 0.0,
@@ -65,11 +68,17 @@ impl TextInks {
             l: 0.0,
             a: 216.0 / 255.0,
         },
-        text: grey(0.0),
+        placeholder: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.5,
+        },
     };
 
     /// The same probe of `darkAqua` (and its high-contrast form): label white at
-    /// 216/255, text opaque white.
+    /// 216/255, placeholder white at 140/255 (154 on the window's 30, as CUA-6 read
+    /// `AppKit`'s placeholder on screen).
     pub(crate) const DARK: Self = Self {
         label: Hsla {
             h: 0.0,
@@ -77,7 +86,12 @@ impl TextInks {
             l: 1.0,
             a: 216.0 / 255.0,
         },
-        text: grey(1.0),
+        placeholder: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 1.0,
+            a: 140.0 / 255.0,
+        },
     };
 }
 
@@ -311,12 +325,12 @@ impl SelectionColors {
     /// The system text inks, keeping the appearance's measured member for each one that
     /// failed to convert.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves them.
-    fn with_text_inks(mut self, label: Option<Hsla>, text: Option<Hsla>) -> Self {
+    fn with_text_inks(mut self, label: Option<Hsla>, placeholder: Option<Hsla>) -> Self {
         if let Some(label) = label {
             self.ink.label = label;
         }
-        if let Some(text) = text {
-            self.ink.text = text;
+        if let Some(placeholder) = placeholder {
+            self.ink.placeholder = placeholder;
         }
         self
     }
@@ -442,7 +456,7 @@ mod native {
                 .flatten();
             let inks = (
                 convert(&NSColor::labelColor()),
-                convert(&NSColor::textColor()),
+                convert(&NSColor::placeholderTextColor()),
             );
             let window_background = convert(&NSColor::windowBackgroundColor());
             resolved.set(Some((
@@ -466,15 +480,14 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        let (colors, stripes, (label, text), window_background) =
-            resolved
-                .get()
-                .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None));
+        let (colors, stripes, (label, placeholder), window_background) = resolved
+            .get()
+            .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None));
         // The system members replace the measured fallbacks `with_appearance` picks.
         colors
             .with_appearance(window.appearance())
             .with_stripes(stripes)
-            .with_text_inks(label, text)
+            .with_text_inks(label, placeholder)
             .with_window_background(window_background)
     }
 }

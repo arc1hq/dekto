@@ -19,6 +19,7 @@
 use super::{Counters, Renderer, layout, text::Metrics};
 use crate::{
     overlay::{self, Activity},
+    selection_colors::TextInks,
     style,
 };
 use gpui::{
@@ -43,26 +44,35 @@ fn multiline_content_width(device_width: f32, scale: f32) -> f32 {
 /// Logical thickness of the underline under marked (composing) text.
 const MARK_UNDERLINE: f32 = 1.0;
 
-/// Alpha of placeholder text relative to the text colour: the muted placeholder look.
+/// Alpha of placeholder text relative to an explicit text colour: the muted placeholder
+/// look. An input with no colour takes the system placeholder ink instead.
 const PLACEHOLDER_ALPHA: f32 = 0.5;
 
 /// Everything that decides glyph shapes and colours, apart from text and opacity.
 #[derive(Clone, Debug, PartialEq)]
 struct Look {
     metrics: Metrics,
+    /// The value, caret and marked-text underline colour.
     color: Hsla,
+    /// The placeholder colour, before opacity.
+    placeholder_color: Hsla,
     weight: FontWeight,
     placeholder: SharedString,
 }
 
 impl Look {
-    /// The input's look in its effective style; `ink` (the window's `NSColor.textColor`)
-    /// colours a value whose style declares no colour. An explicit colour always wins.
-    fn of(props: &Props, activity: Activity, placeholder: &str, ink: Hsla) -> Self {
+    /// The input's look in its effective style. A style with no colour takes the
+    /// window's label ink for the value and its placeholder ink for the placeholder, as
+    /// an editable `NSTextField` draws them; an explicit colour always wins, with its
+    /// placeholder at [`PLACEHOLDER_ALPHA`].
+    fn of(props: &Props, activity: Activity, placeholder: &str, ink: TextInks) -> Self {
         let style = overlay::effective(props, activity);
+        let explicit = style.color.map(style::color);
         Self {
             metrics: Metrics::of(&style),
-            color: style.color.map_or(ink, style::color),
+            color: explicit.unwrap_or(ink.label),
+            placeholder_color: explicit
+                .map_or(ink.placeholder, |color| color.opacity(PLACEHOLDER_ALPHA)),
             weight: style::weight(style.font_weight),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
@@ -237,12 +247,7 @@ impl InputState {
     pub(super) fn new() -> Self {
         Self {
             multiline: None,
-            look: Look::of(
-                &Props::default(),
-                Activity::IDLE,
-                "",
-                crate::selection_colors::TextInks::LIGHT.text,
-            ),
+            look: Look::of(&Props::default(), Activity::IDLE, "", TextInks::LIGHT),
             shaped: None,
             generations: 0,
             shape_dirty: true,
@@ -265,7 +270,7 @@ impl InputState {
         props: &Props,
         activity: Activity,
         placeholder: &str,
-        ink: Hsla,
+        ink: TextInks,
     ) -> bool {
         let look = Look::of(props, activity, placeholder, ink);
         if look == self.look {
@@ -452,9 +457,7 @@ impl InputState {
         counters.shapes += 1;
         let placeholder = edit.text().is_empty();
         let (content, color) = if placeholder {
-            let mut muted = self.look.color;
-            muted.a *= PLACEHOLDER_ALPHA;
-            (self.look.placeholder.clone(), muted)
+            (self.look.placeholder.clone(), self.look.placeholder_color)
         } else {
             (SharedString::from(edit.text().to_owned()), self.look.color)
         };
@@ -853,7 +856,7 @@ impl InputState {
                 color,
             });
         };
-        let muted = self.look.color.opacity(PLACEHOLDER_ALPHA);
+        let muted = self.look.placeholder_color;
         if let Some(multiline) = &self.multiline {
             let Some(frame) = &multiline.frame else {
                 return;
@@ -966,7 +969,7 @@ impl Renderer {
             unreachable!("input state belongs to a TextInput");
         };
         let activity = self.activity(node.id(), &input.props);
-        let ink = self.selection_look.colors.ink.text;
+        let ink = self.selection_look.colors.ink;
         let state = self.nodes.get_mut(slot);
         let layout = state.layout;
         let Some(input_state) = state.input_mut() else {
@@ -2543,7 +2546,7 @@ impl MultilineState {
             unreachable!("placeholder wrap stored above");
         };
         let mut placeholder_look = look.clone();
-        placeholder_look.color = look.color.opacity(PLACEHOLDER_ALPHA);
+        placeholder_look.color = look.placeholder_color;
         let rows = placeholder.lines.rows();
         for row in visible_rows(frame, line_height).take_while(|row| *row < rows) {
             let range = placeholder

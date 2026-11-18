@@ -692,7 +692,7 @@ fn a_scrolled_paint_shapes_only_the_rows_in_its_window() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut edit = EditState::new_with_multiline(&"row\n".repeat(10_000), None, true)?;
     edit.home(false)?;
@@ -740,7 +740,7 @@ fn an_idle_empty_field_wraps_and_shapes_its_placeholder_once() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "p0\np1\np2\np3\np4\np5",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let edit = EditState::new_with_multiline("", None, true)?;
     let mut state = MultilineState::new(tansy_core::Multiline::new(InputEnter::Newline, 1, None)?);

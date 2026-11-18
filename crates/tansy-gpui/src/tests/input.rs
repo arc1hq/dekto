@@ -173,12 +173,16 @@ fn placeholder_is_muted_text_is_live_and_caret_shows_only_while_focused() -> Tes
     let empty = painted_input(cx, &entity, INPUT)?;
     assert!(empty.placeholder);
     assert_eq!(empty.text.as_ref(), "Search");
-    assert!((empty.color.a - 0.5).abs() < f32::EPSILON);
+    assert_eq!(
+        empty.color,
+        crate::selection_colors::TextInks::LIGHT.placeholder
+    );
     assert_eq!(empty.caret, None);
     let filled = painted_input(cx, &entity, OTHER)?;
     assert!(!filled.placeholder);
     assert_eq!(filled.text.as_ref(), "hello");
-    assert!((filled.color.a - 1.0).abs() < f32::EPSILON);
+    // An unset value paints in the label ink, as `AppKit`'s editable field does (v51).
+    assert_eq!(filled.color, crate::selection_colors::TextInks::LIGHT.label);
     assert_eq!(filled.caret, None);
     // Six test glyphs of 0.6 × 14pt.
     assert!(close(empty.line.width, px(6.0 * 8.4)));

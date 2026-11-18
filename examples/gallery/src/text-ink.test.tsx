@@ -24,9 +24,15 @@ const compiled = await build({
 const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing gallery bundle");
 
-/** The production gallery's mount batches in a bare realm with `scheme`. */
-function mount(scheme: "light" | "dark"): Batch[] {
+/**
+ * The production gallery's mount batches in a bare realm with `scheme`, then, with
+ * `flip`, the batches of a live appearance change to it.
+ */
+function mount(scheme: "light" | "dark", flip?: "light" | "dark"): Batch[] {
   const batches: Batch[] = [];
+  let environmentListener:
+    | ((snapshot: ServiceHost["startup"]["environment"]) => void)
+    | undefined;
   const tasks = new Map<number, () => void>();
   let timer = 0;
   const host: Pick<
@@ -48,7 +54,9 @@ function mount(scheme: "light" | "dark"): Batch[] {
       roots: [0],
     },
     getEnvironment: () => host.startup.environment,
-    listenEnvironment() {},
+    listenEnvironment(listener) {
+      environmentListener = listener;
+    },
     acknowledge() {},
     caught(error) {
       throw error;
@@ -80,72 +88,238 @@ function mount(scheme: "light" | "dark"): Batch[] {
     queueMicrotask: schedule,
   };
   globals.globalThis = globals;
+  const settle = () => {
+    for (let count = 0; tasks.size; count++) {
+      if (count > 1000) throw new Error("Task queue failed to settle");
+      const entry = tasks.entries().next().value;
+      if (!entry) throw new Error("Missing task");
+      tasks.delete(entry[0]);
+      entry[1]();
+    }
+  };
   runInContext(script, createContext(globals));
-  for (let count = 0; tasks.size; count++) {
-    if (count > 1000) throw new Error("Task queue failed to settle");
-    const entry = tasks.entries().next().value;
-    if (!entry) throw new Error("Missing task");
-    tasks.delete(entry[0]);
-    entry[1]();
+  settle();
+  if (flip !== undefined) {
+    if (!environmentListener) throw new Error("Gallery never listened");
+    const flipped = {
+      ...host.startup.environment,
+      revision: 1,
+      color_scheme: flip,
+    };
+    host.startup.environment = flipped;
+    environmentListener(flipped);
+    settle();
   }
   return batches;
 }
 
-/**
- * The first raw text under each Text that starts an unset colour chain (its parent is
- * not a Text and it declares no colour), and each TextInput without a colour. Since
- * v51 those follow the system label and text colours, near-white in Dark. Also each
- * nested span that carries the gallery's pinned black, which only chain roots take.
- */
-function unsetInk(batches: Batch[]): string[] {
+type Rgba = readonly [number, number, number, number];
+
+/** The window fill (DARK-TEXT-2) and unset label ink (v51) native uses per appearance. */
+const NATIVE = {
+  light: { window: [255, 255, 255, 255], label: [0, 0, 0, 216] },
+  dark: { window: [30, 30, 30, 255], label: [255, 255, 255, 216] },
+} as const satisfies Record<string, { window: Rgba; label: Rgba }>;
+
+/** `top` over the opaque `bottom`, in 8-bit sRGB. */
+function over(top: Rgba, bottom: Rgba): Rgba {
+  const alpha = top[3] / 255;
+  const mix = (index: 0 | 1 | 2) =>
+    top[index] * alpha + bottom[index] * (1 - alpha);
+  return [mix(0), mix(1), mix(2), 255];
+}
+
+/** WCAG relative luminance of an opaque 8-bit sRGB colour. */
+function luminance(color: Rgba): number {
+  const channel = (value: number) => {
+    const unit = value / 255;
+    return unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+  };
+  return (
+    0.2126 * channel(color[0]) +
+    0.7152 * channel(color[1]) +
+    0.0722 * channel(color[2])
+  );
+}
+
+function contrast(first: Rgba, second: Rgba): number {
+  const [light, dark] = [luminance(first), luminance(second)].sort(
+    (left, right) => right - left,
+  );
+  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+}
+
+/** The mounted tree with each node's style colours and first raw text. */
+function tree(batches: Batch[]) {
   const parents = new Map<number, number>();
-  const texts = new Map<number, boolean>();
-  const pinned = new Set<number>();
-  const inputs = new Map<number, boolean>();
+  const kinds = new Map<number, string>();
+  const backgrounds = new Map<number, Rgba>();
+  const colors = new Map<number, Rgba>();
   const raws = new Map<number, string>();
+  const removed = new Set<number>();
+  const restyle = (id: number, style: { background?: Rgba; color?: Rgba }) => {
+    if (style.background) backgrounds.set(id, style.background);
+    else backgrounds.delete(id);
+    if (style.color) colors.set(id, style.color);
+    else colors.delete(id);
+  };
   for (const batch of batches)
     for (const op of batch.ops) {
       if (op.op === "append" || op.op === "insert")
         parents.set(op.child, op.parent);
+      if (op.op === "remove") removed.add(op.child);
+      if (
+        op.op === "patch" &&
+        op.props.style !== undefined &&
+        op.props.style !== "keep"
+      )
+        restyle(op.id, op.props.style === "reset" ? {} : op.props.style.set);
+      if (op.op === "text") raws.set(op.id, op.text);
       if (op.op !== "create") continue;
-      if (op.kind.text !== undefined) {
-        texts.set(op.id, op.kind.text.style?.color !== undefined);
-        if (op.kind.text.style?.color?.join() === "0,0,0,255")
-          pinned.add(op.id);
+      if (op.kind.raw !== undefined) {
+        raws.set(op.id, op.kind.raw);
+        continue;
       }
-      if (op.kind.text_input !== undefined)
-        inputs.set(op.id, op.kind.text_input.style?.color !== undefined);
-      if (op.kind.raw !== undefined) raws.set(op.id, op.kind.raw);
+      const [kind, value] = Object.entries(op.kind)[0] ?? [];
+      if (kind === undefined) continue;
+      kinds.set(op.id, kind);
+      const style: { background?: Rgba; color?: Rgba } | undefined =
+        typeof value === "object" && value !== null && "style" in value
+          ? value.style
+          : undefined;
+      restyle(op.id, style ?? {});
     }
+  // A removed node takes its subtree out of the tree.
+  const live = (node: number) => {
+    for (
+      let at: number | undefined = node;
+      at !== undefined;
+      at = parents.get(at)
+    )
+      if (removed.has(at)) return false;
+    return true;
+  };
+  for (const node of [...kinds.keys()]) if (!live(node)) kinds.delete(node);
   const firstRaw = new Map<number, string>();
-  for (const [raw, content] of raws) {
+  for (const [raw, content] of raws)
     for (let node = parents.get(raw); node !== undefined; ) {
-      if (texts.has(node) && !firstRaw.has(node)) firstRaw.set(node, content);
+      if (!firstRaw.has(node)) firstRaw.set(node, content);
       node = parents.get(node);
     }
-  }
-  const unset: string[] = [];
-  for (const [node] of texts) {
-    // The wrapper inks chain roots only: a nested span keeps inheriting its parent's
-    // colour, so none of the gallery's spans carries the pinned black.
-    const parent = parents.get(node);
-    if (parent !== undefined && texts.has(parent) && pinned.has(node))
-      unset.push(`nested pinned ${firstRaw.get(node) ?? "(empty)"}`);
-  }
-  for (const [node, colored] of texts) {
-    const parent = parents.get(node);
-    if (colored || (parent !== undefined && texts.has(parent))) continue;
-    unset.push(`Text ${firstRaw.get(node) ?? "(empty)"}`);
-  }
-  for (const [node, colored] of inputs)
-    if (!colored) unset.push(`TextInput ${node}`);
-  return unset;
+  /** What `node` paints over: the window, then every ancestor fill, then its own. */
+  const surface = (node: number, window: Rgba): Rgba => {
+    const chain: number[] = [];
+    for (
+      let at = node as number | undefined;
+      at !== undefined;
+      at = parents.get(at)
+    )
+      chain.unshift(at);
+    return chain.reduce((below, at) => {
+      const fill = backgrounds.get(at);
+      return fill ? over(fill, below) : below;
+    }, window);
+  };
+  return { parents, kinds, colors, firstRaw, surface };
 }
 
-test("gallery text on its light page declares an ink in both appearances", () => {
-  // DisclosureGroup's own mark sits on whatever the app draws and takes no style, so
-  // it follows the label colour: on the gallery's light card it is near-white in Dark.
-  const marks = ["Text ▾", "Text ▸"];
-  for (const scheme of ["light", "dark"] as const)
-    expect(unsetInk(mount(scheme))).toEqual(marks);
+/**
+ * Each Text that starts a colour chain (its parent is not a Text), each nested span
+ * that declares its own colour, and each TextInput, whose ink (explicit, or the
+ * native label ink) reads below 3:1 against what it paints over. DateCalendar's
+ * today digit is left out: the package draws NSDatePicker's measured accent on its
+ * own box, and which digit it is depends on the clock.
+ */
+function illegible(batches: Batch[], scheme: "light" | "dark"): string[] {
+  const { parents, kinds, colors, firstRaw, surface } = tree(batches);
+  const native = NATIVE[scheme];
+  const found: string[] = [];
+  for (const [node, kind] of kinds) {
+    if (kind !== "text" && kind !== "text_input") continue;
+    const parent = parents.get(node);
+    const nested =
+      kind === "text" && parent !== undefined && kinds.get(parent) === "text";
+    const declared = colors.get(node);
+    if (nested && declared === undefined) continue;
+    if (declared?.join() === CALENDAR_TODAY[scheme].join()) continue;
+    const below = surface(node, native.window);
+    const ink = over(declared ?? native.label, below);
+    if (contrast(ink, below) < 3)
+      found.push(`${kind} ${firstRaw.get(node) ?? node}`);
+  }
+  return found;
+}
+
+/** DateCalendar's accent ink of each appearance (`date-calendar.ts`). */
+const CALENDAR_TODAY = {
+  light: [41, 98, 217, 255],
+  dark: [36, 88, 202, 255],
+} as const satisfies Record<string, Rgba>;
+
+/** Every numbered card's fill as painted, keyed by its title. */
+function cardSurfaces(
+  batches: Batch[],
+  scheme: "light" | "dark",
+): Map<string, Rgba> {
+  const { parents, kinds, firstRaw, surface } = tree(batches);
+  const cards = new Map<string, Rgba>();
+  for (const [node, kind] of kinds) {
+    const title = firstRaw.get(node);
+    const card = parents.get(node);
+    if (kind !== "text" || card === undefined || !/^\d+ · /.test(title ?? ""))
+      continue;
+    if (firstRaw.get(card) === title && title !== undefined)
+      cards.set(title, surface(card, NATIVE[scheme].window));
+  }
+  return cards;
+}
+
+const mounts = {
+  light: mount("light"),
+  dark: mount("dark"),
+};
+
+test("the page and every card follow the appearance", () => {
+  // NSBox's offscreen fill: 249 on the window's 255 in Light, 40 on 30 in Dark. The
+  // gallery keeps its white Light cards and takes the Dark box fill.
+  for (const [scheme, fill] of [
+    ["light", [255, 255, 255, 255]],
+    ["dark", [40, 40, 40, 255]],
+  ] as const) {
+    // The Light page fill; the Dark page leaves the native window fill showing.
+    const page =
+      JSON.stringify(mounts[scheme]).split('"background":[244,241,234,255]')
+        .length - 1;
+    expect([scheme, page]).toEqual([scheme, scheme === "light" ? 1 : 0]);
+    const cards = cardSurfaces(mounts[scheme], scheme);
+    expect(cards.size).toBeGreaterThanOrEqual(42);
+    for (const [title, painted] of cards)
+      expect([title, painted]).toEqual([title, fill]);
+  }
+});
+
+test("every text root and field reads against what it paints over", () => {
+  // Light's misses are the gallery's design (white labels on mid-tone demo fills,
+  // DateCalendar's dimmed days) and the same nodes miss by the same rule in Dark.
+  // Dark may add none.
+  const light = illegible(mounts.light, "light");
+  const remaining = [...light];
+  const added = illegible(mounts.dark, "dark").filter((entry) => {
+    const index = remaining.indexOf(entry);
+    if (index < 0) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+  expect(added).toEqual([]);
+});
+
+test("a live flip to Dark leaves no row or card on its Light ink or fill", () => {
+  // Rows built once and reused across renders (list rows, the hover rows) must not
+  // keep a Light sheet the card has left.
+  const flipped = mount("light", "dark");
+  expect(flipped.length).toBeGreaterThan(1);
+  expect(cardSurfaces(flipped, "dark")).toEqual(
+    cardSurfaces(mounts.dark, "dark"),
+  );
+  expect(illegible(flipped, "dark")).toEqual(illegible(mounts.dark, "dark"));
 });

@@ -177,14 +177,14 @@ fn a_failed_text_ink_keeps_the_measured_member_alone() {
         dark.with_text_inks(grey, None).ink,
         TextInks {
             label: grey_color,
-            text: TextInks::DARK.text,
+            placeholder: TextInks::DARK.placeholder,
         }
     );
     assert_eq!(
         dark.with_text_inks(None, grey).ink,
         TextInks {
             label: TextInks::DARK.label,
-            text: grey_color,
+            placeholder: grey_color,
         }
     );
     assert_eq!(dark.with_text_inks(None, None).ink, TextInks::DARK);

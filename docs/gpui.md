@@ -6777,3 +6777,58 @@ group's own entry cell, would let the calendar keep `selected` on the value.
   (item 6) are unchanged. A refused pick now always leaves its pending swap behind.
   If the value later becomes that day by another route while a different node holds
   focus, the stale swap overrides item 4's swap, and that one ring does not follow.
+
+## TextInput value ink is the label colour; the gallery follows the appearance (DARK-TEXT-3)
+
+CUA-6 measured an editable `NSTextField` on screen at 38–39 on white and 221 on 30.
+That is `labelColor` (about 0.85 alpha), not the opaque `textColor` that DARK-TEXT-1
+read offscreen. Its Dark placeholder read 154 on 30, white at about 0.55.
+
+- **Inks.** `TextInks` is now `{ label, placeholder }`. The `textColor` read became an
+  `NSColor.placeholderTextColor` read in the same `performAsCurrentDrawingAppearance`
+  block. Each member falls back alone. The measured fallbacks:
+  - `LIGHT.placeholder` is black at 0.5, the pre-v51 Light value. The live read gives
+    127/255, the same pixel on white.
+  - `DARK.placeholder` is white at 140/255.
+- **`input.rs`.** `Look` carries `color` and `placeholder_color`:
+  - an unset style takes `ink.label` for the value, caret and marked-text underline,
+    and `ink.placeholder` for the placeholder;
+  - an explicit colour keeps its placeholder at `PLACEHOLDER_ALPHA` (0.5) of itself.
+  - All three placeholder sites read `placeholder_color`: single-line shaping, the
+    reorder preview and multiline placeholder rows. A flip changes `Look`, so the
+    existing refresh drops shapes and multiline rows as before.
+- **Tests.**
+  - `text_ink.rs`:
+    - `editable_text_follows_the_label_ink_and_an_explicit_colour_wins`;
+    - `a_placeholder_follows_the_placeholder_ink_across_a_flip`, which also checks
+      that an explicit red keeps red at 0.5 in both appearances;
+    - the launch-in-Dark test;
+    - the measured-ink test, which checks 140/255 and 0.5.
+  - `input.rs` placeholder test and `reorder.rs` preview rows: Light value ink.
+  - Mutations, run and restored:
+    - value ink back to black: 4 tests fail;
+    - placeholder back to half the value ink: 3 tests fail.
+- **Gallery.** The gallery picks a registered Light or Dark sheet once per section with
+  `useStyles()` (`useColorScheme`). This adds no per-Text wrappers, and the heap peak
+  is 23.0 MB, under its 24 MiB bound.
+  - The Dark page leaves the native window fill showing.
+  - Cards take NSBox's Dark fill, 40 on the window's 30, probed offscreen
+    (`/tmp/tansy-darktext3/probe/box.swift`; Light reads 249 on 255).
+  - Card accents are mixed halfway to white in Dark.
+  - Fields and Modal dialog panels follow the appearance, and the Popover card uses
+    Popover's default panel.
+  - Chips with their own light fills keep them and keep dark ink: list and hover rows,
+    pressable items, message bubbles, section headers, drop zones, the context-menu
+    area, tooltip and segment tools.
+  - `text-ink.test.tsx` mounts both appearances and checks two things:
+    - every card paints 255 in Light and 40 in Dark;
+    - no Text root or TextInput reads below 3:1 against its composited ancestors in
+      Dark unless it does in Light too.
+  - The Light mount differs from the base only by 88 removed `[0,0,0,255]` keys.
+- **On screen only:**
+  - the value ink against `NSTextField` (expected 39 on white, 221 on 30);
+  - the Dark placeholder (154 on 30);
+  - the gallery in Dark: Outline chevrons, SplitView dividers, card 34's grey 70
+    selection under label ink, Disclosure marks, Modal, Popover and Sheet panels,
+    Table and toolbar;
+  - hover, pressed and selected styles, which the mount does not exercise.

@@ -2699,7 +2699,8 @@ fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
     let rows = preview_rows(&mut window);
     let texts: Vec<_> = rows.iter().map(|(text, _, _)| text.to_string()).collect();
     assert_eq!(texts, ["first", "second", "third"], "{rows:?}");
-    let black = gpui::black().opacity(0.75);
+    // The preview's 0.75 over the unset value's label ink (v51).
+    let ink = crate::selection_colors::TextInks::LIGHT.label.opacity(0.75);
     for (row, (_, origin, color)) in rows.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)] // Three rows.
         let below = px(20.0 * row as f32);
@@ -2708,7 +2709,7 @@ fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
             content.origin + (end - start) + point(px(0.0), below),
             "row {row}"
         );
-        assert_eq!(*color, black, "row {row}");
+        assert_eq!(*color, ink, "row {row}");
     }
     assert_eq!(input_geometry(&mut window), placed);
     window.release(end);

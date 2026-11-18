@@ -39,7 +39,7 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut edit =
         EditState::new_with_multiline("one two three four five six seven\n\nlast", None, true)?;
@@ -130,7 +130,7 @@ fn height_clamps_and_two_widths_reuse_the_wrap_index() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut state = MultilineState::new(config());
     let mut edit = EditState::new_with_multiline("a", None, true)?;
@@ -163,7 +163,7 @@ fn typing_ten_thousand_paragraphs_rewraps_locally_and_retains_shapes() -> TestRe
         &Props::default(),
         Activity::IDLE,
         "",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut edit = EditState::new_with_multiline(
         &"abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz abcde\n".repeat(10_000),
@@ -470,7 +470,7 @@ fn placeholder_wraps_at_the_top_and_disappears_on_typing() -> TestResult {
         &Props::default(),
         Activity::IDLE,
         "one two three four five\nlast",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut edit = EditState::new_with_multiline("", None, true)?;
     let mut state = MultilineState::new(config());
@@ -500,7 +500,7 @@ fn incremental_damage_matches_full_rebuild_after_native_ime_and_undo() -> TestRe
         &Props::default(),
         Activity::IDLE,
         "",
-        crate::selection_colors::TextInks::LIGHT.text,
+        crate::selection_colors::TextInks::LIGHT,
     );
     let mut tree = Tree::new();
     let root = NodeId::new(0)?;

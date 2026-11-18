@@ -1280,7 +1280,7 @@ to restore the launch title and clear the edited dot.
 - `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
 - Text fields inherit through nested Text only.
-- An absent `color` (v51) is not black. A Text whose own style and every enclosing Text leave it unset draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. A TextInput without `color` draws its value, caret and marked-text underline in `NSColor.textColor` (opaque black in Light, opaque white in Dark) and its placeholder at half that alpha. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. Native re-resolves both inks when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.** The window itself, unless the native host sets `Options.background`, is painted in the system window colour of its appearance (white in Light, `[30, 30, 30]` in Dark) and repaints with the inks, so an app with no background of its own needs no text colour; see the version 51 notes.
+- An absent `color` (v51) is not black. A Text whose own style and every enclosing Text leave it unset draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. A TextInput without `color` draws its value, caret and marked-text underline in the same label colour, as an editable `NSTextField` does on screen, and its placeholder in `NSColor.placeholderTextColor` (black at 0.5 in Light, white at 140/255 in Dark); a TextInput with an explicit `color` draws its placeholder in that colour at half its alpha. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. Native re-resolves both inks when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.** The window itself, unless the native host sets `Options.background`, is painted in the system window colour of its appearance (white in Light, `[30, 30, 30]` in Dark) and repaints with the inks, so an app with no background of its own needs no text colour; see the version 51 notes.
 - Opacity multiplies down the ancestor chain.
 - GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis and stretching absolute insets, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
@@ -3318,9 +3318,15 @@ records the contract change in what native draws for it.
   whether a window under System Settings' Increase Contrast resolves it differently
   was not measured, and native reads whatever the window's appearance resolves. Nested Text with no colour
   inherits its parent span's ink, whichever it is. Opacity still multiplies the ink.
-- **TextInput.** A value with no `color` draws in `NSColor.textColor`: opaque black in
-  Light (unchanged) and opaque white in Dark. The caret and the marked-text underline
-  use the same ink, and the placeholder keeps half its alpha.
+- **TextInput.** A value with no `color` draws in the label ink above (black at 216/255
+  in Light, white at 216/255 in Dark), single-line and multiline alike. CUA-6 measured
+  an editable `NSTextField` on screen at 38–39 on white and 221 on 30, the label ink,
+  not the opaque `textColor` an offscreen read suggested. The caret and the
+  marked-text underline use the same ink. The placeholder of an input with no `color`
+  draws in `NSColor.placeholderTextColor`: black at 0.5 in Light (as before; the probe
+  reads 127/255) and white at 140/255 in Dark, 154 on the Dark window as AppKit draws
+  it (it was white at 0.5). An explicit `color` keeps its placeholder at half that
+  colour's alpha in both appearances.
 - **Explicit colours.** Unchanged: `[0, 0, 0, 255]` stays black in Dark. JS sends a
   declared colour as its value and never elides one equal to an old default.
 - **Appearance changes.** Native caches both inks per window, resolved with the

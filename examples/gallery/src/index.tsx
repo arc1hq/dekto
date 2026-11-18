@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -64,9 +64,17 @@ const FIELD_LINE = 18;
 const FIELD_PADDING = 6;
 const FIELD_BORDER = 1;
 
+/** NSBox's Dark fill over the Dark window, read offscreen: 40 on 30. */
+const DARK_CARD = "#282828";
+/** Secondary text on Dark cards, the gallery header's Dark muted grey. */
+const DARK_SECONDARY = "#a8a59c";
+/** A Dark field: the Dark window colour, inset into the card. */
+const DARK_FIELD = "#1e1e1e";
+const DARK_FIELD_BORDER = "#4a4740";
+
 // Every section is a numbered, titled card with its own accent colour, so the same
 // section can be found and compared on screen between two renderers.
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   page: { flexGrow: 1, padding: 12, gap: 10, backgroundColor: "#f4f1ea" },
   header: { gap: 2 },
   title: { fontSize: 20, fontWeight: "bold", color: "#1d1b16" },
@@ -83,7 +91,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 13, fontWeight: "bold" },
   caption: { fontSize: 11, color: "#6b6556" },
-  outlineRow: { height: 22, paddingTop: 4, fontSize: 12, color: "#000000" },
+  outlineRow: { height: 22, paddingTop: 4, fontSize: 12 },
   row: { flexDirection: "row", gap: 6, alignItems: "center" },
   track: {
     flexDirection: "row",
@@ -135,17 +143,13 @@ const styles = StyleSheet.create({
     borderColor: "#c9c2b2",
     borderRadius: 6,
     backgroundColor: "#fffdf8",
-    // A light field in both appearances: pins the pre-v51 black (see ./ink.tsx).
-    color: "#000000",
   },
   fieldFocus: { borderColor: "#5c940d" },
   // A fixed, unshrinking label column: no readout change can move a stepper.
-  stepperValue: { fontSize: 13, width: 120, flexShrink: 0, color: "#000000" },
+  stepperValue: { fontSize: 13, width: 120, flexShrink: 0 },
   // After its stepper, so its changing width moves nothing that sits before it.
-  stepperReadout: { fontSize: 13, color: "#000000" },
+  stepperReadout: { fontSize: 13 },
   stepperField: {
-    // On a light card in both appearances: pins the pre-v51 black (see ./ink.tsx).
-    color: "#000000",
     width: 36,
     fontSize: 13,
     paddingHorizontal: 4,
@@ -173,8 +177,13 @@ const styles = StyleSheet.create({
     borderColor: "#c9c2b2",
     borderRadius: 6,
     backgroundColor: "#fffdf8",
-    color: "#000000",
   },
+  // A Modal's dialog panel.
+  dialog: { backgroundColor: "#ffffff" },
+  body: { fontSize: 14, color: "#212529" },
+  note: { fontSize: 12, color: "#495057" },
+  error: { fontSize: 12, color: "#c92a2a" },
+  mailRow: { fontSize: 12, color: "#2b2a26" },
   messages: { gap: 4, alignItems: "flex-end" },
   message: {
     maxWidth: "85%",
@@ -184,6 +193,45 @@ const styles = StyleSheet.create({
     backgroundColor: "#ebfbee",
   },
 });
+
+/**
+ * The Dark sheet: the page leaves the native window fill (30) showing, cards take
+ * NSBox's Dark fill (40 on 30, read offscreen), body text takes the native label ink
+ * and secondary text a light grey. Chips and fields with their own light fills keep
+ * them; what sits on them keeps its dark ink.
+ */
+const darkStyles = StyleSheet.create({
+  ...lightStyles,
+  page: { flexGrow: 1, padding: 12, gap: 10 },
+  title: { fontSize: 20, fontWeight: "bold" },
+  subtitle: { fontSize: 12, color: DARK_SECONDARY },
+  card: { ...lightStyles.card, backgroundColor: DARK_CARD },
+  // The Dark Sheet panel's fill, so a dialog reads like one.
+  dialog: { backgroundColor: "#2b2b2b" },
+  caption: { fontSize: 11, color: DARK_SECONDARY },
+  listText: { fontSize: 11 },
+  body: { fontSize: 14 },
+  note: { fontSize: 12, color: DARK_SECONDARY },
+  error: { fontSize: 12, color: "#ff6b6b" },
+  mailRow: { fontSize: 12 },
+  track: { ...lightStyles.track, backgroundColor: "#2c3440" },
+  field: {
+    ...lightStyles.field,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
+  stepperField: { ...lightStyles.stepperField, borderColor: DARK_FIELD_BORDER },
+  sectionFilter: {
+    ...lightStyles.sectionFilter,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
+});
+
+/** The gallery sheet for the window's appearance; no scheme reads as Light. */
+function useStyles(): typeof lightStyles | typeof darkStyles {
+  return useColorScheme() === "dark" ? darkStyles : lightStyles;
+}
 
 const accents = {
   flex: "#e8590c",
@@ -204,15 +252,28 @@ const accents = {
   segments: "#7048e8",
 } as const;
 
+/** `accent` mixed halfway to white: the accents and link inks are tuned for white cards. */
+function lifted(accent: string): string {
+  const channel = (offset: number) =>
+    Math.round(
+      (Number.parseInt(accent.slice(offset, offset + 2), 16) + 255) / 2,
+    )
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
 function Card(props: {
   number: number;
   title: string;
   accent: string;
   children: ReactNode;
 }): ReactNode {
+  const styles = useStyles();
+  const accent = styles === darkStyles ? lifted(props.accent) : props.accent;
   return (
-    <View style={[styles.card, { borderColor: props.accent }]}>
-      <Text style={[styles.cardTitle, { color: props.accent }]}>
+    <View style={[styles.card, { borderColor: accent }]}>
+      <Text style={[styles.cardTitle, { color: accent }]}>
         {`${props.number} · ${props.title}`}
       </Text>
       {props.children}
@@ -221,6 +282,7 @@ function Card(props: {
 }
 
 function Button(props: { label: string; onPress: () => void }): ReactNode {
+  const styles = useStyles();
   return (
     <View style={styles.button} onPress={props.onPress}>
       <Text style={styles.buttonLabel}>{props.label}</Text>
@@ -229,6 +291,7 @@ function Button(props: { label: string; onPress: () => void }): ReactNode {
 }
 
 function Chips(props: { colour: string; count?: number }): ReactNode {
+  const styles = useStyles();
   return Array.from({ length: props.count ?? 3 }, (_, index) => (
     <View
       // biome-ignore lint/suspicious/noArrayIndexKey: chips are fixed, positional decoration.
@@ -249,6 +312,7 @@ const justifications = [
 const alignments = ["flex-start", "center", "flex-end", "stretch"] as const;
 
 function FlexSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card
       number={1}
@@ -279,7 +343,7 @@ function FlexSection(): ReactNode {
               borderRadius: 4,
             }}
           >
-            <Text style={styles.caption}>{align}</Text>
+            <Text style={lightStyles.caption}>{align}</Text>
             <View
               style={{
                 height: 10,
@@ -399,6 +463,7 @@ function SizingSection(): ReactNode {
 }
 
 function PaintSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card number={4} title="Backgrounds, borders, radii" accent={accents.paint}>
       <View style={[styles.row, { gap: 10 }]}>
@@ -456,6 +521,7 @@ function PaintSection(): ReactNode {
 }
 
 function OpacitySection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card number={5} title="Opacity stacking" accent={accents.opacity}>
       <View style={[styles.row, { gap: 10 }]}>
@@ -487,13 +553,14 @@ function OpacitySection(): ReactNode {
 }
 
 function TextSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card
       number={6}
       title="Text: runs, sizes, wrapping, alignment"
       accent={accents.text}
     >
-      <Text style={{ fontSize: 14, color: "#212529" }}>
+      <Text style={styles.body}>
         {"Plain, "}
         <Text style={{ color: "#e03131" }}>red</Text>
         {", "}
@@ -501,7 +568,12 @@ function TextSection(): ReactNode {
           medium green
         </Text>
         {", "}
-        <Text style={{ fontWeight: "bold", color: "#1971c2" }}>
+        <Text
+          style={{
+            fontWeight: "bold",
+            color: styles === darkStyles ? lifted("#1971c2") : "#1971c2",
+          }}
+        >
           {"bold blue with a "}
           <Text style={{ color: "#f08c00" }}>nested orange</Text>
           {" run"}
@@ -509,12 +581,10 @@ function TextSection(): ReactNode {
         .
       </Text>
       <View style={styles.row}>
-        <Text style={{ color: "#000000", fontSize: 10 }}>10pt</Text>
-        <Text style={{ color: "#000000", fontSize: 14 }}>14pt</Text>
-        <Text style={{ color: "#000000", fontSize: 20 }}>20pt</Text>
-        <Text style={{ color: "#000000", fontSize: 28, fontWeight: "bold" }}>
-          28pt
-        </Text>
+        <Text style={{ fontSize: 10 }}>10pt</Text>
+        <Text style={{ fontSize: 14 }}>14pt</Text>
+        <Text style={{ fontSize: 20 }}>20pt</Text>
+        <Text style={{ fontSize: 28, fontWeight: "bold" }}>28pt</Text>
       </View>
       {(["start", "center", "end"] as const).map((textAlign) => (
         <Text
@@ -531,14 +601,15 @@ function TextSection(): ReactNode {
           {`${textAlign}-aligned paragraph that wraps across lines inside its card, line height ${textAlign === "center" ? 22 : 16}pt.`}
         </Text>
       ))}
-      <Text style={{ fontSize: 12, color: "#495057" }}>
-        {"Explicit\nline breaks\nstay put."}
-      </Text>
+      <Text style={styles.note}>{"Explicit\nline breaks\nstay put."}</Text>
     </Card>
   );
 }
 
 function PressSection(): ReactNode {
+  const styles = useStyles();
+  const violet = styles === darkStyles ? lifted("#5f3dc4") : "#5f3dc4";
+  const pink = styles === darkStyles ? lifted("#c2255c") : "#c2255c";
   const [pressed, setPressed] = useState("nothing yet");
   const [count, setCount] = useState(0);
   const press = (target: string) => () => {
@@ -561,46 +632,43 @@ function PressSection(): ReactNode {
           </View>
         </View>
       </View>
-      <Text
-        style={{ color: "#000000", fontSize: 13 }}
-        onPress={press("paragraph")}
-      >
+      <Text style={{ fontSize: 13 }} onPress={press("paragraph")}>
         {"Paragraph with "}
         <Text
-          style={{ color: "#5f3dc4", fontWeight: "bold" }}
+          style={{ color: violet, fontWeight: "bold" }}
           onPress={press("first link")}
         >
           first link
         </Text>
         {" and "}
         <Text
-          style={{ color: "#c2255c", fontWeight: "bold" }}
+          style={{ color: pink, fontWeight: "bold" }}
           onPress={press("second link")}
         >
           second link
         </Text>
         {"; elsewhere the paragraph itself."}
       </Text>
-      <Text style={{ color: "#000000", fontSize: 13, textAlign: "center" }}>
+      <Text style={{ fontSize: 13, textAlign: "center" }}>
         {"Centred: "}
         <Text
-          style={[styles.link, { color: "#5f3dc4" }]}
+          style={[styles.link, { color: violet }]}
           onPress={press("centred link")}
         >
           centred link
         </Text>
         {" and "}
         <Text
-          style={[styles.link, { color: "#c2255c" }]}
+          style={[styles.link, { color: pink }]}
           onPress={press("centred second")}
         >
           another
         </Text>
       </Text>
-      <Text style={{ color: "#000000", fontSize: 13, textAlign: "end" }}>
+      <Text style={{ fontSize: 13, textAlign: "end" }}>
         {"End-aligned: "}
         <Text
-          style={[styles.link, { color: "#5f3dc4" }]}
+          style={[styles.link, { color: violet }]}
           onPress={press("end link")}
         >
           end link
@@ -612,6 +680,7 @@ function PressSection(): ReactNode {
 }
 
 function HiddenSection(): ReactNode {
+  const styles = useStyles();
   const [boxHidden, setBoxHidden] = useState(false);
   const [spanHidden, setSpanHidden] = useState(false);
   return (
@@ -637,7 +706,7 @@ function HiddenSection(): ReactNode {
       <Text style={styles.caption}>
         The middle box takes no space when hidden.
       </Text>
-      <Text style={{ color: "#000000", fontSize: 13 }}>
+      <Text style={{ fontSize: 13 }}>
         {"Before "}
         <Text
           hidden={spanHidden}
@@ -700,8 +769,21 @@ const unchangingListRows = (
 );
 
 function ListSection(): ReactNode {
+  const styles = useStyles();
   const [shown, setShown] = useState(true);
   const [edits, setEdits] = useState(0);
+  // Row 0 changes only on an edit: an appearance flip re-renders the card for its
+  // sheet but builds no row.
+  const firstRow = useMemo(
+    () =>
+      listRow(
+        0,
+        edits > 0
+          ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
+          : "Row 0",
+      ),
+    [edits],
+  );
   return (
     <Card
       number={9}
@@ -726,12 +808,7 @@ function ListSection(): ReactNode {
         <ScrollView
           style={{ height: 220, borderWidth: 1, borderColor: "#adb5bd" }}
         >
-          {listRow(
-            0,
-            edits > 0
-              ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
-              : "Row 0",
-          )}
+          {firstRow}
           {unchangingListRows}
         </ScrollView>
       </View>
@@ -755,6 +832,7 @@ const tiles = [
 ];
 
 function ScrollSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card
       number={10}
@@ -798,7 +876,7 @@ function ScrollSection(): ReactNode {
             key={index}
             style={{ padding: 6, backgroundColor: "#e6fcf5", borderRadius: 4 }}
           >
-            <Text style={styles.listText}>{`Outer row ${index + 1}`}</Text>
+            <Text style={lightStyles.listText}>{`Outer row ${index + 1}`}</Text>
           </View>
         ))}
       </ScrollView>
@@ -849,10 +927,10 @@ const hoverRows = (
       <View
         // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
         key={index}
-        style={styles.hoverRow}
-        hoverStyle={styles.hoverRowHover}
+        style={lightStyles.hoverRow}
+        hoverStyle={lightStyles.hoverRowHover}
       >
-        <Text style={styles.listText}>{`Hoverable row ${index}`}</Text>
+        <Text style={lightStyles.listText}>{`Hoverable row ${index}`}</Text>
       </View>
     ))}
   </ScrollView>
@@ -867,6 +945,7 @@ function blockJs(milliseconds: number): void {
 }
 
 function HoverSection(): ReactNode {
+  const styles = useStyles();
   const [presses, setPresses] = useState(0);
   const [stalls, setStalls] = useState(0);
   const [link, setLink] = useState("none yet");
@@ -900,7 +979,7 @@ function HoverSection(): ReactNode {
       <Text style={styles.caption}>
         {`presses ${presses} · stalls ${stalls} · last link: ${link}`}
       </Text>
-      <Text style={{ color: "#000000", fontSize: 13 }}>
+      <Text style={{ fontSize: 13 }}>
         {"Links take a hover colour and the pointer: "}
         <Text
           style={styles.hoverLink}
@@ -921,7 +1000,7 @@ function HoverSection(): ReactNode {
         <Text style={{ cursor: "text", fontWeight: "medium" }}>I-beam</Text>.
       </Text>
       <View style={styles.grow} hoverStyle={styles.growHover}>
-        <Text style={styles.listText}>
+        <Text style={lightStyles.listText}>
           Hover grows this box's vertical padding: a layout overlay.
         </Text>
       </View>
@@ -931,6 +1010,7 @@ function HoverSection(): ReactNode {
 }
 
 function FocusSection(): ReactNode {
+  const styles = useStyles();
   const [focus, setFocus] = useState("none");
   const [blur, setBlur] = useState("none");
   const [lastKey, setLastKey] = useState("key: none");
@@ -991,6 +1071,7 @@ function FocusSection(): ReactNode {
 }
 
 function ControlsSection(): ReactNode {
+  const styles = useStyles();
   const [remember, setRemember] = useState<boolean | "mixed">("mixed");
   const [wifi, setWifi] = useState(false);
   const [volume, setVolume] = useState(50);
@@ -1001,14 +1082,10 @@ function ControlsSection(): ReactNode {
         toggles a focused control. The Switch thumb jumps: no motion yet.
       </Text>
       <Checkbox value={remember} onValueChange={setRemember}>
-        <Text style={{ color: "#000000", fontSize: 13 }}>
-          Remember me (starts mixed)
-        </Text>
+        <Text style={{ fontSize: 13 }}>Remember me (starts mixed)</Text>
       </Checkbox>
       <Switch value={wifi} onValueChange={setWifi}>
-        <Text
-          style={{ color: "#000000", fontSize: 13 }}
-        >{`Wi-Fi ${wifi ? "on" : "off"}`}</Text>
+        <Text style={{ fontSize: 13 }}>{`Wi-Fi ${wifi ? "on" : "off"}`}</Text>
       </Switch>
       <Text style={styles.caption}>{`Controlled Slider: ${volume}`}</Text>
       <Slider
@@ -1025,6 +1102,7 @@ function ControlsSection(): ReactNode {
 }
 
 function ActivitySection(): ReactNode {
+  const styles = useStyles();
   const [animating, setAnimating] = useState(true);
   return (
     <Card number={15} title="ActivityIndicator" accent={accents.controls}>
@@ -1065,6 +1143,7 @@ function ActivitySection(): ReactNode {
 const progressSteps = [0, 0.4, 1.0000001] as const;
 
 function ProgressSection(): ReactNode {
+  const styles = useStyles();
   const [step, setStep] = useState(1);
   const value = progressSteps[step % progressSteps.length] ?? 0;
   return (
@@ -1107,6 +1186,7 @@ const NOTES_MIN_LINES = 3;
 const SHOWN_MESSAGES = 4;
 
 function MultilineSection(): ReactNode {
+  const styles = useStyles();
   const [notes, setNotes] = useState(notesSeed);
   const [messages, setMessages] = useState<readonly string[]>([]);
   const [draft, setDraft] = useState("");
@@ -1158,7 +1238,7 @@ function MultilineSection(): ReactNode {
             key={hidden + index}
             style={styles.message}
           >
-            <Text style={styles.listText}>{message}</Text>
+            <Text style={lightStyles.listText}>{message}</Text>
           </View>
         ))}
       </View>
@@ -1186,6 +1266,7 @@ const hundredThousandRows = Array.from(
 );
 
 function NativeListSection(): ReactNode {
+  const styles = useStyles();
   const [lastPressed, setLastPressed] = useState("none");
   return (
     <Card
@@ -1211,9 +1292,7 @@ function NativeListSection(): ReactNode {
             hoverStyle={{ backgroundColor: "#e7f5ff" }}
             focusStyle={{ borderWidth: 2, borderColor: "#4263eb" }}
           >
-            <Text
-              style={{ color: "#000000", fontSize: 13 }}
-            >{`Row ${item + 1}`}</Text>
+            <Text style={{ fontSize: 13 }}>{`Row ${item + 1}`}</Text>
             <Text style={styles.caption}>Native fixed-extent windowing</Text>
           </Pressable>
         )}
@@ -1286,6 +1365,7 @@ function SectionHeader(props: {
   filter: string;
   onFilter: (text: string) => void;
 }): ReactNode {
+  const styles = useStyles();
   return (
     <View
       style={[
@@ -1333,6 +1413,7 @@ function SectionHeader(props: {
 }
 
 function SectionListSection(): ReactNode {
+  const styles = useStyles();
   const [transparent, setTransparent] = useState(false);
   const [horizontal, setHorizontal] = useState(false);
   const [sticky, setSticky] = useState(true);
@@ -1364,15 +1445,13 @@ function SectionListSection(): ReactNode {
       </Text>
       <View style={{ gap: 2 }}>
         <Switch value={transparent} onValueChange={setTransparent}>
-          <Text style={{ color: "#000000", fontSize: 12 }}>
-            Transparent headers
-          </Text>
+          <Text style={{ fontSize: 12 }}>Transparent headers</Text>
         </Switch>
         <Switch value={horizontal} onValueChange={setHorizontal}>
-          <Text style={{ color: "#000000", fontSize: 12 }}>Horizontal</Text>
+          <Text style={{ fontSize: 12 }}>Horizontal</Text>
         </Switch>
         <Switch value={sticky} onValueChange={setSticky}>
-          <Text style={{ color: "#000000", fontSize: 12 }}>Sticky headers</Text>
+          <Text style={{ fontSize: 12 }}>Sticky headers</Text>
         </Switch>
       </View>
       <View style={styles.row}>
@@ -1468,8 +1547,8 @@ function SectionListSection(): ReactNode {
               pressedStyle={{ backgroundColor: "#d0ebff" }}
               focusStyle={styles.sectionFocus}
             >
-              <Text style={styles.listText}>{`Item ${item + 1}`}</Text>
-              <Text style={styles.caption}>{`pressed ${pressed}`}</Text>
+              <Text style={lightStyles.listText}>{`Item ${item + 1}`}</Text>
+              <Text style={lightStyles.caption}>{`pressed ${pressed}`}</Text>
             </Pressable>
           );
         }}
@@ -1480,6 +1559,7 @@ function SectionListSection(): ReactNode {
 
 /** Explicit labels let the headless gate find the same controls as the screen check. */
 function MenuTrigger(props: { label: string; onOpen: () => void }): ReactNode {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityLabel={props.label}
@@ -1497,6 +1577,7 @@ function MenuTrigger(props: { label: string; onOpen: () => void }): ReactNode {
 }
 
 function MenusSection(): ReactNode {
+  const styles = useStyles();
   const [open, setOpen] = useState<string | null>(null);
   const [context, setContext] = useState({ x: 0, y: 0 });
   const [sidebar, setSidebar] = useState(true);
@@ -1599,7 +1680,7 @@ function MenusSection(): ReactNode {
           borderColor: "#91a7ff",
         }}
       >
-        <Text style={styles.caption}>
+        <Text style={lightStyles.caption}>
           Right-click or Control-click this area, including near its
           right/bottom edge.
         </Text>
@@ -1706,15 +1787,17 @@ function MenusSection(): ReactNode {
             }}
           >
             <View
-              style={{
-                width: 320,
-                padding: 20,
-                gap: 12,
-                borderRadius: 8,
-                backgroundColor: "#ffffff",
-              }}
+              style={[
+                {
+                  width: 320,
+                  padding: 20,
+                  gap: 12,
+                  borderRadius: 8,
+                },
+                styles.dialog,
+              ]}
             >
-              <Text style={pinnedInk}>Menu inside a dialog</Text>
+              <Text>Menu inside a dialog</Text>
               <Menu
                 visible={open === "dialog"}
                 anchor={
@@ -2019,6 +2102,7 @@ const countryChoices = pickerCountries.map((name) => (
 ));
 
 function PickersSection(): ReactNode {
+  const styles = useStyles();
   const [size, setSize] = useState<string | number>("Medium");
   const [placeholder, setPlaceholder] = useState<string | number>("");
   const [country, setCountry] = useState<string | number>("Japan");
@@ -2039,7 +2123,7 @@ function PickersSection(): ReactNode {
       >
         {sizeChoices}
       </Picker>
-      <Text style={pinnedInk}>{`selected: size ${size}`}</Text>
+      <Text>{`selected: size ${size}`}</Text>
       <Picker
         accessibilityLabel="Disabled size"
         enabled={false}
@@ -2047,7 +2131,7 @@ function PickersSection(): ReactNode {
       >
         {sizeChoices}
       </Picker>
-      <Text style={pinnedInk}>selected: disabled Medium</Text>
+      <Text>selected: disabled Medium</Text>
       <Picker
         accessibilityLabel="Optional size"
         placeholder="Choose a size"
@@ -2056,9 +2140,7 @@ function PickersSection(): ReactNode {
       >
         {sizeChoices}
       </Picker>
-      <Text
-        style={pinnedInk}
-      >{`selected: optional ${placeholder || "none"}`}</Text>
+      <Text>{`selected: optional ${placeholder || "none"}`}</Text>
       <Picker
         accessibilityLabel="Country"
         selectedValue={country}
@@ -2066,7 +2148,7 @@ function PickersSection(): ReactNode {
       >
         {countryChoices}
       </Picker>
-      <Text style={pinnedInk}>{`selected: country ${country}`}</Text>
+      <Text>{`selected: country ${country}`}</Text>
       <List
         data={pickerListRows}
         itemExtent={60}
@@ -2074,7 +2156,7 @@ function PickersSection(): ReactNode {
         keyExtractor={(item) => item}
         renderItem={({ item }) => (
           <View style={{ height: 60 }}>
-            <Text style={pinnedInk}>{item}</Text>
+            <Text>{item}</Text>
             <Picker
               accessibilityLabel={`List size ${item}`}
               selectedValue={rowValue}
@@ -2085,9 +2167,9 @@ function PickersSection(): ReactNode {
           </View>
         )}
       />
-      <Text style={pinnedInk}>{`selected: list ${rowValue}`}</Text>
+      <Text>{`selected: list ${rowValue}`}</Text>
       <MenuTrigger label="Open picker dialog" onOpen={() => setDialog(true)} />
-      <Text style={pinnedInk}>{`selected: dialog ${dialogValue}`}</Text>
+      <Text>{`selected: dialog ${dialogValue}`}</Text>
       {dialog && (
         <Modal
           transparent
@@ -2103,15 +2185,17 @@ function PickersSection(): ReactNode {
             }}
           >
             <View
-              style={{
-                width: 320,
-                padding: 20,
-                gap: 12,
-                backgroundColor: "#ffffff",
-                borderRadius: 8,
-              }}
+              style={[
+                {
+                  width: 320,
+                  padding: 20,
+                  gap: 12,
+                  borderRadius: 8,
+                },
+                styles.dialog,
+              ]}
             >
-              <Text style={pinnedInk}>Picker inside a dialog</Text>
+              <Text>Picker inside a dialog</Text>
               <Picker
                 accessibilityLabel="Dialog size"
                 selectedValue={dialogValue}
@@ -2119,7 +2203,7 @@ function PickersSection(): ReactNode {
               >
                 {sizeChoices}
               </Picker>
-              <Text style={pinnedInk}>{`selected: dialog ${dialogValue}`}</Text>
+              <Text>{`selected: dialog ${dialogValue}`}</Text>
               <MenuTrigger
                 label="Close picker dialog"
                 onOpen={() => setDialog(false)}
@@ -2133,6 +2217,7 @@ function PickersSection(): ReactNode {
 }
 
 function MenuBarSection(): ReactNode {
+  const styles = useStyles();
   const [toolbar, setToolbar] = useState(true);
   // As in NSDocument, the document is edited while it has unsaved changes; a
   // further change re-renders without changing any declaration.
@@ -2198,7 +2283,7 @@ function MenuBarSection(): ReactNode {
         window title. The View menu checkmark and the Switch share one state.
       </Text>
       <Switch value={toolbar} onValueChange={setToolbar}>
-        <Text style={{ color: "#000000", fontSize: 13 }}>Show toolbar</Text>
+        <Text style={{ fontSize: 13 }}>Show toolbar</Text>
       </Switch>
       <View hidden={!toolbar} style={styles.track}>
         <Chips colour={accents.focus} count={4} />
@@ -2210,7 +2295,7 @@ function MenuBarSection(): ReactNode {
         />
         <NativeButton title="Save" onPress={() => setChangeCount(0)} />
       </View>
-      <Text style={pinnedInk}>{`Last menu command: ${lastCommand}`}</Text>
+      <Text>{`Last menu command: ${lastCommand}`}</Text>
     </Card>
   );
 }
@@ -2277,7 +2362,7 @@ function AlertSection(): ReactNode {
           )
         }
       />
-      <Text style={pinnedInk}>{`Last result: ${lastResult}`}</Text>
+      <Text>{`Last result: ${lastResult}`}</Text>
     </Card>
   );
 }
@@ -2292,6 +2377,7 @@ function RenameSheetBody(props: {
   onCancel: () => void;
   onDone: () => void;
 }): ReactNode {
+  const styles = useStyles();
   const [size, setSize] = useState<string | number>("Medium");
   const [alertResult, setAlertResult] = useState("none");
   // Sheet's default panel is #2b2b2b in Dark, so this content keeps its own inks
@@ -2367,6 +2453,7 @@ function RenameSheetBody(props: {
 }
 
 function SheetSection(): ReactNode {
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [tall, setTall] = useState(false);
   const [name, setName] = useState("Untitled");
@@ -2384,7 +2471,7 @@ function SheetSection(): ReactNode {
         the Picker and the alert open over it, and Cmd+W stays withdrawn.
       </Text>
       <Checkbox value={tall} onValueChange={setTall}>
-        <Text style={{ color: "#000000", fontSize: 13 }}>Tall content</Text>
+        <Text style={{ fontSize: 13 }}>Tall content</Text>
       </Checkbox>
       <NativeButton
         title="Show sheet"
@@ -2421,6 +2508,7 @@ function SheetSection(): ReactNode {
 }
 
 function ButtonSection(): ReactNode {
+  const styles = useStyles();
   const [presses, setPresses] = useState(0);
   return (
     <Card number={22} title="Button" accent={accents.controls}>
@@ -2443,7 +2531,7 @@ function ButtonSection(): ReactNode {
         disabled
         onPress={() => setPresses(presses + 1)}
       />
-      <Text style={pinnedInk}>{`Button presses: ${presses}`}</Text>
+      <Text>{`Button presses: ${presses}`}</Text>
     </Card>
   );
 }
@@ -2459,6 +2547,7 @@ const initialMessages = Array.from(
 );
 
 function ListScrollingSection(): ReactNode {
+  const styles = useStyles();
   const list = useRef<ListHandle>(null);
   const chat = useRef<ListHandle>(null);
   const sectionList = useRef<SectionListHandle>(null);
@@ -2541,7 +2630,7 @@ function ListScrollingSection(): ReactNode {
         style={{ height: 140, borderWidth: 1, borderColor: accents.scroll }}
         renderItem={({ item }) => (
           <View style={{ padding: 8, backgroundColor: "#ebfbee" }}>
-            <Text style={styles.listText}>{item}</Text>
+            <Text style={lightStyles.listText}>{item}</Text>
           </View>
         )}
       />
@@ -2590,7 +2679,7 @@ function ListScrollingSection(): ReactNode {
               backgroundColor: "#dbe4ff",
             }}
           >
-            <Text style={styles.listText}>{`Section ${section.key}`}</Text>
+            <Text style={lightStyles.listText}>{`Section ${section.key}`}</Text>
           </View>
         )}
         renderItem={({ item, section }) => (
@@ -2619,6 +2708,7 @@ const ARTICLE = [
 ].join("\n\n");
 
 function SelectableTextSection(): ReactNode {
+  const styles = useStyles();
   const [dialog, setDialog] = useState(false);
   const [maps, setMaps] = useState(0);
   const [rows, setRows] = useState(0);
@@ -2628,7 +2718,7 @@ function SelectableTextSection(): ReactNode {
         Drag, double- or triple-click to select. Cmd+C copies; Cmd+A selects the
         whole paragraph.
       </Text>
-      <Text selectable style={{ fontSize: 12, color: "#c92a2a" }}>
+      <Text selectable style={styles.error}>
         Error E1042: the bundle signature does not match the public key.
       </Text>
       <Text selectable style={styles.listText}>
@@ -2679,17 +2769,17 @@ function SelectableTextSection(): ReactNode {
             }}
           >
             <View
-              style={{
-                width: 320,
-                padding: 20,
-                gap: 12,
-                borderRadius: 8,
-                backgroundColor: "#ffffff",
-              }}
+              style={[
+                {
+                  width: 320,
+                  padding: 20,
+                  gap: 12,
+                  borderRadius: 8,
+                },
+                styles.dialog,
+              ]}
             >
-              <Text style={pinnedInk} selectable>
-                Order 7F3K-22Q9 is confirmed.
-              </Text>
+              <Text selectable>Order 7F3K-22Q9 is confirmed.</Text>
               <NativeButton title="Close" onPress={() => setDialog(false)} />
             </View>
           </View>
@@ -2732,6 +2822,7 @@ const tooltipStyles = StyleSheet.create({
 });
 
 function TooltipsSection(): ReactNode {
+  const styles = useStyles();
   // Each press stores a fresh record, so pressing the same tool again re-renders
   // the card with equal declarations and sends no batch.
   const [lastTool, setLastTool] = useState({ name: "none" });
@@ -2756,7 +2847,7 @@ function TooltipsSection(): ReactNode {
           </Pressable>
         ))}
       </View>
-      <Text style={pinnedInk}>{`Last tool: ${lastTool.name}`}</Text>
+      <Text>{`Last tool: ${lastTool.name}`}</Text>
       <View style={styles.row}>
         <Pressable
           accessibilityLabel="Long tooltip"
@@ -2767,7 +2858,7 @@ function TooltipsSection(): ReactNode {
           <Text style={styles.buttonLabel}>Long tooltip</Text>
         </Pressable>
       </View>
-      <Text style={pinnedInk} tooltip="Plain text can carry a tooltip too.">
+      <Text tooltip="Plain text can carry a tooltip too.">
         Hover this sentence for a tooltip on Text.
       </Text>
       <List
@@ -2803,15 +2894,17 @@ function TooltipsSection(): ReactNode {
             }}
           >
             <View
-              style={{
-                width: 280,
-                padding: 20,
-                gap: 12,
-                backgroundColor: "#ffffff",
-                borderRadius: 8,
-              }}
+              style={[
+                {
+                  width: 280,
+                  padding: 20,
+                  gap: 12,
+                  borderRadius: 8,
+                },
+                styles.dialog,
+              ]}
             >
-              <Text style={pinnedInk}>Tooltips inside a dialog</Text>
+              <Text>Tooltips inside a dialog</Text>
               <View style={styles.row}>
                 <Pressable
                   accessibilityLabel="Keep"
@@ -2855,6 +2948,7 @@ function TooltipsSection(): ReactNode {
 }
 
 function HostApisSection(): ReactNode {
+  const styles = useStyles();
   // This small toolbar card owns the subscriptions; Gallery and list cards do not.
   const { width } = useWindowDimensions();
   const scheme = useColorScheme();
@@ -2967,6 +3061,7 @@ const segmentStyles = StyleSheet.create({
 });
 
 function SegmentsSection(): ReactNode {
+  const styles = useStyles();
   const [density, setDensity] = useState(0);
   const [layout, setLayout] = useState(0);
   const [shipping, setShipping] = useState<string | number>("Standard");
@@ -2999,7 +3094,6 @@ function SegmentsSection(): ReactNode {
       </Text>
       <RadioGroup
         accessibilityLabel="Shipping"
-        labelStyle={pinnedInk}
         value={shipping}
         onValueChange={setShipping}
       >
@@ -3009,7 +3103,6 @@ function SegmentsSection(): ReactNode {
       </RadioGroup>
       <RadioGroup
         accessibilityLabel="Alignment"
-        labelStyle={pinnedInk}
         orientation="horizontal"
         value={alignment}
         onValueChange={setAlignment}
@@ -3050,6 +3143,7 @@ function SegmentsSection(): ReactNode {
 }
 
 function FileDropSection(): ReactNode {
+  const styles = useStyles();
   const [outer, setOuter] = useState<FileDropEvent | null>(null);
   const [inner, setInner] = useState<FileDropEvent | null>(null);
   const [latest, setLatest] = useState<FileDropEvent | null>(null);
@@ -3082,7 +3176,7 @@ function FileDropSection(): ReactNode {
           setError("");
         }}
       >
-        <Text style={styles.caption}>{describe("Outer", outer)}</Text>
+        <Text style={lightStyles.caption}>{describe("Outer", outer)}</Text>
         <View
           accessibilityLabel="Inner file drop zone"
           style={{
@@ -3098,7 +3192,7 @@ function FileDropSection(): ReactNode {
             setError("");
           }}
         >
-          <Text style={styles.caption}>{describe("Inner", inner)}</Text>
+          <Text style={lightStyles.caption}>{describe("Inner", inner)}</Text>
         </View>
       </View>
       {first ? (
@@ -3118,6 +3212,7 @@ function FileDropSection(): ReactNode {
 }
 
 function ReorderSection(): ReactNode {
+  const styles = useStyles();
   const [shortRows, setShortRows] = useState(() =>
     Array.from({ length: 8 }, (_, index) => index),
   );
@@ -3200,6 +3295,7 @@ function ReorderSection(): ReactNode {
 }
 
 function PopoverSection(): ReactNode {
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("Untitled");
   const [draft, setDraft] = useState(name);
@@ -3234,11 +3330,9 @@ function PopoverSection(): ReactNode {
           offset={4}
           onRequestClose={() => close("dismissed")}
           accessibilityLabel="Rename"
-          // The gallery stays light in Dark and pins its text black, so its panel
-          // stays white instead of taking the Dark window colour.
-          style={{ width: 240, gap: 8, backgroundColor: "#ffffff" }}
+          style={{ width: 240, gap: 8 }}
         >
-          <Text style={pinnedInk}>Name</Text>
+          <Text>Name</Text>
           <TextInput
             value={draft}
             onChangeText={setDraft}
@@ -3265,16 +3359,14 @@ function PopoverSection(): ReactNode {
 }
 
 function DisclosureSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card number={32} title="Disclosure" accent={accents.controls}>
       <Text style={styles.caption}>
         Type a draft, then collapse and expand Details: the field keeps its
         text. Tab to the header and use Space or Enter to toggle it.
       </Text>
-      <DisclosureGroup
-        title={<Text style={pinnedInk}>Details</Text>}
-        defaultExpanded
-      >
+      <DisclosureGroup title={<Text>Details</Text>} defaultExpanded>
         <TextInput
           defaultValue="This draft survives collapse"
           accessibilityLabel="Disclosure draft"
@@ -3282,17 +3374,15 @@ function DisclosureSection(): ReactNode {
           focusStyle={styles.fieldFocus}
         />
       </DisclosureGroup>
-      <DisclosureGroup
-        title={<Text style={pinnedInk}>Unavailable options</Text>}
-        disabled
-      >
-        <Text style={pinnedInk}>These options are currently unavailable.</Text>
+      <DisclosureGroup title={<Text>Unavailable options</Text>} disabled>
+        <Text>These options are currently unavailable.</Text>
       </DisclosureGroup>
     </Card>
   );
 }
 
 function TabsSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card number={33} title="Tabs" accent={accents.controls}>
       <Text style={styles.caption}>
@@ -3317,14 +3407,12 @@ function TabsSection(): ReactNode {
           {
             key: "preview",
             title: "Preview",
-            children: (
-              <Text style={pinnedInk}>Preview your document here.</Text>
-            ),
+            children: <Text>Preview your document here.</Text>,
           },
           {
             key: "settings",
             title: "Settings",
-            children: <Text style={pinnedInk}>Document settings.</Text>,
+            children: <Text>Document settings.</Text>,
           },
         ]}
       />
@@ -3366,6 +3454,7 @@ const searchNames = [
 ];
 
 function SplitViewSection(): ReactNode {
+  const styles = useStyles();
   const split = useRef<SplitViewHandle>(null);
   const [panes, setPanes] = useState<Record<string, SplitPaneState>>({});
   const [inner, setInner] = useState<Record<string, SplitPaneState>>({});
@@ -3383,7 +3472,7 @@ function SplitViewSection(): ReactNode {
         title="Toggle sidebar"
         onPress={() => split.current?.togglePane("sidebar")}
       />
-      <Text style={pinnedInk}>{`Sidebar collapsed: ${collapsed}`}</Text>
+      <Text>{`Sidebar collapsed: ${collapsed}`}</Text>
       <Text style={styles.caption}>{status(panes)}</Text>
       <SplitView
         ref={split}
@@ -3402,7 +3491,7 @@ function SplitViewSection(): ReactNode {
           collapsible
           onCollapsedChange={setCollapsed}
         >
-          <Text style={pinnedInk}>Sidebar</Text>
+          <Text>Sidebar</Text>
           <Text style={styles.caption}>Drag to collapse</Text>
         </SplitView.Pane>
         <SplitView.Pane id="content" minSize={90}>
@@ -3412,10 +3501,10 @@ function SplitViewSection(): ReactNode {
             onPanesChange={setInner}
           >
             <SplitView.Pane id="editor" minSize={40} defaultSize={140}>
-              <Text style={pinnedInk}>Content editor</Text>
+              <Text>Content editor</Text>
             </SplitView.Pane>
             <SplitView.Pane id="console" minSize={40}>
-              <Text style={pinnedInk}>Console</Text>
+              <Text>Console</Text>
             </SplitView.Pane>
           </SplitView>
         </SplitView.Pane>
@@ -3426,7 +3515,7 @@ function SplitViewSection(): ReactNode {
           maxSize={120}
           holdingPriority={270}
         >
-          <Text style={pinnedInk}>Inspector</Text>
+          <Text>Inspector</Text>
         </SplitView.Pane>
       </SplitView>
       <Text style={styles.caption}>{status(inner)}</Text>
@@ -3450,12 +3539,8 @@ function SearchSection(): ReactNode {
         onSubmit={setSubmitted}
         onClear={() => setClears((count) => count + 1)}
       />
-      <Text
-        style={pinnedInk}
-      >{`Submitted: ${submitted || "none"} · Clears: ${clears}`}</Text>
-      <Text
-        style={pinnedInk}
-      >{`${matches.length} matches: ${matches.join(", ")}`}</Text>
+      <Text>{`Submitted: ${submitted || "none"} · Clears: ${clears}`}</Text>
+      <Text>{`${matches.length} matches: ${matches.join(", ")}`}</Text>
     </Card>
   );
 }
@@ -3488,6 +3573,7 @@ const comboCatalog = comboShades.flatMap((shade) =>
 const COMBO_MATCH_LIMIT = 200;
 
 function ComboBoxSection(): ReactNode {
+  const styles = useStyles();
   const [status, setStatus] = useState("none");
   const [plain, setPlain] = useState("none");
   const [query, setQuery] = useState("");
@@ -3512,7 +3598,7 @@ function ComboBoxSection(): ReactNode {
         onSubmit={(text) => setStatus(`submitted ${text || "nothing"}`)}
         style={{ width: 200 }}
       />
-      <Text style={pinnedInk}>{`Fruit: ${status}`}</Text>
+      <Text>{`Fruit: ${status}`}</Text>
       <ComboBox
         accessibilityLabel="Fruit, no completion"
         placeholder="Fruit (completes off)"
@@ -3521,7 +3607,7 @@ function ComboBoxSection(): ReactNode {
         onSubmit={(text) => setPlain(`submitted ${text || "nothing"}`)}
         style={{ width: 200 }}
       />
-      <Text style={pinnedInk}>{`No completion: ${plain}`}</Text>
+      <Text>{`No completion: ${plain}`}</Text>
       <ComboBox
         accessibilityLabel="Catalogue"
         placeholder="Search 1,000 entries"
@@ -3535,14 +3621,13 @@ function ComboBoxSection(): ReactNode {
         }}
         style={{ width: 240 }}
       />
-      <Text
-        style={pinnedInk}
-      >{`Catalogue: ${matches.length} matches · picked ${picked}`}</Text>
+      <Text>{`Catalogue: ${matches.length} matches · picked ${picked}`}</Text>
     </Card>
   );
 }
 
 function DatePickerSection(): ReactNode {
+  const styles = useStyles();
   const [due, setDue] = useState("2026-11-17");
   const [small, setSmall] = useState("2026-11-17");
   const [bounded, setBounded] = useState("2026-03-19");
@@ -3640,6 +3725,7 @@ const mailFolders: readonly Section<string>[] = [
 ];
 
 function SelectionSection(): ReactNode {
+  const styles = useStyles();
   const [folderSelection, setFolderSelection] = useState<
     ListSelection | readonly string[]
   >(["Inbox"]);
@@ -3691,7 +3777,7 @@ function SelectionSection(): ReactNode {
           )}
           renderItem={({ item }) => (
             <Text
-              style={{ height: 28, padding: 4, fontSize: 12, color: "#000000" }}
+              style={{ height: 28, padding: 4, fontSize: 12 }}
               selectedStyle={{ color: "#ffffff" }}
             >
               {item}
@@ -3714,10 +3800,7 @@ function SelectionSection(): ReactNode {
           style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, height: 240 }}
           renderItem={({ item }) => (
             <View style={{ height: 48, padding: 4, justifyContent: "center" }}>
-              <Text
-                style={{ fontSize: 12, color: "#2b2a26" }}
-                selectedStyle={{ color: "#ffffff" }}
-              >
+              <Text style={styles.mailRow} selectedStyle={{ color: "#ffffff" }}>
                 {`Sender ${item % 100} · Update ${item + 1}`}
               </Text>
               <Text
@@ -3797,6 +3880,7 @@ function branchKeys(items: FileTree): ReadonlySet<string> {
 }
 
 function OutlineSection(): ReactNode {
+  const styles = useStyles();
   const [withTests, setWithTests] = useState(true);
   const [expanded, setExpanded] = useState(NO_EXPANDED);
   const [selected, setSelected] = useState<string | null>(null);
@@ -3856,6 +3940,7 @@ function minutesText(value: number): string {
 }
 
 function StepperSection(): ReactNode {
+  const styles = useStyles();
   const [copies, setCopies] = useState(1);
   const [minutes, setMinutes] = useState(30);
   const [minutesDraft, setMinutesDraft] = useState(minutesText(30));
@@ -4038,6 +4123,7 @@ function widthReadout(widths: Readonly<Record<string, number>>): string {
 }
 
 function TableSection(): ReactNode {
+  const styles = useStyles();
   const table = useRef<TableHandle>(null);
   const [sorted, setSorted] = useState<{
     data: readonly number[];
@@ -4179,6 +4265,7 @@ function Gallery(): ReactNode {
 }
 
 function GalleryPage(): ReactNode {
+  const styles = useStyles();
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
       <View style={styles.header}>

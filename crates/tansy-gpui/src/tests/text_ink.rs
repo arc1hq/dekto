@@ -1,5 +1,6 @@
 //! Protocol v51: text that declares no colour paints in the window's label ink, an editable
-//! value in its text ink, both re-resolved natively on an appearance change without a
+//! value too (CUA-6: `AppKit`'s editable field draws `labelColor`, not `textColor`) and its
+//! placeholder in the placeholder ink, all re-resolved natively on an appearance change without a
 //! commit, while any explicit colour (black included) wins at every nesting depth. A window
 //! whose options set no background fills with the system window colour of the same palette
 //! (DARK-TEXT-2), so the fill and the ink flip together.
@@ -30,6 +31,7 @@ const INPUT: u64 = 65607;
 const BLACK_INPUT: u64 = 65608;
 const MULTILINE: u64 = 65606;
 const PLACEHOLDER_INPUT: u64 = 65620;
+const RED_PLACEHOLDER_INPUT: u64 = 65621;
 const LAUNCH_TEXT: u64 = 65600;
 const LAUNCH_RAW: u64 = 65601;
 
@@ -300,7 +302,7 @@ fn caret_ink(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> Option<Hsl
 }
 
 #[::core::prelude::v1::test]
-fn editable_text_follows_the_text_ink_and_an_explicit_colour_wins() -> TestResult {
+fn editable_text_follows_the_label_ink_and_an_explicit_colour_wins() -> TestResult {
     let mut app = TestAppContext::single();
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let (entity, cx) = window(&mut app, &palette);
@@ -319,15 +321,15 @@ fn editable_text_follows_the_text_ink_and_an_explicit_colour_wins() -> TestResul
     // Tab focuses the first input, the multiline one, so it paints a caret.
     cx.simulate_keystrokes("tab");
     cx.run_until_parked();
-    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::LIGHT.text));
+    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::LIGHT.label));
     assert_eq!(input_ink(cx, &entity, BLACK_INPUT), Some(gpui::black()));
-    assert_eq!(caret_ink(cx, &entity), Some(TextInks::LIGHT.text));
+    assert_eq!(caret_ink(cx, &entity), Some(TextInks::LIGHT.label));
     palette.set(dark());
     flip(cx, &entity);
-    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::DARK.text));
-    assert_ne!(TextInks::DARK.text, TextInks::LIGHT.text);
+    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::DARK.label));
+    assert_ne!(TextInks::DARK.label, TextInks::LIGHT.label);
     assert_eq!(input_ink(cx, &entity, BLACK_INPUT), Some(gpui::black()));
-    assert_eq!(caret_ink(cx, &entity), Some(TextInks::DARK.text));
+    assert_eq!(caret_ink(cx, &entity), Some(TextInks::DARK.label));
     Ok(())
 }
 
@@ -352,18 +354,35 @@ fn the_appearance_picks_the_measured_inks_and_system_members_replace_them() {
     );
     let rgba = gpui::Rgba::from(TextInks::DARK.label);
     assert_eq!((rgba.r, rgba.g, rgba.b), (1.0, 1.0, 1.0));
+    // CUA-6: `AppKit`'s Dark placeholder is white at 140/255 (154 on 30); Light keeps
+    // the pre-v51 black at 0.5.
+    let placeholder = gpui::Rgba::from(TextInks::DARK.placeholder);
     assert_eq!(
-        gpui::Rgba::from(TextInks::DARK.text).a.to_bits(),
-        1.0_f32.to_bits()
+        (placeholder.r, placeholder.g, placeholder.b),
+        (1.0, 1.0, 1.0)
     );
+    assert!((placeholder.a - 140.0 / 255.0).abs() < 1e-6);
+    let light_placeholder = gpui::Rgba::from(TextInks::LIGHT.placeholder);
+    assert_eq!(
+        (
+            light_placeholder.r,
+            light_placeholder.g,
+            light_placeholder.b
+        ),
+        (0.0, 0.0, 0.0)
+    );
+    assert!((light_placeholder.a - 0.5).abs() < 1e-6);
 }
 
-fn placeholder_input() -> Op {
+fn placeholder_input(node: u64, color: Option<Color>) -> Op {
     let mut props = TextInputProps::default();
-    *props.props.style = sized(200.0, 40.0);
+    *props.props.style = Style {
+        color,
+        ..sized(200.0, 40.0)
+    };
     props.placeholder = "hint".into();
     Op::Create {
-        id: id(PLACEHOLDER_INPUT),
+        id: id(node),
         kind: Kind::TextInput(Box::new(props)),
     }
 }
@@ -386,46 +405,52 @@ fn a_window_launched_in_dark_creates_text_in_dark_inks() -> TestResult {
             append(0, LAUNCH_TEXT),
             input(INPUT, None, false),
             append(0, INPUT),
-            placeholder_input(),
+            placeholder_input(PLACEHOLDER_INPUT, None),
             append(0, PLACEHOLDER_INPUT),
         ],
     )?;
     assert_eq!(inks(cx, &entity, LAUNCH_TEXT), [TextInks::DARK.label]);
-    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::DARK.text));
+    assert_eq!(input_ink(cx, &entity, INPUT), Some(TextInks::DARK.label));
     assert_eq!(
         input_ink(cx, &entity, PLACEHOLDER_INPUT),
-        Some(TextInks::DARK.text.opacity(0.5))
+        Some(TextInks::DARK.placeholder)
     );
     Ok(())
 }
 
-/// The placeholder keeps its muted alpha of the value's ink and follows a flip.
+/// An unset placeholder paints in the placeholder ink of each appearance and follows a
+/// flip; an explicit colour's placeholder stays that colour at half alpha in both.
 #[::core::prelude::v1::test]
-fn a_placeholder_follows_the_text_ink_across_a_flip() -> TestResult {
+fn a_placeholder_follows_the_placeholder_ink_across_a_flip() -> TestResult {
     let mut app = TestAppContext::single();
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let (entity, cx) = window(&mut app, &palette);
     commit(
         cx,
         &entity,
-        vec![placeholder_input(), append(0, PLACEHOLDER_INPUT)],
+        vec![
+            placeholder_input(PLACEHOLDER_INPUT, None),
+            append(0, PLACEHOLDER_INPUT),
+            placeholder_input(RED_PLACEHOLDER_INPUT, Some(RED)),
+            append(0, RED_PLACEHOLDER_INPUT),
+        ],
     )?;
-    let painted = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            entity
-                .read(cx)
-                .renderer
-                .painted_input(id(PLACEHOLDER_INPUT))
-        })
+    let painted = |cx: &mut VisualTestContext, node: u64| {
+        cx.update(|_, cx| entity.read(cx).renderer.painted_input(id(node)))
     };
-    let light = painted(cx).ok_or("placeholder painted")?;
+    let red_muted = crate::style::color(RED).opacity(0.5);
+    let light = painted(cx, PLACEHOLDER_INPUT).ok_or("placeholder painted")?;
     assert!(light.placeholder);
-    assert_eq!(light.color, TextInks::LIGHT.text.opacity(0.5));
+    assert_eq!(light.color, TextInks::LIGHT.placeholder);
+    let light_red = painted(cx, RED_PLACEHOLDER_INPUT).ok_or("red placeholder painted")?;
+    assert_eq!(light_red.color, red_muted);
     palette.set(dark());
     flip(cx, &entity);
-    let dark_painted = painted(cx).ok_or("placeholder repainted")?;
+    let dark_painted = painted(cx, PLACEHOLDER_INPUT).ok_or("placeholder repainted")?;
     assert!(dark_painted.placeholder);
-    assert_eq!(dark_painted.color, TextInks::DARK.text.opacity(0.5));
+    assert_eq!(dark_painted.color, TextInks::DARK.placeholder);
+    let dark_red = painted(cx, RED_PLACEHOLDER_INPUT).ok_or("red placeholder repainted")?;
+    assert_eq!(dark_red.color, red_muted);
     Ok(())
 }
 
