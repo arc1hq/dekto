@@ -6,7 +6,7 @@
 //! never commits back, so each test runs as if JS were blocked.
 use super::{COMBOBOX_INPUTS, SharedSnapshot, Snapshot, actions::ActionTarget};
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, fixtures::append, id};
 use gpui::{
     Bounds, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
     accesskit::{self, Action, HasPopup, Role},
@@ -33,10 +33,6 @@ const FIRST: u64 = 65_541;
 const ROWS: u64 = 3;
 /// The host Group every page-level node is published under in a test snapshot.
 const HOST: u64 = 1;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
 
 fn sized(width: f64, height: f64) -> Result<Style, Box<dyn Error>> {
     Ok(Style {
@@ -186,13 +182,6 @@ impl Fixture {
             .into(),
         )?)));
         Ok(ops)
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 

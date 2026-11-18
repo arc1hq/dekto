@@ -1,4 +1,5 @@
 //! Consumer-visible table names and unchanged list selection semantics.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
 use gpui::accesskit::{Action, Role};
@@ -161,22 +162,26 @@ fn append_rows(ops: &mut Vec<Op>, values: &[&str], count: u64) -> TestResult {
 }
 
 struct Harness {
-    view: gpui::Entity<Surface>,
-    cx: gpui::VisualTestContext,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let (view, cx) =
-            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-        let mut cx = cx.clone();
-        commit(&mut cx, &view, ops)?;
-        Ok(Self { view, cx })
+        let mut harness = Self {
+            base: TestWindow::open(app),
+        };
+        harness.commit(ops)?;
+        Ok(harness)
     }
 
+    /// A consumer tree over the window's viewport, unlike [`TestWindow::accessibility`],
+    /// whose viewport is empty.
     fn consumer(&mut self) -> accesskit_consumer::Tree {
+        let entity = self.entity.clone();
         let update = self.cx.update(|window, cx| {
-            let surface = self.view.read(cx);
+            let surface = entity.read(cx);
             surface.renderer.accessibility_update(
                 &surface.tree,
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
@@ -187,13 +192,13 @@ impl Harness {
     }
 
     fn counts(&mut self) -> (u64, u64) {
-        self.cx
-            .update(|_, cx| self.view.read(cx).renderer.table_accessibility_counts())
+        self.read(|surface| surface.renderer.table_accessibility_counts())
     }
 
     fn cache(&mut self, repeats: usize) -> (u64, String) {
+        let entity = self.entity.clone();
         self.cx.update(|window, cx| {
-            self.view.update(cx, |surface, _| {
+            entity.update(cx, |surface, _| {
                 let shared = SharedSnapshot::default();
                 let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
                 let before = surface.renderer.counters().a11y_builds;
@@ -272,7 +277,7 @@ fn joined_names_preserve_children_headers_splitters_and_selection() -> TestResul
         Some("Name: report.pdf, Size: 3 KB, Kind: PDF")
     );
     assert_eq!(node(&tree, row(3)).children().count(), 0);
-    let weak = harness.view.downgrade();
+    let weak = harness.entity.downgrade();
     harness.cx.update(|window, cx| {
         crate::application::accessibility_action(
             &weak,
@@ -304,17 +309,13 @@ fn empty_titles_cells_and_declared_row_names() -> TestResult {
         node(&harness.consumer(), row(0)).label().as_deref(),
         Some("report.pdf, Kind: PDF")
     );
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::Patch {
-            id: id(row(0)),
-            props: PropsPatch {
-                accessibility: Some(Box::new(Patch::Set(label("Explicit")?))),
-                ..Default::default()
-            },
-        }],
-    )?;
+    harness.commit(vec![Op::Patch {
+        id: id(row(0)),
+        props: PropsPatch {
+            accessibility: Some(Box::new(Patch::Set(label("Explicit")?))),
+            ..Default::default()
+        },
+    }])?;
     assert_eq!(
         node(&harness.consumer(), row(0)).label().as_deref(),
         Some("Explicit")
@@ -363,17 +364,13 @@ fn title_patch_builds_once_and_only_names_published_rows() -> TestResult {
     assert_eq!(name, "Name: file");
     let before = harness.counts();
     assert_eq!(harness.cache(1).0, 0);
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::Patch {
-            id: id(PANE),
-            props: PropsPatch {
-                accessibility: Some(Box::new(Patch::Set(label("Filename")?))),
-                ..Default::default()
-            },
-        }],
-    )?;
+    harness.commit(vec![Op::Patch {
+        id: id(PANE),
+        props: PropsPatch {
+            accessibility: Some(Box::new(Patch::Set(label("Filename")?))),
+            ..Default::default()
+        },
+    }])?;
     let (builds, _) = harness.cache(1);
     assert_eq!(builds, 1);
     let after = harness.counts();

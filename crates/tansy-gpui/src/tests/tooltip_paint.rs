@@ -2,16 +2,16 @@
 //! drawn after everything else in the frame, records no hit region and is shaped once per showing.
 use super::{Key, MAX_ROWS, Shaped, drawn_copy, layout_box};
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, fixtures::append, id};
 use gpui::{
     Bounds, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext, point,
     px, size,
 };
 use std::{rc::Rc, time::Duration};
 use tansy_core::{
-    Accessibility, AccessibilityText, Batch, Finite, Kind, Layer, Length, ModalLayer, NodeId,
-    NonNegative, Op, PROTOCOL_VERSION, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
-    PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Style, Tree,
+    Accessibility, AccessibilityText, Batch, Finite, Kind, Layer, Length, ModalLayer, NonNegative,
+    Op, PROTOCOL_VERSION, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
+    PopoverNavigation, PopoverSide, Props, PropsPatch, Style, Tree,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -23,10 +23,6 @@ const OWNER: u64 = 65536;
 const BELOW: u64 = 65537;
 
 const LAYER: u64 = 65538;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test ID")
-}
 
 fn sized(width: f64, height: f64) -> Style {
     let points = |value| Length::Points(NonNegative::new(value).expect("test length"));
@@ -56,13 +52,6 @@ fn create(node: u64, props: Props) -> Op {
     Op::Create {
         id: id(node),
         kind: Kind::View(props),
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 

@@ -3,15 +3,16 @@
 //! and `SetValue` moving it as a drag would without collapsing a pane.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::id;
+use crate::tests::support::{TestWindow, test_window_harness};
 use gpui::{
-    Bounds, Entity, TestAppContext, VisualTestContext,
+    Bounds, TestAppContext, VisualTestContext,
     accesskit::{self, Action, Orientation, Role},
 };
-use std::{cell::RefCell, error::Error, rc::Rc};
+use std::error::Error;
 use tansy_core::{
-    Accessibility, Batch, Direction, Event, EventKind, Kind, Length, NodeId, NonNegative, Op,
-    Patch, Props, PropsPatch, Split, SplitPane, SplitPaneRequest, Style, Tree, ViewDeclarations,
+    Accessibility, Direction, EventKind, Kind, Length, NonNegative, Op, Patch, Props, PropsPatch,
+    Split, SplitPane, SplitPaneRequest, Style, ViewDeclarations,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -25,10 +26,6 @@ const SECOND: u64 = 65_538;
 const THIRD: u64 = 65_539;
 
 const OPEN: f64 = f64::INFINITY;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
 
 fn number(value: f64) -> NonNegative {
     NonNegative::new(value).expect("fixture size")
@@ -140,59 +137,22 @@ fn hide(node: u64, hidden: bool) -> Op {
     }
 }
 
-type Events = Rc<RefCell<Vec<Event>>>;
-
 struct Window {
-    entity: Entity<Surface>,
-    cx: VisualTestContext,
-    events: Events,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Events = Rc::default();
-        let sink = Rc::clone(&events);
-        let (entity, cx) = app.add_active_window_view(|window, cx| {
-            window.set_scale_factor(1.0);
-            let mut tree = Tree::default();
-            tree.add_root(id(0)).expect("test root");
-            Surface::new(
-                tree,
-                id(0),
-                crate::Options::default().background,
-                Rc::new(move |event| sink.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut window = Self {
-            entity,
-            cx: cx.clone(),
-            events,
-        };
-        window.commit(ops)?;
-        Ok(window)
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            entity.update(cx, |surface, cx| {
-                surface.apply(
-                    Batch {
-                        version: tansy_core::PROTOCOL_VERSION,
-                        ops,
-                    },
-                    cx,
-                )
-            })
-        })?;
-        self.cx.run_until_parked();
-        Ok(())
+        let mut base = TestWindow::open_scaled(app, 1.0).parking();
+        base.commit(ops)?;
+        Ok(Self { base })
     }
 
     /// Performs `action` on divider `index` through the production listener path,
-    /// which draws the frame it requests.
+    /// which draws the frame it requests. Unlike [`TestWindow::act`] it targets a
+    /// divider, not a node, and settles the executor after.
     fn act(&mut self, index: u16, action: AccessibilityAction) {
         let weak = self.entity.downgrade();
         self.cx.update(|window, cx| {
@@ -208,16 +168,7 @@ impl Window {
     }
 
     fn consumer(&mut self) -> accesskit_consumer::Tree {
-        let entity = self.entity.clone();
-        let update = self.cx.update(|window, cx| {
-            let surface = entity.read(cx);
-            surface.renderer.accessibility_update(
-                &surface.tree,
-                Bounds::default(),
-                window.scale_factor(),
-            )
-        });
-        accesskit_consumer::Tree::new(update, false)
+        accesskit_consumer::Tree::new(self.accessibility(), false)
     }
 
     /// Pane `node`'s native size and collapse.
@@ -514,11 +465,12 @@ fn redraw_divider_ax_actions_draw_without_input() -> TestResult {
         (AccessibilityAction::Decrement, 200.0),
     ] {
         let before = window
+            .base
             .cx
-            .update(|_, cx| window.entity.read(cx).renderer.frames());
+            .update(|_, cx| window.base.entity.read(cx).renderer.frames());
         window.act(0, action);
-        window.cx.update(|_, cx| {
-            let surface = window.entity.read(cx);
+        window.base.cx.update(|_, cx| {
+            let surface = window.base.entity.read(cx);
             assert_eq!(surface.renderer.frames(), before + 1);
             assert_eq!(
                 surface

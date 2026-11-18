@@ -1,9 +1,10 @@
 //! Native Stepper geometry and chrome through the production element in GPUI's test
 //! window: intrinsic frame, device-rounded halves, the face, divider, chevrons, pressed
 //! half and focus ring, and the work a value change or a plain tree costs.
+use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
-use gpui::{Hsla, Pixels, VisualTestContext};
+use gpui::{Hsla, Pixels};
 use std::cell::Cell;
 use tansy_core::{Edges, Opacity, Overflow, Overlay, Patch, PropsPatch, SliderProps, StepperProps};
 
@@ -18,53 +19,16 @@ const STEPPER: u64 = 65_538;
 const LIGHT: StepperColors = SelectionColors::FALLBACK.stepper;
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let (entity, cx) =
-            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        Ok(Self { entity, cx })
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.entity.read(cx)))
-    }
-
-    fn press(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn drag(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn release(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn key(&mut self, name: &str) {
-        let keystroke = gpui::Keystroke {
-            key: name.to_owned(),
-            ..Default::default()
-        };
-        self.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        Ok(Self {
+            base: TestWindow::new(app, ops)?,
+        })
     }
 
     /// Solid-filled scene quads of the latest frame in `color`, in logical points.
@@ -114,25 +78,8 @@ impl Window {
         })
     }
 
-    /// Paths of the latest recording: bounds, clip and colour.
-    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
-        self.read(|surface| surface.renderer.recorded_paths())
-    }
-
     fn records(&mut self) -> usize {
         self.read(|surface| surface.renderer.stepper_records())
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.read(|surface| surface.renderer.frames())
-    }
-
-    fn counters(&mut self) -> crate::retained::Counters {
-        self.read(|surface| surface.renderer.counters())
-    }
-
-    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
-        self.read(|surface| surface.renderer.painted_bounds(id(node)))
     }
 
     fn divider(&mut self, node: u64) -> Option<Pixels> {
@@ -144,30 +91,13 @@ impl Window {
         })
     }
 
-    fn value(&mut self, node: u64) -> Option<f64> {
-        self.read(|surface| {
-            surface
-                .tree
-                .stepper_state(id(node))
-                .map(tansy_core::StepperState::value)
-        })
-    }
-
+    /// Notifies the view so the next frame redraws it. Unlike [`TestWindow::redraw`]
+    /// it neither refreshes the window nor settles the executor.
     fn redraw(&mut self) {
+        let entity = self.entity.clone();
         self.cx
-            .update(|_, cx| self.entity.update(cx, |_, cx| cx.notify()));
+            .update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
     }
-}
-
-/// Scene `bounds` drawn at `scale`, in logical points.
-fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
-    Bounds::new(
-        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
-        size(
-            px(bounds.size.width.0 / scale),
-            px(bounds.size.height.0 / scale),
-        ),
-    )
 }
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -437,24 +367,24 @@ fn the_pressed_half_follows_the_held_accessor() -> TestResult {
     // at the maximum only its lower half point keeps the idle colour, at 0 its upper.
     let line_at_max = bounds(13.0, 23.0, 14.0, 0.5);
     let line_at_min = bounds(13.0, 22.5, 14.0, 0.5);
-    window.press(20.0, 15.0);
+    window.press((20.0, 15.0));
     // 0 → 1 reaches the non-wrapping maximum: repeat stops, the half stays pressed.
-    assert_eq!(window.value(STEPPER), Some(1.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(1.0));
     assert_eq!(window.fills(LIGHT.pressed), [upper]);
     // Leaving the half pauses the hold and shows the idle divider.
-    window.drag(60.0, 15.0);
+    window.drag((60.0, 15.0));
     assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
-    window.drag(20.0, 12.0);
+    window.drag((20.0, 12.0));
     assert_eq!(window.fills(LIGHT.pressed), [upper]);
     // Moving into the other half never changes direction: nothing shows pressed.
-    window.drag(20.0, 30.0);
+    window.drag((20.0, 30.0));
     assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
-    window.release(20.0, 30.0);
+    window.release((20.0, 30.0));
     assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
-    window.press(20.0, 30.0);
-    assert_eq!(window.value(STEPPER), Some(0.0));
+    window.press((20.0, 30.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(0.0));
     assert_eq!(window.fills(LIGHT.pressed), [lower]);
-    window.release(20.0, 30.0);
+    window.release((20.0, 30.0));
     assert_eq!(window.fills(LIGHT.pressed), [line_at_min]);
     Ok(())
 }
@@ -484,9 +414,9 @@ fn a_disabled_stepper_draws_lighter_opaque_colours_and_never_shows_pressed_or_ri
         paths.iter().map(|path| path.2).collect::<Vec<_>>(),
         [LIGHT.disabled_ink]
     );
-    window.press(20.0, 15.0);
+    window.press((20.0, 15.0));
     window.key("tab");
-    assert_eq!(window.value(STEPPER), Some(0.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(0.0));
     assert!(window.fills(LIGHT.pressed).is_empty());
     assert!(window.rings(LIGHT.ring).is_empty());
     Ok(())
@@ -497,8 +427,8 @@ fn the_ring_shows_only_for_keyboard_visible_focus() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = mounted(&mut app, StepperProps::default())?;
     assert!(window.rings(LIGHT.ring).is_empty());
-    window.press(20.0, 15.0);
-    window.release(20.0, 15.0);
+    window.press((20.0, 15.0));
+    window.release((20.0, 15.0));
     // Pointer focus alone draws no ring.
     assert!(window.rings(LIGHT.ring).is_empty());
     window.key("tab");
@@ -596,7 +526,7 @@ fn a_native_value_change_repaints_without_layout_or_restyle() -> TestResult {
     window.key("tab");
     let (frames, before) = (window.frames(), window.counters());
     window.key("up");
-    assert_eq!(window.value(STEPPER), Some(1.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(1.0));
     assert!(window.frames() > frames);
     let work = window.counters() - before;
     assert_eq!(work.styled, 0);
@@ -621,8 +551,8 @@ fn an_appearance_switch_recolours_without_other_input() -> TestResult {
     palette.set(dark);
     let frames = window.frames();
     // Same callback as observe_window_appearance, which the test window cannot fire.
-    window.cx.update(|gpui_window, cx| {
-        window.entity.update(cx, |surface, cx| {
+    window.base.cx.update(|gpui_window, cx| {
+        window.base.entity.update(cx, |surface, cx| {
             surface.refresh_selection_colors(gpui_window, cx);
         });
     });
@@ -806,8 +736,8 @@ fn a_held_repeat_dims_the_arrow_on_the_frame_it_reaches_the_bound() -> TestResul
         },
     )?;
     assert_eq!(inks(&mut window), [LIGHT.ink, LIGHT.disabled_ink]);
-    window.press(20.0, 15.0);
-    assert_eq!(window.value(STEPPER), Some(1.0));
+    window.press((20.0, 15.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(1.0));
     assert_eq!(inks(&mut window), [LIGHT.ink]);
     let frames = window.frames();
     // The repeat timer is the only input: its step to the maximum draws the dimmed Up
@@ -817,7 +747,7 @@ fn a_held_repeat_dims_the_arrow_on_the_frame_it_reaches_the_bound() -> TestResul
         .executor()
         .advance_clock(std::time::Duration::from_millis(500));
     window.cx.run_until_parked();
-    assert_eq!(window.value(STEPPER), Some(2.0));
+    assert_eq!(window.stepper_value(STEPPER), Some(2.0));
     assert_eq!(window.frames(), frames + 1);
     assert_eq!(inks(&mut window), [LIGHT.disabled_ink, LIGHT.ink]);
     assert_eq!(
@@ -828,7 +758,7 @@ fn a_held_repeat_dims_the_arrow_on_the_frame_it_reaches_the_bound() -> TestResul
         window.fills(LIGHT.pressed),
         [bounds(10.0, 10.0, 20.0, 13.0)]
     );
-    window.release(20.0, 15.0);
+    window.release((20.0, 15.0));
     assert_eq!(inks(&mut window), [LIGHT.disabled_ink, LIGHT.ink]);
     Ok(())
 }
@@ -862,7 +792,7 @@ fn a_js_value_request_across_a_bound_flips_the_dim_in_its_commit() -> TestResult
         window.commit(vec![Op::SetStepperValue(Box::new(
             tansy_core::StepperValueRequest::new(id(STEPPER), revision, value)?,
         ))])?;
-        assert_eq!(window.value(STEPPER), Some(value));
+        assert_eq!(window.stepper_value(STEPPER), Some(value));
         assert_eq!(inks(&mut window), expected, "{value}");
     }
     Ok(())

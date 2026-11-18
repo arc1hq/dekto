@@ -1,16 +1,13 @@
 //! Protocol v49: `selected_style` on a focus group's selected cell applies natively
 //! while the group holds focus in the active window, with no batch from JS.
-use crate::tests::OpenActive;
-use crate::{
-    application::Surface,
-    selection_colors::{SelectionColors, TestReader},
-};
-use gpui::{Entity, Hsla, TestAppContext, VisualTestContext};
+use crate::selection_colors::{SelectionColors, TestReader};
+use crate::tests::support::{TestWindow, test_window_harness};
+use crate::tests::{fixtures::append, id, points};
+use gpui::{Hsla, TestAppContext};
 use std::{error::Error, rc::Rc};
 use tansy_core::{
     Accessibility, AccessibilityState, Batch, Color, FocusGroup, FocusGroupActivation,
-    FocusGroupOrientation, Kind, Length, Modifiers, NodeId, NonNegative, Op, Patch, Props,
-    PropsPatch, Style, Tree,
+    FocusGroupOrientation, Kind, Modifiers, Op, Patch, Props, PropsPatch, Style,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -36,25 +33,10 @@ const ACCENT: Color = Color {
     a: 255,
 };
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).expect("test dimension"))
-}
-
 fn create(value: u64, props: Props) -> Op {
     Op::Create {
         id: id(value),
         kind: Kind::View(props),
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 
@@ -109,24 +91,11 @@ fn cell(selected: bool) -> Props {
     }
 }
 
-fn test_surface(window: &mut gpui::Window, cx: &mut gpui::Context<Surface>) -> Surface {
-    window.set_scale_factor(1.0);
-    let mut tree = Tree::default();
-    tree.add_root(id(0)).expect("test root");
-    Surface::new(
-        tree,
-        id(0),
-        crate::Options::default().background,
-        Rc::new(|_| {}),
-        window,
-        cx,
-    )
+struct Harness {
+    base: TestWindow,
 }
 
-struct Harness {
-    cx: VisualTestContext,
-    view: Entity<Surface>,
-}
+test_window_harness!(Harness);
 
 impl Harness {
     fn new() -> Self {
@@ -134,10 +103,8 @@ impl Harness {
         app.update(|cx| {
             cx.set_global(TestReader(Rc::new(|_| SelectionColors::FALLBACK)));
         });
-        let (view, cx) = app.add_active_window_view(test_surface);
         Self {
-            cx: cx.clone(),
-            view,
+            base: TestWindow::open_scaled(&mut app, 1.0),
         }
     }
 
@@ -169,38 +136,13 @@ impl Harness {
         Ok(harness)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
-                surface.apply(
-                    Batch {
-                        version: tansy_core::PROTOCOL_VERSION,
-                        ops,
-                    },
-                    cx,
-                )
-            })
-        })?;
-        Ok(())
-    }
-
-    fn update(&mut self, update: impl FnOnce(&mut crate::retained::Renderer, &mut Tree)) {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
-                update(&mut surface.renderer, &mut surface.tree);
-                cx.notify();
-            });
-        });
-    }
-
     fn focus(&mut self, node: u64) {
         self.update(|renderer, tree| renderer.change_focus(tree, Some(id(node)), false));
     }
 
     fn active(&mut self, node: u64) -> bool {
-        self.cx.update(|_, cx| {
-            self.view
-                .read(cx)
+        self.read(|surface| {
+            surface
                 .renderer
                 .interaction
                 .selection_styles
@@ -246,8 +188,9 @@ fn selected_cell_is_accent_only_while_its_group_holds_focus_in_the_active_window
     });
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).renderer.focus.target),
+            .update(|_, cx| harness.base.entity.read(cx).renderer.focus.target),
         Some(id(CELL + 1))
     );
     assert!(harness.active(CELL + 1));
@@ -265,8 +208,9 @@ fn selected_cell_is_accent_only_while_its_group_holds_focus_in_the_active_window
     harness.update(|_, _| {});
     assert!(!harness.active(CELL + 1));
     let handle = harness
+        .base
         .cx
-        .update(|_, cx| harness.view.read(cx).focus_handle.clone());
+        .update(|_, cx| harness.base.entity.read(cx).focus_handle.clone());
     harness.cx.update(|window, cx| window.focus(&handle, cx));
     harness.update(|_, _| {});
     assert!(harness.active(CELL + 1));
@@ -344,8 +288,9 @@ fn tab_onto_a_declared_entry_keeps_the_accent_on_the_selected_cell() -> TestResu
     assert_eq!(harness.quads(ACCENT), 0);
     let target = |harness: &mut Harness| {
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).renderer.focus.target)
+            .update(|_, cx| harness.base.entity.read(cx).renderer.focus.target)
     };
     for reverse in [true, false] {
         harness.update(|renderer, tree| {
@@ -379,8 +324,9 @@ fn tab_onto_a_declared_entry_keeps_the_accent_on_the_selected_cell() -> TestResu
             },
         }])?;
         let layout_dirty = harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).renderer.layout_dirty());
+            .update(|_, cx| harness.base.entity.read(cx).renderer.layout_dirty());
         assert!(!layout_dirty);
         assert_eq!(target(&mut harness), Some(id(CELL)));
         assert!(harness.active(CELL + 1));
@@ -481,8 +427,14 @@ fn a_tree_that_never_declares_the_overlay_builds_no_table() -> TestResult {
         append(GROUP, CELL),
     ])?;
     harness.focus(CELL);
-    let (declared, rows) = harness.cx.update(|_, cx| {
-        let styles = &harness.view.read(cx).renderer.interaction.selection_styles;
+    let (declared, rows) = harness.base.cx.update(|_, cx| {
+        let styles = &harness
+            .base
+            .entity
+            .read(cx)
+            .renderer
+            .interaction
+            .selection_styles;
         (styles.declared, styles.rows.len())
     });
     assert!(!declared);
@@ -569,8 +521,8 @@ fn a_text_cell_flips_its_text_colour_and_fill_with_emphasis() -> TestResult {
         renderer.set_surface_focused(true);
     });
     let ink = |harness: &mut Harness| {
-        harness.cx.update(|_, cx| {
-            let surface = harness.view.read(cx);
+        harness.base.cx.update(|_, cx| {
+            let surface = harness.base.entity.read(cx);
             let paragraph = crate::paragraph::styled(
                 surface.tree.get(id(CELL + 1)).expect("test paragraph"),
                 crate::selection_colors::TextInks::LIGHT.label,
@@ -650,9 +602,10 @@ fn a_group_cell_change_keeps_an_unrelated_lists_stamp() -> TestResult {
     ])?;
     harness.focus(CELL);
     let stamped = |harness: &mut Harness, owner: super::RowOwner| {
-        harness.cx.update(|_, cx| {
+        harness.base.cx.update(|_, cx| {
             harness
-                .view
+                .base
+                .entity
                 .read(cx)
                 .renderer
                 .interaction

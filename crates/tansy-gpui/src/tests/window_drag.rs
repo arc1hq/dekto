@@ -3,9 +3,12 @@
 //! disarm rule, layers, full screen and a blocked JS queue. Platform calls go to a
 //! recorder installed through `window_drag::Controls`, because the test window does
 //! not implement window moves.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use crate::retained::window_drag::{CLAIM_VISITS, Controls, Recorded};
-use gpui::{MouseDownEvent, MouseUpEvent, VisualTestContext};
 use tansy_core::{
     Direction, DividerDrag, ItemExtent, Layer, ListAxis, ListConfig, ListExtent, ModalLayer,
     Overlay, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
@@ -245,11 +248,11 @@ fn view_patch(node: u64, patch: ViewPatch) -> Op {
 }
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
     control: Rc<Recorded>,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(
@@ -257,19 +260,11 @@ impl Harness {
         ops: Vec<Op>,
         titlebar: Titlebar,
     ) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
+        let mut base = TestWindow::open(app).parking();
         let control = Rc::new(Recorded::default());
         let installed = control.clone();
-        cx.update(|window, cx| {
+        let entity = base.entity.clone();
+        base.cx.update(|window, cx| {
             cx.set_global(Controls(installed));
             entity.update(cx, |surface, cx| {
                 surface.install_environment(
@@ -290,55 +285,15 @@ impl Harness {
                 Ok::<_, tansy_core::EnvironmentError>(())
             })
         })?;
-        commit(&mut cx, &entity, ops)?;
-        cx.run_until_parked();
-        let mut harness = Self {
-            entity,
-            cx,
-            events,
-            control,
-        };
+        base.commit(ops)?;
+        let mut harness = Self { base, control };
         harness.posted();
         Ok(harness)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)?;
-        self.cx.run_until_parked();
-        Ok(())
-    }
-
-    fn down(&mut self, (x, y): (f32, f32), clicks: usize) {
-        self.cx.simulate_event(MouseDownEvent {
-            button: MouseButton::Left,
-            position: point(px(x), px(y)),
-            modifiers: Modifiers::default(),
-            click_count: clicks,
-            first_mouse: false,
-        });
-    }
-
-    fn press(&mut self, at: (f32, f32)) {
-        self.down(at, 1);
-    }
-
-    fn drag(&mut self, (x, y): (f32, f32)) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn hover(&mut self, (x, y): (f32, f32)) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
-    }
-
-    fn release(&mut self, (x, y): (f32, f32)) {
-        self.cx.simulate_event(MouseUpEvent {
-            button: MouseButton::Left,
-            position: point(px(x), px(y)),
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        });
+    /// A primary-button press of `clicks` clicks at `at`.
+    fn down(&mut self, at: (f32, f32), clicks: usize) {
+        self.press_with(at, clicks, Modifiers::default(), MouseButton::Left);
     }
 
     /// Press at `at`, drag 10 points right and release there.
@@ -357,23 +312,12 @@ impl Harness {
     }
 
     fn armed(&mut self) -> bool {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.window_drag_armed())
-    }
-
-    fn focus(&mut self) -> Option<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.blocking_test_focus_target())
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.entity.read(cx)))
+        self.read(|surface| surface.renderer.window_drag_armed())
     }
 
     /// Short labels of every event delivered since the last call.
     fn posted(&mut self) -> Vec<String> {
-        self.events
-            .take()
+        self.take_events()
             .iter()
             .map(|event| {
                 let node = event.node.get();
@@ -506,7 +450,7 @@ fn nodes_no_press_step_takes_claim_through_to_the_toolbar() -> TestResult {
         harness.release((at.0 + 8.0, at.1 + 60.0));
         assert_eq!(harness.moves(), 1, "{name}");
         assert_eq!(harness.posted(), Vec::<String>::new(), "{name}");
-        assert_eq!(harness.focus(), None, "{name}");
+        assert_eq!(harness.blocking_focus_target(), None, "{name}");
     }
     Ok(())
 }
@@ -815,7 +759,7 @@ fn a_claim_keeps_focus_and_posts_nothing() -> TestResult {
     harness.drag((300.0, 40.0));
     harness.release((300.0, 40.0));
     assert_eq!(harness.moves(), 1);
-    assert_eq!(harness.focus(), Some(id(OTHER)));
+    assert_eq!(harness.blocking_focus_target(), Some(id(OTHER)));
     assert_eq!(harness.posted(), Vec::<String>::new());
     Ok(())
 }
@@ -950,7 +894,7 @@ fn a_disabled_control_in_a_region_takes_the_press_and_moves_nothing() -> TestRes
     harness.release((20.0, 70.0));
     assert_eq!(harness.moves(), 0);
     assert_eq!(harness.posted(), Vec::<String>::new());
-    assert_eq!(harness.focus(), None);
+    assert_eq!(harness.blocking_focus_target(), None);
     // A second click on it is no titlebar double-click either.
     harness.down((10.0, 10.0), 2);
     harness.release((10.0, 10.0));

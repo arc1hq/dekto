@@ -3,16 +3,15 @@
 //! estimated and windowed rows (hidden rows and unmounted placeholders included), the
 //! `reorder` event and its `to` convention, every cancel, the `drag` pin of range
 //! requests and the frame a drag paints.
+use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{Hsla, Pixels, Point, ScrollDelta, ScrollEvent, VisualTestContext};
+use gpui::{Hsla, Pixels, Point, ScrollDelta, ScrollEvent};
 use tansy_core::{
     Color, EstimatedItemExtent, ItemExtent, Layer, ListAxis, ListConfig, ListExtent, ListRowKind,
     ListRowMetadata, ListRowsRequest, ListRun, ListSplice, ModalLayer, Patch, PopoverAlign,
     PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, PropsPatch,
     Reorder, ReorderInput,
 };
-
-type View = gpui::Entity<Surface>;
 
 /// The logical rows before and after a drag's gap.
 type GapRows = (Option<u32>, Option<u32>);
@@ -152,28 +151,18 @@ fn patch(node: u64, props: PropsPatch) -> Op {
 }
 
 struct Window {
-    view: View,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let view = window.root(&mut app).expect("new test window has a root");
-        let mut cx = VisualTestContext::from_window(window.into(), &app);
-        commit(&mut cx, &view, ops)?;
-        events.borrow_mut().clear();
-        Ok(Self { view, cx, events })
+        let mut base = TestWindow::open_sized(&mut app, size(px(640.0), px(480.0)));
+        base.commit(ops)?;
+        base.events.borrow_mut().clear();
+        Ok(Self { base })
     }
 
     /// A fixed 20-point list of `rows` mounted rows.
@@ -186,48 +175,30 @@ impl Window {
         )?)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.view, ops)
-    }
-
     /// The window point `y` points down the list's box, 50 points in.
     fn list(&mut self, y: f32) -> Result<Point<Pixels>, Box<dyn Error>> {
-        let bounds = painted(&mut self.cx, &self.view, id(LIST)).ok_or("list not painted")?;
+        let bounds = self.painted(LIST).ok_or("list not painted")?;
         Ok(bounds.origin + point(px(50.0), px(y)))
-    }
-
-    fn press(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-    }
-
-    /// A move with the primary button held.
-    fn drag(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
-    }
-
-    fn release(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     }
 
     /// Presses at list point `from`, drags 4 points down and on to `to`, releases
     /// there, and returns what the gesture posted.
     fn gesture(&mut self, from: f32, to: f32) -> Result<Vec<Event>, Box<dyn Error>> {
-        self.take();
+        self.take_events();
         let start = self.list(from)?;
         self.press(start);
         self.drag(start + point(px(0.0), px(4.0)));
         let end = self.list(to)?;
         self.drag(end);
         self.release(end);
-        Ok(self.take())
+        Ok(self.take_events())
     }
 
+    /// One key down or up through the renderer's key path, posting the focus events it
+    /// causes. Unlike [`TestWindow::key`] it bypasses GPUI's key dispatch.
     fn key(&mut self, name: &str, down: bool) {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
+        self.base.cx.update(|_, cx| {
+            self.base.entity.update(cx, |surface, cx| {
                 surface.renderer.key(
                     &mut surface.tree,
                     name,
@@ -244,21 +215,9 @@ impl Window {
         });
     }
 
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
-    }
-
     /// `None` without a session; else whether it drags and the rows around its gap.
     fn probe(&mut self) -> Option<(bool, Option<GapRows>)> {
         self.read(|surface| surface.renderer.reorder_probe())
-    }
-
-    fn take(&mut self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
-    }
-
-    fn pressed(&mut self) -> Vec<NodeId> {
-        self.read(|surface| surface.renderer.pressed())
     }
 
     /// Every quad of the latest frame with its solid fill, in logical points.
@@ -268,22 +227,7 @@ impl Window {
             window
                 .painted_quads()
                 .into_iter()
-                .map(|quad| {
-                    let logical = |value: gpui::ScaledPixels| px(value.0 / scale);
-                    (
-                        Bounds {
-                            origin: point(
-                                logical(quad.bounds.origin.x),
-                                logical(quad.bounds.origin.y),
-                            ),
-                            size: size(
-                                logical(quad.bounds.size.width),
-                                logical(quad.bounds.size.height),
-                            ),
-                        },
-                        quad.background.as_solid(),
-                    )
-                })
+                .map(|quad| (logical(quad.bounds, scale), quad.background.as_solid()))
                 .collect()
         })
     }
@@ -332,7 +276,7 @@ fn a_release_inside_the_threshold_is_an_ordinary_press() -> TestResult {
     assert_eq!(window.probe(), Some((false, None)));
     assert_eq!(window.pressed().last(), Some(&id(row(1))));
     window.release(near);
-    let events = window.take();
+    let events = window.take_events();
     assert_eq!(presses(&events), [id(row(1))]);
     assert!(reorders(&events).is_empty());
     assert_eq!(window.probe(), None);
@@ -349,7 +293,7 @@ fn past_the_threshold_the_press_becomes_a_drag_that_completes_no_press() -> Test
     assert!(window.pressed().is_empty(), "the drag ended the press");
     // Dropped where it started: the order is unchanged, so nothing is posted.
     window.release(start);
-    let events = window.take();
+    let events = window.take_events();
     assert!(presses(&events).is_empty());
     assert!(reorders(&events).is_empty());
     assert_eq!(window.probe(), None);
@@ -389,7 +333,7 @@ fn gaps_follow_row_midpoints_and_clamp_at_the_ends() -> TestResult {
     let events = window.gesture(70.0, 25.0)?;
     assert_eq!(reorders(&events), [moved(row(3), 3, 1)]);
     // Beside the list (outside its cross extent) there is no gap.
-    window.take();
+    window.take_events();
     let start = window.list(30.0)?;
     window.press(start);
     window.drag(start + point(px(0.0), px(4.0)));
@@ -397,7 +341,7 @@ fn gaps_follow_row_midpoints_and_clamp_at_the_ends() -> TestResult {
     window.drag(beside);
     assert_eq!(window.probe(), Some((true, None)));
     window.release(beside);
-    assert!(reorders(&window.take()).is_empty());
+    assert!(reorders(&window.take_events()).is_empty());
     Ok(())
 }
 
@@ -590,7 +534,7 @@ fn cancelled(cancel: &str) -> TestResult {
     assert!(!previews(&window.quads()), "{cancel}: the preview is gone");
     window.drag(end);
     window.release(end);
-    let events = window.take();
+    let events = window.take_events();
     assert!(reorders(&events).is_empty(), "{cancel}: {events:?}");
     assert!(presses(&events).is_empty(), "{cancel}: {events:?}");
     Ok(())
@@ -650,10 +594,10 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
         window.drag(start + point(px(0.0), px(10.0)));
     }
     assert_eq!(window.probe().map(|(active, _)| active), Some(dragging));
-    window.take();
+    window.take_events();
     if command {
-        window.cx.update(|_, cx| {
-            window.view.update(cx, |surface, _| {
+        window.base.cx.update(|_, cx| {
+            window.base.entity.update(cx, |surface, _| {
                 for down in [true, false] {
                     surface.renderer.key(
                         &mut surface.tree,
@@ -677,7 +621,7 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
         window.key("escape", false);
         assert_eq!(window.probe(), None);
     }
-    let events = window.take();
+    let events = window.take_events();
     assert!(
         !events
             .iter()
@@ -699,7 +643,7 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
         window.key("escape", false);
         assert!(
             !window
-                .take()
+                .take_events()
                 .iter()
                 .any(|event| event.kind == EventKind::RequestClose)
         );
@@ -708,14 +652,14 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
     window.key("escape", true);
     assert!(
         window
-            .take()
+            .take_events()
             .iter()
             .any(|event| event.node == id(OUTER_LAYER) && event.kind == EventKind::RequestClose)
     );
     let end = window.list(95.0)?;
     window.drag(end);
     window.release(end);
-    assert!(reorders(&window.take()).is_empty());
+    assert!(reorders(&window.take_events()).is_empty());
     Ok(())
 }
 
@@ -737,15 +681,17 @@ fn the_source_is_tracked_across_an_insert_above_it() -> TestResult {
     let end = window.list(95.0)?;
     window.drag(end);
     window.release(end);
-    assert_eq!(reorders(&window.take()), [moved(row(1), 2, 4)]);
+    assert_eq!(reorders(&window.take_events()), [moved(row(1), 2, 4)]);
     Ok(())
 }
 
 #[test]
 fn a_drag_dims_its_source_and_marks_the_gap() -> TestResult {
     let mut window = Window::fixed(5, false)?;
-    let list = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let list =
+        painted(&mut window.base.cx, &window.base.entity, id(LIST)).ok_or("list not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
     let fill = crate::style::color(FILL);
     let fill_of = |quads: &[(Bounds<Pixels>, Option<Hsla>)]| {
         quads
@@ -832,17 +778,18 @@ fn a_dragged_source_outside_the_range_is_pinned_and_skips_the_travel_rule() -> T
         }
         ops.push(declaration(100_000, 300, true)?);
         let mut window = Window::open(ops)?;
-        let list = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
+        let list = painted(&mut window.base.cx, &window.base.entity, id(LIST))
+            .ok_or("list not painted")?;
         let start = list.origin + point(px(50.0), px(5.5));
         window.press(start);
         if drag {
             window.drag(start + point(px(0.0), px(4.0)));
             assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
         }
-        window.take();
+        window.take_events();
         // Ten points of travel, well under a viewport: row 5 leaves the range.
         wheel(&mut window, start, 10.0);
-        let posted = ranges(&window.take());
+        let posted = ranges(&window.take_events());
         if drag {
             assert_eq!(posted.len(), 1, "{posted:?}");
             let range = posted.first().ok_or("no range")?;
@@ -881,9 +828,9 @@ fn keyboard_move_reveals_after_commit_once_and_pointer_session_blocks_it() -> Te
     let at = window.list(90.0)?;
     window.press(at);
     window.release(at);
-    window.take();
+    window.take_events();
     option_arrow(&mut window, "down");
-    let events = window.take();
+    let events = window.take_events();
     assert_eq!(
         reorders(&events),
         [(
@@ -917,9 +864,10 @@ fn keyboard_move_reveals_after_commit_once_and_pointer_session_blocks_it() -> Te
             before: id(row(6)),
         },
     ])?;
-    let bounds =
-        painted(&mut window.cx, &window.view, id(row(4))).ok_or("moved focus row not painted")?;
-    let list = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
+    let bounds = painted(&mut window.base.cx, &window.base.entity, id(row(4)))
+        .ok_or("moved focus row not painted")?;
+    let list =
+        painted(&mut window.base.cx, &window.base.entity, id(LIST)).ok_or("list not painted")?;
     assert!(bounds.bottom() <= list.bottom());
     let at = window.list(10.0)?;
     window.cx.simulate_event(ScrollEvent {
@@ -930,14 +878,14 @@ fn keyboard_move_reveals_after_commit_once_and_pointer_session_blocks_it() -> Te
         ..ScrollEvent::default()
     });
     window.commit(vec![view(ADDED, Props::default()), append(0, ADDED)])?;
-    let bounds = painted(&mut window.cx, &window.view, id(row(4)));
+    let bounds = painted(&mut window.base.cx, &window.base.entity, id(row(4)));
     assert!(bounds.is_none_or(|bounds| bounds.bottom() > list.bottom()));
     // An armed pointer gesture reserves reorder input until released.
     let at = window.list(30.0)?;
     window.press(at);
-    window.take();
+    window.take_events();
     option_arrow(&mut window, "down");
-    assert!(reorders(&window.take()).is_empty());
+    assert!(reorders(&window.take_events()).is_empty());
     window.release(at);
     Ok(())
 }
@@ -1032,8 +980,10 @@ fn page_in(parent: u64, layer: Vec<Op>, cover: bool) -> Result<Vec<Op>, Box<dyn 
 /// preview: the row's box moved by the pointer's travel, at 0.75 opacity, drawn after
 /// every quad it overlaps (the cover included), then gone after the drop.
 fn preview_above_cover(mut window: Window) -> TestResult {
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
-    let cover = painted(&mut window.cx, &window.view, id(COVER)).ok_or("cover not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
+    let cover =
+        painted(&mut window.base.cx, &window.base.entity, id(COVER)).ok_or("cover not painted")?;
     let start = window.list(30.0)?;
     window.press(start);
     window.drag(start + point(px(0.0), px(4.0)));
@@ -1141,7 +1091,8 @@ fn the_preview_multiplies_ancestor_opacity() -> TestResult {
         false,
     )?;
     let mut window = Window::open(ops)?;
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
     let start = window.list(30.0)?;
     window.press(start);
     window.drag(start + point(px(0.0), px(4.0)));
@@ -1198,7 +1149,8 @@ fn dragged_out_of_window(
         ops.push(declaration(rows, mounted, true)?);
     }
     let mut window = Window::open(ops)?;
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
     let start = window.list(30.0)?;
     window.press(start);
     let end = start + point(px(0.0), px(4.0));
@@ -1403,7 +1355,8 @@ fn the_preview_leaves_the_source_in_place() -> TestResult {
         },
         append(row(1), INPUT),
     ])?;
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
     let input = |window: &mut Window| {
         window.read(|surface| {
             surface
@@ -1421,7 +1374,7 @@ fn the_preview_leaves_the_source_in_place() -> TestResult {
     assert!(previews(&window.quads()));
     // The frame's stamps and the input's one placement stay where the row is.
     assert_eq!(
-        painted(&mut window.cx, &window.view, id(row(1))),
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))),
         Some(source)
     );
     assert_eq!(input(&mut window), Some(placed));
@@ -1440,7 +1393,7 @@ fn review_escape_cancels_an_armed_reorder() -> TestResult {
     let end = window.list(95.0)?;
     window.drag(end);
     window.release(end);
-    let events = window.take();
+    let events = window.take_events();
     assert!(
         reorders(&events).is_empty(),
         "Escape must cancel before the threshold too: {events:?}"
@@ -1468,7 +1421,8 @@ fn review_gap_follows_list_relocation_at_still_pointer() -> TestResult {
             ..PropsPatch::default()
         },
     )])?;
-    let relocated = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
+    let relocated =
+        painted(&mut window.base.cx, &window.base.entity, id(LIST)).ok_or("list not painted")?;
     assert_eq!(
         relocated.origin.y,
         start.y + px(15.0),
@@ -1494,7 +1448,7 @@ fn review_gap_follows_list_relocation_at_still_pointer() -> TestResult {
         }]
     );
     window.release(end);
-    let events = window.take();
+    let events = window.take_events();
     assert_eq!(
         reorders(&events),
         vec![(
@@ -1720,7 +1674,7 @@ mod pointer_selection {
                     count: if drag { 2 } else { 1 }
                 }]
             );
-            assert_eq!(reorders(&window.take()).len(), usize::from(drag));
+            assert_eq!(reorders(&window.take_events()).len(), usize::from(drag));
         }
         Ok(())
     }
@@ -1729,7 +1683,7 @@ mod pointer_selection {
     fn double_action_follows_snapshot_and_control_click_changes_nothing() -> TestResult {
         let mut window = selectable(SelectionMode::Multiple, true, false)?;
         down(&mut window, 25.0, Modifiers::default(), 2)?;
-        let events = window.take();
+        let events = window.take_events();
         let selection = events
             .iter()
             .position(|event| matches!(event.kind, EventKind::SelectionChange(_)))
@@ -1755,7 +1709,7 @@ mod pointer_selection {
             selected(&mut window),
             [SelectionRange { start: 1, count: 1 }]
         );
-        assert!(!window.take().iter().any(|event| matches!(
+        assert!(!window.take_events().iter().any(|event| matches!(
             event.kind,
             EventKind::RowAction(_) | EventKind::SelectionChange(_)
         )));
@@ -1891,7 +1845,7 @@ mod pointer_selection {
         assert_eq!(endpoints(&mut window), before);
         assert!(
             !window
-                .take()
+                .take_events()
                 .iter()
                 .any(|event| matches!(event.kind, EventKind::RowAction(_)))
         );
@@ -1919,7 +1873,7 @@ mod pointer_selection {
         assert_eq!(endpoints(&mut window), (None, None));
         assert!(
             !window
-                .take()
+                .take_events()
                 .iter()
                 .any(|event| matches!(event.kind, EventKind::RowAction(_)))
         );
@@ -1938,7 +1892,7 @@ mod pointer_selection {
                 Some(2),
             )?,
         ))])?;
-        let events = window.take();
+        let events = window.take_events();
         assert!(events.iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(change) if change.sync && change.cursor == Some(2))));
         window.commit(vec![Op::ListRows(Box::new(ListRowsRequest::new(
             id(LIST),
@@ -1951,7 +1905,7 @@ mod pointer_selection {
                 insert: 1,
             }]),
         )?))])?;
-        assert!(window.take().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(change) if !change.sync && change.rows_revision == 2)));
+        assert!(window.take_events().iter().any(|event| matches!(&event.kind, EventKind::SelectionChange(change) if !change.sync && change.rows_revision == 2)));
         Ok(())
     }
     #[test]
@@ -2032,7 +1986,7 @@ mod pointer_selection {
             },
             append(0, INPUT),
         ])?;
-        let outside = painted(&mut window.cx, &window.view, id(INPUT))
+        let outside = painted(&mut window.base.cx, &window.base.entity, id(INPUT))
             .ok_or("input not painted")?
             .center();
         window.press(outside);
@@ -2041,9 +1995,9 @@ mod pointer_selection {
             window.read(|surface| surface.renderer.focus_target()),
             Some(id(INPUT))
         );
-        window.take();
+        window.take_events();
         click(&mut window, 1, Modifiers::default())?;
-        let events = window.take();
+        let events = window.take_events();
         let focus_events: Vec<_> = events
             .iter()
             .filter(|event| matches!(event.kind, EventKind::Blur | EventKind::Focus))
@@ -2092,7 +2046,7 @@ mod pointer_selection {
         )])?;
         window.press(outside);
         window.release(outside);
-        window.take();
+        window.take_events();
         click(&mut window, 1, Modifiers::default())?;
         assert_eq!(
             window.read(|surface| surface.renderer.focus_target()),
@@ -2100,7 +2054,7 @@ mod pointer_selection {
         );
         assert!(
             !window
-                .take()
+                .take_events()
                 .iter()
                 .any(|event| matches!(event.kind, EventKind::Blur | EventKind::Focus))
         );
@@ -2158,7 +2112,7 @@ mod pointer_selection {
             selected(&mut window),
             [SelectionRange { start: 0, count: 2 }]
         );
-        assert!(reorders(&window.take()).is_empty());
+        assert!(reorders(&window.take_events()).is_empty());
         Ok(())
     }
 }
@@ -2195,8 +2149,8 @@ mod keyboard_selection {
     }
 
     fn focus(window: &mut Window, target: u64) {
-        window.cx.update(|_, cx| {
-            window.view.update(cx, |surface, _| {
+        window.base.cx.update(|_, cx| {
+            window.base.entity.update(cx, |surface, _| {
                 surface.renderer.budget_focus(&surface.tree, id(target));
                 surface.renderer.focus_events();
             });
@@ -2204,8 +2158,8 @@ mod keyboard_selection {
     }
 
     fn key(window: &mut Window, name: &str, modifiers: Modifiers, repeat: bool) -> bool {
-        window.cx.update(|_, cx| {
-            window.view.update(cx, |surface, cx| {
+        window.base.cx.update(|_, cx| {
+            window.base.entity.update(cx, |surface, cx| {
                 let consumed = surface.renderer.key_with_character(
                     &mut surface.tree,
                     &gpui::Keystroke {
@@ -2331,7 +2285,7 @@ mod keyboard_selection {
     #[test]
     fn production_dispatch_changes_selection_and_delivers_key_up() -> TestResult {
         let mut window = open(SelectionMode::Multiple, ListAxis::Vertical, 4, 4)?;
-        window.take();
+        window.take_events();
         let keystroke = gpui::Keystroke {
             key: "down".to_owned(),
             ..gpui::Keystroke::default()
@@ -2343,7 +2297,7 @@ mod keyboard_selection {
         });
         window.cx.simulate_event(gpui::KeyUpEvent { keystroke });
         assert_eq!(state(&mut window).2, Some(0));
-        let events = window.take();
+        let events = window.take_events();
         let kinds: Vec<_> = events
             .iter()
             .filter_map(|event| match event.kind {
@@ -2360,7 +2314,7 @@ mod keyboard_selection {
     #[test]
     fn select_all_is_one_range_and_queue_needs_no_responder() -> TestResult {
         let mut window = open(SelectionMode::Multiple, ListAxis::Vertical, 100_000, 1)?;
-        window.take();
+        window.take_events();
         assert!(key(
             &mut window,
             "a",
@@ -2377,7 +2331,7 @@ mod keyboard_selection {
                 count: 100_000
             }]
         );
-        let events = window.take();
+        let events = window.take_events();
         assert!(matches!(
             events.first().map(|event| &event.kind),
             Some(EventKind::KeyDown { .. })
@@ -2410,7 +2364,7 @@ mod keyboard_selection {
                 .map_or(0.0, |offset| offset.y))
                 > 1_999_000.0
         );
-        assert!(window.take().iter().any(|event| matches!(&event.kind, EventKind::ListRange(range) if range.start() <= 99_999 && range.end() > 99_999)));
+        assert!(window.take_events().iter().any(|event| matches!(&event.kind, EventKind::ListRange(range) if range.start() <= 99_999 && range.end() > 99_999)));
         let selected = state(&mut window);
         for name in ["home", "pagedown", "pageup", "end"] {
             let before = window.read(|surface| {
@@ -2465,7 +2419,7 @@ mod keyboard_selection {
             },
             false
         ));
-        assert_eq!(reorders(&window.take()).len(), 1);
+        assert_eq!(reorders(&window.take_events()).len(), 1);
         assert!(state(&mut window).0.is_empty());
         focus(&mut window, LIST);
         assert!(!key(
@@ -2591,7 +2545,7 @@ type InputGeometry = (
 );
 
 fn input_geometry(window: &mut Window) -> InputGeometry {
-    let view = window.view.clone();
+    let view = window.entity.clone();
     window.cx.update(|gpui_window, cx| {
         view.update(cx, |surface, _| {
             let origin = surface
@@ -2746,7 +2700,8 @@ fn the_in_place_dim_multiplies_onto_an_animated_opacity() -> TestResult {
         false,
         &transition(1.0)?,
     )?)?;
-    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let source =
+        painted(&mut window.base.cx, &window.base.entity, id(row(1))).ok_or("row not painted")?;
     let start = window.list(30.0)?;
     window.press(start);
     window.drag(start + point(px(0.0), px(4.0)));
@@ -2836,8 +2791,8 @@ fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
     let start = window.list(5.0)?;
     window.press(start);
     assert!(window.read(|surface| surface.renderer.reorder_probe().is_some()));
-    window.cx.update(|_, cx| {
-        window.view.update(cx, |surface, _| {
+    window.base.cx.update(|_, cx| {
+        window.base.entity.update(cx, |surface, _| {
             assert_eq!(
                 surface.tree.select_rows(
                     id(outline),
@@ -2850,11 +2805,11 @@ fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
             surface.renderer.budget_focus(&surface.tree, id(outline));
         });
     });
-    window.take();
+    window.take_events();
     window.key("right", true);
     assert!(
         !window
-            .take()
+            .take_events()
             .iter()
             .any(|event| matches!(event.kind, EventKind::Disclosure(_)))
     );

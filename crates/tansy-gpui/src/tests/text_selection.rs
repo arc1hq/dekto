@@ -1,6 +1,10 @@
 //! Native gestures through the production mouse routing, with no JS participant.
-use super::{fixtures::*, *};
-use gpui::{MouseDownEvent, Point, VisualTestContext};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
+use gpui::Point;
 use std::ops::Range;
 use tansy_core::{Patch, PropsPatch};
 
@@ -10,27 +14,16 @@ const SPAN: u64 = 65_538;
 const SECOND: u64 = 65_540;
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(press: bool, span_press: bool, ancestor_press: bool) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let recorded = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| recorded.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
         let mut harness = Self {
-            entity,
-            cx: cx.clone(),
-            events,
+            base: TestWindow::open(&mut app),
         };
         harness.commit(vec![
             text(
@@ -76,42 +69,35 @@ impl Harness {
         Ok(harness)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
     fn point(&mut self, node: u64, x: f32) -> Result<Point<gpui::Pixels>, Box<dyn Error>> {
-        let bounds = self
-            .cx
-            .update(|_, cx| self.entity.read(cx).renderer.painted_bounds(id(node)))
-            .ok_or("missing bounds")?;
+        let bounds = self.painted(node).ok_or("missing bounds")?;
         Ok(point(bounds.left() + px(x), bounds.top() + px(5.0)))
     }
 
+    /// A primary-button press of `clicks` clicks at `position`, with Shift when `shift`.
     fn down(&mut self, position: Point<gpui::Pixels>, clicks: usize, shift: bool) {
-        self.cx.simulate_event(MouseDownEvent {
+        self.press_with(
             position,
-            click_count: clicks,
-            button: MouseButton::Left,
-            modifiers: Modifiers {
+            clicks,
+            Modifiers {
                 shift,
                 ..Modifiers::default()
             },
-            first_mouse: false,
-        });
-    }
-
-    fn drag(&mut self, position: Point<gpui::Pixels>, held: bool) {
-        self.cx.simulate_mouse_move(
-            position,
-            held.then_some(MouseButton::Left),
-            Modifiers::default(),
+            MouseButton::Left,
         );
     }
 
+    /// [`TestWindow::drag`] when `held`, otherwise [`TestWindow::hover`].
+    fn drag(&mut self, position: Point<gpui::Pixels>, held: bool) {
+        if held {
+            self.base.drag(position);
+        } else {
+            self.hover(position);
+        }
+    }
+
     fn selection(&mut self) -> Option<(NodeId, Range<usize>, String)> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.selected_text())
+        self.read(|surface| surface.renderer.selected_text())
     }
 
     fn selected(&mut self) -> String {
@@ -189,8 +175,9 @@ fn press_wins_for_span_owner_and_ancestor_and_cursor() -> TestResult {
         harness.drag(position, false);
         if ancestor {
             let cursor = harness
+                .base
                 .cx
-                .update(|_, cx| harness.entity.read(cx).renderer.cursor());
+                .update(|_, cx| harness.base.entity.read(cx).renderer.cursor());
             assert_eq!(cursor, tansy_core::Cursor::Default);
         }
         harness.down(position, 2, false);
@@ -317,8 +304,8 @@ fn cancel_press_and_release_keep_selection_but_end_drag() -> TestResult {
         if cancel == 2 {
             harness.cx.deactivate_window();
         } else if cancel == 1 {
-            harness.cx.update(|_, cx| {
-                harness.entity.update(cx, |surface, _| {
+            harness.base.cx.update(|_, cx| {
+                harness.base.entity.update(cx, |surface, _| {
                     surface.renderer.cancel_press(&surface.tree);
                 });
             });
@@ -342,8 +329,8 @@ fn modal_and_menu_occlude_selection_and_ax_consumer_is_unchanged() -> TestResult
     };
     let mut harness = Harness::new(false, false, false)?;
     let snapshot = |harness: &mut Harness| {
-        let update = harness.cx.update(|window, cx| {
-            let surface = harness.entity.read(cx);
+        let update = harness.base.cx.update(|window, cx| {
+            let surface = harness.base.entity.read(cx);
             surface.renderer.accessibility_update(
                 &surface.tree,
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
@@ -445,8 +432,9 @@ fn selectable_cursor_tracks_reset_and_explicit_cursor_wins() -> TestResult {
     harness.drag(position, false);
     let cursor = |harness: &mut Harness| {
         harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.cursor())
+            .update(|_, cx| harness.base.entity.read(cx).renderer.cursor())
     };
     assert_eq!(cursor(&mut harness), tansy_core::Cursor::Text);
     harness.commit(vec![Op::Patch {
@@ -537,8 +525,16 @@ fn shift_click_after_a_word_drags_from_the_kept_anchor() -> TestResult {
 fn double_click_selects_the_word_under_the_pointer() -> TestResult {
     let mut harness = Harness::new(false, false, false)?;
     let painted = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.painted_lines(id(OWNER)))
+        .update(|_, cx| {
+            harness
+                .base
+                .entity
+                .read(cx)
+                .renderer
+                .painted_lines(id(OWNER))
+        })
         .ok_or("missing painted lines")?;
     let line = painted.lines.first().ok_or("missing line")?;
     let x = |index: usize| painted.bounds.left() + line.unwrapped_layout.x_for_index(index);

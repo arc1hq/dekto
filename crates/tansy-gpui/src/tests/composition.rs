@@ -4,8 +4,12 @@
 //! The platform reset is replaced by a recording hook, and the moves that end a
 //! composition are dispatched without parking the executor, so a test sees the reset
 //! requested and pending, then runs it with `run_until_parked`.
-use super::{fixtures::*, *};
-use gpui::{EntityInputHandler, Keystroke, PlatformInput, VisualTestContext};
+use super::{
+    fixtures::*,
+    support::{Events, TestWindow, test_window_harness},
+    *,
+};
+use gpui::{EntityInputHandler, Keystroke, PlatformInput};
 use std::cell::Cell;
 use tansy_core::{Color, Cursor, Overlay, Patch, PropsPatch, TextInputProps};
 
@@ -13,21 +17,19 @@ const A: u64 = 65_536;
 const B: u64 = 65_537;
 const OTHER: u64 = 65_538;
 
-type Events = Rc<RefCell<Vec<Event>>>;
-
 /// Text, UTF-8 selection (anchor, head) and UTF-8 mark of one input.
 type State = (String, (usize, usize), Option<(usize, usize)>);
 
 struct Pair {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Events,
+    base: TestWindow,
     /// Resets the platform hook prepared: a requested reset is prepared when its task
     /// runs, so before parking a request shows only as `resetting`.
     prepared: Rc<Cell<u32>>,
     /// Prepared resets that ran.
     discarded: Rc<Cell<u32>>,
 }
+
+test_window_harness!(Pair);
 
 fn input(configure: impl FnOnce(&mut TextInputProps)) -> Kind {
     let mut props = TextInputProps::default();
@@ -69,42 +71,35 @@ fn pair_with(
             })));
         surface
     });
-    let mut cx = cx.clone();
-    commit(
-        &mut cx,
-        &entity,
-        vec![
-            Op::Create {
-                id: id(A),
-                kind: input(configure_a),
-            },
-            append(0, A),
-            Op::Create {
-                id: id(B),
-                kind: input(configure_b),
-            },
-            append(0, B),
-            view(
-                OTHER,
-                Props {
-                    focusable: true,
-                    style: (sized(100.0, 40.0)).into(),
-                    ..Props::default()
-                },
-            ),
-            append(0, OTHER),
-        ],
-    )?;
     let mut pair = Pair {
-        entity,
-        cx,
-        events,
+        base: TestWindow::from_parts(entity, cx.clone(), events),
         prepared,
         discarded,
     };
+    pair.commit(vec![
+        Op::Create {
+            id: id(A),
+            kind: input(configure_a),
+        },
+        append(0, A),
+        Op::Create {
+            id: id(B),
+            kind: input(configure_b),
+        },
+        append(0, B),
+        view(
+            OTHER,
+            Props {
+                focusable: true,
+                style: (sized(100.0, 40.0)).into(),
+                ..Props::default()
+            },
+        ),
+        append(0, OTHER),
+    ])?;
     pair.cx.simulate_keystrokes("tab");
     assert_eq!(pair.focused(), Some(id(A)));
-    pair.redraw();
+    pair.draw();
     pair.take_events();
     Ok(pair)
 }
@@ -114,17 +109,8 @@ fn pair(app: &mut TestAppContext) -> Result<Pair, Box<dyn Error>> {
 }
 
 impl Pair {
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
     fn focused(&mut self) -> Option<NodeId> {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            let surface = entity.read(cx);
-            surface.renderer.focused_input(&surface.tree)
-        })
+        self.read(|surface| surface.renderer.focused_input(&surface.tree))
     }
 
     fn handler<R>(
@@ -159,9 +145,8 @@ impl Pair {
     }
 
     fn state(&mut self, node: u64) -> Option<State> {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            let edit = entity.read(cx).tree.edit_state(id(node))?;
+        self.read(|surface| {
+            let edit = surface.tree.edit_state(id(node))?;
             let selection = edit.selection();
             Some((
                 edit.text().to_owned(),
@@ -173,8 +158,7 @@ impl Pair {
     }
 
     fn resetting(&mut self) -> bool {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| entity.read(cx).session.resetting())
+        self.read(|surface| surface.session.resetting())
     }
 
     /// A key-down and key-up without parking, so a requested reset stays pending.
@@ -203,23 +187,10 @@ impl Pair {
         });
     }
 
-    fn release(&mut self, position: gpui::Point<gpui::Pixels>) {
-        self.cx.simulate_event(gpui::MouseUpEvent {
-            position,
-            modifiers: Modifiers::default(),
-            button: MouseButton::Left,
-            click_count: 1,
-        });
-    }
-
     /// A point inside `node`'s painted box, `dx` from its left edge.
     fn inside(&mut self, node: u64, dx: f32) -> Result<gpui::Point<gpui::Pixels>, Box<dyn Error>> {
-        let bounds = painted(&mut self.cx, &self.entity, id(node)).ok_or("node not painted")?;
+        let bounds = self.painted(node).ok_or("node not painted")?;
         Ok(point(bounds.origin.x + px(dx), bounds.origin.y + px(15.0)))
-    }
-
-    fn take_events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
     }
 
     /// `(node, composing)` of every `change_text` so far, consuming all events.
@@ -240,9 +211,8 @@ impl Pair {
         &mut self,
         node: u64,
     ) -> Option<(Option<Bounds<gpui::Pixels>>, Bounds<gpui::Pixels>)> {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            let painted = entity.read(cx).renderer.painted_input(id(node))?;
+        self.read(|surface| {
+            let painted = surface.renderer.painted_input(id(node))?;
             Some((painted.underline, painted.clip))
         })
     }
@@ -294,7 +264,7 @@ fn commit_ends_composition(ops: Vec<Op>, survives: bool) -> TestResult {
     let mut pair = pair(&mut app)?;
     pair.mark(COMPOSED);
     pair.take_events();
-    commit(&mut pair.cx, &pair.entity.clone(), ops)?;
+    pair.commit(ops)?;
     assert_eq!(pair.focused(), None);
     assert_eq!((pair.prepared.get(), pair.discarded.get()), (0, 0));
     assert!(pair.resetting());
@@ -388,17 +358,13 @@ fn no_reset_is_requested_without_a_mark() -> TestResult {
     pair.mark("g");
     pair.insert("ご");
     pair.cx.simulate_keystrokes("shift-tab");
-    pair.redraw();
+    pair.draw();
     let point = pair.inside(A, 1.0)?;
     pair.cx.simulate_click(point, Modifiers::default());
-    commit(
-        &mut pair.cx,
-        &pair.entity.clone(),
-        patch_a(PropsPatch {
-            hidden: Patch::Set(true),
-            ..PropsPatch::default()
-        }),
-    )?;
+    pair.commit(patch_a(PropsPatch {
+        hidden: Patch::Set(true),
+        ..PropsPatch::default()
+    }))?;
     assert_eq!(pair.state(B), Some(("ご".into(), (3, 3), None)));
     assert_eq!(pair.prepared.get(), 0);
     assert!(!pair.resetting());
@@ -410,7 +376,7 @@ fn a_click_in_the_composing_input_commits_then_places_the_caret() -> TestResult 
     let mut app = TestAppContext::single();
     let mut pair = pair(&mut app)?;
     pair.mark(COMPOSED);
-    pair.redraw();
+    pair.draw();
     pair.take_events();
     let start = pair.inside(A, 0.5)?;
     pair.press_unparked(start);
@@ -439,7 +405,7 @@ fn an_input_method_commit_before_the_click_needs_no_reset() -> TestResult {
     let mut pair = pair(&mut app)?;
     pair.mark(COMPOSED);
     pair.insert(COMPOSED);
-    pair.redraw();
+    pair.draw();
     let start = pair.inside(A, 0.5)?;
     pair.cx.simulate_click(start, Modifiers::default());
     assert_eq!(pair.state(A), Some((COMPOSED.into(), (0, 0), None)));
@@ -452,7 +418,7 @@ fn a_click_in_another_input_commits_then_focuses_and_places_its_caret() -> TestR
     let mut app = TestAppContext::single();
     let mut pair = pair(&mut app)?;
     pair.mark(COMPOSED);
-    pair.redraw();
+    pair.draw();
     let in_b = pair.inside(B, 0.5)?;
     pair.press_unparked(in_b);
     assert_eq!(pair.focused(), Some(id(B)));
@@ -534,7 +500,7 @@ fn enter_and_space_on_a_pressable_input_enter_text_and_never_press() -> TestResu
     assert_eq!(kinds(&pair.take_events()), ["down", "text", "up"]);
     assert_eq!(pair.state(A), Some((" ".into(), (1, 1), None)));
     // A pointer press on the same input is delivered.
-    pair.redraw();
+    pair.draw();
     let point = pair.inside(A, 1.0)?;
     pair.cx.simulate_click(point, Modifiers::default());
     let events = pair.take_events();
@@ -556,7 +522,7 @@ fn marked_text_is_underlined_exactly_under_the_marked_range() -> TestResult {
     pair.insert("ab");
     pair.mark("cd");
     assert_eq!(pair.state(A), Some(("abcd".into(), (4, 4), Some((2, 4)))));
-    pair.redraw();
+    pair.draw();
     let (underline, clip) = pair.painted_mark(A).ok_or("input not painted")?;
     let underline = underline.ok_or("no underline under the mark")?;
     let entity = pair.entity.clone();
@@ -580,7 +546,7 @@ fn marked_text_is_underlined_exactly_under_the_marked_range() -> TestResult {
     );
     assert!(clip.contains(&underline.origin));
     pair.handler(Surface::unmark_text);
-    pair.redraw();
+    pair.draw();
     let (underline, _) = pair.painted_mark(A).ok_or("input not painted")?;
     assert_eq!(underline, None, "a committed mark is not underlined");
     Ok(())
@@ -617,35 +583,27 @@ fn hiding_an_ancestor_delivers_the_final_snapshot_after_blur() -> TestResult {
     const PARENT: u64 = 65_539;
     let mut app = TestAppContext::single();
     let mut pair = pair(&mut app)?;
-    commit(
-        &mut pair.cx,
-        &pair.entity.clone(),
-        vec![
-            view(PARENT, Props::default()),
-            append(0, PARENT),
-            Op::Remove {
-                parent: id(0),
-                child: id(A),
-            },
-            append(PARENT, A),
-        ],
-    )?;
+    pair.commit(vec![
+        view(PARENT, Props::default()),
+        append(0, PARENT),
+        Op::Remove {
+            parent: id(0),
+            child: id(A),
+        },
+        append(PARENT, A),
+    ])?;
     // Reparenting loses focus; B, OTHER, then A are the traversal order.
     pair.cx.simulate_keystrokes("tab tab tab");
     assert_eq!(pair.focused(), Some(id(A)));
     pair.mark(COMPOSED);
     pair.take_events();
-    commit(
-        &mut pair.cx,
-        &pair.entity.clone(),
-        vec![Op::Patch {
-            id: id(PARENT),
-            props: PropsPatch {
-                hidden: Patch::Set(true),
-                ..PropsPatch::default()
-            },
-        }],
-    )?;
+    pair.commit(vec![Op::Patch {
+        id: id(PARENT),
+        props: PropsPatch {
+            hidden: Patch::Set(true),
+            ..PropsPatch::default()
+        },
+    }])?;
     let events = pair.take_events();
     assert_eq!(kinds(&events), ["blur", "text"]);
     assert!(events.iter().all(|event| event.node == id(A)));

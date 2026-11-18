@@ -1,5 +1,4 @@
 use super::Cursor;
-use crate::tests::OpenActive;
 use tansy_core::SelectionRange;
 
 #[test]
@@ -23,17 +22,15 @@ fn cursor_seeks_then_advances_across_sparse_ranges_without_expanding_them() {
     assert_eq!(cursor.next, 2);
 }
 
-use crate::{
-    application::Surface,
-    retained::Renderer,
-    selection_colors::{SelectionColors, TestReader},
-};
-use gpui::{Entity, Hsla, TestAppContext, VisualTestContext, px};
+use crate::selection_colors::{SelectionColors, TestReader};
+use crate::tests::support::{TestWindow, test_window_harness};
+use crate::tests::{id, points};
+use gpui::{Hsla, TestAppContext, px};
 use std::{cell::Cell, error::Error, rc::Rc};
 use tansy_core::{
-    Batch, Color, ItemExtent, Kind, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
-    ListRowKind, ListRowMetadata, ListRowsRequest, ListRun, ListSplice, NodeId, NonNegative, Op,
-    Props, SelectionConfig, SelectionHighlight, SelectionMode, Style, Tree,
+    Color, ItemExtent, Kind, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowKind,
+    ListRowMetadata, ListRowsRequest, ListRun, ListSplice, Op, Props, SelectionConfig,
+    SelectionHighlight, SelectionMode, Style,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -74,12 +71,6 @@ const RED: Color = Color {
     a: 255,
 };
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).expect("test dimension"))
-}
 fn config(windowed: bool, native: bool) -> ListConfig {
     ListConfig {
         outline: false,
@@ -112,26 +103,14 @@ fn test_app(palette: Rc<Cell<SelectionColors>>, reads: Rc<Cell<usize>>) -> TestA
     app
 }
 
-fn test_surface(window: &mut gpui::Window, cx: &mut gpui::Context<Surface>) -> Surface {
-    window.set_scale_factor(1.0);
-    let mut tree = Tree::default();
-    tree.add_root(id(0)).expect("test root");
-    Surface::new(
-        tree,
-        id(0),
-        crate::Options::default().background,
-        Rc::new(|_| {}),
-        window,
-        cx,
-    )
-}
-
 struct Harness {
-    cx: VisualTestContext,
-    view: Entity<Surface>,
+    base: TestWindow,
     palette: Rc<Cell<SelectionColors>>,
     reads: Rc<Cell<usize>>,
 }
+
+test_window_harness!(Harness);
+
 impl Harness {
     fn new(
         config: ListConfig,
@@ -143,10 +122,8 @@ impl Harness {
         let palette = Rc::new(Cell::new(PALETTE));
         let reads = Rc::new(Cell::new(0));
         let mut app = test_app(palette.clone(), reads.clone());
-        let (view, cx) = app.add_active_window_view(test_surface);
         let mut harness = Self {
-            cx: cx.clone(),
-            view,
+            base: TestWindow::open_scaled(&mut app, 1.0),
             palette,
             reads,
         };
@@ -228,36 +205,13 @@ impl Harness {
         });
         Ok(harness)
     }
-    fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
-                surface.apply(
-                    Batch {
-                        version: tansy_core::PROTOCOL_VERSION,
-                        ops,
-                    },
-                    cx,
-                )
-            })
-        })?;
-        Ok(())
-    }
-    fn update(&mut self, update: impl FnOnce(&mut Renderer, &mut Tree)) {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
-                update(&mut surface.renderer, &mut surface.tree);
-                cx.notify();
-            });
-        });
-    }
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
-    }
+
     fn select(&mut self, ranges: Vec<SelectionRange>) {
         self.update(|renderer, tree| {
             renderer.replace_selection(tree, id(LIST), ranges, None, None);
         });
     }
+
     fn quads(&mut self, color: Hsla) -> Vec<gpui::Quad> {
         self.cx.update(|window, _| {
             window
@@ -267,6 +221,7 @@ impl Harness {
                 .collect()
         })
     }
+
     fn active(&mut self, row: u64) -> bool {
         self.read(|surface| {
             surface
@@ -924,9 +879,11 @@ fn content_only_palette_change_notifies_once_and_repaints_without_layout() -> Te
     let reads = harness.reads.get();
     let notifications = Rc::new(Cell::new(0));
     let counted = notifications.clone();
-    let observer = harness
-        .cx
-        .update(|_, cx| cx.observe(&harness.view, move |_, _| counted.set(counted.get() + 1)));
+    let observer = harness.base.cx.update(|_, cx| {
+        cx.observe(&harness.base.entity, move |_, _| {
+            counted.set(counted.get() + 1);
+        })
+    });
     let writes = harness.read(|surface| surface.renderer.counters().layout_writes);
     let replacement = gpui::hsla(0.2, 0.4, 0.6, 0.8);
     let inactive = gpui::hsla(0.3, 0.5, 0.7, 0.9);
@@ -936,8 +893,8 @@ fn content_only_palette_change_notifies_once_and_repaints_without_layout() -> Te
         ..harness.palette.get()
     });
     for _ in 0..2 {
-        harness.cx.update(|window, cx| {
-            harness.view.update(cx, |surface, cx| {
+        harness.base.cx.update(|window, cx| {
+            harness.base.entity.update(cx, |surface, cx| {
                 surface.refresh_selection_colors(window, cx);
             });
         });

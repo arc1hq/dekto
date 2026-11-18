@@ -1,20 +1,16 @@
 //! Native outline chrome (O-N2): the leading gutter, disclosure triangles and their
 //! pointer slot, through the production element in GPUI's test window, with real
 //! pinned Taffy laying rows out.
-use super::super::Renderer;
-use crate::application::Surface;
-use crate::tests::OpenActive;
-use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext,
-    VisualTestContext, point, px,
-};
-use std::{cell::RefCell, error::Error, rc::Rc};
+use crate::tests::id;
+use crate::tests::support::{TestWindow, test_window_harness};
+use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, point, px};
+use std::error::Error;
 use tansy_core::{
     Batch, Cursor, Disclosure, DisclosureAction, DisclosureInput, Edges, Event, EventKind,
     ItemExtent, Kind, Layer, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
     ListRowsRequest, ListRun, ListSplice, ModalLayer, NodeId, NonNegative, Op, OutlineRow, Patch,
     Props, PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode, SelectionRange, Style,
-    Tree, ViewDeclarations, ViewPatch,
+    ViewDeclarations, ViewPatch,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -34,10 +30,6 @@ const PADDING: f32 = 4.0;
 
 /// Row height of the fixed-extent fixture lists.
 const EXTENT: f32 = 20.0;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test ID")
-}
 
 fn points(value: f64) -> Result<Length, Box<dyn Error>> {
     Ok(Length::Points(NonNegative::new(value)?))
@@ -128,10 +120,10 @@ fn config(outline: bool) -> Result<ListConfig, Box<dyn Error>> {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     /// A 200 by 200 point windowed outline list at the window origin with `count`
@@ -145,25 +137,8 @@ impl Window {
         extra: Extra,
     ) -> Result<Self, Box<dyn Error>> {
         let mut app = TestAppContext::single();
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            window.set_scale_factor(scale);
-            let mut tree = Tree::default();
-            tree.add_root(id(0)).expect("test root");
-            Surface::new(
-                tree,
-                id(0),
-                crate::Options::default().background,
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
         let mut window = Self {
-            entity,
-            cx: cx.clone(),
-            events,
+            base: TestWindow::open_scaled(&mut app, scale).parking(),
         };
         let mut ops = vec![
             Op::Create {
@@ -218,23 +193,6 @@ impl Window {
         Ok(window)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            entity.update(cx, |surface, cx| {
-                surface.apply(
-                    Batch {
-                        version: tansy_core::PROTOCOL_VERSION,
-                        ops,
-                    },
-                    cx,
-                )
-            })
-        })?;
-        self.cx.run_until_parked();
-        Ok(())
-    }
-
     /// Applies `ops` and then dispatches a primary press at `(x, y)` in one update,
     /// so the press resolves against the frame painted before the commit.
     fn commit_then_press(&mut self, ops: Vec<Op>, (x, y): (f32, f32)) -> TestResult {
@@ -265,72 +223,8 @@ impl Window {
         Ok(())
     }
 
-    fn update(&mut self, update: impl FnOnce(&mut Renderer, &mut Tree)) {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            entity.update(cx, |surface, cx| {
-                update(&mut surface.renderer, &mut surface.tree);
-                cx.notify();
-            });
-        });
-        self.cx.run_until_parked();
-    }
-
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| read(entity.read(cx)))
-    }
-
-    fn press_with(
-        &mut self,
-        at: (f32, f32),
-        clicks: usize,
-        modifiers: Modifiers,
-        button: MouseButton,
-    ) {
-        self.cx.simulate_event(down(at, clicks, modifiers, button));
-    }
-
-    fn press(&mut self, at: (f32, f32)) {
-        self.press_with(at, 1, Modifiers::default(), MouseButton::Left);
-    }
-
-    fn release(&mut self, (x, y): (f32, f32)) {
-        self.cx.simulate_event(MouseUpEvent {
-            position: point(px(x), px(y)),
-            button: MouseButton::Left,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        });
-    }
-
-    fn click(&mut self, at: (f32, f32)) {
-        self.press(at);
-        self.release(at);
-    }
-
-    fn hover(&mut self, (x, y): (f32, f32)) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
-    }
-
-    fn painted(&mut self, node: u64) -> Result<Bounds<Pixels>, Box<dyn Error>> {
-        Ok(self
-            .read(|surface| surface.renderer.painted_bounds(id(node)))
-            .ok_or("node was not painted")?)
-    }
-
-    /// The chevrons the latest frame recorded: bounds, clip and colour.
-    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
-        self.read(|surface| surface.renderer.paint.recorded_paths())
-    }
-
     fn slots(&mut self) -> Vec<(NodeId, Bounds<Pixels>)> {
         self.read(|surface| surface.renderer.hits.painted_disclosures())
-    }
-
-    fn events(&mut self) -> Vec<Event> {
-        self.events.take()
     }
 
     fn selection(&mut self) -> (Vec<SelectionRange>, Option<u32>, Option<u32>) {
@@ -444,8 +338,8 @@ fn mixed() -> Result<Vec<Option<OutlineRow>>, Box<dyn Error>> {
 fn gutter_follows_the_level_and_leaves_reserve_the_marker_column() -> TestResult {
     let mut window = Window::new(2.0, true, &mixed()?, 100, Extra::default())?;
     for (index, level) in [(0_u64, 1.0_f32), (1, 2.0), (2, 2.0), (3, 4.0), (4, 1.0)] {
-        let content = window.painted(CONTENT + 2 * index)?;
-        let row = window.painted(ROW + 2 * index)?;
+        let content = window.bounds(CONTENT + 2 * index)?;
+        let row = window.bounds(ROW + 2 * index)?;
         assert_eq!(row.origin.x, px(0.0), "row {index} keeps its full width");
         assert_eq!(row.size.width, px(200.0));
         assert_eq!(
@@ -461,11 +355,11 @@ fn gutter_follows_the_level_and_leaves_reserve_the_marker_column() -> TestResult
         Patch::Set(outline(3, false, false)?),
     )])?;
     assert_eq!(
-        window.painted(CONTENT + 4)?.origin.x,
+        window.bounds(CONTENT + 4)?.origin.x,
         px(32.0 + 20.0 + PADDING)
     );
     assert_eq!(
-        window.painted(CONTENT + 2)?.origin.x,
+        window.bounds(CONTENT + 2)?.origin.x,
         px(16.0 + 20.0 + PADDING)
     );
     assert_eq!(
@@ -532,7 +426,7 @@ fn chevrons_and_slots_are_clipped_by_the_list() -> TestResult {
     window.update(|renderer, _| {
         renderer.scroll(point(px(50.0), px(50.0)), point(px(0.0), px(-10.0)));
     });
-    let list = window.painted(LIST)?;
+    let list = window.bounds(LIST)?;
     let paths = window.paths();
     assert!(!paths.is_empty());
     for (bounds, clip, _) in &paths {
@@ -558,7 +452,7 @@ fn a_slot_press_posts_one_pointer_intent_and_keeps_selection() -> TestResult {
     let selection = window.selection();
     let revision = window.revision()?;
     window.press(slot_centre(0, 1));
-    let pressed = window.events();
+    let pressed = window.take_events();
     assert!(
         pressed
             .iter()
@@ -578,7 +472,7 @@ fn a_slot_press_posts_one_pointer_intent_and_keeps_selection() -> TestResult {
     assert!(window.read(|surface| surface.renderer.pressed().is_empty()));
     assert!(window.read(|surface| surface.renderer.reorder.is_none()));
     window.release(slot_centre(0, 1));
-    assert!(window.events().is_empty(), "the release posts nothing");
+    assert!(window.take_events().is_empty(), "the release posts nothing");
     assert_eq!(window.selection(), selection);
     // Option requests the subtree; an expanded row requests collapse.
     window.press_with(
@@ -592,7 +486,7 @@ fn a_slot_press_posts_one_pointer_intent_and_keeps_selection() -> TestResult {
     );
     window.release(slot_centre(1, 2));
     assert_eq!(
-        intents(&window.events()),
+        intents(&window.take_events()),
         vec![Disclosure::new(
             revision,
             1,
@@ -612,7 +506,7 @@ fn a_double_click_on_the_slot_posts_no_row_action_and_one_intent_per_press() -> 
     window.click(at);
     window.press_with(at, 2, Modifiers::default(), MouseButton::Left);
     window.release(at);
-    let events = window.events();
+    let events = window.take_events();
     assert_eq!(intents(&events).len(), 2);
     assert!(
         !events
@@ -625,7 +519,7 @@ fn a_double_click_on_the_slot_posts_no_row_action_and_one_intent_per_press() -> 
     window.click(content);
     window.press_with(content, 2, Modifiers::default(), MouseButton::Left);
     window.release(content);
-    let events = window.events();
+    let events = window.take_events();
     assert!(intents(&events).is_empty());
     assert!(
         events
@@ -653,7 +547,7 @@ fn a_secondary_or_control_press_on_the_slot_routes_to_the_context_menu() -> Test
         },
         MouseButton::Left,
     );
-    let events = window.events();
+    let events = window.take_events();
     assert!(intents(&events).is_empty());
     let menus: Vec<_> = events
         .iter()
@@ -723,7 +617,7 @@ fn a_press_on_a_stale_slot_posts_nothing() -> TestResult {
         let mut window = Window::new(2.0, true, &mixed()?, 100, Extra::default())?;
         let selection = window.selection();
         window.commit_then_press(ops, at)?;
-        let events = window.events();
+        let events = window.take_events();
         assert!(intents(&events).is_empty(), "{case}: {events:?}");
         assert_eq!(window.selection(), selection, "{case}");
         assert!(
@@ -743,9 +637,9 @@ fn placeholders_get_no_slot_and_row_content_still_selects() -> TestResult {
     window.click((100.0, 6.0 * EXTENT + EXTENT / 2.0));
     let elsewhere = window.selection();
     window.select(2);
-    window.events();
+    window.take_events();
     window.click(slot_centre(6, 1));
-    assert!(intents(&window.events()).is_empty());
+    assert!(intents(&window.take_events()).is_empty());
     assert_eq!(window.selection(), elsewhere);
     assert!(
         window
@@ -755,7 +649,7 @@ fn placeholders_get_no_slot_and_row_content_still_selects() -> TestResult {
     );
     // A press on mounted branch content past the slot selects it as before.
     window.click((100.0, EXTENT / 2.0));
-    assert!(intents(&window.events()).is_empty());
+    assert!(intents(&window.take_events()).is_empty());
     assert_eq!(
         window.selection(),
         (
@@ -766,7 +660,7 @@ fn placeholders_get_no_slot_and_row_content_still_selects() -> TestResult {
     );
     // The gutter beside the slot of a deeper branch is row background, not the slot.
     window.click((4.0, EXTENT * 1.5));
-    assert!(intents(&window.events()).is_empty());
+    assert!(intents(&window.take_events()).is_empty());
     assert_eq!(window.selection().2, Some(1));
     Ok(())
 }
@@ -787,10 +681,10 @@ fn a_modal_above_the_list_blocks_the_slot() -> TestResult {
             child: id(MODAL),
         },
     ])?;
-    window.events();
+    window.take_events();
     window.click(slot_centre(0, 1));
     window.hover(slot_centre(1, 2));
-    assert!(intents(&window.events()).is_empty());
+    assert!(intents(&window.take_events()).is_empty());
     assert!(!window.read(|surface| surface.renderer.interaction.over_disclosure));
     Ok(())
 }
@@ -835,7 +729,7 @@ fn a_frame_without_outline_declarations_records_no_chrome() -> TestResult {
     assert!(window.paths().is_empty());
     assert!(window.slots().is_empty());
     for index in 0..5 {
-        assert_eq!(window.painted(CONTENT + 2 * index)?.origin.x, px(PADDING));
+        assert_eq!(window.bounds(CONTENT + 2 * index)?.origin.x, px(PADDING));
     }
     let (regions, ops) = window.read(|surface| {
         (
@@ -850,7 +744,7 @@ fn a_frame_without_outline_declarations_records_no_chrome() -> TestResult {
     assert!(window.read(|surface| surface.renderer.outline_rows.is_none()));
     assert!(!window.read(|surface| surface.renderer.interaction.over_disclosure));
     window.click(slot_centre(0, 1));
-    assert!(intents(&window.events()).is_empty());
+    assert!(intents(&window.take_events()).is_empty());
     assert_eq!(window.selection().2, Some(0));
     Ok(())
 }

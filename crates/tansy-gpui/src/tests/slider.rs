@@ -2,8 +2,9 @@
 //! GPUI's scale-2 test window: quad geometry from core's live value, snapping during a
 //! drag or a key step, and the events they post, in order, to the surface's real event
 //! callback.
+use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{Pixels, VisualTestContext};
+use gpui::Pixels;
 use tansy_core::{Color, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps};
 
 const SLIDER: u64 = 65_536;
@@ -94,64 +95,16 @@ fn hide(node: u64) -> Op {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        Ok(Self { entity, cx, events })
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn press(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn drag(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn release(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    /// One key press and release with `modifiers` through GPUI's dispatch to the
-    /// surface's key listeners.
-    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
-        let keystroke = gpui::Keystroke {
-            key: name.to_owned(),
-            modifiers,
-            ..Default::default()
-        };
-        self.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
-    }
-
-    fn key(&mut self, name: &str) {
-        self.key_with(name, Modifiers::default());
+        Ok(Self {
+            base: TestWindow::new(app, ops)?,
+        })
     }
 
     /// Every event delivered since the last call, labelled, without key events.
@@ -190,9 +143,8 @@ impl Window {
     }
 
     fn value(&mut self, node: u64) -> Option<f64> {
-        self.cx.update(|_, cx| {
-            self.entity
-                .read(cx)
+        self.read(|surface| {
+            surface
                 .tree
                 .slider_state(id(node))
                 .map(tansy_core::SliderState::value)
@@ -200,18 +152,7 @@ impl Window {
     }
 
     fn dragged(&mut self) -> Option<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.dragged_slider())
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.frames())
-    }
-
-    fn counters(&mut self) -> crate::retained::Counters {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.counters())
+        self.read(|surface| surface.renderer.dragged_slider())
     }
 
     /// The scene quads of the latest frame drawn in `color`, in logical points.
@@ -255,31 +196,6 @@ impl Window {
                 .collect()
         })
     }
-}
-
-/// `color` with its channels rounded to bytes.
-fn rgba8(color: gpui::Hsla) -> Color {
-    let rgba = gpui::Rgba::from(color);
-    // Channels are in 0..=1, so the rounded products fit in u8.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let channel = |value: f32| (value * 255.0).round() as u8;
-    Color::from([
-        channel(rgba.r),
-        channel(rgba.g),
-        channel(rgba.b),
-        channel(rgba.a),
-    ])
-}
-
-/// Scene `bounds` drawn at `scale`, in logical points.
-fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
-    Bounds::new(
-        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
-        size(
-            px(bounds.size.width.0 / scale),
-            px(bounds.size.height.0 / scale),
-        ),
-    )
 }
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -328,8 +244,8 @@ fn track_fill_and_thumb_follow_the_live_value() -> TestResult {
         ]
     );
     // The renderer's own geometry agrees with the scene.
-    let parts = window.cx.update(|_, cx| {
-        let surface = window.entity.read(cx);
+    let parts = window.base.cx.update(|_, cx| {
+        let surface = window.base.entity.read(cx);
         surface.renderer.slider_parts(&surface.tree, id(OTHER))
     });
     assert_eq!(
@@ -418,7 +334,7 @@ fn a_press_jumps_to_the_pointer_and_a_drag_posts_only_snapped_changes() -> TestR
     )?;
     // x 43 is 23% along the track: 23 snaps to 20. Focus moves first, then the drag
     // announces itself before its first value.
-    window.press(43.0, 20.0);
+    window.press((43.0, 20.0));
     assert_eq!(
         window.posted(),
         ["focus:65536", "start:65536", "value:65536=20@1"]
@@ -426,17 +342,17 @@ fn a_press_jumps_to_the_pointer_and_a_drag_posts_only_snapped_changes() -> TestR
     assert_eq!(window.value(SLIDER), Some(20.0));
     assert_eq!(window.quads(THUMB), [bounds(30.0, 10.0, 20.0, 20.0)]);
     // 26 snaps to 30; 27 snaps to 30 again and posts nothing; 54 snaps to 50.
-    window.drag(46.0, 20.0);
-    window.drag(47.0, 20.0);
-    window.drag(74.0, 20.0);
+    window.drag((46.0, 20.0));
+    window.drag((47.0, 20.0));
+    window.drag((74.0, 20.0));
     assert_eq!(window.posted(), ["value:65536=30@2", "value:65536=50@3"]);
     assert_eq!(window.quads(THUMB), [bounds(60.0, 10.0, 20.0, 20.0)]);
     assert_eq!(window.quads(FILL), [bounds(20.0, 18.0, 50.0, 4.0)]);
-    window.release(74.0, 20.0);
+    window.release((74.0, 20.0));
     assert_eq!(window.posted(), ["end:65536"]);
     assert_eq!(window.dragged(), None);
     // A move after release drags nothing.
-    window.drag(120.0, 20.0);
+    window.drag((120.0, 20.0));
     assert!(window.posted().is_empty());
     assert_eq!(window.value(SLIDER), Some(50.0));
     Ok(())
@@ -452,14 +368,14 @@ fn a_drag_outside_the_slider_keeps_dragging_clamped_to_the_track_ends() -> TestR
             append(0, SLIDER),
         ],
     )?;
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "start:65536"]);
-    window.drag(-500.0, 900.0);
+    window.drag((-500.0, 900.0));
     assert_eq!(window.value(SLIDER), Some(0.0));
-    window.drag(5_000.0, -40.0);
+    window.drag((5_000.0, -40.0));
     assert_eq!(window.value(SLIDER), Some(100.0));
     assert_eq!(window.quads(THUMB), [bounds(110.0, 10.0, 20.0, 20.0)]);
-    window.release(5_000.0, -40.0);
+    window.release((5_000.0, -40.0));
     assert_eq!(
         window.posted(),
         ["value:65536=0@1", "value:65536=100@2", "end:65536"]
@@ -479,12 +395,13 @@ fn a_disabled_slider_is_hit_but_never_moves_or_posts() -> TestResult {
         .cx
         .simulate_mouse_move(point(px(70.0), px(20.0)), None, Modifiers::default());
     let hovered = window
+        .base
         .cx
-        .update(|_, cx| window.entity.read(cx).renderer.hovered());
+        .update(|_, cx| window.base.entity.read(cx).renderer.hovered());
     assert_eq!(hovered.last(), Some(&id(SLIDER)));
-    window.press(20.0, 20.0);
-    window.drag(120.0, 20.0);
-    window.release(120.0, 20.0);
+    window.press((20.0, 20.0));
+    window.drag((120.0, 20.0));
+    window.release((120.0, 20.0));
     assert!(window.posted().is_empty());
     assert_eq!(window.value(SLIDER), Some(50.0));
     assert_eq!(window.dragged(), None);
@@ -501,7 +418,7 @@ fn a_slider_disabled_mid_drag_stops_moving_and_still_ends_its_slide() -> TestRes
             append(0, SLIDER),
         ],
     )?;
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     window.commit(vec![patch(
         SLIDER,
         SliderPatch {
@@ -509,8 +426,8 @@ fn a_slider_disabled_mid_drag_stops_moving_and_still_ends_its_slide() -> TestRes
             ..SliderPatch::default()
         },
     )])?;
-    window.drag(120.0, 20.0);
-    window.release(120.0, 20.0);
+    window.drag((120.0, 20.0));
+    window.release((120.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "start:65536", "end:65536"]);
     assert_eq!(window.value(SLIDER), Some(50.0));
     Ok(())
@@ -536,14 +453,14 @@ fn a_slide_end_pairs_with_the_slide_start_the_drag_posted() -> TestResult {
         )
     };
     // Unsubscribing mid-drag still ends the slide it started.
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     window.commit(vec![slide(false)])?;
-    window.release(70.0, 20.0);
+    window.release((70.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "start:65536", "end:65536"]);
     // Subscribing mid-drag ends no slide that never started.
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     window.commit(vec![slide(true)])?;
-    window.release(70.0, 20.0);
+    window.release((70.0, 20.0));
     assert!(window.posted().is_empty());
     Ok(())
 }
@@ -560,8 +477,8 @@ fn a_slider_destroyed_or_hidden_mid_drag_ends_the_drag_silently() -> TestResult 
             append(0, OTHER),
         ],
     )?;
-    window.press(70.0, 20.0);
-    window.drag(90.0, 20.0);
+    window.press((70.0, 20.0));
+    window.drag((90.0, 20.0));
     window.commit(vec![
         Op::Remove {
             parent: id(0),
@@ -572,20 +489,20 @@ fn a_slider_destroyed_or_hidden_mid_drag_ends_the_drag_silently() -> TestResult 
     assert_eq!(window.dragged(), None);
     // The other slider moved up into its place and the press never reached it. A
     // destroyed focus target posts no blur.
-    window.drag(120.0, 20.0);
-    window.release(120.0, 20.0);
+    window.drag((120.0, 20.0));
+    window.release((120.0, 20.0));
     assert_eq!(
         window.posted(),
         ["focus:65536", "start:65536", "value:65536=70@1"]
     );
     assert_eq!(window.value(OTHER), Some(50.0));
 
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     assert_eq!(window.dragged(), Some(id(OTHER)));
     window.commit(vec![hide(OTHER)])?;
     assert_eq!(window.dragged(), None);
-    window.drag(120.0, 20.0);
-    window.release(120.0, 20.0);
+    window.drag((120.0, 20.0));
+    window.release((120.0, 20.0));
     assert_eq!(
         window.posted(),
         ["focus:65537", "start:65537", "blur:65537"]
@@ -604,10 +521,10 @@ fn a_drag_frame_repaints_without_layout_or_shaping() -> TestResult {
             append(0, SLIDER),
         ],
     )?;
-    window.press(20.0, 20.0);
+    window.press((20.0, 20.0));
     let before = window.counters();
     let frames = window.frames();
-    window.drag(70.0, 20.0);
+    window.drag((70.0, 20.0));
     let work = window.counters() - before;
     assert_eq!(
         window.frames(),
@@ -622,7 +539,7 @@ fn a_drag_frame_repaints_without_layout_or_shaping() -> TestResult {
     assert_eq!(window.quads(THUMB), [bounds(60.0, 10.0, 20.0, 20.0)]);
     // A move that keeps the snapped value draws nothing.
     let frames = window.frames();
-    window.drag(71.0, 20.0);
+    window.drag((71.0, 20.0));
     assert_eq!(window.frames(), frames);
     Ok(())
 }
@@ -646,15 +563,15 @@ fn an_unsubscribed_slider_moves_and_posts_nothing() -> TestResult {
             append(0, OTHER),
         ],
     )?;
-    window.press(20.0, 20.0);
-    window.drag(70.0, 20.0);
-    window.release(70.0, 20.0);
+    window.press((20.0, 20.0));
+    window.drag((70.0, 20.0));
+    window.release((70.0, 20.0));
     assert!(window.posted().is_empty());
     assert_eq!(window.value(SLIDER), Some(50.0));
     // Subscribed to slide only: start and end, no values.
-    window.press(20.0, 60.0);
-    window.drag(120.0, 60.0);
-    window.release(120.0, 60.0);
+    window.press((20.0, 60.0));
+    window.drag((120.0, 60.0));
+    window.release((120.0, 60.0));
     assert_eq!(window.posted(), ["start:65537", "end:65537"]);
     assert_eq!(window.value(OTHER), Some(100.0));
     Ok(())
@@ -908,9 +825,9 @@ fn controlled_unsubscribed_slider_posts_native_changes_and_sync_replies() -> Tes
     props.slide = false;
     let mut window = Window::new(&mut app, vec![create(SLIDER, props), append(0, SLIDER)])?;
     assert!(window.posted().is_empty());
-    window.press(70.0, 20.0);
+    window.press((70.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "value:65536=50@1"]);
-    window.drag(120.0, 20.0);
+    window.drag((120.0, 20.0));
     assert_eq!(window.posted(), ["value:65536=100@2"]);
     let request = |revision, value| -> Result<Op, tansy_core::ValueError> {
         Ok(Op::SetSliderValue(Box::new(
@@ -924,7 +841,7 @@ fn controlled_unsubscribed_slider_posts_native_changes_and_sync_replies() -> Tes
     assert_eq!(window.posted(), ["value:65536=40@3 sync"]);
     window.commit(vec![request(3, 40.0)?])?;
     assert!(window.posted().is_empty());
-    window.release(120.0, 20.0);
+    window.release((120.0, 20.0));
     assert!(window.posted().is_empty());
     window.commit(vec![patch(
         SLIDER,
@@ -1030,8 +947,8 @@ fn click_focus_shows_no_ring_until_a_key_makes_it_visible() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, slider_then_view(declaration(padded()?, 50.0)))?;
     // A press on the thumb focuses the slider without moving its value.
-    window.press(70.0, 20.0);
-    window.release(70.0, 20.0);
+    window.press((70.0, 20.0));
+    window.release((70.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "start:65536", "end:65536"]);
     assert_eq!(window.rings(FILL), []);
     assert_eq!(window.quads(THUMB), [thumb_at_half()]);
@@ -1047,8 +964,8 @@ fn click_focus_shows_no_ring_until_a_key_makes_it_visible() -> TestResult {
         )]
     );
     // A click elsewhere moves pointer focus away and the ring goes with it.
-    window.press(5.0, 45.0);
-    window.release(5.0, 45.0);
+    window.press((5.0, 45.0));
+    window.release((5.0, 45.0));
     assert_eq!(window.adjusted(), ["blur:65536", "focus:65537"]);
     assert_eq!(window.rings(FILL), []);
     Ok(())

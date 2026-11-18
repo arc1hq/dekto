@@ -2,9 +2,10 @@
 //! test window: an editable single-line input rings its visible field box after a click
 //! as well as after Tab, as `NSTextField`, `NSSearchField` and `NSComboBox` do, while
 //! a button, a read-only input and a multiline input keep the keyboard-only rule.
+use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::SelectionColors;
-use gpui::{Hsla, Pixels, VisualTestContext};
+use gpui::{Hsla, Pixels};
 use tansy_core::{
     Align, Color, Combobox, Direction, Edges, Finite, Layer, ModalLayer, Overlay, Patch,
     PropsPatch, TextInputPatch, TextInputProps,
@@ -201,10 +202,10 @@ fn plain_ring() -> (Bounds<Pixels>, f32, f32) {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     /// An active window holding `ops`. The test platform starts with no active window.
@@ -216,49 +217,29 @@ impl Window {
 
     /// A window holding `ops`, left inactive as the test platform opens it.
     fn inactive(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
-        // windows that tests of a background window need.
-        let (entity, cx) = app.add_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        cx.run_until_parked();
-        Ok(Self { entity, cx, events })
+        let mut window = Self {
+            base: TestWindow::open_inactive(app),
+        };
+        window.commit(ops)?;
+        Ok(window)
     }
 
+    /// [`TestWindow::commit`], then settles the executor, even after a rejected batch.
     fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        let result = commit(&mut self.cx, &self.entity, ops);
+        let result = self.base.commit(ops);
         self.cx.run_until_parked();
         result
     }
 
+    /// [`TestWindow::click`], then settles the executor.
     fn click(&mut self, x: f32, y: f32) {
-        let at = point(px(x), px(y));
-        self.cx
-            .simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-        self.cx
-            .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        self.base.click((x, y));
         self.cx.run_until_parked();
     }
 
+    /// [`TestWindow::key`], then settles the executor.
     fn key(&mut self, name: &str) {
-        let keystroke = gpui::Keystroke {
-            key: name.to_owned(),
-            ..Default::default()
-        };
-        self.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        self.base.key(name);
         self.cx.run_until_parked();
     }
 
@@ -276,8 +257,7 @@ impl Window {
     }
 
     fn focus_ring_on(&mut self, node: u64) -> bool {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.focus_ring_on(id(node)))
+        self.read(|surface| surface.renderer.focus_ring_on(id(node)))
     }
 
     /// Focus rings of the latest frame: a clear fill and a border in `RING`, with the
@@ -343,31 +323,6 @@ impl Window {
             )
         })
     }
-}
-
-/// `color` with its channels rounded to bytes.
-fn rgba8(color: Hsla) -> Color {
-    let rgba = gpui::Rgba::from(color);
-    // Channels are in 0..=1, so the rounded products fit in u8.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let channel = |value: f32| (value * 255.0).round() as u8;
-    Color::from([
-        channel(rgba.r),
-        channel(rgba.g),
-        channel(rgba.b),
-        channel(rgba.a),
-    ])
-}
-
-/// Scene `bounds` drawn at `scale`, in logical points.
-fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
-    Bounds::new(
-        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
-        size(
-            px(bounds.size.width.0 / scale),
-            px(bounds.size.height.0 / scale),
-        ),
-    )
 }
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -450,8 +405,8 @@ fn a_window_opened_inactive_draws_no_ring_until_its_first_activation() -> TestRe
     let mut window = Window::inactive(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
     // The creation-time sync posts nothing and arms no timer.
     assert!(window.events.borrow().is_empty());
-    let (tooltip, date) = window.cx.update(|_, cx| {
-        let surface = window.entity.read(cx);
+    let (tooltip, date) = window.base.cx.update(|_, cx| {
+        let surface = window.base.entity.read(cx);
         (surface.tooltip_timer_starts, surface.date_timer.starts)
     });
     assert_eq!((tooltip, date), (0, 0));

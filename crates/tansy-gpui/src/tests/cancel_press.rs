@@ -1,10 +1,13 @@
 //! A held press, slider drag or text drag ends without completing when an alert sheet
 //! opens or the window deactivates, because its release goes elsewhere. Driven through
 //! the production surface, the alert controller and GPUI's activation observer.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{Events, TestWindow, test_window_harness},
+    *,
+};
 use crate::prompt::{Answer, Controller, Presented, Presenter};
 use gpui::{Hsla, Pixels, Point, VisualTestContext};
-use std::time::Duration;
 use tansy_core::{
     Accessibility, AccessibilityText, AlertButton, AlertButtonStyle, AlertLevel, AlertRequest,
     AlertRequestId, Color, Layer, LayerAnimation, ModalLayer, Overlay, SliderProps, TextInputProps,
@@ -46,18 +49,18 @@ enum Taker {
 const TAKERS: [Taker; 2] = [Taker::Alert, Taker::Deactivation];
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
     controller: Controller,
     /// Answer senders in presentation order; the seam never answers on its own.
     answers: Rc<RefCell<Vec<async_channel::Sender<usize>>>>,
 }
 
+test_window_harness!(Harness);
+
 impl Harness {
     fn new(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
         let mut app = TestAppContext::single();
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
+        let events: Events = Rc::default();
         let emitted = events.clone();
         let window = app.add_active_window(move |window, cx| {
             surface(
@@ -82,12 +85,11 @@ impl Harness {
         });
         let controller =
             app.update(|cx| Controller::install(cx, window, id(0), presenter, Rc::new(|_, _| {})));
-        let mut cx = VisualTestContext::from_window(window.into(), &app);
-        commit(&mut cx, &entity, ops)?;
+        let cx = VisualTestContext::from_window(window.into(), &app);
+        let mut base = TestWindow::from_parts(entity, cx, events);
+        base.commit(ops)?;
         Ok(Self {
-            entity,
-            cx,
-            events,
+            base,
             controller,
             answers,
         })
@@ -124,59 +126,13 @@ impl Harness {
         Ok(())
     }
 
-    fn down(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-    }
-
-    fn drag(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
-    }
-
-    fn hover(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, None, Modifiers::default());
-    }
-
-    fn up(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    }
-
     fn center(&mut self, node: u64) -> Result<Point<Pixels>, Box<dyn Error>> {
-        Ok(painted(&mut self.cx, &self.entity, id(node))
-            .ok_or_else(|| format!("node {node} was not painted"))?
-            .center())
-    }
-
-    fn pressed(&mut self) -> Vec<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.pressed())
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.frames())
-    }
-
-    /// Solid fill of `node`'s borderless background quad in the latest frame.
-    fn fill(&mut self, node: u64) -> Option<Hsla> {
-        let bounds = painted(&mut self.cx, &self.entity, id(node))?;
-        self.cx.update(|window, _| {
-            let scaled = bounds.scale(window.scale_factor());
-            window
-                .painted_quads()
-                .into_iter()
-                .find(|quad| quad.bounds == scaled && quad.border_widths == gpui::Edges::default())
-                .and_then(|quad| quad.background.as_solid())
-        })
+        Ok(self.bounds(node)?.center())
     }
 
     /// Every event delivered since the last call, labelled.
     fn posted(&mut self) -> Vec<String> {
-        self.events
-            .take()
+        self.take_events()
             .iter()
             .map(|event| match &event.kind {
                 EventKind::Press => format!("press:{}", event.node.get()),
@@ -194,22 +150,8 @@ impl Harness {
             .collect()
     }
 
-    fn advance(&mut self, milliseconds: u64) {
-        self.cx
-            .background_executor
-            .advance_clock(Duration::from_millis(milliseconds));
-        while self.cx.background_executor.tick() {}
-        self.cx.run_until_parked();
-    }
-
     fn shown_tooltip(&mut self) -> Option<NodeId> {
-        self.cx.update(|_, cx| {
-            self.entity
-                .read(cx)
-                .renderer
-                .shown_tooltip()
-                .map(|(owner, _)| owner)
-        })
+        self.read(|surface| surface.renderer.shown_tooltip().map(|(owner, _)| owner))
     }
 }
 
@@ -315,7 +257,7 @@ fn a_held_press_ends_unfinished_and_a_fresh_press_completes() -> TestResult {
         let mut harness = Harness::new(button())?;
         let target = harness.center(BUTTON)?;
         harness.hover(target);
-        harness.down(target);
+        harness.press(target);
         assert_eq!(harness.pressed(), [id(0), id(BUTTON)], "{taker:?}");
         assert_eq!(harness.fill(BUTTON), Some(hsla(PRESSED)), "{taker:?}");
         harness.posted();
@@ -324,13 +266,13 @@ fn a_held_press_ends_unfinished_and_a_fresh_press_completes() -> TestResult {
         assert!(harness.pressed().is_empty(), "{taker:?}");
         assert_eq!(harness.fill(BUTTON), Some(hsla(HOVER)), "{taker:?}");
         // The release the sheet or other window did not take completes nothing.
-        harness.up(target);
+        harness.release(target);
         assert!(harness.posted().is_empty(), "{taker:?}");
 
         harness.give_back(taker)?;
-        harness.down(target);
+        harness.press(target);
         assert_eq!(harness.fill(BUTTON), Some(hsla(PRESSED)), "{taker:?}");
-        harness.up(target);
+        harness.release(target);
         assert_eq!(harness.posted(), ["press:65536"], "{taker:?}");
         assert_eq!(harness.fill(BUTTON), Some(hsla(HOVER)), "{taker:?}");
     }
@@ -351,7 +293,7 @@ fn a_later_focus_change_does_not_restore_a_cancelled_press() -> TestResult {
         let mut harness = Harness::new(ops)?;
         let target = harness.center(BUTTON)?;
         harness.hover(target);
-        harness.down(target);
+        harness.press(target);
         harness.take(taker);
         harness.give_back(taker)?;
         // Moving focus re-derives the pressed chain from the pointer press it records.
@@ -414,7 +356,7 @@ fn a_held_space_press_ends_unfinished() -> TestResult {
 fn a_slider_drag_ends_with_exactly_one_slide_end() -> TestResult {
     for taker in TAKERS {
         let mut harness = Harness::new(slider())?;
-        harness.down(point(px(50.0), px(10.0)));
+        harness.press(point(px(50.0), px(10.0)));
         assert_eq!(
             harness.posted(),
             ["focus:65538", "start:65538", "value:65538=50"],
@@ -424,15 +366,17 @@ fn a_slider_drag_ends_with_exactly_one_slide_end() -> TestResult {
         harness.take(taker);
         assert_eq!(harness.posted(), ["end:65538"], "{taker:?}");
         let dragged = harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.dragged_slider());
+            .update(|_, cx| harness.base.entity.read(cx).renderer.dragged_slider());
         assert_eq!(dragged, None, "{taker:?}");
         // A held-button move no longer drags, and the release ends nothing again.
         harness.drag(point(px(90.0), px(10.0)));
-        harness.up(point(px(90.0), px(10.0)));
+        harness.release(point(px(90.0), px(10.0)));
         assert!(harness.posted().is_empty(), "{taker:?}");
-        let value = harness.cx.update(|_, cx| {
+        let value = harness.base.cx.update(|_, cx| {
             harness
+                .base
                 .entity
                 .read(cx)
                 .tree
@@ -450,8 +394,16 @@ fn a_text_drag_ends_and_keeps_its_selection() -> TestResult {
     for taker in TAKERS {
         let mut harness = Harness::new(text_input(text))?;
         let painted = harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.painted_input(id(INPUT)))
+            .update(|_, cx| {
+                harness
+                    .base
+                    .entity
+                    .read(cx)
+                    .renderer
+                    .painted_input(id(INPUT))
+            })
             .ok_or("input was painted")?;
         let at = |offset: usize| {
             point(
@@ -460,8 +412,9 @@ fn a_text_drag_ends_and_keeps_its_selection() -> TestResult {
             )
         };
         let selection = |harness: &mut Harness| {
-            harness.cx.update(|_, cx| {
+            harness.base.cx.update(|_, cx| {
                 harness
+                    .base
                     .entity
                     .read(cx)
                     .tree
@@ -472,14 +425,14 @@ fn a_text_drag_ends_and_keeps_its_selection() -> TestResult {
                     })
             })
         };
-        harness.down(at(1));
+        harness.press(at(1));
         harness.drag(at(9));
         assert_eq!(selection(&mut harness), Some((1, 9)), "{taker:?}");
 
         harness.take(taker);
         assert_eq!(selection(&mut harness), Some((1, 9)), "{taker:?}");
         harness.drag(at(3));
-        harness.up(at(3));
+        harness.release(at(3));
         assert_eq!(selection(&mut harness), Some((1, 9)), "{taker:?}");
     }
     Ok(())
@@ -491,8 +444,8 @@ fn cancelling_with_nothing_held_or_twice_changes_nothing() -> TestResult {
     let target = harness.center(BUTTON)?;
     harness.hover(target);
     let cancel = |harness: &mut Harness| {
-        harness.cx.update(|_, cx| {
-            harness.entity.update(cx, |surface, _| {
+        harness.base.cx.update(|_, cx| {
+            harness.base.entity.update(cx, |surface, _| {
                 surface.renderer.cancel_press(&surface.tree)
             })
         })
@@ -500,18 +453,18 @@ fn cancelling_with_nothing_held_or_twice_changes_nothing() -> TestResult {
     assert!(!cancel(&mut harness));
     // The surface path schedules no frame either.
     let frames = harness.frames();
-    harness.cx.update(|_, cx| {
-        harness.entity.update(cx, Surface::cancel_press);
+    harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, Surface::cancel_press);
     });
     harness.cx.run_until_parked();
     assert_eq!(harness.frames(), frames);
 
-    harness.down(target);
+    harness.press(target);
     assert_eq!(harness.posted(), ["focus:65536"]);
     assert!(cancel(&mut harness));
     assert!(!cancel(&mut harness));
     assert!(harness.pressed().is_empty());
-    harness.up(target);
+    harness.release(target);
     assert!(harness.posted().is_empty());
     Ok(())
 }
@@ -521,22 +474,18 @@ fn a_tooltip_shows_after_a_cancelled_press() -> TestResult {
     let mut harness = Harness::new(button())?;
     let target = harness.center(BUTTON)?;
     harness.hover(target);
-    harness.down(target);
+    harness.press(target);
     harness.take(Taker::Alert);
     harness.give_back(Taker::Alert)?;
     // A tooltip owner moves under the stationary pointer, then the pointer moves on it.
-    commit(
-        &mut harness.cx,
-        &harness.entity,
-        vec![
-            tipped()?,
-            Op::Insert {
-                parent: id(0),
-                child: id(TIPPED),
-                before: id(BUTTON),
-            },
-        ],
-    )?;
+    harness.commit(vec![
+        tipped()?,
+        Op::Insert {
+            parent: id(0),
+            child: id(TIPPED),
+            before: id(BUTTON),
+        },
+    ])?;
     harness.hover(target + point(px(1.0), px(0.0)));
     harness.advance(499);
     assert_eq!(harness.shown_tooltip(), None);
@@ -561,8 +510,8 @@ fn a_consumed_press_cancelled_does_not_swallow_the_next_release() -> TestResult 
     );
     let mut harness = Harness::new(vec![])?;
     // A press before the new modal's first frame is consumed until its release.
-    let consumed = harness.cx.update(|_, cx| {
-        harness.entity.update(cx, |surface, cx| {
+    let consumed = harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, |surface, cx| {
             surface
                 .apply(
                     batch(vec![
@@ -585,8 +534,8 @@ fn a_consumed_press_cancelled_does_not_swallow_the_next_release() -> TestResult 
     harness.give_back(Taker::Alert)?;
     let target = harness.center(MODAL_BUTTON)?;
     assert_eq!(harness.posted(), ["Show"]);
-    harness.down(target);
-    harness.up(target);
+    harness.press(target);
+    harness.release(target);
     assert_eq!(harness.posted(), ["press:65542"]);
     Ok(())
 }
@@ -615,15 +564,17 @@ fn review_alert_sheet_ends_file_drag_without_exit() -> TestResult {
     });
     assert!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.file_dragging())
+            .update(|_, cx| harness.base.entity.read(cx).renderer.file_dragging())
     );
     assert_eq!(harness.fill(BUTTON), Some(hsla(PRESSED)));
     harness.take(Taker::Alert);
     assert!(
         !harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.file_dragging()),
+            .update(|_, cx| harness.base.entity.read(cx).renderer.file_dragging()),
         "an alert sheet must cancel the external file session"
     );
     assert_eq!(harness.fill(BUTTON), None);
@@ -661,13 +612,14 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
             append(BUTTON, MODAL_BUTTON),
         ])?;
         let origin = harness.center(OTHER)?;
-        harness.down(origin);
+        harness.press(origin);
         let destination = origin + point(px(0.0), px(65.0));
         if dragging {
             harness.drag(destination);
         }
         assert_eq!(
-            harness.cx.update(|_, cx| harness
+            harness.base.cx.update(|_, cx| harness
+                .base
                 .entity
                 .read(cx)
                 .renderer
@@ -677,12 +629,16 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
         );
         harness.posted();
         harness.take(Taker::Alert);
-        assert!(
+        assert!(harness.base.cx.update(|_, cx| {
             harness
-                .cx
-                .update(|_, cx| harness.entity.read(cx).renderer.reorder_probe().is_none())
-        );
-        harness.up(destination);
+                .base
+                .entity
+                .read(cx)
+                .renderer
+                .reorder_probe()
+                .is_none()
+        }));
+        harness.release(destination);
         assert!(harness.posted().is_empty());
     }
     Ok(())

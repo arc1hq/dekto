@@ -9,14 +9,17 @@
 //! indicator" keeps the caret steady with no timer, and a non-empty selection hides an
 //! editable input's caret as `AppKit` hides its insertion point. Settings come from an
 //! injected reader; no test reads the user's real defaults.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use crate::retained::{BlinkPeriods, CaretSettings};
 use crate::selection_colors::{
     INSERTION_POINT, SelectionColors, TestCaretReader, TestReader, TextInks,
 };
-use gpui::{Entity, Hsla};
+use gpui::Hsla;
 use std::cell::Cell;
-use std::time::Duration;
 use tansy_core::{Accessibility, AccessibilityState, Color, TextInputProps};
 
 const INPUT: u64 = 65600;
@@ -58,16 +61,16 @@ fn input(node: u64, color: Option<Color>, multiline: bool, editable: bool) -> Op
     }
 }
 
-struct Field<'app> {
-    entity: Entity<Surface>,
-    cx: &'app mut VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+struct Field {
+    base: TestWindow,
     palette: Rc<Cell<SelectionColors>>,
     settings: Rc<Cell<CaretSettings>>,
 }
 
+test_window_harness!(Field);
+
 /// An active window over `ops`, its palette read from a cell the test can change.
-fn field(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Field<'_>, Box<dyn Error>> {
+fn field(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Field, Box<dyn Error>> {
     field_with(app, CaretSettings::DEFAULT, ops)
 }
 
@@ -77,7 +80,7 @@ fn field_with(
     app: &mut TestAppContext,
     initial: CaretSettings,
     ops: Vec<Op>,
-) -> Result<Field<'_>, Box<dyn Error>> {
+) -> Result<Field, Box<dyn Error>> {
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let read = palette.clone();
     let settings = Rc::new(Cell::new(initial));
@@ -86,56 +89,23 @@ fn field_with(
         cx.set_global(TestReader(Rc::new(move |_| read.get())));
         cx.set_global(TestCaretReader(Rc::new(move || read_settings.get())));
     });
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let sink = events.clone();
-    let (entity, cx) = app.add_active_window_view(move |window, cx| {
-        surface(
-            Rc::new(move |event| sink.borrow_mut().push(event)),
-            window,
-            cx,
-        )
-    });
-    commit(cx, &entity, ops)?;
-    cx.run_until_parked();
+    let mut base = TestWindow::open(app).parking();
+    base.commit(ops)?;
     Ok(Field {
-        entity,
-        cx,
-        events,
+        base,
         palette,
         settings,
     })
 }
 
-impl Field<'_> {
+impl Field {
     fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
     }
 
-    /// Advances the executor clock and runs every timer and frame that became due.
-    fn advance(&mut self, milliseconds: u64) {
-        self.cx
-            .background_executor
-            .advance_clock(Duration::from_millis(milliseconds));
-        while self.cx.background_executor.tick() {}
-        self.cx.run_until_parked();
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| read(entity.read(cx)))
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.read(|surface| surface.renderer.frames())
-    }
-
     fn starts(&mut self) -> usize {
         self.read(|surface| surface.caret_timer.starts)
-    }
-
-    fn counters(&mut self) -> crate::retained::Counters {
-        self.read(|surface| surface.renderer.counters())
     }
 
     /// The caret geometry the latest recording of `node` placed, whatever its phase.
@@ -557,7 +527,7 @@ fn a_multiline_caret_scrolled_out_of_view_arms_nothing() -> TestResult {
     );
     assert_eq!(field.starts(), 1);
     // A wheel moves the rows, not the caret, so its row leaves the viewport.
-    let center = painted(field.cx, &field.entity, id(TALL))
+    let center = painted(&mut field.base.cx, &field.base.entity, id(TALL))
         .ok_or("the input painted")?
         .center();
     field.cx.simulate_event(gpui::ScrollEvent {

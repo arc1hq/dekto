@@ -1,33 +1,25 @@
 //! Production input and repeat wakes driven by GPUI's deterministic executor clock.
-use super::{fixtures::*, *};
-use gpui::VisualTestContext;
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use std::time::Duration;
 use tansy_core::{Patch, PropsPatch, SliderPatch, StepperPatch, StepperProps};
 
 const STEPPER: u64 = 65_536;
 
 struct Harness {
-    view: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(app: &mut TestAppContext, mut props: StepperProps) -> Result<Self, Box<dyn Error>> {
         *props.props.style = sized(20.0, 26.0);
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let emitted = events.clone();
-        let (view, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(
-            &mut cx,
-            &view,
+        let base = TestWindow::new(
+            app,
             vec![
                 Op::Create {
                     id: id(STEPPER),
@@ -36,64 +28,35 @@ impl Harness {
                 append(0, STEPPER),
             ],
         )?;
-        Ok(Self { view, cx, events })
+        Ok(Self { base })
     }
 
     fn down(&mut self, y: f32) {
-        self.cx.simulate_mouse_down(
-            point(px(10.0), px(y)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
+        self.press((10.0, y));
     }
 
     fn moved(&mut self, y: f32) {
-        self.cx.simulate_mouse_move(
-            point(px(10.0), px(y)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-    }
-
-    fn wake(&mut self, millis: u64) {
-        self.cx
-            .executor()
-            .advance_clock(Duration::from_millis(millis));
-        self.cx.run_until_parked();
+        self.drag((10.0, y));
     }
 
     fn value(&mut self) -> Option<f64> {
-        self.cx.update(|_, cx| {
-            self.view
-                .read(cx)
-                .tree
-                .stepper_state(id(STEPPER))
-                .map(tansy_core::StepperState::value)
-        })
+        self.stepper_value(STEPPER)
     }
 
     fn armed(&mut self) -> bool {
-        self.cx
-            .update(|_, cx| self.view.read(cx).renderer.stepper_deadline().is_some())
+        self.read(|surface| surface.renderer.stepper_deadline().is_some())
     }
 
+    /// Unlike [`TestWindow::release`], releases the secondary button, at a fixed point.
     fn release(&mut self) {
-        self.cx.simulate_mouse_up(
-            point(px(10.0), px(5.0)),
-            MouseButton::Right,
-            Modifiers::default(),
-        );
+        self.release_with((10.0, 5.0), MouseButton::Right, Modifiers::default());
     }
 
     fn patch(&mut self, props: PropsPatch) -> Result<(), tansy_core::ApplyError> {
-        commit(
-            &mut self.cx,
-            &self.view,
-            vec![Op::Patch {
-                id: id(STEPPER),
-                props,
-            }],
-        )
+        self.commit(vec![Op::Patch {
+            id: id(STEPPER),
+            props,
+        }])
     }
 }
 
@@ -115,8 +78,8 @@ fn immediate_delay_cadence_late_wake_and_release() -> TestResult {
     assert_eq!(harness.value(), Some(2.0));
     harness.wake(100);
     assert_eq!(harness.value(), Some(3.0));
-    harness.cx.update(|_, cx| {
-        harness.view.update(cx, |surface, cx| {
+    harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, |surface, cx| {
             let now = cx.background_executor().now() + Duration::from_millis(900);
             assert!(surface.renderer.expire_stepper(now, &mut surface.tree));
             let (_, deadline) = surface
@@ -127,8 +90,8 @@ fn immediate_delay_cadence_late_wake_and_release() -> TestResult {
         });
     });
     assert_eq!(harness.value(), Some(4.0));
-    harness.cx.update(|_, cx| {
-        harness.view.update(cx, |surface, cx| {
+    harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, |surface, cx| {
             let now = cx.background_executor().now() + Duration::from_millis(999);
             assert!(!surface.renderer.expire_stepper(now, &mut surface.tree));
             assert!(
@@ -184,8 +147,9 @@ fn nonrepeat_and_endpoint_keep_pressed_feedback_without_timer() -> TestResult {
     assert_eq!(harness.value(), Some(1.0));
     assert!(!harness.armed());
     assert_eq!(
-        harness.cx.update(|_, cx| harness
-            .view
+        harness.base.cx.update(|_, cx| harness
+            .base
+            .entity
             .read(cx)
             .renderer
             .stepper_pressed_half(id(STEPPER))),
@@ -225,22 +189,14 @@ fn wraps_and_controlled_requests_preserve_cadence() -> TestResult {
     harness.down(5.0);
     harness.wake(500);
     assert_eq!(harness.value(), Some(0.0));
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::SetStepperValue(Box::new(
-            tansy_core::StepperValueRequest::new(id(STEPPER), 2, 20.0)?,
-        ))],
-    )?;
+    harness.commit(vec![Op::SetStepperValue(Box::new(
+        tansy_core::StepperValueRequest::new(id(STEPPER), 2, 20.0)?,
+    ))])?;
     harness.wake(100);
     assert_eq!(harness.value(), Some(21.0));
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::SetStepperValue(Box::new(
-            tansy_core::StepperValueRequest::new(id(STEPPER), 0, 40.0)?,
-        ))],
-    )?;
+    harness.commit(vec![Op::SetStepperValue(Box::new(
+        tansy_core::StepperValueRequest::new(id(STEPPER), 0, 40.0)?,
+    ))])?;
     harness.wake(100);
     assert_eq!(harness.value(), Some(22.0));
     Ok(())
@@ -301,21 +257,17 @@ fn disable_hide_detach_and_destroy_cancel() -> TestResult {
         let mut app = TestAppContext::single();
         let mut harness = Harness::new(&mut app, StepperProps::default())?;
         harness.down(5.0);
-        commit(
-            &mut harness.cx,
-            &harness.view,
-            if matches!(operation, Op::Destroy { .. }) {
-                vec![
-                    Op::Remove {
-                        parent: id(0),
-                        child: id(STEPPER),
-                    },
-                    operation,
-                ]
-            } else {
-                vec![operation]
-            },
-        )?;
+        harness.commit(if matches!(operation, Op::Destroy { .. }) {
+            vec![
+                Op::Remove {
+                    parent: id(0),
+                    child: id(STEPPER),
+                },
+                operation,
+            ]
+        } else {
+            vec![operation]
+        })?;
         assert!(!harness.armed());
     }
     Ok(())
@@ -359,32 +311,37 @@ fn timer_requests_frame_with_no_other_input_and_owns_one_wake() -> TestResult {
     harness.down(5.0);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
         1
     );
     let frames = harness
+        .base
         .cx
-        .update(|_, cx| harness.view.read(cx).renderer.frames());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.frames());
     harness.wake(500);
     assert_eq!(harness.value(), Some(2.0));
     assert!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).renderer.frames())
+            .update(|_, cx| harness.base.entity.read(cx).renderer.frames())
             > frames
     );
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
         2
     );
     harness.moved(6.0);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
         2
     );
     Ok(())
@@ -396,8 +353,8 @@ fn focus_deactivation_alert_and_fatal_stop_owned_session() -> TestResult {
         let mut app = TestAppContext::single();
         let mut harness = Harness::new(&mut app, StepperProps::default())?;
         harness.down(5.0);
-        harness.cx.update(|_, cx| {
-            harness.view.update(cx, |surface, cx| {
+        harness.base.cx.update(|_, cx| {
+            harness.base.entity.update(cx, |surface, cx| {
                 match stop {
                     0 => {
                         surface.renderer.key(
@@ -439,20 +396,16 @@ fn new_blocking_layer_cancels_before_its_first_paint() -> TestResult {
     let mut app = TestAppContext::single();
     let mut harness = Harness::new(&mut app, StepperProps::default())?;
     harness.down(5.0);
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![
-            view(
-                65_537,
-                Props {
-                    view: tansy_core::Layer::Modal(tansy_core::ModalLayer::default()).into(),
-                    ..Default::default()
-                },
-            ),
-            append(0, 65_537),
-        ],
-    )?;
+    harness.commit(vec![
+        view(
+            65_537,
+            Props {
+                view: tansy_core::Layer::Modal(tansy_core::ModalLayer::default()).into(),
+                ..Default::default()
+            },
+        ),
+        append(0, 65_537),
+    ])?;
     assert!(!harness.armed());
     harness.wake(500);
     assert_eq!(harness.value(), Some(1.0));
@@ -463,26 +416,22 @@ fn new_blocking_layer_cancels_before_its_first_paint() -> TestResult {
 fn secondary_and_control_click_do_not_step_and_primary_does_not_activate_ancestor() -> TestResult {
     let mut app = TestAppContext::single();
     let mut harness = Harness::new(&mut app, StepperProps::default())?;
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![
-            view(
-                65_537,
-                Props {
-                    press: true,
-                    context_menu: true,
-                    ..styled(sized(100.0, 100.0))
-                },
-            ),
-            Op::Remove {
-                parent: id(0),
-                child: id(STEPPER),
+    harness.commit(vec![
+        view(
+            65_537,
+            Props {
+                press: true,
+                context_menu: true,
+                ..styled(sized(100.0, 100.0))
             },
-            append(65_537, STEPPER),
-            append(0, 65_537),
-        ],
-    )?;
+        ),
+        Op::Remove {
+            parent: id(0),
+            child: id(STEPPER),
+        },
+        append(65_537, STEPPER),
+        append(0, 65_537),
+    ])?;
     for (button, modifiers) in [
         (MouseButton::Right, Modifiers::default()),
         (
@@ -540,13 +489,14 @@ fn thousand_idle_steppers_create_no_timer() -> TestResult {
         });
         ops.push(append(0, node));
     }
-    commit(&mut harness.cx, &harness.view, ops)?;
+    harness.commit(ops)?;
     harness.wake(1000);
     assert!(!harness.armed());
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
         0
     );
     Ok(())
@@ -564,8 +514,8 @@ fn undrained_latest_sink_keeps_only_newest_snapshot_while_native_hold_runs() -> 
     )?;
     let latest = Rc::new(RefCell::new(None::<tansy_core::ValueChange>));
     let posted = latest.clone();
-    harness.cx.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
+    harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, |surface, _| {
             surface.event = Rc::new(move |event| {
                 if let EventKind::ValueChange(change) = event.kind {
                     let previous = posted.take();
@@ -681,7 +631,7 @@ fn nested_list_press_is_consumed_and_lost_realization_stops_repeat() -> TestResu
         },
         append(65_538, STEPPER),
     ]);
-    commit(&mut harness.cx, &harness.view, ops)?;
+    harness.commit(ops)?;
     harness.events.take();
     harness.down(5.0);
     harness.moved(20.0);
@@ -699,8 +649,8 @@ fn nested_list_press_is_consumed_and_lost_realization_stops_repeat() -> TestResu
             | EventKind::SelectionChange(_)
     )));
     harness.down(5.0);
-    harness.cx.update(|_, cx| {
-        harness.view.update(cx, |surface, cx| {
+    harness.base.cx.update(|_, cx| {
+        harness.base.entity.update(cx, |surface, cx| {
             assert!(
                 surface
                     .renderer
@@ -783,8 +733,9 @@ fn duplicate_down_keeps_one_session_and_nonfocusable_pointer_still_adjusts() -> 
     assert_eq!(harness.value(), Some(1.0));
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
         1
     );
     harness.wake(500);
@@ -821,21 +772,13 @@ fn controlled_endpoint_stops_even_while_paused_and_later_request_does_not_restar
     )?;
     harness.down(5.0);
     harness.moved(40.0);
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::SetStepperValue(Box::new(
-            tansy_core::StepperValueRequest::new(id(STEPPER), 1, 59.0)?,
-        ))],
-    )?;
+    harness.commit(vec![Op::SetStepperValue(Box::new(
+        tansy_core::StepperValueRequest::new(id(STEPPER), 1, 59.0)?,
+    ))])?;
     assert!(!harness.armed());
-    commit(
-        &mut harness.cx,
-        &harness.view,
-        vec![Op::SetStepperValue(Box::new(
-            tansy_core::StepperValueRequest::new(id(STEPPER), 2, 10.0)?,
-        ))],
-    )?;
+    harness.commit(vec![Op::SetStepperValue(Box::new(
+        tansy_core::StepperValueRequest::new(id(STEPPER), 2, 10.0)?,
+    ))])?;
     harness.moved(5.0);
     harness.wake(1000);
     assert_eq!(harness.value(), Some(10.0));
@@ -850,12 +793,19 @@ fn window_close_cancels_timer_even_when_test_retains_surface_entity() -> TestRes
     harness.down(5.0);
     harness.cx.update(|window, _| window.remove_window());
     app.update(|cx| {
-        assert!(harness.view.read(cx).renderer.stepper_deadline().is_none());
+        assert!(
+            harness
+                .entity
+                .read(cx)
+                .renderer
+                .stepper_deadline()
+                .is_none()
+        );
     });
     app.update(|cx| {
         assert_eq!(
             harness
-                .view
+                .entity
                 .read(cx)
                 .tree
                 .stepper_state(id(STEPPER))

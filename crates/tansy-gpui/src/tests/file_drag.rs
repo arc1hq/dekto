@@ -2,16 +2,13 @@
 //! translation of `FileDropEvent` into pointer input, drop-target resolution against
 //! the latest frame's regions, the `drop_style` overlay, hover suppression, the native
 //! policy grant, and the frames and work a drag costs. The payload is DND-F3's.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
-use crate::retained::Counters;
-use gpui::{ExternalPaths, FileDropEvent, Hsla, Pixels, Point, VisualTestContext};
-use std::time::Duration;
+use gpui::{ExternalPaths, FileDropEvent, Hsla, Pixels, Point};
 use tansy_core::{
     Accessibility, AccessibilityText, Color, Cursor, Drop as DropDeclaration, Edges, Layer,
     ModalLayer, Overlay, Patch, PropsPatch, SliderProps, ViewDeclarations, ViewPatch,
 };
-
-type View = gpui::Entity<Surface>;
 
 const OUTER: u64 = 65_536;
 const INNER: u64 = 65_537;
@@ -110,32 +107,18 @@ fn page() -> Result<Vec<Op>, Box<dyn Error>> {
 }
 
 struct Window {
-    view: View,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let view = window.root(&mut app).expect("new test window has a root");
-        let mut cx = VisualTestContext::from_window(window.into(), &app);
-        commit(&mut cx, &view, ops)?;
-        events.borrow_mut().clear();
-        Ok(Self { view, cx, events })
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.view, ops)
+        let mut base = TestWindow::open_sized(&mut app, size(px(640.0), px(480.0)));
+        base.commit(ops)?;
+        base.events.borrow_mut().clear();
+        Ok(Self { base })
     }
 
     fn patch(&mut self, node: u64, props: PropsPatch) -> Result<(), tansy_core::ApplyError> {
@@ -147,8 +130,7 @@ impl Window {
 
     /// A point `(x, y)` points inside `node`'s painted box.
     fn at(&mut self, node: u64, x: f32, y: f32) -> Result<Point<Pixels>, Box<dyn Error>> {
-        let bounds = painted(&mut self.cx, &self.view, id(node))
-            .ok_or_else(|| format!("node {node} was not painted"))?;
+        let bounds = self.bounds(node)?;
         Ok(bounds.origin + point(px(x), px(y)))
     }
 
@@ -175,30 +157,6 @@ impl Window {
         self.cx.simulate_event(FileDropEvent::Ended);
     }
 
-    fn move_to(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, None, Modifiers::default());
-    }
-
-    fn click(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    }
-
-    fn advance(&mut self, milliseconds: u64) {
-        self.cx
-            .background_executor
-            .advance_clock(Duration::from_millis(milliseconds));
-        while self.cx.background_executor.tick() {}
-        self.cx.run_until_parked();
-    }
-
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
-    }
-
     fn target(&mut self) -> Option<NodeId> {
         self.read(|surface| surface.renderer.drop_target())
     }
@@ -207,41 +165,12 @@ impl Window {
         self.read(|surface| surface.renderer.file_dragging())
     }
 
-    fn hovered(&mut self) -> Vec<NodeId> {
-        self.read(|surface| surface.renderer.hovered())
-    }
-
     fn cursor(&mut self) -> Cursor {
         self.read(|surface| surface.renderer.cursor())
     }
 
     fn tooltip(&mut self) -> Option<NodeId> {
         self.read(|surface| surface.renderer.shown_tooltip().map(|(owner, _)| owner))
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.read(|surface| surface.renderer.frames())
-    }
-
-    fn counters(&mut self) -> Counters {
-        self.read(|surface| surface.renderer.counters())
-    }
-
-    fn take(&mut self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
-    }
-
-    /// Solid fill of `node`'s background quad in the latest frame.
-    fn fill(&mut self, node: u64) -> Option<Hsla> {
-        let bounds = painted(&mut self.cx, &self.view, id(node))?;
-        self.cx.update(|window, _| {
-            let scaled = bounds.scale(window.scale_factor());
-            window
-                .painted_quads()
-                .into_iter()
-                .find(|quad| quad.bounds == scaled && quad.border_widths == gpui::Edges::default())
-                .and_then(|quad| quad.background.as_solid())
-        })
     }
 }
 
@@ -340,7 +269,7 @@ fn the_overlay_ends_with_the_target_on_exit_on_end_and_on_the_drop() -> TestResu
             assert_eq!(window.fill(INNER), Some(hsla(HOVER)), "{finish}");
             assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER), id(LEAF)]);
         }
-        let events = window.take();
+        let events = window.take_events();
         if finish == "drop" {
             assert!(matches!(
                 events.as_slice(),
@@ -357,7 +286,7 @@ fn the_overlay_ends_with_the_target_on_exit_on_end_and_on_the_drop() -> TestResu
     window.click(leaf);
     assert_eq!(
         window
-            .take()
+            .take_events()
             .into_iter()
             .filter(|event| matches!(event.kind, EventKind::Press))
             .map(|event| event.node)
@@ -371,7 +300,7 @@ fn the_overlay_ends_with_the_target_on_exit_on_end_and_on_the_drop() -> TestResu
 fn hover_the_cursor_and_tooltips_stay_off_during_a_file_drag() -> TestResult {
     let mut window = Window::open(page()?)?;
     let over = window.at(INNER, 150.0, 80.0)?;
-    window.move_to(over);
+    window.hover(over);
     window.advance(600);
     assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER)]);
     assert_eq!(window.cursor(), Cursor::Pointer);
@@ -399,7 +328,7 @@ fn hover_the_cursor_and_tooltips_stay_off_during_a_file_drag() -> TestResult {
     });
     assert!(window.hovered().is_empty());
     window.exit();
-    window.move_to(over);
+    window.hover(over);
     assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER)]);
     assert_eq!(window.cursor(), Cursor::Pointer);
     Ok(())
@@ -446,7 +375,7 @@ fn slider_drags_are_untouched_and_a_file_drag_moves_no_slider() -> TestResult {
         .cx
         .simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     assert_eq!(value(&mut window), Some(100.0));
-    window.take();
+    window.take_events();
     // A file drag's moves carry a held primary button, but they are not a slider drag:
     // the drop's release ends no slide and the value stays.
     window.enter(start);
@@ -454,20 +383,20 @@ fn slider_drags_are_untouched_and_a_file_drag_moves_no_slider() -> TestResult {
     window.drag_to(start);
     window.submit(start);
     assert_eq!(value(&mut window), Some(100.0));
-    assert!(window.take().is_empty());
+    assert!(window.take_events().is_empty());
     Ok(())
 }
 
 #[test]
 fn a_policy_without_file_drops_resolves_nothing_but_still_suppresses_hover() -> TestResult {
     let mut window = Window::open(page()?)?;
-    window.cx.update(|_, cx| {
-        window.view.update(cx, |surface, _| {
+    window.base.cx.update(|_, cx| {
+        window.base.entity.update(cx, |surface, _| {
             surface.clipboard.policy.file_drops = false;
         });
     });
     let over = window.at(INNER, 150.0, 80.0)?;
-    window.move_to(over);
+    window.hover(over);
     window.enter(over);
     assert!(window.dragging());
     assert_eq!(window.target(), None);
@@ -575,7 +504,7 @@ fn a_session_gpui_dropped_ends_at_the_next_move_or_press() -> TestResult {
     window.enter(leaf);
     stop(&mut window);
     assert!(window.dragging());
-    window.move_to(leaf + point(px(1.0), px(0.0)));
+    window.hover(leaf + point(px(1.0), px(0.0)));
     assert!(!window.dragging());
     assert_eq!(window.fill(INNER), Some(hsla(HOVER)));
     assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER), id(LEAF)]);
@@ -586,7 +515,7 @@ fn a_session_gpui_dropped_ends_at_the_next_move_or_press() -> TestResult {
     assert!(!window.dragging());
     assert!(
         window
-            .take()
+            .take_events()
             .iter()
             .any(|event| event.node == id(LEAF) && matches!(event.kind, EventKind::Press))
     );
@@ -614,7 +543,7 @@ fn a_layout_overlay_resizes_the_target_and_follows_a_patch_while_it_applies() ->
         },
     )?;
     let width = |window: &mut Window| {
-        painted(&mut window.cx, &window.view, id(BARE)).map(|bounds| bounds.size.width)
+        painted(&mut window.base.cx, &window.base.entity, id(BARE)).map(|bounds| bounds.size.width)
     };
     assert_eq!(width(&mut window), Some(px(100.0)));
     let bare = window.at(BARE, 10.0, 10.0)?;
@@ -646,13 +575,13 @@ fn the_drop_release_completes_no_press_held_before_the_drag_entered() -> TestRes
     window
         .cx
         .simulate_mouse_down(leaf, MouseButton::Left, Modifiers::default());
-    window.take();
+    window.take_events();
     window.enter(leaf);
     window.submit(leaf);
     assert!(!window.dragging());
     assert!(
         !window
-            .take()
+            .take_events()
             .iter()
             .any(|event| matches!(event.kind, EventKind::Press))
     );
@@ -666,7 +595,7 @@ fn a_move_before_the_next_frame_skips_a_target_hidden_since_the_last_one() -> Te
     let plain = window.at(PLAIN, 10.0, 10.0)?;
     window.enter(plain);
     // Regions are the last frame's: hide the targets and move before any frame.
-    let view = window.view.clone();
+    let view = window.entity.clone();
     let target = window.cx.update(|_, cx| {
         view.update(cx, |surface, cx| {
             surface.apply(
@@ -699,7 +628,7 @@ fn drop_payload_resolves_submit_position_and_posts_once_without_a_press() -> Tes
     });
     // No Pending move at the submit point: the host must resolve it again.
     window.submit(bare);
-    let events = window.take();
+    let events = window.take_events();
     assert_eq!(events.len(), 1);
     let event = events.first().ok_or("missing drop event")?;
     assert_eq!(event.node, id(BARE));
@@ -716,7 +645,7 @@ fn drop_payload_resolves_submit_position_and_posts_once_without_a_press() -> Tes
     let plain = window.at(PLAIN, 10.0, 10.0)?;
     window.enter(plain);
     window.submit(plain);
-    assert!(window.take().is_empty());
+    assert!(window.take_events().is_empty());
     Ok(())
 }
 
@@ -727,8 +656,8 @@ fn host_drop_and_element_release_produce_the_same_outcome_in_both_orders() -> Te
         let mut window = Window::open(page()?)?;
         let leaf = window.at(LEAF, 10.0, 10.0)?;
         window.enter(leaf);
-        let outcome = window.cx.update(|_, cx| {
-            window.view.update(cx, |surface, cx| {
+        let outcome = window.base.cx.update(|_, cx| {
+            window.base.entity.update(cx, |surface, cx| {
                 // Simulate the production element listener's guard while GPUI owns
                 // ExternalPaths, before and after the host has ended Tansy's session.
                 let element_release = |surface: &mut Surface, cx: &mut gpui::Context<Surface>| {
@@ -769,7 +698,7 @@ fn review_deactivation_ends_file_drag_without_exit() -> TestResult {
     );
     assert_ne!(window.fill(INNER), Some(hsla(INNER_DROP)));
     assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER)]);
-    assert!(window.take().is_empty());
+    assert!(window.take_events().is_empty());
     Ok(())
 }
 
@@ -787,7 +716,7 @@ fn review_file_drag_cancels_a_preexisting_press() -> TestResult {
         .simulate_mouse_up(leaf, MouseButton::Left, Modifiers::default());
     assert!(
         window
-            .take()
+            .take_events()
             .into_iter()
             .all(|event| !matches!(event.kind, EventKind::Press)),
         "an interrupted press must not survive a file drop"

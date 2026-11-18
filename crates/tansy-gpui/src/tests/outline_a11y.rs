@@ -4,7 +4,7 @@
 //! intents through the O-N1 posting path. Assertions read the consumer tree.
 use super::{AccessibilityAction, Snapshot, actions::ActionTarget};
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, id, points};
 use gpui::{
     Bounds, Entity, TestAppContext, VisualTestContext,
     accesskit::{self, Action, Role},
@@ -12,9 +12,9 @@ use gpui::{
 use std::{cell::RefCell, error::Error, rc::Rc};
 use tansy_core::{
     Accessibility, AccessibilityState, AccessibilityText, Batch, Disclosure, DisclosureAction,
-    DisclosureInput, Event, EventKind, ItemExtent, Kind, Length, ListAxis, ListConfig, ListExtent,
-    ListMetadata, ListRowsRequest, ListRun, ListSelectionRequest, ListSplice, NodeId, NonNegative,
-    Op, OutlineRow, Patch, Props, PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode,
+    DisclosureInput, Event, EventKind, ItemExtent, Kind, ListAxis, ListConfig, ListExtent,
+    ListMetadata, ListRowsRequest, ListRun, ListSelectionRequest, ListSplice, NodeId, Op,
+    OutlineRow, Patch, Props, PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode,
     SelectionRange, Style, Tree,
 };
 
@@ -28,14 +28,6 @@ const BRANCH_OPEN: u64 = FIRST;
 const BRANCH_SHUT: u64 = FIRST + 1;
 const LEAF: u64 = FIRST + 2;
 const UNDECLARED: u64 = FIRST + 3;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap())
-}
 
 /// 20-point rows in a 100-point viewport: rows 0..5 are in view and row 5 is the
 /// published neighbour. A windowed list mounts rows 0..4, so rows 4 and 5 publish as

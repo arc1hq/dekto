@@ -1,0 +1,527 @@
+//! The one test window that tests driving a production [`Surface`] directly share.
+//!
+//! It opens the surface in GPUI's test window, applies batches through the production
+//! apply path, simulates platform input and reads what the retained renderer drew. Each
+//! test file keeps only its own domain probes, in a small harness that derefs to
+//! [`TestWindow`] (see [`test_window_harness`]).
+//!
+//! GPUI's input simulation settles the executor before it returns, so the pointer, key
+//! and wheel helpers add nothing after it. Helpers that add a settle or a draw say so
+//! in their names and docs: the private harnesses this replaces differed exactly
+//! there, and a test's timing depends on which one it calls.
+//!
+//! [`crate::headless::Headless`] stays separate. It stands for a whole app session
+//! (submission transport, menu bar, alert controller, linking) behind a public API
+//! with no renderer types, and it compiles under the `test-support` feature for
+//! examples and benches. This window is test-only and exposes the surface's private
+//! state.
+use super::{OpenActive, batch, id, surface};
+use crate::application::Surface;
+use crate::retained::{
+    Counters, Renderer,
+    a11y::{AccessibilityAction, ActionTarget, SharedSnapshot},
+};
+use gpui::{
+    Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, ScaledPixels, TestAppContext,
+    VisualTestContext, accesskit, point, px, size,
+};
+use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
+use tansy_core::{Color, Event, NodeId, Op, Tree};
+
+/// Events a test window's surface posted, in order.
+pub(crate) type Events = Rc<RefCell<Vec<Event>>>;
+
+/// A pointer location a test names, in logical window coordinates.
+pub(crate) trait Position {
+    /// The location as a GPUI point.
+    fn position(self) -> Point<Pixels>;
+}
+
+impl Position for Point<Pixels> {
+    fn position(self) -> Point<Pixels> {
+        self
+    }
+}
+
+impl Position for (f32, f32) {
+    fn position(self) -> Point<Pixels> {
+        point(px(self.0), px(self.1))
+    }
+}
+
+/// The production surface in GPUI's test window, with every event it posts recorded.
+pub(crate) struct TestWindow {
+    /// The surface view the window draws.
+    pub(crate) entity: gpui::Entity<Surface>,
+    /// The window's test context.
+    pub(crate) cx: VisualTestContext,
+    /// Every event the surface posted and no test has taken yet.
+    pub(crate) events: Events,
+    /// Whether [`TestWindow::commit`] and [`TestWindow::update`] settle the executor
+    /// after a change they applied.
+    parks: bool,
+}
+
+impl TestWindow {
+    /// Opens an active window ([`OpenActive::add_active_window_view`]) of GPUI's
+    /// default size whose surface records events. Nothing is committed yet.
+    pub(crate) fn open(app: &mut TestAppContext) -> Self {
+        Self::open_with(app, |_| {})
+    }
+
+    /// [`TestWindow::open`], then commits `ops`.
+    pub(crate) fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
+        let mut window = Self::open(app);
+        window.commit(ops)?;
+        Ok(window)
+    }
+
+    /// [`TestWindow::open`] with the window's scale factor set while the surface is
+    /// built, before activation, so the scale stands from the first frame.
+    pub(crate) fn open_scaled(app: &mut TestAppContext, scale: f32) -> Self {
+        Self::open_with(app, |window| window.set_scale_factor(scale))
+    }
+
+    /// Opens the window through GPUI's own opener, which leaves it inactive, as a
+    /// background app's window is. [`super::activate`] makes it key.
+    pub(crate) fn open_inactive(app: &mut TestAppContext) -> Self {
+        let events = Events::default();
+        let sink = events.clone();
+        let (entity, cx) = app.add_window_view(move |window, cx| {
+            surface(
+                Rc::new(move |event| sink.borrow_mut().push(event)),
+                window,
+                cx,
+            )
+        });
+        Self::from_parts(entity, cx.clone(), events)
+    }
+
+    /// Opens an active window of `window_size` ([`OpenActive::open_active_window`])
+    /// whose surface records events. Nothing is committed yet.
+    pub(crate) fn open_sized(app: &mut TestAppContext, window_size: gpui::Size<Pixels>) -> Self {
+        let events = Events::default();
+        let sink = events.clone();
+        let window = app.open_active_window(window_size, move |window, cx| {
+            surface(
+                Rc::new(move |event| sink.borrow_mut().push(event)),
+                window,
+                cx,
+            )
+        });
+        let entity = window.root(app).expect("new test window has a root");
+        Self::from_parts(
+            entity,
+            VisualTestContext::from_window(window.into(), app),
+            events,
+        )
+    }
+
+    /// Wraps a surface a test opened itself, for openers that need the window handle
+    /// or must observe the build. `events` should be what the surface posts to.
+    pub(crate) fn from_parts(
+        entity: gpui::Entity<Surface>,
+        cx: VisualTestContext,
+        events: Events,
+    ) -> Self {
+        Self {
+            entity,
+            cx,
+            events,
+            parks: false,
+        }
+    }
+
+    fn open_with(app: &mut TestAppContext, prepare: impl FnOnce(&mut gpui::Window)) -> Self {
+        let events = Events::default();
+        let sink = events.clone();
+        let (entity, cx) = app.add_active_window_view(move |window, cx| {
+            prepare(window);
+            surface(
+                Rc::new(move |event| sink.borrow_mut().push(event)),
+                window,
+                cx,
+            )
+        });
+        Self::from_parts(entity, cx.clone(), events)
+    }
+
+    /// Makes [`TestWindow::commit`] and [`TestWindow::update`] run the executor until
+    /// parked after each change they apply, so work the change scheduled has run
+    /// before the test reads the result.
+    pub(crate) fn parking(mut self) -> Self {
+        self.parks = true;
+        self
+    }
+
+    /// Applies one batch through the production surface path; GPUI's test harness
+    /// draws the window before the update returns. A parking window then settles the
+    /// executor; a rejected batch returns before that.
+    pub(crate) fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
+        let entity = self.entity.clone();
+        self.cx
+            .update(|_, cx| entity.update(cx, |surface, cx| surface.apply(batch(ops), cx)))?;
+        if self.parks {
+            self.cx.run_until_parked();
+        }
+        Ok(())
+    }
+
+    /// Runs `read` on the surface.
+    pub(crate) fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
+        let entity = self.entity.clone();
+        self.cx.update(|_, cx| read(entity.read(cx)))
+    }
+
+    /// Changes the renderer and tree directly, then notifies the view so the next frame
+    /// draws the change. A parking window then settles the executor.
+    pub(crate) fn update(&mut self, update: impl FnOnce(&mut Renderer, &mut Tree)) {
+        let entity = self.entity.clone();
+        self.cx.update(|_, cx| {
+            entity.update(cx, |surface, cx| {
+                update(&mut surface.renderer, &mut surface.tree);
+                cx.notify();
+            });
+        });
+        if self.parks {
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Takes every event the surface posted since the last take.
+    pub(crate) fn take_events(&self) -> Vec<Event> {
+        self.events.take()
+    }
+
+    /// Bounds the renderer painted `node` with in the latest frame.
+    pub(crate) fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
+        self.read(|surface| surface.renderer.painted_bounds(id(node)))
+    }
+
+    /// [`TestWindow::painted`], failing when `node` was not painted.
+    pub(crate) fn bounds(&mut self, node: u64) -> Result<Bounds<Pixels>, Box<dyn Error>> {
+        self.painted(node)
+            .ok_or_else(|| format!("node {node} was not painted").into())
+    }
+
+    /// The solid fill of the borderless quad painted exactly over `node`, if any.
+    pub(crate) fn fill(&mut self, node: u64) -> Option<Hsla> {
+        let bounds = self.painted(node)?;
+        self.cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| quad.bounds == scaled && quad.border_widths == gpui::Edges::default())
+                .and_then(|quad| quad.background.as_solid())
+        })
+    }
+
+    /// Every path the latest frame recorded: its bounds, clip and colour.
+    pub(crate) fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+        self.read(|surface| surface.renderer.recorded_paths())
+    }
+
+    /// The renderer's work counters.
+    pub(crate) fn counters(&mut self) -> Counters {
+        self.read(|surface| surface.renderer.counters())
+    }
+
+    /// Frames the renderer has drawn.
+    pub(crate) fn frames(&mut self) -> u64 {
+        self.read(|surface| surface.renderer.frames())
+    }
+
+    /// Nodes the pointer currently presses.
+    pub(crate) fn pressed(&mut self) -> Vec<NodeId> {
+        self.read(|surface| surface.renderer.pressed())
+    }
+
+    /// Nodes the pointer currently hovers.
+    pub(crate) fn hovered(&mut self) -> Vec<NodeId> {
+        self.read(|surface| surface.renderer.hovered())
+    }
+
+    /// The node keyboard focus targets.
+    pub(crate) fn focus_target(&mut self) -> Option<NodeId> {
+        self.read(|surface| surface.renderer.focus_target())
+    }
+
+    /// The node focus targets while JS is blocked, before any reply commit.
+    pub(crate) fn blocking_focus_target(&mut self) -> Option<NodeId> {
+        self.read(|surface| surface.renderer.blocking_test_focus_target())
+    }
+
+    /// The value of the Stepper `node`, if it is mounted.
+    pub(crate) fn stepper_value(&mut self, node: u64) -> Option<f64> {
+        self.read(|surface| {
+            surface
+                .tree
+                .stepper_state(id(node))
+                .map(tansy_core::StepperState::value)
+        })
+    }
+
+    /// A full accessibility update over an empty viewport.
+    pub(crate) fn accessibility(&mut self) -> accesskit::TreeUpdate {
+        let entity = self.entity.clone();
+        self.cx.update(|window, cx| {
+            let surface = entity.read(cx);
+            surface.renderer.accessibility_update(
+                &surface.tree,
+                Bounds::default(),
+                window.scale_factor(),
+            )
+        })
+    }
+
+    /// The accessibility node published for `target` over the window's viewport.
+    pub(crate) fn accessibility_node(&mut self, target: u64) -> Option<accesskit::Node> {
+        let entity = self.entity.clone();
+        self.cx.update(|window, cx| {
+            let surface = entity.read(cx);
+            surface.renderer.accessibility_node(
+                &surface.tree,
+                id(target),
+                Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
+                window.scale_factor(),
+            )
+        })
+    }
+
+    /// Builds the shared accessibility snapshot twice over the window's viewport, so
+    /// the second build reads the renderer's cache, and returns `target`'s cached node
+    /// and the renderer's accessibility build count.
+    pub(crate) fn cached_node(&mut self, target: u64) -> (accesskit::Node, u64) {
+        let entity = self.entity.clone();
+        self.cx.update(|window, cx| {
+            entity.update(cx, |surface, _| {
+                let shared = SharedSnapshot::default();
+                let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
+                for _ in 0..2 {
+                    shared.build(
+                        &surface.tree,
+                        &mut surface.renderer,
+                        viewport,
+                        window.scale_factor(),
+                    );
+                }
+                (
+                    surface
+                        .renderer
+                        .cached_accessibility_node(ActionTarget::Node(id(target)))
+                        .expect("cached node"),
+                    surface.renderer.counters().a11y_builds,
+                )
+            })
+        })
+    }
+
+    /// Performs an assistive-technology `action` on `target` through the production
+    /// action path. It does not settle the executor.
+    pub(crate) fn act(&mut self, target: u64, action: AccessibilityAction) {
+        let weak = self.entity.downgrade();
+        self.cx.update(|window, cx| {
+            crate::application::accessibility_action(&weak, id(target), action, window, cx);
+        });
+    }
+
+    /// Asks the window to redraw, then settles the executor, which draws it.
+    pub(crate) fn redraw(&mut self) {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+    }
+
+    /// Asks the window to redraw and draws it at once, without settling the executor.
+    pub(crate) fn draw(&mut self) {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// Advances the fake clock, then settles the executor.
+    pub(crate) fn wake(&mut self, milliseconds: u64) {
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(milliseconds));
+        self.cx.run_until_parked();
+    }
+
+    /// Advances the fake clock, runs every task it made ready, then settles the
+    /// executor.
+    pub(crate) fn advance(&mut self, milliseconds: u64) {
+        self.cx
+            .background_executor
+            .advance_clock(Duration::from_millis(milliseconds));
+        while self.cx.background_executor.tick() {}
+        self.cx.run_until_parked();
+    }
+
+    /// Advances the fake clock, simulates the next display frame and settles the
+    /// executor. Returns how many animation frames were requested.
+    pub(crate) fn step(&mut self, milliseconds: u64) -> usize {
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(milliseconds));
+        let requested = self.cx.update(gpui::Window::simulate_next_frame);
+        self.cx.run_until_parked();
+        requested
+    }
+
+    /// A primary-button press of one click at `at`.
+    pub(crate) fn press(&mut self, at: impl Position) {
+        self.press_with(at, 1, Modifiers::default(), MouseButton::Left);
+    }
+
+    /// A press of `button` at `at` with `clicks` as the platform's click count.
+    pub(crate) fn press_with(
+        &mut self,
+        at: impl Position,
+        clicks: usize,
+        modifiers: Modifiers,
+        button: MouseButton,
+    ) {
+        self.cx.simulate_event(gpui::MouseDownEvent {
+            position: at.position(),
+            modifiers,
+            button,
+            click_count: clicks,
+            first_mouse: false,
+        });
+    }
+
+    /// A pointer move to `at` with the primary button held.
+    pub(crate) fn drag(&mut self, at: impl Position) {
+        self.cx
+            .simulate_mouse_move(at.position(), MouseButton::Left, Modifiers::default());
+    }
+
+    /// A pointer move to `at` with no button held.
+    pub(crate) fn hover(&mut self, at: impl Position) {
+        self.cx
+            .simulate_mouse_move(at.position(), None, Modifiers::default());
+    }
+
+    /// A primary-button release of one click at `at`.
+    pub(crate) fn release(&mut self, at: impl Position) {
+        self.release_with(at, MouseButton::Left, Modifiers::default());
+    }
+
+    /// A release of `button` at `at`, of one click.
+    pub(crate) fn release_with(
+        &mut self,
+        at: impl Position,
+        button: MouseButton,
+        modifiers: Modifiers,
+    ) {
+        self.cx.simulate_mouse_up(at.position(), button, modifiers);
+    }
+
+    /// A primary-button press and release at `at`.
+    pub(crate) fn click(&mut self, at: impl Position) {
+        let at = at.position();
+        self.press(at);
+        self.release(at);
+    }
+
+    /// A wheel scroll at `at` by `delta_y` logical pixels.
+    pub(crate) fn wheel(&mut self, at: impl Position, delta_y: f32) {
+        self.cx.simulate_event(gpui::ScrollEvent {
+            position: at.position(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+            ..Default::default()
+        });
+    }
+
+    /// Key down then key up of the key `name`, with no typed character.
+    pub(crate) fn key(&mut self, name: &str) {
+        self.key_with(name, Modifiers::default());
+    }
+
+    /// [`TestWindow::key`] with `modifiers` held.
+    pub(crate) fn key_with(&mut self, name: &str, modifiers: Modifiers) {
+        self.keystroke(
+            gpui::Keystroke {
+                modifiers,
+                key: name.to_owned(),
+                key_char: None,
+            },
+            false,
+        );
+    }
+
+    /// Key down then key up of the key `name` with `modifiers`; a one-character name
+    /// also types that character, as the platform reports a printable key. `held` marks
+    /// the down as an autorepeat.
+    pub(crate) fn typed(&mut self, name: &str, modifiers: Modifiers, held: bool) {
+        let mut characters = name.chars();
+        let key_char = match (characters.next(), characters.next()) {
+            (Some(_), None) => Some(name.to_owned()),
+            _ => None,
+        };
+        self.keystroke(
+            gpui::Keystroke {
+                modifiers,
+                key: name.to_owned(),
+                key_char,
+            },
+            held,
+        );
+    }
+
+    fn keystroke(&mut self, keystroke: gpui::Keystroke, held: bool) {
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: held,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+}
+
+/// Gives a file's harness struct, which holds its [`TestWindow`] in a field named
+/// `base`, every [`TestWindow`] method. A method the harness defines itself shadows
+/// the shared one; each such method says why it differs.
+macro_rules! test_window_harness {
+    ($harness:ty) => {
+        impl std::ops::Deref for $harness {
+            type Target = $crate::tests::support::TestWindow;
+
+            fn deref(&self) -> &Self::Target {
+                &self.base
+            }
+        }
+
+        impl std::ops::DerefMut for $harness {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.base
+            }
+        }
+    };
+}
+
+pub(crate) use test_window_harness;
+
+/// Converts device-pixel bounds from GPUI's scene to logical pixels at `scale`.
+pub(crate) fn logical(bounds: Bounds<ScaledPixels>, scale: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+        size(
+            px(bounds.size.width.0 / scale),
+            px(bounds.size.height.0 / scale),
+        ),
+    )
+}
+
+/// The 8-bit RGBA colour a painted GPUI colour rounds to.
+pub(crate) fn rgba8(color: Hsla) -> Color {
+    let rgba = gpui::Rgba::from(color);
+    // Channels are in 0..=1, so the rounded products fit in u8.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let channel = |value: f32| (value * 255.0).round() as u8;
+    Color::from([
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b),
+        channel(rgba.a),
+    ])
+}

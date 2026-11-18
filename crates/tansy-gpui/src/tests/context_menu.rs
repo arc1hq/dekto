@@ -1,8 +1,8 @@
 //! Context-menu input through the production element: secondary and Control + primary
 //! press-down, target resolution, blocking layers and the `ShowContextMenu` action.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use crate::retained::a11y::AccessibilityAction;
-use gpui::VisualTestContext;
 use tansy_core::{
     Edges, Finite, Layer, ModalLayer, Patch, PopoverAlign, PopoverAnchor, PopoverLayer,
     PopoverNavigation, PopoverSide, PropsPatch, TextInputProps, WindowPoint,
@@ -14,91 +14,38 @@ const LAYER: u64 = 65_539;
 const ITEM: u64 = 65_540;
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let recorded = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| recorded.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
         let mut window = Self {
-            entity,
-            cx: cx.clone(),
-            events,
+            base: TestWindow::open(&mut app),
         };
         window.commit(ops)?;
         Ok(window)
     }
 
+    /// [`TestWindow::commit`], then drops the events the batch posted.
     fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)?;
+        self.base.commit(ops)?;
         self.events.borrow_mut().clear();
         Ok(())
     }
 
-    fn take(&self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
-    }
-
-    fn down(&mut self, (x, y): (f32, f32), button: MouseButton, modifiers: Modifiers) {
-        self.cx
-            .simulate_mouse_down(point(px(x), px(y)), button, modifiers);
-    }
-
-    fn up(&mut self, (x, y): (f32, f32), button: MouseButton, modifiers: Modifiers) {
-        self.cx
-            .simulate_mouse_up(point(px(x), px(y)), button, modifiers);
-    }
-
     /// A full right-click: press-down and release with the secondary button.
     fn right_click(&mut self, at: (f32, f32)) -> Vec<Event> {
-        self.down(at, MouseButton::Right, Modifiers::default());
-        self.up(at, MouseButton::Right, Modifiers::default());
-        self.take()
-    }
-
-    fn focus_target(&mut self) -> Option<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.focus_target())
-    }
-
-    fn pressed(&mut self) -> Vec<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.pressed())
-    }
-
-    fn hovered(&mut self) -> Vec<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.hovered())
-    }
-
-    fn painted(&mut self, node: u64) -> Result<Bounds<gpui::Pixels>, Box<dyn Error>> {
-        painted(&mut self.cx, &self.entity, id(node))
-            .ok_or_else(|| format!("{node} was not painted").into())
+        self.press_with(at, 1, Modifiers::default(), MouseButton::Right);
+        self.release_with(at, MouseButton::Right, Modifiers::default());
+        self.take_events()
     }
 
     fn action(&mut self, node: u64) -> Vec<Event> {
-        let entity = self.entity.downgrade();
-        self.cx.update(|window, cx| {
-            crate::application::accessibility_action(
-                &entity,
-                id(node),
-                AccessibilityAction::ShowContextMenu,
-                window,
-                cx,
-            );
-        });
-        self.take()
+        self.act(node, AccessibilityAction::ShowContextMenu);
+        self.take_events()
     }
 }
 
@@ -187,13 +134,13 @@ fn right_click_posts_one_event_in_window_coordinates_without_press_or_focus() ->
             ..control()
         },
     ))?;
-    assert_eq!(window.painted(INNER)?.origin, point(px(20.0), px(20.0)));
-    window.down((30.5, 40.25), MouseButton::Right, Modifiers::default());
-    assert_eq!(window.take(), [context_menu(INNER, 30.5, 40.25)]);
+    assert_eq!(window.bounds(INNER)?.origin, point(px(20.0), px(20.0)));
+    window.press_with((30.5, 40.25), 1, Modifiers::default(), MouseButton::Right);
+    assert_eq!(window.take_events(), [context_menu(INNER, 30.5, 40.25)]);
     assert!(window.pressed().is_empty());
     assert_eq!(window.focus_target(), None);
-    window.up((30.5, 40.25), MouseButton::Right, Modifiers::default());
-    assert!(window.take().is_empty());
+    window.release_with((30.5, 40.25), MouseButton::Right, Modifiers::default());
+    assert!(window.take_events().is_empty());
     // Outside every interested node nothing is posted, as before context menus.
     assert!(window.right_click((250.0, 250.0)).is_empty());
     Ok(())
@@ -208,12 +155,12 @@ fn control_click_posts_context_menu_and_never_presses() -> TestResult {
             ..control()
         },
     ))?;
-    window.down((25.0, 30.0), MouseButton::Left, Modifiers::control());
-    assert_eq!(window.take(), [context_menu(INNER, 25.0, 30.0)]);
+    window.press_with((25.0, 30.0), 1, Modifiers::control(), MouseButton::Left);
+    assert_eq!(window.take_events(), [context_menu(INNER, 25.0, 30.0)]);
     assert!(window.pressed().is_empty());
     assert_eq!(window.focus_target(), None);
-    window.up((25.0, 30.0), MouseButton::Left, Modifiers::control());
-    assert!(window.take().is_empty());
+    window.release_with((25.0, 30.0), MouseButton::Left, Modifiers::control());
+    assert!(window.take_events().is_empty());
     // Without interest a Control-click does nothing at all, where it used to press.
     window.commit(vec![Op::Patch {
         id: id(INNER),
@@ -222,16 +169,16 @@ fn control_click_posts_context_menu_and_never_presses() -> TestResult {
             ..PropsPatch::default()
         },
     }])?;
-    window.down((25.0, 30.0), MouseButton::Left, Modifiers::control());
-    window.up((25.0, 30.0), MouseButton::Left, Modifiers::control());
-    assert!(window.take().is_empty());
+    window.press_with((25.0, 30.0), 1, Modifiers::control(), MouseButton::Left);
+    window.release_with((25.0, 30.0), MouseButton::Left, Modifiers::control());
+    assert!(window.take_events().is_empty());
     assert_eq!(window.focus_target(), None);
     // An ordinary click still focuses and presses.
     window
         .cx
         .simulate_click(point(px(25.0), px(30.0)), Modifiers::default());
     assert_eq!(
-        window.take(),
+        window.take_events(),
         [
             Event {
                 node: id(INNER),
@@ -298,7 +245,7 @@ fn uninterested_regions_pass_through_and_an_occluder_stops_the_walk() -> TestRes
         append(LAYER, ITEM),
         append(0, LAYER),
     ])?;
-    assert_eq!(window.painted(ITEM)?.origin, point(px(0.0), px(0.0)));
+    assert_eq!(window.bounds(ITEM)?.origin, point(px(0.0), px(0.0)));
     assert_eq!(
         window.right_click((20.0, 20.0)),
         [context_menu(ITEM, 20.0, 20.0)]
@@ -337,15 +284,15 @@ fn an_open_popover_closes_on_an_outside_right_click_and_routes_inside_ones() -> 
         append(LAYER, ITEM),
         append(0, LAYER),
     ])?;
-    assert_eq!(window.painted(ITEM)?.origin, point(px(20.0), px(20.0)));
+    assert_eq!(window.bounds(ITEM)?.origin, point(px(20.0), px(20.0)));
     let closed = [Event {
         node: id(LAYER),
         kind: EventKind::RequestClose,
     }];
     assert_eq!(window.right_click((400.0, 400.0)), closed);
-    window.down((400.0, 400.0), MouseButton::Left, Modifiers::control());
-    window.up((400.0, 400.0), MouseButton::Left, Modifiers::control());
-    assert_eq!(window.take(), closed);
+    window.press_with((400.0, 400.0), 1, Modifiers::control(), MouseButton::Left);
+    window.release_with((400.0, 400.0), MouseButton::Left, Modifiers::control());
+    assert_eq!(window.take_events(), closed);
     assert_eq!(
         window.right_click((30.0, 25.0)),
         [context_menu(ITEM, 30.0, 25.0)]
@@ -432,8 +379,9 @@ fn context_presses_on_a_text_input_keep_its_caret_selection_and_focus() -> TestR
         append(0, PAGE),
     ])?;
     let selection = |window: &mut Window| {
-        window.cx.update(|_, cx| {
+        window.base.cx.update(|_, cx| {
             window
+                .base
                 .entity
                 .read(cx)
                 .tree
@@ -445,7 +393,7 @@ fn context_presses_on_a_text_input_keep_its_caret_selection_and_focus() -> TestR
     window
         .cx
         .simulate_click(point(px(1.0), px(15.0)), Modifiers::default());
-    window.take();
+    window.take_events();
     assert_eq!(window.focus_target(), Some(id(INNER)));
     let before = selection(&mut window);
     assert!(before.is_some());
@@ -454,14 +402,14 @@ fn context_presses_on_a_text_input_keep_its_caret_selection_and_focus() -> TestR
         window.right_click((150.0, 15.0)),
         [context_menu(PAGE, 150.0, 15.0)]
     );
-    window.down((150.0, 15.0), MouseButton::Left, Modifiers::control());
+    window.press_with((150.0, 15.0), 1, Modifiers::control(), MouseButton::Left);
     window.cx.simulate_mouse_move(
         point(px(190.0), px(15.0)),
         Some(MouseButton::Left),
         Modifiers::control(),
     );
-    window.up((190.0, 15.0), MouseButton::Left, Modifiers::control());
-    assert_eq!(window.take(), [context_menu(PAGE, 150.0, 15.0)]);
+    window.release_with((190.0, 15.0), MouseButton::Left, Modifiers::control());
+    assert_eq!(window.take_events(), [context_menu(PAGE, 150.0, 15.0)]);
     assert_eq!(selection(&mut window), before);
     assert_eq!(window.focus_target(), Some(id(INNER)));
     Ok(())
@@ -476,7 +424,7 @@ fn show_context_menu_posts_at_the_painted_bottom_left_and_ignores_stale_targets(
             ..Props::default()
         },
     ))?;
-    let bounds = window.painted(INNER)?;
+    let bounds = window.bounds(INNER)?;
     assert_eq!(
         bounds,
         Bounds::new(point(px(20.0), px(20.0)), size(px(100.0), px(50.0)))
@@ -568,14 +516,15 @@ fn a_context_menu_only_view_blocks_hover_and_cursor_below() -> TestResult {
         ),
         append(0, INNER),
     ])?;
-    assert_eq!(window.painted(INNER)?.origin, point(px(0.0), px(0.0)));
+    assert_eq!(window.bounds(INNER)?.origin, point(px(0.0), px(0.0)));
     window
         .cx
         .simulate_mouse_move(point(px(50.0), px(50.0)), None, Modifiers::default());
     assert_eq!(window.hovered(), [id(0), id(INNER)]);
     let cursor = window
+        .base
         .cx
-        .update(|_, cx| window.entity.read(cx).renderer.cursor());
+        .update(|_, cx| window.base.entity.read(cx).renderer.cursor());
     assert_eq!(cursor, tansy_core::Cursor::Default);
     window
         .cx

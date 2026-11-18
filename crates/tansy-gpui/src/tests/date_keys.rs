@@ -2,10 +2,14 @@
 //! production surface in GPUI's test window. Time is GPUI's deterministic executor
 //! clock. No test commits a reply batch, so every native edit here also runs with JS
 //! blocked: the event callback only records.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use crate::selection_colors::{SelectionColors, StepperColors};
-use gpui::{Hsla, Pixels, Point, VisualTestContext};
-use std::{sync::Arc, time::Duration};
+use gpui::{Hsla, Pixels, Point};
+use std::sync::Arc;
 use tansy_core::{
     CivilDate, DateMode, DateSegment, Patch, PropsPatch, SliderPatch, StepperProps,
     StepperValueRequest, ValueChange,
@@ -70,10 +74,10 @@ fn focusable() -> Props {
 }
 
 struct Field {
-    view: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Field);
 
 impl Field {
     fn new(app: &mut TestAppContext, props: StepperProps) -> Result<Self, Box<dyn Error>> {
@@ -87,19 +91,8 @@ impl Field {
         props: StepperProps,
         column: tansy_core::Op,
     ) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let emitted = events.clone();
-        let (view, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(
-            &mut cx,
-            &view,
+        let base = TestWindow::new(
+            app,
             vec![
                 column,
                 tansy_core::Op::Create {
@@ -120,7 +113,7 @@ impl Field {
                 append(0, COLUMN),
             ],
         )?;
-        let mut field = Self { view, cx, events };
+        let mut field = Self { base };
         field.redraw();
         Ok(field)
     }
@@ -134,7 +127,7 @@ impl Field {
     }
 
     fn chord(&mut self, name: &str, shift: bool, held: bool) {
-        self.key_with(
+        self.typed(
             name,
             Modifiers {
                 shift,
@@ -142,25 +135,6 @@ impl Field {
             },
             held,
         );
-    }
-
-    fn key_with(&mut self, name: &str, modifiers: Modifiers, held: bool) {
-        let mut characters = name.chars();
-        let key_char = match (characters.next(), characters.next()) {
-            (Some(_), None) => Some(name.to_owned()),
-            _ => None,
-        };
-        let keystroke = gpui::Keystroke {
-            modifiers,
-            key: name.to_owned(),
-            key_char,
-        };
-        self.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: held,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
     }
 
     fn keys(&mut self, names: &[&str]) {
@@ -173,19 +147,8 @@ impl Field {
         self.chord("tab", true, false);
     }
 
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
-    }
-
     fn value(&mut self) -> i32 {
-        let value = self
-            .read(|surface| {
-                surface
-                    .tree
-                    .stepper_state(id(DATE))
-                    .map(tansy_core::StepperState::value)
-            })
-            .expect("the field is mounted");
+        let value = self.stepper_value(DATE).expect("the field is mounted");
         // Core keeps date values integral and in range.
         #[allow(clippy::cast_possible_truncation)]
         let value = value as i32;
@@ -195,10 +158,6 @@ impl Field {
     fn date(&mut self) -> CivilDate {
         let value = self.value();
         civil(value)
-    }
-
-    fn target(&mut self) -> Option<NodeId> {
-        self.read(|surface| surface.renderer.focus_target())
     }
 
     fn segment(&mut self) -> Option<DateSegment> {
@@ -219,22 +178,6 @@ impl Field {
 
     fn timer_starts(&mut self) -> usize {
         self.read(|surface| surface.date_timer.starts)
-    }
-
-    fn frames(&mut self) -> u64 {
-        self.read(|surface| surface.renderer.frames())
-    }
-
-    fn wake(&mut self, millis: u64) {
-        self.cx
-            .executor()
-            .advance_clock(Duration::from_millis(millis));
-        self.cx.run_until_parked();
-    }
-
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
     }
 
     /// Value changes the field posted since the log was last cleared.
@@ -272,30 +215,8 @@ impl Field {
             .0)
     }
 
-    fn down(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-    }
-
-    fn up(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    }
-
-    fn click(&mut self, position: Point<Pixels>) {
-        self.down(position);
-        self.up(position);
-    }
-
     fn centre_of(&mut self, node: u64) -> Result<Point<Pixels>, Box<dyn Error>> {
-        Ok(self
-            .read(|surface| surface.renderer.painted_bounds(id(node)))
-            .ok_or("painted")?
-            .center())
-    }
-
-    fn commit(&mut self, ops: Vec<tansy_core::Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.view, ops)
+        Ok(self.painted(node).ok_or("painted")?.center())
     }
 }
 
@@ -324,26 +245,26 @@ fn tab_enters_first_shift_tab_enters_last_and_the_edges_fall_through() -> TestRe
     let mut app = TestAppContext::single();
     let mut field = Field::new(&mut app, date(nov_15()))?;
     field.keys(&["tab"]);
-    assert_eq!(field.target(), Some(id(BEFORE)));
+    assert_eq!(field.focus_target(), Some(id(BEFORE)));
     field.keys(&["tab"]);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Month));
     // Inner Tab moves between segments in pattern order and keeps focus.
     field.keys(&["tab"]);
     assert_eq!(
-        (field.target(), field.segment()),
+        (field.focus_target(), field.segment()),
         (Some(id(DATE)), Some(DateSegment::Day))
     );
     field.keys(&["tab"]);
     assert_eq!(field.segment(), Some(DateSegment::Year));
     // At the last segment Tab traverses to the next focusable (R3).
     field.keys(&["tab"]);
-    assert_eq!(field.target(), Some(id(AFTER)));
+    assert_eq!(field.focus_target(), Some(id(AFTER)));
     assert_eq!(field.segment(), None, "a blurred field keeps no cursor");
     // Shift-Tab entry selects the last segment, then walks back to the first.
     field.shift_tab();
     assert_eq!(
-        (field.target(), field.segment()),
+        (field.focus_target(), field.segment()),
         (Some(id(DATE)), Some(DateSegment::Year))
     );
     field.shift_tab();
@@ -351,7 +272,7 @@ fn tab_enters_first_shift_tab_enters_last_and_the_edges_fall_through() -> TestRe
     field.shift_tab();
     assert_eq!(field.segment(), Some(DateSegment::Month));
     field.shift_tab();
-    assert_eq!(field.target(), Some(id(BEFORE)));
+    assert_eq!(field.focus_target(), Some(id(BEFORE)));
     assert_eq!(field.date(), civil(nov_15()));
     Ok(())
 }
@@ -380,7 +301,7 @@ fn left_and_right_wrap_and_commit_pending_digits() -> TestResult {
     assert_eq!(field.changes(), [f64::from(epoch(2026, 11, 1))]);
     field.keys(&["right"]);
     assert_eq!(field.segment(), Some(DateSegment::Month), "Right wraps");
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     Ok(())
 }
 
@@ -447,7 +368,7 @@ fn day_and_year_digits_commit_at_their_length_and_never_advance() -> TestResult 
     // and Tab at the last segment then leaves the field.
     field.keys(&["9", "9", "tab"]);
     assert_eq!(ymd(field.date()), (99, 11, 5));
-    assert_eq!(field.target(), Some(id(AFTER)));
+    assert_eq!(field.focus_target(), Some(id(AFTER)));
     Ok(())
 }
 
@@ -601,18 +522,18 @@ fn alt_and_cmd_arrows_step_the_selected_segment_like_plain_arrows() -> TestResul
         platform: true,
         ..Modifiers::default()
     };
-    field.key_with("down", alt, false);
+    field.typed("down", alt, false);
     assert_eq!(ymd(field.date()), (2026, 11, 14));
-    field.key_with("down", cmd, false);
+    field.typed("down", cmd, false);
     assert_eq!(ymd(field.date()), (2026, 11, 13));
-    field.key_with("up", alt, true);
+    field.typed("up", alt, true);
     assert_eq!(ymd(field.date()), (2026, 11, 14), "an OS repeat steps too");
-    field.key_with("up", cmd, false);
+    field.typed("up", cmd, false);
     assert_eq!(ymd(field.date()), (2026, 11, 15));
     assert_eq!(field.segment(), Some(DateSegment::Day));
     // As plain Up does, the chord commits pending digits, then steps their segment.
     field.keys(&["2"]);
-    field.key_with("up", alt, false);
+    field.typed("up", alt, false);
     assert_eq!(ymd(field.date()), (2026, 11, 3));
     assert_eq!(field.pending(), None);
     // Alt and Cmd together step as either alone does (CUA-3 C3-4).
@@ -621,15 +542,15 @@ fn alt_and_cmd_arrows_step_the_selected_segment_like_plain_arrows() -> TestResul
         platform: true,
         ..Modifiers::default()
     };
-    field.key_with("down", alt_cmd, false);
+    field.typed("down", alt_cmd, false);
     assert_eq!(ymd(field.date()), (2026, 11, 2));
-    field.key_with("up", alt_cmd, true);
+    field.typed("up", alt_cmd, true);
     assert_eq!(ymd(field.date()), (2026, 11, 3));
     assert_eq!(field.changes().len(), 8);
     // Other chords keep no field meaning: Alt+Left, Control+Down, Control+Cmd+Down,
     // Shift+Alt+Down, Shift+Alt+Cmd+Down and Fn+Alt+Cmd+Down neither step nor move
     // the segment.
-    field.key_with("left", alt, false);
+    field.typed("left", alt, false);
     for chord in [
         Modifiers {
             control: true,
@@ -654,11 +575,11 @@ fn alt_and_cmd_arrows_step_the_selected_segment_like_plain_arrows() -> TestResul
             ..alt_cmd
         },
     ] {
-        field.key_with("down", chord, false);
+        field.typed("down", chord, false);
     }
     assert_eq!(ymd(field.date()), (2026, 11, 3));
     assert_eq!(field.segment(), Some(DateSegment::Day));
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     Ok(())
 }
 
@@ -673,7 +594,7 @@ fn keys_without_a_field_meaning_route_as_before() -> TestResult {
         field.keys(&[name]);
         assert_eq!(field.pending(), Some((1, 1)), "{name}");
         assert_eq!(field.segment(), Some(DateSegment::Month), "{name}");
-        assert_eq!(field.target(), Some(id(DATE)), "{name}");
+        assert_eq!(field.focus_target(), Some(id(DATE)), "{name}");
     }
     // Every key still reached JS as key events, consumed field keys included.
     let downs = field
@@ -740,7 +661,7 @@ fn a_segment_move_blur_or_removal_disarms_the_timer() -> TestResult {
     assert_eq!(field.frames(), frames, "a disarmed timer requests no frame");
     // Blur by Tab at the edge commits and disarms.
     field.keys(&["right", "5", "tab"]);
-    assert_eq!(field.target(), Some(id(AFTER)));
+    assert_eq!(field.focus_target(), Some(id(AFTER)));
     assert_eq!(field.date().year, 5);
     assert_eq!(field.deadline(), None);
     // Blur by a press elsewhere commits.
@@ -749,7 +670,10 @@ fn a_segment_move_blur_or_removal_disarms_the_timer() -> TestResult {
     assert_eq!(field.pending(), Some((7, 1)));
     let after = field.centre_of(AFTER)?;
     field.click(after);
-    assert_eq!((field.target(), field.date().year), (Some(id(AFTER)), 7));
+    assert_eq!(
+        (field.focus_target(), field.date().year),
+        (Some(id(AFTER)), 7)
+    );
     assert_eq!(field.deadline(), None);
     // Window deactivation commits.
     field.shift_tab();
@@ -824,7 +748,7 @@ fn a_press_selects_its_segment_and_commits_pending_digits() -> TestResult {
     let mut field = Field::new(&mut app, date(nov_15()))?;
     let day = field.segment_centre(DateSegment::Day)?;
     field.click(day);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Day));
     // Pointer focus is not keyboard-visible.
     assert!(!field.read(|surface| surface.renderer.focus_ring_on(id(DATE))));
@@ -878,14 +802,14 @@ fn a_segment_press_selects_it_and_still_presses_the_ancestor() -> TestResult {
     let mut app = TestAppContext::single();
     let mut field = Field::in_column(&mut app, date(nov_15()), pressable_column())?;
     let day = field.segment_centre(DateSegment::Day)?;
-    field.down(day);
+    field.press(day);
     // The press focuses the field without a ring and selects the segment at once.
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Day));
     assert!(!field.read(|surface| surface.renderer.focus_ring_on(id(DATE))));
     // Press-down delivers nothing; the release completes the anchor's press.
     assert_eq!(field.column_presses(), 0);
-    field.up(day);
+    field.release(day);
     assert_eq!(field.column_presses(), 1, "the anchor's press activates");
     // A second press on another segment commits a pending digit and presses again.
     field.keys(&["2"]);
@@ -913,13 +837,13 @@ fn an_arrow_press_steps_and_never_presses_the_ancestor() -> TestResult {
         arrows.origin.y + arrows.size.height / 4.0,
     );
     field.click(up);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(ymd(field.date()), (2026, 12, 15));
     assert_eq!(field.column_presses(), 0, "an arrow press is consumed");
     // Held: the hold repeats natively and the release still presses nothing.
-    field.down(up);
+    field.press(up);
     field.wake(500);
-    field.up(up);
+    field.release(up);
     assert_eq!(ymd(field.date()), (2027, 2, 15));
     assert_eq!(field.column_presses(), 0);
     // A disabled field consumes a text press too: nothing under it activates.
@@ -949,9 +873,9 @@ fn a_press_between_the_bezel_and_the_arrows_only_focuses_the_field() -> TestResu
     assert!(gap.x > bezel_right && gap.x < arrows.origin.x);
     // An unfocused field takes focus, as `NSWindow` gives a clicked control first
     // responder, and nothing else happens: no step and no ancestor press on release.
-    assert_eq!(field.target(), None);
+    assert_eq!(field.focus_target(), None);
     field.click(gap);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.value(), epoch(2026, 11, 15));
     assert_eq!(field.column_presses(), 0, "a gap press is consumed");
     // A focused field keeps its selected segment.
@@ -993,7 +917,7 @@ fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
     );
     // Unfocused: the first segment (the month), clamped to max.
     field.click(down);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(ymd(field.date()), (2026, 10, 15));
     // Focused on the day: the arrows step the day, and a held arrow repeats on it until
     // max, where it stops (no further wake).
@@ -1012,7 +936,7 @@ fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
     field.commit(vec![tansy_core::Op::SetStepperValue(Box::new(
         StepperValueRequest::new(id(DATE), revision, f64::from(epoch(2026, 11, 16)))?,
     ))])?;
-    field.down(up);
+    field.press(up);
     assert_eq!(ymd(field.date()), (2026, 11, 17));
     // The hold keeps the segment of its press-down even if a key moves the cursor to
     // the month (whose step would clamp straight to max).
@@ -1032,7 +956,7 @@ fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
     );
     field.wake(1_000);
     assert_eq!(field.value(), max);
-    field.up(up);
+    field.release(up);
     Ok(())
 }
 
@@ -1089,7 +1013,7 @@ fn a_disabled_field_refuses_focus_keys_and_presses() -> TestResult {
     )?;
     field.keys(&["tab", "tab"]);
     assert_eq!(
-        field.target(),
+        field.focus_target(),
         Some(id(AFTER)),
         "Tab skips a disabled field"
     );
@@ -1124,7 +1048,7 @@ fn a_disabled_field_refuses_focus_keys_and_presses() -> TestResult {
 fn the_field_registers_no_text_input_handler() -> TestResult {
     let mut app = TestAppContext::single();
     let mut field = Field::focused(&mut app, date(nov_15()))?;
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(
         field.read(|surface| surface.renderer.focused_input(&surface.tree)),
         None
@@ -1161,9 +1085,9 @@ fn everything_works_and_repaints_with_js_blocked() -> TestResult {
         arrows.center().x,
         arrows.origin.y + arrows.size.height / 4.0,
     );
-    field.down(up);
+    field.press(up);
     field.wake(500);
-    field.up(up);
+    field.release(up);
     assert_eq!(field.text(), ["3/15/2026"], "a held arrow repeats natively");
     assert_eq!(field.changes().len(), 5);
     Ok(())
@@ -1177,14 +1101,14 @@ fn shift_tab_out_does_not_change_a_later_pointer_entry() -> TestResult {
     // focuses the field, whose arrows step the first segment (the month), not the
     // last one a Shift-Tab entry would select.
     field.shift_tab();
-    assert_eq!(field.target(), Some(id(BEFORE)));
+    assert_eq!(field.focus_target(), Some(id(BEFORE)));
     let arrows = field.arrows()?;
     let up = point(
         arrows.center().x,
         arrows.origin.y + arrows.size.height / 4.0,
     );
     field.click(up);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(ymd(field.date()), (2026, 12, 15));
     assert_eq!(field.segment(), Some(DateSegment::Month));
     Ok(())
@@ -1226,8 +1150,8 @@ impl Field {
         locale.date_pattern = "dd/MM/y".into();
         locale.validate()?;
         let locale = Arc::new(locale);
-        field.cx.update(|_, cx| {
-            field.view.update(cx, |surface, cx| {
+        field.base.cx.update(|_, cx| {
+            field.base.entity.update(cx, |surface, cx| {
                 if surface.renderer.set_locale(&locale) {
                     cx.notify();
                 }
@@ -1239,6 +1163,7 @@ impl Field {
         Ok(field)
     }
 
+    /// Unlike [`TestWindow::step`], runs one replay [`Step`], not one display frame.
     fn step(&mut self, step: Step) -> TestResult {
         match step {
             Key(name) => self.keys(&[name]),
@@ -1821,7 +1746,7 @@ fn np1_backspace_without_a_buffer_on_the_month_and_year() -> TestResult {
     // Year BS Tab: 202, and focus leaves the picker; Right from the year wraps.
     let mut field = Field::padded(&mut app, date(epoch(2026, 11, 17)))?;
     field.keys(&["right", "right", "backspace", "tab"]);
-    assert_eq!(field.target(), Some(id(AFTER)));
+    assert_eq!(field.focus_target(), Some(id(AFTER)));
     assert_eq!(ymd(field.date()), (202, 11, 17));
     let mut field = Field::padded(&mut app, date(epoch(2026, 11, 17)))?;
     field.keys(&["right", "right", "backspace", "right"]);

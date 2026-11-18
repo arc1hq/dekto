@@ -2,7 +2,7 @@
 //! sequence of batches applied in order; every node is attached under root `0`.
 use super::*;
 
-pub(super) fn view(node: u64, props: Props) -> Op {
+pub(crate) fn view(node: u64, props: Props) -> Op {
     Op::Create {
         id: id(node),
         kind: Kind::View(props),
@@ -23,7 +23,7 @@ pub(super) fn raw(node: u64, content: &str) -> Op {
     }
 }
 
-pub(super) fn append(parent: u64, child: u64) -> Op {
+pub(crate) fn append(parent: u64, child: u64) -> Op {
     Op::Append {
         parent: id(parent),
         child: id(child),

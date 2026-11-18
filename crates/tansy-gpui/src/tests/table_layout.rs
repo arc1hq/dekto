@@ -2,8 +2,8 @@
 //! body cells take the header split's laid-out pane geometry in the same frame, under
 //! divider drags, window resizes, requests, scrolling and header pane visibility, and
 //! only the cells of columns that moved are restyled.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{Pixels, VisualTestContext};
 use tansy_core::{
     Color, Direction, ItemExtent, ListAxis, ListConfig, ListExtent, Overscan, Patch, PropsPatch,
     Split, SplitPane, SplitPaneRequest, SplitPriority, SplitThickness, Table, TableCell,
@@ -224,76 +224,39 @@ impl Shape {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        cx.run_until_parked();
-        Ok(Self { entity, cx, events })
+        let mut window = Self {
+            base: TestWindow::open(app).parking(),
+        };
+        window.commit(ops)?;
+        Ok(window)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)?;
-        self.cx.run_until_parked();
-        Ok(())
-    }
-
-    fn press(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn drag(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn release(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
+    /// [`TestWindow::wheel`] by `-distance` at a fixed point over the body, then
+    /// settles the executor.
     fn wheel(&mut self, distance: f32) {
-        self.cx.simulate_event(gpui::ScrollEvent {
-            position: point(px(10.0), px(100.0)),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
-            ..Default::default()
-        });
+        self.base.wheel((10.0, 100.0), -distance);
         self.cx.run_until_parked();
     }
 
-    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
-        painted(&mut self.cx, &self.entity, id(node))
-    }
-
+    /// The table's work counters, not the renderer's [`TestWindow::counters`].
     fn counters(&mut self) -> crate::retained::TableCounters {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.table_counters())
+        self.read(|surface| surface.renderer.table_counters())
     }
 
     fn registry(&mut self) -> (usize, usize) {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.table_registry())
+        self.read(|surface| surface.renderer.table_registry())
     }
 
     /// Rows the body has realized this frame.
     fn realized(&mut self) -> Vec<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.list_window(id(BODY)))
+        self.read(|surface| surface.renderer.list_window(id(BODY)))
     }
 
     /// The painted (x, width) of a node, in logical points.
@@ -365,10 +328,10 @@ fn header_and_body_columns_match_in_every_frame_of_a_divider_drag() -> TestResul
     let rows = realized_count(&mut window)?;
     // 272 points of body at 24 points per row, no overscan.
     assert_eq!(rows, 12);
-    window.press(200.0, 14.0);
+    window.press((200.0, 14.0));
     for x in [190.0, 180.0, 121.25, 60.0, 260.0, 330.0] {
         let before = window.counters();
-        window.drag(x, 14.0);
+        window.drag((x, 14.0));
         window.aligned_three()?;
         // Exactly the two columns beside the divider move: 2 cells per row.
         assert_eq!(
@@ -381,22 +344,22 @@ fn header_and_body_columns_match_in_every_frame_of_a_divider_drag() -> TestResul
     assert_eq!(window.span(PANE + 1)?, (331.0, 20.0));
     // A move that changes nothing restyles nothing.
     let before = window.counters();
-    window.drag(400.0, 14.0);
+    window.drag((400.0, 14.0));
     window.aligned_three()?;
     assert_eq!(window.counters().cell_restyles, before.cell_restyles);
-    window.release(400.0, 14.0);
+    window.release((400.0, 14.0));
     window.aligned_three()?;
     // The other divider moves the other pair.
     let divider = window.span(PANE + 2)?.0 - 1.0;
-    window.press(divider, 14.0);
+    window.press((divider, 14.0));
     let before = window.counters();
-    window.drag(divider + 30.0, 14.0);
+    window.drag((divider + 30.0, 14.0));
     window.aligned_three()?;
     assert_eq!(
         window.counters().cell_restyles - before.cell_restyles,
         2 * rows
     );
-    window.release(divider + 30.0, 14.0);
+    window.release((divider + 30.0, 14.0));
     Ok(())
 }
 
@@ -426,14 +389,14 @@ fn a_last_column_drag_keeps_header_and_body_aligned_restyling_only_moved_columns
     }])?;
     window.aligned_three()?;
     let rows = realized_count(&mut window)?;
-    window.press(200.0, 14.0);
+    window.press((200.0, 14.0));
     for (x, first, last) in [
         (150.0, 150.0, 299.0),
         (100.0, 100.0, 349.0),
         (260.0, 260.0, 189.0),
     ] {
         let before = window.counters();
-        window.drag(x, 14.0);
+        window.drag((x, 14.0));
         window.aligned_three()?;
         assert_eq!(window.span(PANE)?, (0.0, first));
         assert_eq!(window.span(PANE + 1)?, (first + 1.0, 150.0));
@@ -446,12 +409,12 @@ fn a_last_column_drag_keeps_header_and_body_aligned_restyling_only_moved_columns
             "drag tick to {x}"
         );
     }
-    window.release(260.0, 14.0);
+    window.release((260.0, 14.0));
     window.aligned_three()?;
     // The divider before the last column trades only the two columns beside it.
-    window.press(411.0, 14.0);
+    window.press((411.0, 14.0));
     let before = window.counters();
-    window.drag(381.0, 14.0);
+    window.drag((381.0, 14.0));
     window.aligned_three()?;
     assert_eq!(window.span(PANE + 1)?, (261.0, 120.0));
     assert_eq!(window.span(PANE + 2)?, (382.0, 219.0));
@@ -459,7 +422,7 @@ fn a_last_column_drag_keeps_header_and_body_aligned_restyling_only_moved_columns
         window.counters().cell_restyles - before.cell_restyles,
         2 * rows
     );
-    window.release(381.0, 14.0);
+    window.release((381.0, 14.0));
     Ok(())
 }
 
@@ -674,9 +637,9 @@ fn a_cell_style_patch_keeps_the_override_and_the_apps_padding_and_color() -> Tes
 fn rows_realized_after_a_drag_align_on_their_first_frame() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, Shape::three(10_000).ops()?)?;
-    window.press(200.0, 14.0);
-    window.drag(150.0, 14.0);
-    window.release(150.0, 14.0);
+    window.press((200.0, 14.0));
+    window.drag((150.0, 14.0));
+    window.release((150.0, 14.0));
     window.aligned_three()?;
     // Scrolling realizes rows nobody styled before, in steps and to the very end.
     for distance in [100.0, 2_400.0, 1_000_000.0] {
@@ -701,9 +664,9 @@ fn surfaces_without_tables_do_no_table_work() -> TestResult {
     };
     *kind = Kind::View(styled(sized(601.0, 300.0)));
     let mut window = Window::new(&mut app, ops)?;
-    window.press(200.0, 14.0);
-    window.drag(150.0, 14.0);
-    window.release(150.0, 14.0);
+    window.press((200.0, 14.0));
+    window.drag((150.0, 14.0));
+    window.release((150.0, 14.0));
     window.wheel(100.0);
     assert_eq!(window.counters(), crate::retained::TableCounters::default());
     assert_eq!(window.registry(), (0, 0));
@@ -719,12 +682,12 @@ fn a_drag_with_no_js_responder_still_realigns_the_body() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, shape.ops()?)?;
     window.events.take();
-    window.press(200.0, 14.0);
+    window.press((200.0, 14.0));
     for x in [180.0, 160.0, 140.0] {
-        window.drag(x, 14.0);
+        window.drag((x, 14.0));
         window.aligned_three()?;
     }
-    window.release(140.0, 14.0);
+    window.release((140.0, 14.0));
     window.aligned_three()?;
     assert_eq!(window.span(cell(3, 0))?, (0.0, 140.0));
     // Nothing reached JS, and no commit was needed.

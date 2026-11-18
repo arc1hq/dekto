@@ -6,6 +6,10 @@
 //! padding and first row lie over the `TextInput` and its second row over the View.
 use super::{HitIndex, RegionKind};
 use crate::headless::{Headless, PaintedBounds};
+use crate::tests::{
+    fixtures::{append, view},
+    id, points,
+};
 use gpui::{Bounds, point, px, size};
 use tansy_core::*;
 
@@ -25,14 +29,6 @@ const FIRST_ROW: u64 = 65_544;
 /// The popover's padding: a band of the popup that holds no row.
 const PADDING: f64 = 4.0;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("fixture ID")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).expect("fixture size"))
-}
-
 /// A fixed-size box that keeps its height inside the scrolling page.
 fn sized(width: Option<f64>, height: f64) -> Style {
     Style {
@@ -40,20 +36,6 @@ fn sized(width: Option<f64>, height: f64) -> Style {
         height: Some(points(height)),
         shrink: Some(NonNegative::ZERO),
         ..Style::default()
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
-    }
-}
-
-fn view(node: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(node),
-        kind: Kind::View(props),
     }
 }
 

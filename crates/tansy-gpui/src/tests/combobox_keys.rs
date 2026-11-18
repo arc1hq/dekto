@@ -1,33 +1,13 @@
 //! Native combobox policy without a JS responder.
 use super::{Renderer, combobox::RESOLUTIONS};
+use crate::tests::{
+    batch,
+    fixtures::{append, view},
+    id,
+};
 use tansy_core::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("fixture ID")
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
-    }
-}
-
-fn view(value: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(value),
-        kind: Kind::View(props),
-    }
-}
-
-fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: PROTOCOL_VERSION,
-        ops,
-    }
-}
 
 fn config(windowed: bool) -> ListConfig {
     ListConfig {

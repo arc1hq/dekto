@@ -3,13 +3,10 @@
 //! placeholder's retained wrap.
 use super::*;
 use crate::application::Surface;
-use crate::tests::OpenActive;
-use gpui::{
-    Entity, EntityInputHandler, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-};
-use tansy_core::{
-    Batch, InputEnter, Kind, Length, Multiline, NonNegative, Op, Scroll, Style, TextInputProps,
-};
+use crate::tests::support::{TestWindow, test_window_harness};
+use crate::tests::{id, points};
+use gpui::{EntityInputHandler, TestAppContext};
+use tansy_core::{InputEnter, Kind, Multiline, NonNegative, Op, Scroll, Style, TextInputProps};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -20,14 +17,6 @@ const BELOW: u64 = 65_539;
 
 /// Line height every surface test sets, so rows are exactly 20 points.
 const LINE: f32 = 20.0;
-
-fn id(node: u64) -> NodeId {
-    NodeId::new(node).expect("test id")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap())
-}
 
 /// `l0` to `l{count - 1}`, one short paragraph each, none of which wraps at 200 points.
 fn lines(count: usize) -> String {
@@ -57,9 +46,10 @@ fn input(
 }
 
 struct Harness {
-    entity: Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 /// `field` alone at the window's top-left, or inside a 300 × `outer` vertical
 /// `ScrollView` with a `below`-point spacer after it.
@@ -70,19 +60,7 @@ fn harness(
     below: f64,
 ) -> TestResult<Harness> {
     let root = NodeId::new(0)?;
-    let (entity, cx) = app.add_active_window_view(|window, cx| {
-        let mut tree = Tree::new();
-        tree.add_root(root).expect("test root");
-        Surface::new(
-            tree,
-            root,
-            crate::Options::default().background,
-            std::rc::Rc::new(|_| {}),
-            window,
-            cx,
-        )
-    });
-    let mut cx = cx.clone();
+    let mut base = TestWindow::open(app);
     let field = Op::Create {
         id: id(INPUT),
         kind: Kind::TextInput(Box::new(field)),
@@ -123,69 +101,38 @@ fn harness(
     } else {
         vec![field, append(root, INPUT)]
     };
-    cx.update(|_, cx| {
-        entity.update(cx, |surface, cx| {
-            surface.apply(
-                Batch {
-                    version: tansy_core::PROTOCOL_VERSION,
-                    ops,
-                },
-                cx,
-            )
-        })
-    })?;
-    let mut harness = Harness { entity, cx };
-    harness.redraw();
+    base.commit(ops)?;
+    let mut harness = Harness { base };
+    harness.draw();
     Ok(harness)
 }
 
 impl Harness {
     fn offset(&mut self, node: u64) -> Option<f32> {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            entity
-                .read(cx)
+        self.read(|surface| {
+            surface
                 .renderer
                 .scroll_offset(id(node))
                 .map(|offset| f32::from(offset.y))
         })
     }
 
-    fn bounds(&mut self, node: u64) -> TestResult<Bounds<Pixels>> {
-        let entity = self.entity.clone();
-        Ok(self
-            .cx
-            .update(|_, cx| entity.read(cx).renderer.painted_bounds(id(node)))
-            .ok_or("painted")?)
-    }
-
     /// One precise wheel event of `delta` points at window point `position`.
     fn wheel_at(&mut self, position: Point<Pixels>, delta: f32) {
-        self.cx.simulate_event(ScrollEvent {
-            position,
-            delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(delta))),
-            ..Default::default()
-        });
+        self.base.wheel(position, delta);
     }
 
+    /// Unlike [`TestWindow::wheel`], scrolls at the centre of the painted `node`.
     fn wheel(&mut self, node: u64, delta: f32) -> TestResult {
         let center = self.bounds(node)?.center();
         self.wheel_at(center, delta);
         Ok(())
     }
 
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
     fn head(&mut self) -> TestResult<usize> {
-        let entity = self.entity.clone();
         Ok(self
-            .cx
-            .update(|_, cx| {
-                entity
-                    .read(cx)
+            .read(|surface| {
+                surface
                     .tree
                     .edit_state(id(INPUT))
                     .map(|edit| edit.selection().head.0)
@@ -241,9 +188,7 @@ impl Harness {
     }
 
     fn input_reveals(&mut self) -> u64 {
-        let entity = self.entity.clone();
-        self.cx
-            .update(|_, cx| entity.read(cx).renderer.counters().input_reveals)
+        self.counters().input_reveals
     }
 
     /// Focuses the input by Tab and moves its caret to the start, then the end of the
@@ -251,9 +196,9 @@ impl Harness {
     fn focus_at_end(&mut self) {
         self.cx.simulate_keystrokes("tab");
         self.cx.simulate_keystrokes("cmd-up");
-        self.redraw();
+        self.draw();
         self.cx.simulate_keystrokes("cmd-down");
-        self.redraw();
+        self.draw();
     }
 
     /// Replaces the whole text through core's native edit path, as JS-independent
@@ -277,7 +222,7 @@ impl Harness {
                 Ok::<_, tansy_core::editing::InputEditError>(())
             })
         })?;
-        self.redraw();
+        self.draw();
         Ok(())
     }
 }
@@ -337,7 +282,7 @@ fn the_user_offset_survives_idle_frames_and_is_clamped_when_text_shrinks() -> Te
     assert_eq!(surface.offset(INPUT), Some(70.0));
     let reveals = surface.input_reveals();
     for _ in 0..3 {
-        surface.redraw();
+        surface.draw();
     }
     assert_eq!(
         surface.offset(INPUT),
@@ -372,10 +317,10 @@ fn typing_at_the_bottom_of_a_capped_input_keeps_the_caret_visible() -> TestResul
     surface.wheel(INPUT, 500.0)?;
     assert_eq!(surface.offset(INPUT), Some(0.0));
     surface.cx.simulate_input("z");
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(INPUT), Some(120.0));
     surface.cx.simulate_input("\nq");
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.head()?, lines(10).len() + 3);
     assert_eq!(
         surface.offset(INPUT),
@@ -402,7 +347,7 @@ fn typing_in_an_auto_grown_input_reveals_the_caret_not_its_top() -> TestResult {
     surface.wheel(INPUT, 100.0)?;
     assert_eq!(surface.offset(OUTER), Some(0.0));
     surface.cx.simulate_input("x");
-    surface.redraw();
+    surface.draw();
     assert_eq!(
         surface.offset(OUTER),
         Some(100.0),
@@ -410,7 +355,7 @@ fn typing_in_an_auto_grown_input_reveals_the_caret_not_its_top() -> TestResult {
     );
     // A caret move up to the first row (Cmd+Up, the text start) reveals that row.
     surface.cx.simulate_keystrokes("cmd-up");
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(OUTER), Some(0.0));
     Ok(())
 }
@@ -427,13 +372,13 @@ fn a_click_after_scrolling_lands_on_the_row_under_it() -> TestResult {
         bounds.origin + gpui::point(px(0.5), px(LINE / 2.0)),
         gpui::Modifiers::default(),
     );
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.head()?, 6 * 3);
     surface.cx.simulate_click(
         bounds.origin + gpui::point(px(0.5), px(LINE * 2.5)),
         gpui::Modifiers::default(),
     );
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.head()?, 8 * 3);
     Ok(())
 }
@@ -475,7 +420,7 @@ fn hostile_wheel_deltas_and_zero_height_inputs_stay_bounded() -> TestResult {
     )?;
     empty.focus_at_end();
     empty.cx.simulate_input("x\ny");
-    empty.redraw();
+    empty.draw();
     let inner = empty.offset(INPUT).ok_or("input scroll state")?;
     assert!(inner.is_finite() && inner <= 11.0 * LINE, "{inner}");
     assert_eq!(empty.offset(OUTER), Some(0.0), "nothing to reveal outside");
@@ -497,7 +442,7 @@ fn an_ime_query_after_a_wheel_and_an_edit_at_the_bottom_matches_the_next_paint()
         px(120.0),
         "the query applied the reveal the next layout would"
     );
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(INPUT), Some(120.0));
     assert_eq!(surface.caret_query(), Some(before), "the next paint agrees");
     // Row 9 of a 4-row viewport scrolled by 6 rows: the viewport's last row.
@@ -506,7 +451,7 @@ fn an_ime_query_after_a_wheel_and_an_edit_at_the_bottom_matches_the_next_paint()
     // A new paragraph at the bottom: 11 rows, the caret on the last.
     let (before, offset) = surface.insert_and_query("\nq")?;
     assert_eq!(offset, px(140.0));
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.caret_query(), Some(before));
     assert_eq!(surface.offset(INPUT), Some(140.0));
     Ok(())
@@ -520,7 +465,7 @@ fn an_ime_query_keeps_the_wheel_offset_while_the_caret_is_visible() -> TestResul
     assert_eq!(surface.offset(INPUT), Some(120.0));
     // The caret goes to the end of `l6` (row 6, 120..140), which the viewport shows.
     surface.handler(|surface, window, cx| surface.set_selected_text_range(20..20, window, cx));
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(INPUT), Some(120.0));
     // The wheel moves the viewport to 90..170: row 6 stays inside it.
     surface.wheel(INPUT, 30.0)?;
@@ -541,7 +486,7 @@ fn an_ime_query_keeps_the_wheel_offset_while_the_caret_is_visible() -> TestResul
         "same row, one glyph further"
     );
     assert!(before.origin.x > idle.origin.x);
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(INPUT), Some(90.0));
     assert_eq!(surface.caret_query(), Some(before));
     assert_eq!(
@@ -563,7 +508,7 @@ fn an_ime_query_in_a_growing_field_predicts_its_next_height() -> TestResult {
     for (rows, offset) in [(3.0, 0.0), (4.0, 0.0), (5.0, LINE), (6.0, 2.0 * LINE)] {
         let (before, queried) = surface.insert_and_query("\nx")?;
         assert_eq!(queried, px(offset), "{rows} rows");
-        surface.redraw();
+        surface.draw();
         assert_eq!(
             surface.bounds(INPUT)?.size.height,
             px(f32::min(rows, 4.0) * LINE)
@@ -590,7 +535,7 @@ fn layout_corrects_a_query_reveal_made_for_a_height_it_did_not_lay_out() -> Test
     // scroll, but `max_height` stops it at 50 points.
     let (before, offset) = surface.insert_and_query("\nx")?;
     assert_eq!(offset, Pixels::ZERO);
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.bounds(INPUT)?.size.height, px(50.0));
     assert_eq!(
         surface.offset(INPUT),
@@ -627,7 +572,7 @@ fn an_ancestor_reveal_after_an_edit_refreshes_platform_coordinates() -> TestResu
     // query answers for the ScrollView's old offset.
     let (before, offset) = surface.insert_and_query("x")?;
     assert_eq!(offset, Pixels::ZERO);
-    surface.redraw();
+    surface.draw();
     assert_eq!(surface.offset(OUTER), Some(100.0));
     let after = surface.caret_query().ok_or("query")?;
     assert_eq!(after.origin.y, before.origin.y - px(100.0));
@@ -651,12 +596,12 @@ fn a_wheel_with_the_caret_scrolled_away_still_refreshes_platform_coordinates() -
     // Rows 9 then 8 are the caret's and the one above it: the first wheel hides the
     // caret, the second moves only rows the composition may be on.
     surface.wheel(INPUT, 30.0)?;
-    surface.redraw();
+    surface.draw();
     let hidden = invalidations(&mut surface).ok_or("input")?;
     surface.wheel(INPUT, 20.0)?;
-    surface.redraw();
+    surface.draw();
     assert_eq!(invalidations(&mut surface), Some(hidden + 1));
-    surface.redraw();
+    surface.draw();
     assert_eq!(
         invalidations(&mut surface),
         Some(hidden + 1),

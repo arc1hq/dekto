@@ -3,9 +3,13 @@
 //! nothing runs or is requested per frame once no drag autoscrolls.
 // An offset that must not move is compared exactly: any drift is the failure.
 #![allow(clippy::float_cmp)]
-use super::{fixtures::*, *};
-use gpui::{MouseDownEvent, Pixels, VisualTestContext};
-use std::{ops::Range, time::Duration};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
+use gpui::Pixels;
+use std::ops::Range;
 use tansy_core::{
     ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowKind, ListRowMetadata,
     ListRowsRequest, ListRun, ListSplice, Overscan, Scroll,
@@ -23,102 +27,35 @@ const FILLER: u64 = 70_002;
 /// Rows a JS answer mounts, after every ID the first batch created.
 const RESPONSE_ROW: u64 = 70_100;
 
-type Events = Rc<RefCell<Vec<Event>>>;
-
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Events,
+    base: TestWindow,
 }
 
+test_window_harness!(Harness);
+
 impl Harness {
+    /// [`TestWindow::new`] in an app of its own.
     fn new(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Events = Rc::default();
-        let recorded = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| recorded.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut harness = Self {
-            entity,
-            cx: cx.clone(),
-            events,
-        };
-        harness.commit(ops)?;
-        Ok(harness)
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn painted(&mut self, node: u64) -> Result<Bounds<Pixels>, Box<dyn Error>> {
-        painted(&mut self.cx, &self.entity, id(node))
-            .ok_or_else(|| format!("node {node} was not painted").into())
+        Ok(Self {
+            base: TestWindow::new(&mut app, ops)?,
+        })
     }
 
     /// Presses the owner's first boundary.
     fn press_owner(&mut self) -> Result<(), Box<dyn Error>> {
-        let leaf = self.painted(OWNER)?;
+        let leaf = self.bounds(OWNER)?;
         self.press(point(leaf.left() + px(0.5), leaf.top() + px(2.0)));
         Ok(())
     }
 
-    fn press(&mut self, position: gpui::Point<Pixels>) {
-        self.cx.simulate_event(MouseDownEvent {
-            position,
-            click_count: 1,
-            button: MouseButton::Left,
-            modifiers: Modifiers::default(),
-            first_mouse: false,
-        });
-    }
-
-    fn drag(&mut self, position: gpui::Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
-    }
-
-    fn release(&mut self, position: gpui::Point<Pixels>) {
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    }
-
-    /// Advances the executor clock, then delivers the animation frames requested so
-    /// far and draws what they cause. Returns how many frame requests there were.
-    fn step(&mut self, milliseconds: u64) -> usize {
-        self.cx
-            .executor()
-            .advance_clock(Duration::from_millis(milliseconds));
-        let requested = self.cx.update(gpui::Window::simulate_next_frame);
-        self.cx.run_until_parked();
-        requested
-    }
-
-    /// One redraw that no animation frame asked for.
-    fn refresh(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
     fn range(&mut self) -> Option<Range<usize>> {
-        self.cx.update(|_, cx| {
-            self.entity
-                .read(cx)
-                .renderer
-                .selected_text()
-                .map(|(_, range, _)| range)
-        })
+        self.read(|surface| surface.renderer.selected_text().map(|(_, range, _)| range))
     }
 
     fn offset(&mut self, node: u64) -> f64 {
-        self.cx.update(|_, cx| {
-            self.entity
-                .read(cx)
+        self.read(|surface| {
+            surface
                 .renderer
                 .logical_scroll_offset(id(node))
                 .map_or(f64::NAN, |offset| offset.y)
@@ -126,13 +63,11 @@ impl Harness {
     }
 
     fn steps(&mut self) -> Option<usize> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.autoscroll_steps())
+        self.read(|surface| surface.renderer.autoscroll_steps())
     }
 
     fn autoscrolling(&mut self) -> bool {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.text_autoscrolling())
+        self.read(|surface| surface.renderer.text_autoscrolling())
     }
 }
 
@@ -229,7 +164,7 @@ fn below(
     node: u64,
     distance: f32,
 ) -> Result<gpui::Point<Pixels>, Box<dyn Error>> {
-    let bounds = harness.painted(node)?;
+    let bounds = harness.bounds(node)?;
     Ok(point(
         bounds.left() + px(5.0),
         bounds.bottom() + px(distance),
@@ -304,19 +239,19 @@ fn autoscroll_stops_on_release_and_on_reentry() -> TestResult {
     let steps = harness.steps();
     harness.step(50);
     assert_eq!(harness.step(50), 0, "no frame is requested after release");
-    harness.refresh();
+    harness.redraw();
     assert_eq!(harness.offset(VIEWPORT), moved);
     assert_eq!(harness.steps(), steps, "no autoscroll work after release");
     let kept = harness.range();
     assert!(kept.as_ref().is_some_and(|range| !range.is_empty()));
 
     // Re-entry: the pointer comes back inside the viewport with the button held.
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     harness.press(point(viewport.left() + px(0.5), viewport.top() + px(2.0)));
     harness.drag(pointer);
     harness.step(50);
     let moved = harness.offset(VIEWPORT);
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     harness.drag(point(
         viewport.left() + px(5.0),
         viewport.bottom() - px(5.0),
@@ -345,18 +280,18 @@ fn autoscroll_stops_at_the_extent_and_selects_to_the_end() -> TestResult {
         frames += 1;
         assert!(frames < 100, "autoscroll never reached the extent");
     }
-    let owner = harness.painted(OWNER)?;
-    let viewport = harness.painted(VIEWPORT)?;
+    let owner = harness.bounds(OWNER)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     // The content's end sits at the viewport's bottom.
     assert!((f32::from(owner.bottom()) - f32::from(viewport.bottom())).abs() < 1.0e-3);
     assert!(!harness.autoscrolling());
     assert_eq!(harness.range(), Some(0..content.len()));
     let steps = harness.steps();
     harness.step(100);
-    harness.refresh();
+    harness.redraw();
     assert_eq!(harness.steps(), steps);
     // Upwards past the top scrolls back, then stops at zero.
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     harness.drag(point(viewport.left() + px(5.0), viewport.top() - px(400.0)));
     assert!(harness.autoscrolling());
     while harness.step(100) > 0 {}
@@ -414,8 +349,8 @@ fn nested_scroll_ancestors_move_the_nearest_first() -> TestResult {
         }
     }
     assert!(inner_done, "the outer container never moved");
-    let outer = harness.painted(OUTER)?;
-    let filler = harness.painted(FILLER)?;
+    let outer = harness.bounds(OUTER)?;
+    let filler = harness.bounds(FILLER)?;
     assert!((f32::from(filler.bottom()) - f32::from(outer.bottom())).abs() < 1.0e-3);
     assert_eq!(harness.range(), Some(0..content.len()));
     Ok(())
@@ -427,19 +362,19 @@ fn no_autoscroll_work_per_frame_without_an_autoscrolling_drag() -> TestResult {
     let mut harness = Harness::new(scrolled(&content))?;
     // No selection at all: frames do nothing and request nothing.
     for _ in 0..4 {
-        harness.refresh();
+        harness.redraw();
         assert_eq!(harness.step(50), 0);
     }
     // A drag that stays inside the viewport selects without autoscroll.
     harness.press_owner()?;
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     harness.drag(point(
         viewport.left() + px(40.0),
         viewport.bottom() - px(5.0),
     ));
     assert!(harness.range().is_some_and(|range| !range.is_empty()));
     for _ in 0..4 {
-        harness.refresh();
+        harness.redraw();
         assert_eq!(harness.step(50), 0);
     }
     assert_eq!(harness.steps(), Some(0));
@@ -584,7 +519,7 @@ fn unmounting_the_selected_windowed_row_clears_and_stops_autoscroll() -> TestRes
 #[test]
 fn a_pinned_sticky_header_selects_its_own_text_while_the_list_autoscrolls() -> TestResult {
     let mut harness = Harness::new(listed(list(false, &[0])?, 20, None)?)?;
-    let pinned = harness.painted(OWNER)?;
+    let pinned = harness.bounds(OWNER)?;
     harness.press_owner()?;
     let pointer = below(&mut harness, LIST, 50.0)?;
     harness.drag(pointer);
@@ -594,13 +529,13 @@ fn a_pinned_sticky_header_selects_its_own_text_while_the_list_autoscrolls() -> T
     }
     assert!(harness.offset(LIST) > 0.0);
     // The header stays pinned at the list top, and its own text is the selection.
-    assert_eq!(harness.painted(OWNER)?, pinned);
+    assert_eq!(harness.bounds(OWNER)?, pinned);
     assert_eq!(harness.range(), Some(0.."row zero".len()));
     harness.release(pointer);
     assert!(!harness.autoscrolling());
     // A fresh press on the pinned header, not on the row scrolled under it, selects.
     harness.press_owner()?;
-    let list = harness.painted(LIST)?;
+    let list = harness.bounds(LIST)?;
     harness.drag(point(list.right() - px(5.0), pinned.top() + px(2.0)));
     assert_eq!(harness.range(), Some(0.."row zero".len()));
     assert!(!harness.autoscrolling());

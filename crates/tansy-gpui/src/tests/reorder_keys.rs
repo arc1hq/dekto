@@ -1,6 +1,7 @@
 //! Keyboard reorder uses the native queue and final committed identity, without JS.
 use super::*;
-use tansy_core::{Batch, ItemExtent, Kind, ListAxis, ListConfig, ListExtent, Op, Props};
+use crate::tests::{batch, fixtures::append, id};
+use tansy_core::{ItemExtent, Kind, ListAxis, ListConfig, ListExtent, Op, Props};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const LIST: u64 = 65536;
@@ -8,28 +9,10 @@ const FIRST: u64 = 65537;
 const MIDDLE: u64 = 65538;
 const LAST: u64 = 65539;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("fixture ID")
-}
-
-fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: tansy_core::PROTOCOL_VERSION,
-        ops,
-    }
-}
-
 fn create(value: u64, kind: Kind) -> Op {
     Op::Create {
         id: id(value),
         kind,
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 

@@ -2,12 +2,13 @@
 //! platform's, every selection paint path fills with the palette colour its emphasis
 //! picks, and the palette is resolved only at install, on an appearance change and on
 //! activation, never by a frame.
+use super::support::{Events, TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use crate::{
     retained::a11y::AccessibilityAction,
     selection_colors::{SelectionColors, TestReader},
 };
-use gpui::{Hsla, Pixels, VisualTestContext};
+use gpui::{Hsla, Pixels};
 use std::cell::Cell;
 use tansy_core::{
     InputEnter, Multiline, TextInputProps,
@@ -49,8 +50,7 @@ struct Platform {
 }
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
     platform: Platform,
     /// Platform reads made while the surface was constructed.
     installed: usize,
@@ -58,6 +58,8 @@ struct Harness {
     notifies: Rc<Cell<usize>>,
     _observer: gpui::Subscription,
 }
+
+test_window_harness!(Harness);
 
 fn opaque(color: Hsla, opacity: f32) -> Hsla {
     Hsla {
@@ -138,25 +140,32 @@ impl Harness {
         });
         let counted = platform.reads.clone();
         let mut installed = 0;
+        let events = Events::default();
+        let sink = events.clone();
         // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
         // windows that tests of a background window need.
         let (entity, cx) = app.add_window_view(|window, cx| {
-            let surface = surface(Rc::new(|_| {}), window, cx);
+            let surface = surface(
+                Rc::new(move |event| sink.borrow_mut().push(event)),
+                window,
+                cx,
+            );
             installed = counted.get();
             surface
         });
-        let mut cx = cx.clone();
+        let mut base = TestWindow::from_parts(entity, cx.clone(), events);
         if active {
-            cx.update(|window, _| window.activate_window());
+            base.cx.update(|window, _| window.activate_window());
         }
         let notifies: Rc<Cell<usize>> = Rc::default();
         let counted = notifies.clone();
-        let observer =
-            cx.update(|_, cx| cx.observe(&entity, move |_, _| counted.set(counted.get() + 1)));
-        commit(&mut cx, &entity, tree(opacity)?)?;
+        let entity = base.entity.clone();
+        let observer = base
+            .cx
+            .update(|_, cx| cx.observe(&entity, move |_, _| counted.set(counted.get() + 1)));
+        base.commit(tree(opacity)?)?;
         Ok(Self {
-            entity,
-            cx,
+            base,
             platform,
             installed,
             notifies,
@@ -168,28 +177,16 @@ impl Harness {
         self.platform.reads.get()
     }
 
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
     /// Selects all of the Text by dragging over it, which leaves no focus target.
     fn select_text(&mut self) -> TestResult {
         let leaf = self
-            .cx
-            .update(|_, cx| self.entity.read(cx).renderer.painted_lines(id(OWNER)))
+            .read(|surface| surface.renderer.painted_lines(id(OWNER)))
             .ok_or("owner was not painted")?
             .bounds;
         let start = point(leaf.left() + px(0.5), leaf.top() + px(2.0));
-        self.cx
-            .simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        self.cx.simulate_mouse_move(
-            point(leaf.right() - px(0.5), leaf.top() + px(2.0)),
-            Some(MouseButton::Left),
-            Modifiers::default(),
-        );
-        self.cx
-            .simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+        self.press(start);
+        self.drag(point(leaf.right() - px(0.5), leaf.top() + px(2.0)));
+        self.release(start);
         if self.text().0.is_empty() {
             return Err("the drag selected no text".into());
         }
@@ -198,8 +195,9 @@ impl Harness {
 
     /// Sets an input's selection from native code without focusing it, then draws.
     fn select_input(&mut self, node: u64, anchor: usize, head: usize) -> TestResult {
+        let entity = self.entity.clone();
         self.cx.update(|_, cx| {
-            self.entity.update(cx, |surface, cx| {
+            entity.update(cx, |surface, cx| {
                 cx.notify();
                 surface.tree.set_selection(
                     id(node),
@@ -214,19 +212,16 @@ impl Harness {
         Ok(())
     }
 
+    /// [`TestWindow::act`], then [`TestWindow::redraw`].
     fn focus(&mut self, node: u64, action: AccessibilityAction) {
-        let weak = self.entity.downgrade();
-        self.cx.update(|window, cx| {
-            crate::application::accessibility_action(&weak, id(node), action, window, cx);
-        });
+        self.act(node, action);
         self.redraw();
     }
 
     /// The Text's selection quads and their fill in the latest frame.
     fn text(&mut self) -> (Vec<Bounds<Pixels>>, Option<Hsla>) {
-        let painted = self.cx.update(|_, cx| {
-            self.entity
-                .read(cx)
+        let painted = self.read(|surface| {
+            surface
                 .renderer
                 .painted_lines(id(OWNER))
                 .and_then(|lines| lines.selection)
@@ -237,19 +232,12 @@ impl Harness {
     }
 
     fn single(&mut self) -> Result<crate::retained::PaintedInput, Box<dyn Error>> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.painted_input(id(SINGLE)))
+        self.read(|surface| surface.renderer.painted_input(id(SINGLE)))
             .ok_or_else(|| "the single-line input was not painted".into())
     }
 
     fn multi(&mut self) -> Result<crate::retained::PaintedMultiline, Box<dyn Error>> {
-        self.cx
-            .update(|_, cx| {
-                self.entity
-                    .read(cx)
-                    .renderer
-                    .painted_multiline_selection(id(MULTI))
-            })
+        self.read(|surface| surface.renderer.painted_multiline_selection(id(MULTI)))
             .ok_or_else(|| "the multiline input was not painted".into())
     }
 
@@ -265,15 +253,13 @@ impl Harness {
     }
 
     fn edit(&mut self, node: u64) -> Result<(Selection, u64), Box<dyn Error>> {
-        self.cx
-            .update(|_, cx| {
-                self.entity
-                    .read(cx)
-                    .tree
-                    .edit_state(id(node))
-                    .map(|edit| (edit.selection(), edit.revision()))
-            })
-            .ok_or_else(|| format!("input {node} has no edit state").into())
+        self.read(|surface| {
+            surface
+                .tree
+                .edit_state(id(node))
+                .map(|edit| (edit.selection(), edit.revision()))
+        })
+        .ok_or_else(|| format!("input {node} has no edit state").into())
     }
 
     fn caret(&mut self, multiline: bool) -> Result<bool, Box<dyn Error>> {
@@ -282,11 +268,6 @@ impl Harness {
         } else {
             self.single()?.caret.is_some()
         })
-    }
-
-    fn focused(&mut self) -> Option<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.blocking_test_focus_target())
     }
 
     /// Calls what the appearance subscription calls: GPUI exposes its test window's
@@ -308,7 +289,7 @@ fn each_selection_fills_with_the_palette_colour_of_its_emphasis() -> TestResult 
     // Selectable Text is the key responder; only the multiline range stays visible.
     assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     harness.focus(SINGLE, AccessibilityAction::Focus);
-    assert_eq!(harness.focused(), Some(id(SINGLE)));
+    assert_eq!(harness.blocking_focus_target(), Some(id(SINGLE)));
     assert_eq!(
         harness.fills()?,
         [Some(INACTIVE), Some(ACTIVE), Some(INACTIVE)]
@@ -317,7 +298,7 @@ fn each_selection_fills_with_the_palette_colour_of_its_emphasis() -> TestResult 
     assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     // Back to no retained focus target: Text is the responder again.
     harness.focus(MULTI, AccessibilityAction::Blur);
-    assert_eq!(harness.focused(), None);
+    assert_eq!(harness.blocking_focus_target(), None);
     assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     // The surface losing GPUI focus makes every selection inactive.
     harness.cx.update(gpui::Window::blur);
@@ -341,22 +322,23 @@ fn single_line_blur_hides_only_the_highlight_and_refocus_restores_it() -> TestRe
     let selected = harness.single()?.selection.ok_or("missing focused range")?;
     assert_eq!(harness.single()?.selection_color, ACTIVE);
     let work_before = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.counters());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.counters());
     let multiline_before = harness.edit(MULTI)?;
     let multiline_quads = harness.multi()?.selection;
     assert!(!multiline_quads.is_empty());
     assert_eq!(harness.multi()?.fill, INACTIVE);
 
     harness.focus(MULTI, AccessibilityAction::Focus);
-    assert_eq!(harness.focused(), Some(id(MULTI)));
+    assert_eq!(harness.blocking_focus_target(), Some(id(MULTI)));
     assert_eq!(harness.single()?.selection, None);
     assert!(!harness.caret(false)?);
     assert_eq!(harness.edit(SINGLE)?, before);
     assert_eq!(harness.multi()?.fill, ACTIVE);
 
     harness.focus(SINGLE, AccessibilityAction::Focus);
-    assert_eq!(harness.focused(), Some(id(SINGLE)));
+    assert_eq!(harness.blocking_focus_target(), Some(id(SINGLE)));
     assert_eq!(harness.single()?.selection, Some(selected));
     assert_eq!(harness.single()?.selection_color, ACTIVE);
     assert_eq!(harness.edit(SINGLE)?, before);
@@ -364,8 +346,9 @@ fn single_line_blur_hides_only_the_highlight_and_refocus_restores_it() -> TestRe
     assert_eq!(harness.multi()?.fill, INACTIVE);
     assert_eq!(harness.edit(MULTI)?, multiline_before);
     let work_after = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.counters());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.counters());
     assert_eq!(work_after.shapes, work_before.shapes);
     assert_eq!(work_after.layout_writes, work_before.layout_writes);
     assert_eq!(work_after.measures, work_before.measures);
@@ -426,7 +409,7 @@ fn a_window_opened_inactive_fills_inactive_until_its_first_activation() -> TestR
     let mut harness = Harness::open(1.0, false)?;
     harness.select_input(SINGLE, 0, 6)?;
     harness.focus(SINGLE, AccessibilityAction::Focus);
-    assert_eq!(harness.focused(), Some(id(SINGLE)));
+    assert_eq!(harness.blocking_focus_target(), Some(id(SINGLE)));
     assert_eq!(harness.single()?.selection_color, INACTIVE);
     assert!(!harness.caret(false)?);
     harness.cx.update(|window, _| window.activate_window());
@@ -487,8 +470,7 @@ fn only_install_appearance_and_activation_read_the_platform() -> TestResult {
     assert_eq!(harness.reads(), base + 2);
     // Closing releases the reader and stops every later refresh.
     let Harness {
-        entity,
-        mut cx,
+        base: TestWindow { entity, mut cx, .. },
         platform,
         ..
     } = harness;
@@ -507,16 +489,18 @@ fn only_install_appearance_and_activation_read_the_platform() -> TestResult {
 fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -> TestResult {
     let mut harness = Harness::new(1.0)?;
     let shapes = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.counters().shapes);
+        .update(|_, cx| harness.base.entity.read(cx).renderer.counters().shapes);
     let geometry = (
         harness.text().0,
         harness.single()?.selection,
         harness.multi()?.selection,
     );
     let frames = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.frames());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.frames());
     let before = harness.notifies.get();
     let reads = harness.reads();
     harness.appearance_changed();
@@ -524,8 +508,9 @@ fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -
     assert_eq!(harness.notifies.get(), before);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.frames()),
+            .update(|_, cx| harness.base.entity.read(cx).renderer.frames()),
         frames
     );
 
@@ -539,8 +524,9 @@ fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -
     assert_eq!(harness.notifies.get(), before + 1);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.frames()),
+            .update(|_, cx| harness.base.entity.read(cx).renderer.frames()),
         frames + 1
     );
     assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
@@ -554,8 +540,9 @@ fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -
         geometry
     );
     let after = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.counters().shapes);
+        .update(|_, cx| harness.base.entity.read(cx).renderer.counters().shapes);
     assert_eq!(after, shapes);
     Ok(())
 }
@@ -592,8 +579,9 @@ fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestRes
     other.update(|window, _| window.remove_window());
     harness.cx.run_until_parked();
     harness
+        .base
         .cx
-        .update(|_, cx| assert!(harness.entity.read(cx).selection_colors.is_some()));
+        .update(|_, cx| assert!(harness.base.entity.read(cx).selection_colors.is_some()));
     // The activation subscription still re-resolves after the other window has gone.
     harness.cx.deactivate_window();
     harness.redraw();
@@ -609,8 +597,7 @@ fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestRes
     assert_eq!(harness.reads(), base + 1);
     assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     let Harness {
-        entity,
-        mut cx,
+        base: TestWindow { entity, mut cx, .. },
         platform,
         ..
     } = harness;
@@ -634,7 +621,7 @@ fn text_gesture_takes_active_emphasis_from_a_focused_input() -> TestResult {
         [Some(INACTIVE), Some(ACTIVE), Some(INACTIVE)]
     );
     harness.select_text()?;
-    assert_eq!(harness.focused(), None);
+    assert_eq!(harness.blocking_focus_target(), None);
     // The input lost focus, so its single-line selection is no longer drawn.
     assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     Ok(())
@@ -651,14 +638,16 @@ fn redraw_activation_refreshes_changed_palette_without_input() -> TestResult {
         ..SelectionColors::FALLBACK
     });
     let before = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).renderer.frames());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.frames());
     harness.cx.update(|window, _| window.activate_window());
     harness.cx.run_until_parked();
     assert!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.entity.read(cx).renderer.frames())
+            .update(|_, cx| harness.base.entity.read(cx).renderer.frames())
             > before
     );
     // No focus target: the unfocused single-line input draws no selection.

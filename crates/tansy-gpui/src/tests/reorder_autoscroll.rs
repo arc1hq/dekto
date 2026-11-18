@@ -4,15 +4,14 @@
 //! still pointer. Offsets move only on animation frames, by executor time.
 // An offset that must not move is compared exactly: any drift is the failure.
 #![allow(clippy::float_cmp)]
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{Pixels, Point, VisualTestContext};
+use gpui::{Pixels, Point};
 use std::time::Duration;
 use tansy_core::{
     ItemExtent, ListAxis, ListConfig, ListExtent, ListRowsRequest, ListRun, ListSplice, Patch,
     PropsPatch, Scroll,
 };
-
-type View = gpui::Entity<Surface>;
 
 /// The logical rows before and after a drag's gap.
 type GapRows = (Option<u32>, Option<u32>);
@@ -116,28 +115,18 @@ fn nested(rows: u32) -> Result<Vec<Op>, Box<dyn Error>> {
 }
 
 struct Window {
-    view: View,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let window = app.open_active_window(size(px(640.0), px(480.0)), move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let view = window.root(&mut app).expect("new test window has a root");
-        let mut cx = VisualTestContext::from_window(window.into(), &app);
-        commit(&mut cx, &view, ops)?;
-        events.borrow_mut().clear();
-        Ok(Self { view, cx, events })
+        let mut base = TestWindow::open_sized(&mut app, size(px(640.0), px(480.0)));
+        base.commit(ops)?;
+        base.events.borrow_mut().clear();
+        Ok(Self { base })
     }
 
     /// A list of `rows` mounted rows at the root.
@@ -147,26 +136,19 @@ impl Window {
 
     /// The window point `y` points down the list's box, 50 points in.
     fn at(&mut self, y: f32) -> Result<Point<Pixels>, Box<dyn Error>> {
-        let bounds = painted(&mut self.cx, &self.view, id(LIST)).ok_or("list not painted")?;
+        let bounds = self.painted(LIST).ok_or("list not painted")?;
         Ok(bounds.origin + point(px(50.0), px(y)))
     }
 
     /// Presses row 1 and drags 4 points down, past the threshold.
     fn start(&mut self) -> Result<(), Box<dyn Error>> {
         let start = self.at(30.0)?;
-        self.cx
-            .simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        self.press(start);
         self.drag(start + point(px(0.0), px(4.0)));
         if !matches!(self.probe(), Some((true, _))) {
             return Err("the press did not become a drag".into());
         }
         Ok(())
-    }
-
-    /// A move with the primary button held.
-    fn drag(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
     }
 
     /// A held move to list point `y`.
@@ -176,35 +158,12 @@ impl Window {
         Ok(())
     }
 
-    fn release(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    }
-
-    /// Advances the executor clock, then delivers the animation frames requested so
-    /// far and draws what they cause. Returns how many frame requests there were.
-    fn step(&mut self, milliseconds: u64) -> usize {
-        self.cx
-            .executor()
-            .advance_clock(Duration::from_millis(milliseconds));
-        let requested = self.cx.update(gpui::Window::simulate_next_frame);
-        self.cx.run_until_parked();
-        requested
-    }
-
-    /// One redraw that no animation frame asked for.
-    fn refresh(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.view, ops)
-    }
-
+    /// One key down through the renderer's key path, posting the focus events it
+    /// causes. Unlike [`TestWindow::key`] it bypasses GPUI's key dispatch and sends no
+    /// key up.
     fn key(&mut self, name: &str) {
-        self.cx.update(|_, cx| {
-            self.view.update(cx, |surface, cx| {
+        self.base.cx.update(|_, cx| {
+            self.base.entity.update(cx, |surface, cx| {
                 surface.renderer.key(
                     &mut surface.tree,
                     name,
@@ -219,10 +178,6 @@ impl Window {
                 cx.notify();
             });
         });
-    }
-
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
     }
 
     fn probe(&mut self) -> Option<(bool, Option<GapRows>)> {
@@ -248,10 +203,6 @@ impl Window {
 
     fn steps(&mut self) -> Option<usize> {
         self.read(|surface| surface.renderer.reorder_autoscroll_steps())
-    }
-
-    fn take(&mut self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
     }
 }
 
@@ -315,7 +266,7 @@ fn a_still_pointer_in_the_band_inside_the_list_scrolls_and_the_gap_follows() -> 
     let gap = window.gap().ok_or("no gap")?;
     window.release(pointer);
     let posted: Vec<_> = window
-        .take()
+        .take_events()
         .into_iter()
         .filter_map(|event| match event.kind {
             EventKind::Reorder(reorder) => Some((reorder.from, reorder.to)),
@@ -412,7 +363,7 @@ fn autoscroll_stops_on_leaving_the_band_release_and_the_extent() -> TestResult {
     // The frame requested before the move still runs, and requests no other.
     window.step(100);
     assert_eq!(window.step(100), 0, "no frame is requested after leaving");
-    window.refresh();
+    window.redraw();
     assert_eq!(window.offset(LIST), moved);
     assert_eq!(window.steps(), steps, "no step after leaving");
 
@@ -425,7 +376,7 @@ fn autoscroll_stops_on_leaving_the_band_release_and_the_extent() -> TestResult {
     assert_eq!(window.probe(), None);
     window.step(100);
     assert_eq!(window.step(100), 0, "no frame is requested after release");
-    window.refresh();
+    window.redraw();
     assert_eq!(window.offset(LIST), moved);
 
     // The extent: 300 points of travel at the 2,400-point cap, then nothing to move.
@@ -517,7 +468,7 @@ fn a_windowed_list_posts_coalesced_pinned_ranges_and_keeps_placeholders() -> Tes
     window.start()?;
     // 20 points into the band: 200 points a second, 20 points a 100 ms frame.
     window.drag_to(BAND_BOTTOM + 20.0)?;
-    window.take();
+    window.take_events();
     let frames: u32 = 60;
     for _ in 0..frames {
         assert_eq!(
@@ -535,7 +486,7 @@ fn a_windowed_list_posts_coalesced_pinned_ranges_and_keeps_placeholders() -> Tes
     );
     // The gap is found among placeholders: content 1,295 is row 64's lower half.
     assert_eq!(window.gap(), Some((Some(64), Some(65))));
-    let posted = ranges(&window.take());
+    let posted = ranges(&window.take_events());
     assert!(!posted.is_empty(), "the list asked for rows");
     assert!(
         posted.len() * 4 <= usize::try_from(frames)?,
@@ -568,9 +519,9 @@ fn no_drag_means_no_autoscroll_steps_or_frames() -> TestResult {
     assert_eq!(window.steps(), None, "an armed press has no autoscroll");
     assert!(!window.autoscrolling());
     assert_eq!(window.step(100), 0);
-    window.refresh();
+    window.redraw();
     window.release(pointer);
-    window.refresh();
+    window.redraw();
     assert_eq!(window.step(100), 0);
     assert_eq!(window.offset(LIST), 0.0);
     // A selection never started either.

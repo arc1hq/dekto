@@ -4,14 +4,16 @@
 //! and refreshes that value in place after native edits. No test commits a reply
 //! batch, so every native edit here runs with JS blocked: the event callback only
 //! records.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use crate::application::environment::NativeLocale;
 use crate::locale::Captured;
-use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
-use gpui::VisualTestContext;
+use crate::retained::a11y::AccessibilityAction;
 use gpui::accesskit::{Action, Node, Role};
 use std::sync::Arc;
-use std::time::Duration;
 use tansy_core::{
     Accessibility, AccessibilityText, AccessibilityValue, CivilDate, DateMode, DateSegment, Locale,
     StepperProps,
@@ -109,10 +111,10 @@ fn arabic() -> Result<Arc<Locale>, Box<dyn Error>> {
 }
 
 struct Field {
-    view: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Field);
 
 impl Field {
     /// A field at `value` in a column with a focusable before it and a numeric Stepper
@@ -122,16 +124,7 @@ impl Field {
         props: StepperProps,
         locale: Option<&Arc<Locale>>,
     ) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
+        let mut base = TestWindow::open(app);
         let mut ops = vec![
             view(
                 COLUMN,
@@ -167,12 +160,8 @@ impl Field {
             append(COLUMN, NUMERIC),
             append(0, COLUMN),
         ]);
-        commit(&mut cx, &entity, ops)?;
-        let mut field = Self {
-            view: entity,
-            cx,
-            events,
-        };
+        base.commit(ops)?;
+        let mut field = Self { base };
         field.install()?;
         if let Some(locale) = locale {
             field.publish(locale);
@@ -184,7 +173,7 @@ impl Field {
 
     /// Gives the surface its environment, as the application does, with en-US.
     fn install(&mut self) -> Result<(), Box<dyn Error>> {
-        let view = self.view.clone();
+        let view = self.entity.clone();
         self.cx.update(|window, cx| {
             view.update(cx, |surface, cx| {
                 surface.install_environment(
@@ -206,115 +195,35 @@ impl Field {
             locale: Arc::clone(locale),
             fallback: None,
         };
-        let view = self.view.clone();
+        let view = self.entity.clone();
         self.cx.update(|_, cx| {
             view.update(cx, |surface, cx| surface.locale_changed(captured, cx));
         });
         self.cx.run_until_parked();
     }
 
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.view.read(cx)))
-    }
-
     /// The node a fresh snapshot publishes for `target`.
     fn node(&mut self, target: u64) -> Result<Node, Box<dyn Error>> {
-        let view = self.view.clone();
-        self.cx
-            .update(|window, cx| {
-                let surface = view.read(cx);
-                surface.renderer.accessibility_node(
-                    &surface.tree,
-                    id(target),
-                    Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
-                    window.scale_factor(),
-                )
-            })
+        self.accessibility_node(target)
             .ok_or_else(|| format!("no published node {target}").into())
     }
 
-    /// Two frames' builds, as the host runs them; returns the cached node quiet frames
-    /// publish for `target` and the snapshot builds so far.
-    fn cache(&mut self, target: u64) -> (Node, u64) {
-        let view = self.view.clone();
-        self.cx.update(|window, cx| {
-            view.update(cx, |surface, _| {
-                let shared = SharedSnapshot::default();
-                let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
-                for _ in 0..2 {
-                    shared.build(
-                        &surface.tree,
-                        &mut surface.renderer,
-                        viewport,
-                        window.scale_factor(),
-                    );
-                }
-                (
-                    surface
-                        .renderer
-                        .cached_accessibility_node(ActionTarget::Node(id(target)))
-                        .expect("cached node"),
-                    surface.renderer.counters().a11y_builds,
-                )
-            })
-        })
-    }
-
+    /// [`TestWindow::act`], then settles the executor.
     fn act(&mut self, target: u64, action: AccessibilityAction) {
-        let weak = self.view.downgrade();
-        self.cx.update(|window, cx| {
-            crate::application::accessibility_action(&weak, id(target), action, window, cx);
-        });
+        self.base.act(target, action);
         self.cx.run_until_parked();
     }
 
+    /// Each key in turn through [`TestWindow::typed`], unmodified and not held.
     fn keys(&mut self, names: &[&str]) {
         for name in names {
-            let mut characters = name.chars();
-            let key_char = match (characters.next(), characters.next()) {
-                (Some(_), None) => Some((*name).to_owned()),
-                _ => None,
-            };
-            let keystroke = gpui::Keystroke {
-                modifiers: Modifiers::default(),
-                key: (*name).to_owned(),
-                key_char,
-            };
-            self.cx.simulate_event(gpui::KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            self.typed(name, Modifiers::default(), false);
         }
     }
 
-    fn wake(&mut self, millis: u64) {
-        self.cx
-            .executor()
-            .advance_clock(Duration::from_millis(millis));
-        self.cx.run_until_parked();
-    }
-
     fn value(&mut self) -> i32 {
-        let value = self
-            .read(|surface| {
-                surface
-                    .tree
-                    .stepper_state(id(DATE))
-                    .map(tansy_core::StepperState::value)
-            })
-            .expect("the field is mounted");
+        let value = self.stepper_value(DATE).expect("the field is mounted");
         day(value)
-    }
-
-    fn target(&mut self) -> Option<NodeId> {
-        self.read(|surface| surface.renderer.focus_target())
     }
 
     fn segment(&mut self) -> Option<DateSegment> {
@@ -368,9 +277,9 @@ fn a_date_field_is_one_date_input_and_a_numeric_stepper_stays_a_spin_button() ->
         assert!(!node.supports_action(action), "{action:?}");
     }
     // The whole field, not only its arrow face.
-    let (painted, scale) = field.cx.update(|window, cx| {
+    let (painted, scale) = field.base.cx.update(|window, cx| {
         (
-            field.view.read(cx).renderer.painted_bounds(id(DATE)),
+            field.base.entity.read(cx).renderer.painted_bounds(id(DATE)),
             f64::from(window.scale_factor()),
         )
     });
@@ -383,9 +292,9 @@ fn a_date_field_is_one_date_input_and_a_numeric_stepper_stays_a_spin_button() ->
     );
     // A rebuild on a settled frame (focus moved, nothing dirty) reads the painted
     // geometry, where a numeric Stepper takes its arrows' box.
-    let _ = field.cache(DATE);
+    let _ = field.cached_node(DATE);
     field.act(DATE, AccessibilityAction::Focus);
-    let (focused, _) = field.cache(DATE);
+    let (focused, _) = field.cached_node(DATE);
     let published = focused.bounds().ok_or("published bounds")?;
     assert!(
         (published.width() - width).abs() < 0.01,
@@ -456,7 +365,7 @@ fn increment_steps_the_selected_segment_after_committing_pending_digits() -> Tes
         Some(&region_override()?),
     )?;
     field.keys(&["tab", "tab", "right"]);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Month));
     field.events.borrow_mut().clear();
     field.act(DATE, AccessibilityAction::Increment);
@@ -464,7 +373,7 @@ fn increment_steps_the_selected_segment_after_committing_pending_digits() -> Tes
     let feb_28 = epoch(2026, 2, 28);
     assert_eq!(field.value(), feb_28);
     assert_eq!(field.changes(), vec![(feb_28, false)]);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Month));
     assert_eq!(
         field.node(DATE)?.value(),
@@ -481,7 +390,7 @@ fn increment_steps_the_selected_segment_after_committing_pending_digits() -> Tes
     field.act(DATE, AccessibilityAction::Decrement);
     assert_eq!(field.value(), jan_28);
     assert_eq!(field.changes(), vec![(jan_28, false)]);
-    assert_eq!(field.target(), Some(id(DATE)));
+    assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(field.segment(), Some(DateSegment::Month));
     Ok(())
 }
@@ -499,7 +408,7 @@ fn an_unfocused_field_steps_its_first_segment_and_takes_no_focus() -> TestResult
         field.act(DATE, AccessibilityAction::Increment);
         assert_eq!(field.value(), expected);
         assert_eq!(field.changes(), vec![(expected, false)]);
-        assert_eq!(field.target(), None);
+        assert_eq!(field.focus_target(), None);
     }
     Ok(())
 }
@@ -511,12 +420,12 @@ fn a_step_at_a_bound_posts_nothing() -> TestResult {
     let mut props = date(today)?;
     props.max = f64::from(today);
     let mut field = Field::new(&mut app, props, None)?;
-    let (_, builds) = field.cache(DATE);
+    let (_, builds) = field.cached_node(DATE);
     let formats = field.formats();
     field.act(DATE, AccessibilityAction::Increment);
     assert_eq!(field.value(), today);
     assert!(field.changes().is_empty());
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Sunday, November 15, 2026"));
     assert_eq!(after, builds);
     assert_eq!(
@@ -536,33 +445,33 @@ fn native_edits_refresh_the_cached_value_in_place_with_no_js_responder() -> Test
     let mut field = Field::new(&mut app, date(epoch(2026, 11, 15))?, None)?;
     field.keys(&["tab", "tab"]);
     assert_eq!(field.segment(), Some(DateSegment::Month));
-    let (node, builds) = field.cache(DATE);
+    let (node, builds) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Sunday, November 15, 2026"));
     let revision = field.revision();
     // Up: the month steps natively.
     field.keys(&["up"]);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Tuesday, December 15, 2026"));
     assert_eq!(node.numeric_value(), None);
     assert_eq!(after, builds, "a refresh, not a rebuild");
     // A month digit that cannot grow (`3`) commits at once.
     field.keys(&["3"]);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Sunday, March 15, 2026"));
     assert_eq!(after, builds);
     // A pending digit stores nothing yet.
     field.keys(&["1"]);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Sunday, March 15, 2026"));
     assert_eq!(after, builds);
     // The 500 ms timer commits it.
     field.wake(500);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Thursday, January 15, 2026"));
     assert_eq!(after, builds);
     // An AT action refreshes the same way.
     field.act(DATE, AccessibilityAction::Decrement);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert_eq!(node.value(), Some("Monday, December 15, 2025"));
     assert_eq!(node.numeric_value(), None);
     assert_eq!(after, builds);
@@ -579,18 +488,18 @@ fn native_edits_refresh_the_cached_value_in_place_with_no_js_responder() -> Test
 fn quiet_frames_and_unchanged_values_format_nothing() -> TestResult {
     let mut app = TestAppContext::single();
     let mut field = Field::new(&mut app, date(epoch(2026, 11, 15))?, None)?;
-    let _ = field.cache(DATE);
+    let _ = field.cached_node(DATE);
     let formats = field.formats();
-    let (_, builds) = field.cache(DATE);
+    let (_, builds) = field.cached_node(DATE);
     assert_eq!(field.formats(), formats);
     // Focus rebuilds the snapshot; the leaf's cached long date is reused.
     field.keys(&["tab", "tab"]);
-    let (node, after) = field.cache(DATE);
+    let (node, after) = field.cached_node(DATE);
     assert!(after > builds);
     assert_eq!(node.value(), Some("Sunday, November 15, 2026"));
     assert_eq!(field.formats(), formats);
     field.keys(&["down"]);
-    let _ = field.cache(DATE);
+    let _ = field.cached_node(DATE);
     assert_eq!(field.formats(), formats + 1);
     Ok(())
 }
@@ -600,21 +509,24 @@ fn a_locale_change_refreshes_the_value_and_leaves_numeric_steppers_alone() -> Te
     let mut app = TestAppContext::single();
     let mut field = Field::new(&mut app, date(epoch(2026, 11, 15))?, None)?;
     assert_eq!(
-        field.cache(DATE).0.value(),
+        field.cached_node(DATE).0.value(),
         Some("Sunday, November 15, 2026")
     );
     field.publish(&region_override()?);
     field.redraw();
     assert_eq!(
-        field.cache(DATE).0.value(),
+        field.cached_node(DATE).0.value(),
         Some("Sunday, 15 November 2026")
     );
-    let numeric = field.cache(NUMERIC).0;
+    let numeric = field.cached_node(NUMERIC).0;
     assert_eq!(numeric.numeric_value(), Some(3.0));
     assert_eq!(numeric.value(), None);
     field.publish(&arabic()?);
     field.redraw();
-    assert_eq!(field.cache(DATE).0.value(), Some("الأحد، ١٥ نوفمبر ٢٠٢٦"));
+    assert_eq!(
+        field.cached_node(DATE).0.value(),
+        Some("الأحد، ١٥ نوفمبر ٢٠٢٦")
+    );
     Ok(())
 }
 
@@ -627,16 +539,7 @@ fn an_estimated_list_row_field_publishes_its_long_date_and_follows_the_locale() 
     let list = 70_000;
     let row = 70_001;
     let field_id = 71_000;
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let emitted = events.clone();
-    let (entity, cx) = app.add_active_window_view(move |window, cx| {
-        surface(
-            Rc::new(move |event| emitted.borrow_mut().push(event)),
-            window,
-            cx,
-        )
-    });
-    let mut cx = cx.clone();
+    let mut base = TestWindow::open(&mut app);
     let mut ops = vec![
         view(
             list,
@@ -670,30 +573,26 @@ fn an_estimated_list_row_field_publishes_its_long_date_and_follows_the_locale() 
         },
         append(row + 90, field_id),
     ]);
-    commit(&mut cx, &entity, ops)?;
-    let mut field = Field {
-        view: entity,
-        cx,
-        events: events.clone(),
-    };
+    base.commit(ops)?;
+    let mut field = Field { base };
     field.install()?;
     field.act(field_id, AccessibilityAction::Focus);
     field.act(row, AccessibilityAction::ScrollIntoView);
-    assert!(painted(&mut field.cx, &field.view, id(field_id)).is_none());
+    assert!(painted(&mut field.base.cx, &field.base.entity, id(field_id)).is_none());
     let node = field.node(field_id)?;
     assert_eq!(node.role(), Role::DateInput);
     assert_eq!(node.value(), Some("Sunday, November 15, 2026"));
     assert_eq!(node.numeric_value(), None);
-    let (node, builds) = field.cache(field_id);
+    let (node, builds) = field.cached_node(field_id);
     assert_eq!(node.value(), Some("Sunday, November 15, 2026"));
     field.act(field_id, AccessibilityAction::Increment);
-    let (node, after) = field.cache(field_id);
+    let (node, after) = field.cached_node(field_id);
     assert_eq!(node.value(), Some("Tuesday, December 15, 2026"));
     assert_eq!(after, builds);
     field.publish(&region_override()?);
     field.redraw();
     assert_eq!(
-        field.cache(field_id).0.value(),
+        field.cached_node(field_id).0.value(),
         Some("Tuesday, 15 December 2026")
     );
     Ok(())
@@ -706,7 +605,7 @@ fn an_estimated_list_row_field_publishes_its_long_date_and_follows_the_locale() 
 fn the_consumer_reads_a_text_input_with_a_plain_string_value_and_step_actions() -> TestResult {
     let mut app = TestAppContext::single();
     let mut field = Field::new(&mut app, date(epoch(2026, 11, 15))?, None)?;
-    let view = field.view.clone();
+    let view = field.entity.clone();
     let update = field.cx.update(|window, cx| {
         let surface = view.read(cx);
         surface.renderer.accessibility_update(

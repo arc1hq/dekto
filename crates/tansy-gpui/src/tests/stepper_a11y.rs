@@ -1,6 +1,10 @@
 //! Numeric Stepper semantics and delayed AT actions through the production Surface.
-use super::{fixtures::*, *};
-use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
+use crate::retained::a11y::AccessibilityAction;
 use gpui::accesskit::{Action, Node, Role};
 use tansy_core::{
     Accessibility, AccessibilityText, AccessibilityValue, Patch, PropsPatch, StepperProps,
@@ -9,55 +13,21 @@ use tansy_core::{
 const STEPPER: u64 = 70_000;
 
 struct Harness {
-    view: gpui::Entity<Surface>,
-    cx: gpui::VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let emitted = events.clone();
-        let (view, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(&mut cx, &view, ops)?;
-        events.borrow_mut().clear();
-        Ok(Self { view, cx, events })
-    }
-
-    fn node(&mut self, target: u64) -> Option<Node> {
-        self.cx.update(|window, cx| {
-            let surface = self.view.read(cx);
-            surface.renderer.accessibility_node(
-                &surface.tree,
-                id(target),
-                Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
-                window.scale_factor(),
-            )
-        })
-    }
-
-    fn act(&mut self, target: u64, action: AccessibilityAction) {
-        let weak = self.view.downgrade();
-        self.cx.update(|window, cx| {
-            crate::application::accessibility_action(&weak, id(target), action, window, cx);
-        });
+        let mut base = TestWindow::open(app);
+        base.commit(ops)?;
+        base.events.borrow_mut().clear();
+        Ok(Self { base })
     }
 
     fn value(&mut self) -> Option<f64> {
-        self.cx.update(|_, cx| {
-            self.view
-                .read(cx)
-                .tree
-                .stepper_state(id(STEPPER))
-                .map(tansy_core::StepperState::value)
-        })
+        self.stepper_value(STEPPER)
     }
 
     fn changes(&mut self) -> Vec<(f64, u64, bool)> {
@@ -72,34 +42,6 @@ impl Harness {
                 (change.value(), change.revision(), change.sync())
             })
             .collect()
-    }
-
-    fn cache(&mut self, target: u64) -> (Node, u64) {
-        self.cx.update(|window, cx| {
-            self.view.update(cx, |surface, _| {
-                let shared = SharedSnapshot::default();
-                let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
-                shared.build(
-                    &surface.tree,
-                    &mut surface.renderer,
-                    viewport,
-                    window.scale_factor(),
-                );
-                shared.build(
-                    &surface.tree,
-                    &mut surface.renderer,
-                    viewport,
-                    window.scale_factor(),
-                );
-                (
-                    surface
-                        .renderer
-                        .cached_accessibility_node(ActionTarget::Node(id(target)))
-                        .expect("cached node"),
-                    surface.renderer.counters().a11y_builds,
-                )
-            })
-        })
     }
 }
 
@@ -143,7 +85,7 @@ fn one_named_numeric_leaf_has_only_step_actions_and_disabled_focus_policy() -> T
                 0,
             ),
         )?;
-        let node = harness.node(STEPPER).ok_or("stepper node")?;
+        let node = harness.accessibility_node(STEPPER).ok_or("stepper node")?;
         assert_eq!(node.role(), Role::SpinButton);
         assert_eq!(node.label(), Some("Copies"));
         assert_eq!(node.value(), None);
@@ -195,13 +137,18 @@ fn at_steps_once_wraps_or_clamps_and_never_starts_a_hold_or_moves_focus() -> Tes
                 ),
             )?;
             let painted_before = harness
+                .base
                 .cx
-                .update(|_, cx| harness.view.read(cx).renderer.counters().painted);
+                .update(|_, cx| harness.base.entity.read(cx).renderer.counters().painted);
             harness.act(STEPPER, AccessibilityAction::Increment);
             assert!(
-                harness
-                    .cx
-                    .update(|_, cx| harness.view.read(cx).renderer.counters().painted)
+                harness.base.cx.update(|_, cx| harness
+                    .base
+                    .entity
+                    .read(cx)
+                    .renderer
+                    .counters()
+                    .painted)
                     > painted_before,
                 "AT adjustment must notify the Surface and paint without another input"
             );
@@ -221,8 +168,8 @@ fn at_steps_once_wraps_or_clamps_and_never_starts_a_hold_or_moves_focus() -> Tes
                 harness.changes(),
                 vec![(if wraps { 10.0 } else { 7.0 }, 2, false)]
             );
-            harness.cx.update(|_, cx| {
-                let surface = harness.view.read(cx);
+            harness.base.cx.update(|_, cx| {
+                let surface = harness.base.entity.read(cx);
                 assert!(surface.renderer.stepper_deadline().is_none());
                 assert_eq!(surface.renderer.focus_target(), None);
             });
@@ -237,39 +184,43 @@ fn native_pointer_key_and_at_refresh_cached_values_without_tree_revision_or_rebu
     let mut app = TestAppContext::single();
     let mut harness = Harness::new(&mut app, stepper(StepperProps::default(), 0))?;
     harness.act(STEPPER, AccessibilityAction::Focus);
-    let (_, builds) = harness.cache(STEPPER);
+    let (_, builds) = harness.cached_node(STEPPER);
     let revision = harness
+        .base
         .cx
-        .update(|_, cx| harness.view.read(cx).tree.revision());
+        .update(|_, cx| harness.base.entity.read(cx).tree.revision());
     harness.cx.simulate_mouse_down(
         point(px(10.0), px(5.0)),
         MouseButton::Left,
         Modifiers::default(),
     );
     let deadline = harness
+        .base
         .cx
-        .update(|_, cx| harness.view.read(cx).renderer.stepper_deadline());
+        .update(|_, cx| harness.base.entity.read(cx).renderer.stepper_deadline());
     harness.act(STEPPER, AccessibilityAction::Increment);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).renderer.stepper_deadline()),
+            .update(|_, cx| harness.base.entity.read(cx).renderer.stepper_deadline()),
         deadline
     );
-    assert_eq!(harness.cache(STEPPER).0.numeric_value(), Some(2.0));
+    assert_eq!(harness.cached_node(STEPPER).0.numeric_value(), Some(2.0));
     harness.cx.simulate_mouse_up(
         point(px(10.0), px(5.0)),
         MouseButton::Left,
         Modifiers::default(),
     );
     harness.cx.simulate_keystrokes("up");
-    let (node, after) = harness.cache(STEPPER);
+    let (node, after) = harness.cached_node(STEPPER);
     assert_eq!(node.numeric_value(), Some(3.0));
     assert_eq!(after, builds);
     assert_eq!(
         harness
+            .base
             .cx
-            .update(|_, cx| harness.view.read(cx).tree.revision()),
+            .update(|_, cx| harness.base.entity.read(cx).tree.revision()),
         revision
     );
     Ok(())
@@ -329,7 +280,7 @@ fn delayed_actions_reject_hidden_detached_removed_and_modal_blocked_targets() ->
                 append(0, STEPPER + 1),
             ],
         };
-        commit(&mut harness.cx, &harness.view, ops)?;
+        harness.commit(ops)?;
         harness.events.borrow_mut().clear();
         for action in [
             AccessibilityAction::Increment,
@@ -395,21 +346,26 @@ fn estimated_list_mounted_stepper_keeps_numeric_semantics_and_refreshes() -> Tes
     let mut harness = Harness::new(&mut app, ops)?;
     harness.act(STEPPER, AccessibilityAction::Focus);
     harness.act(row, AccessibilityAction::ScrollIntoView);
-    assert!(painted(&mut harness.cx, &harness.view, id(STEPPER)).is_none());
-    let node = harness.node(STEPPER).ok_or("estimated focused stepper")?;
+    assert!(painted(&mut harness.base.cx, &harness.base.entity, id(STEPPER)).is_none());
+    let node = harness
+        .accessibility_node(STEPPER)
+        .ok_or("estimated focused stepper")?;
     assert_eq!(node.role(), Role::SpinButton);
     assert_eq!(node.numeric_value(), Some(0.0));
     assert_eq!(node.numeric_value_step(), Some(1.0));
     assert!(node.supports_action(Action::Increment));
     assert!(!node.supports_action(Action::SetValue));
     assert_eq!(
-        harness.node(row + 90).ok_or("estimated row")?.label(),
+        harness
+            .accessibility_node(row + 90)
+            .ok_or("estimated row")?
+            .label(),
         None,
         "row summary must not absorb the nested Stepper label"
     );
-    let (_, builds) = harness.cache(STEPPER);
+    let (_, builds) = harness.cached_node(STEPPER);
     harness.act(STEPPER, AccessibilityAction::Increment);
-    let (node, after) = harness.cache(STEPPER);
+    let (node, after) = harness.cached_node(STEPPER);
     assert_eq!(node.numeric_value(), Some(1.0));
     assert_eq!(after, builds);
     Ok(())
@@ -433,8 +389,8 @@ fn presented_bounds_match_clipped_arrow_geometry_in_scroll_and_sheet() -> TestRe
         let mut ops = vec![view(parent, properties), append(0, parent)];
         ops.extend(stepper(StepperProps::default(), parent));
         let mut harness = Harness::new(&mut app, ops)?;
-        let expected = harness.cx.update(|window, cx| {
-            let surface = harness.view.read(cx);
+        let expected = harness.base.cx.update(|window, cx| {
+            let surface = harness.base.entity.read(cx);
             surface
                 .renderer
                 .stepper_geometry(&surface.tree, id(STEPPER))
@@ -452,12 +408,14 @@ fn presented_bounds_match_clipped_arrow_geometry_in_scroll_and_sheet() -> TestRe
         });
         assert!(expected.is_some());
         assert_eq!(
-            harness.node(STEPPER).and_then(|node| node.bounds()),
+            harness
+                .accessibility_node(STEPPER)
+                .and_then(|node| node.bounds()),
             expected
         );
-        let (_, builds) = harness.cache(STEPPER);
+        let (_, builds) = harness.cached_node(STEPPER);
         harness.act(STEPPER, AccessibilityAction::Increment);
-        let (node, after) = harness.cache(STEPPER);
+        let (node, after) = harness.cached_node(STEPPER);
         assert_eq!(node.numeric_value(), Some(1.0));
         assert_eq!(node.bounds(), expected);
         assert_eq!(after, builds);
@@ -507,14 +465,14 @@ fn sticky_header_stepper_refreshes_in_its_presented_box() -> TestResult {
     let mut harness = Harness::new(&mut app, ops)?;
     harness.act(first + 90, AccessibilityAction::ScrollIntoView);
     let bounds = harness
-        .node(STEPPER)
+        .accessibility_node(STEPPER)
         .ok_or("sticky stepper")?
         .bounds()
         .ok_or("sticky bounds")?;
     assert_eq!(bounds.y0, 0.0);
-    let (_, builds) = harness.cache(STEPPER);
+    let (_, builds) = harness.cached_node(STEPPER);
     harness.act(STEPPER, AccessibilityAction::Increment);
-    let (node, after) = harness.cache(STEPPER);
+    let (node, after) = harness.cached_node(STEPPER);
     assert_eq!(node.numeric_value(), Some(1.0));
     assert_eq!(node.bounds(), Some(bounds));
     assert_eq!(after, builds);
@@ -543,7 +501,7 @@ fn explicit_role_overrides_preserve_native_numeric_precedence_and_none_is_transp
             ..Default::default()
         }));
         let mut harness = Harness::new(&mut app, stepper(props, 0))?;
-        let node = harness.node(STEPPER);
+        let node = harness.accessibility_node(STEPPER);
         if role == tansy_core::AccessibilityRole::None {
             assert!(node.is_none());
         } else {
@@ -569,9 +527,10 @@ fn explicit_role_overrides_preserve_native_numeric_precedence_and_none_is_transp
 fn prepaint_snapshot_uses_current_layout_after_a_size_patch() -> TestResult {
     let mut app = TestAppContext::single();
     let mut harness = Harness::new(&mut app, stepper(StepperProps::default(), 0))?;
-    let published = harness.cx.update(|window, cx| {
+    let published = harness.base.cx.update(|window, cx| {
         harness
-            .view
+            .base
+            .entity
             .update(cx, |surface, cx| -> Result<Node, Box<dyn Error>> {
                 surface.apply(
                     batch(vec![Op::Patch {

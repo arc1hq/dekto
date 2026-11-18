@@ -2,9 +2,10 @@
 //! rounded background per body row by visible-rank parity, on unmounted placeholders
 //! and below the last row down to the viewport end, beneath selection fills and row
 //! subtrees, from the SEL-COLOR palette, prepared once and reused by quiet frames.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, StripeColors, TestReader};
-use gpui::{Hsla, Quad, ScaledPixels, VisualTestContext};
+use gpui::{Hsla, Quad, ScaledPixels};
 use std::cell::Cell;
 use tansy_core::{
     Color, Direction, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowsRequest,
@@ -235,10 +236,11 @@ struct Counts {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
     palette: Rc<Cell<SelectionColors>>,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(shape: Shape) -> Result<Self, Box<dyn Error>> {
@@ -246,61 +248,24 @@ impl Window {
         let palette = Rc::new(Cell::new(palette(EVEN, ODD)));
         let read = palette.clone();
         app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
-        let (entity, cx) = app.add_active_window_view(|window, cx| {
-            window.set_scale_factor(1.0);
-            surface(Rc::new(|_| {}), window, cx)
-        });
         let mut window = Self {
-            entity,
-            cx: cx.clone(),
+            base: TestWindow::open_scaled(&mut app, 1.0).parking(),
             palette,
         };
         window.commit(shape.ops()?)?;
         Ok(window)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        commit(&mut self.cx, &self.entity, ops)?;
-        self.cx.run_until_parked();
-        Ok(())
-    }
-
-    fn update(&mut self, update: impl FnOnce(&mut crate::retained::Renderer, &mut Tree)) {
-        self.cx.update(|_, cx| {
-            self.entity.update(cx, |surface, cx| {
-                update(&mut surface.renderer, &mut surface.tree);
-                cx.notify();
-            });
-        });
-        self.cx.run_until_parked();
-    }
-
-    fn read<T>(&mut self, read: impl FnOnce(&Surface) -> T) -> T {
-        self.cx.update(|_, cx| read(self.entity.read(cx)))
-    }
-
-    /// Draws a frame with no input.
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
+    /// [`TestWindow::wheel`] by `-distance` at a fixed point over the body, then
+    /// settles the executor.
     fn wheel(&mut self, distance: f32) {
-        self.cx.simulate_event(gpui::ScrollEvent {
-            position: point(px(10.0), px(100.0)),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
-            ..Default::default()
-        });
+        self.base.wheel((10.0, 100.0), -distance);
         self.cx.run_until_parked();
     }
 
     /// Clicks body row `row`, which selects it alone and focuses the body.
     fn click_row(&mut self, row: u16) {
-        let at = point(px(100.0), px(TOP + EXTENT * f32::from(row) + EXTENT / 2.0));
-        self.cx
-            .simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-        self.cx
-            .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        self.click((100.0, TOP + EXTENT * f32::from(row) + EXTENT / 2.0));
         self.cx.run_until_parked();
     }
 
@@ -536,8 +501,8 @@ fn an_appearance_change_repaints_stripes_from_the_refreshed_palette() -> TestRes
     window.palette.set(palette(even, odd));
     // What the appearance subscription calls; GPUI keeps its test window's
     // appearance change inside its own crate at this pin.
-    window.cx.update(|gpui_window, cx| {
-        window.entity.update(cx, |surface, cx| {
+    window.base.cx.update(|gpui_window, cx| {
+        window.base.entity.update(cx, |surface, cx| {
             surface.refresh_selection_colors(gpui_window, cx);
         });
     });

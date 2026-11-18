@@ -2,10 +2,14 @@
 //! queued event, so every assertion holds while the JS thread is blocked.
 use super::super::{Renderer, focus::LastInput};
 use crate::headless::Headless;
+use crate::tests::{
+    fixtures::{append, view},
+    id,
+};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, Batch, Checked, Color, EventKind, Finite,
-    Kind, Layer, Length, Modifiers, NodeId, NonNegative, Op, PopoverAlign, PopoverAnchor,
-    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, Scroll, Style, Tree,
+    Layer, Length, Modifiers, NonNegative, Op, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
+    PopoverLayer, PopoverNavigation, PopoverSide, Props, Scroll, Style, Tree,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -14,10 +18,6 @@ const LAYER: u64 = 70000;
 
 const RING: [u8; 4] = [0, 180, 0, 255];
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("fixture ID")
-}
-
 fn sized(width: f64, height: f64) -> Style {
     let points = |value: f64| Length::Points(NonNegative::new(value).expect("fixture length"));
     Style {
@@ -25,20 +25,6 @@ fn sized(width: f64, height: f64) -> Style {
         height: Some(points(height)),
         shrink: Some(NonNegative::ZERO),
         ..Style::default()
-    }
-}
-
-fn view(value: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(value),
-        kind: Kind::View(props),
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 

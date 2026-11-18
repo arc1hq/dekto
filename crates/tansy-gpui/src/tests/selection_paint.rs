@@ -1,8 +1,9 @@
 //! Selection paint through the production surface: fragments drawn behind the owner's
 //! glyphs agree with SEL-S2 geometry, the hit geometry, clips and opacity, and are
 //! computed once per change of their inputs.
+use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{Hsla, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, VisualTestContext};
+use gpui::{Hsla, Pixels, ScrollDelta, ScrollEvent};
 use std::{ops::Range, time::Duration};
 use tansy_core::{
     Color, Edges, ItemExtent, Layer, LayerAnimation, ListAxis, ListConfig, ListExtent,
@@ -37,64 +38,37 @@ struct Frame {
 }
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     fn new(scale: Option<f32>, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
         let mut app = TestAppContext::single();
-        let (entity, cx) =
-            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let mut harness = Self {
-            entity,
-            cx: cx.clone(),
+            base: TestWindow::open(&mut app),
         };
         if let Some(scale) = scale {
             harness
                 .cx
                 .update(|window, _| window.set_scale_factor(scale));
         }
-        commit(&mut harness.cx, &harness.entity, ops)?;
+        harness.commit(ops)?;
         Ok(harness)
-    }
-
-    fn painted(&mut self, node: u64) -> Result<Bounds<Pixels>, Box<dyn Error>> {
-        painted(&mut self.cx, &self.entity, id(node))
-            .ok_or_else(|| format!("node {node} was not painted").into())
-    }
-
-    fn down(&mut self, position: gpui::Point<Pixels>) {
-        self.cx.simulate_event(MouseDownEvent {
-            position,
-            click_count: 1,
-            button: MouseButton::Left,
-            modifiers: Modifiers::default(),
-            first_mouse: false,
-        });
-    }
-
-    fn drag(&mut self, position: gpui::Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
     }
 
     /// Drags from the owner's first boundary to far below it, selecting everything.
     fn select_all(&mut self) -> Result<(), Box<dyn Error>> {
         let leaf = self.frame()?.leaf;
-        self.down(point(leaf.left() + px(0.5), leaf.top() + px(2.0)));
+        self.press(point(leaf.left() + px(0.5), leaf.top() + px(2.0)));
         self.drag(point(leaf.left() + px(0.5), px(1.0e6)));
         Ok(())
     }
 
-    fn refresh(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
     fn frame(&mut self) -> Result<Frame, Box<dyn Error>> {
-        let (lines, selection, computes) = self.cx.update(|_, cx| {
-            let renderer = &self.entity.read(cx).renderer;
+        let (lines, selection, computes) = self.read(|surface| {
+            let renderer = &surface.renderer;
             (
                 renderer.painted_lines(id(OWNER)),
                 renderer.selected_text(),
@@ -201,7 +175,7 @@ fn scrolled_with(content: &str, height: f64, style: Style) -> Vec<Op> {
 }
 
 fn wheel(harness: &mut Harness, at: u64, distance: f32) -> Result<(), Box<dyn Error>> {
-    let bounds = harness.painted(at)?;
+    let bounds = harness.bounds(at)?;
     harness.cx.simulate_event(ScrollEvent {
         position: bounds.origin + point(px(5.0), px(5.0)),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-distance))),
@@ -247,7 +221,7 @@ fn fragments_equal_s2_output_and_hit_boundaries_at_a_half_pixel_origin() -> Test
     ops.extend(filler());
     let mut harness = Harness::new(Some(2.0), ops)?;
     wheel(&mut harness, VIEWPORT, 0.25)?;
-    let node = harness.painted(OWNER)?;
+    let node = harness.bounds(OWNER)?;
     let frame = harness.frame()?;
     let leaf = frame.leaf;
     let rebuilt = (f32::from(node.top()) * 2.0 + 1.0).round() / 2.0;
@@ -260,7 +234,7 @@ fn fragments_equal_s2_output_and_hit_boundaries_at_a_half_pixel_origin() -> Test
     let starts = [0, 17, 29];
     let mut y = leaf.top() + px(0.5);
     while y < leaf.top() + line_height * 3.0 - px(0.5) {
-        harness.down(point(leaf.left() + px(0.1), y));
+        harness.press(point(leaf.left() + px(0.1), y));
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Within 3 rows.
         let row = ((y - leaf.top()) / line_height) as usize;
         assert_eq!(
@@ -276,7 +250,7 @@ fn fragments_equal_s2_output_and_hit_boundaries_at_a_half_pixel_origin() -> Test
     let mut x = leaf.left() - px(1.0);
     let mut probes = 0;
     while x < end + px(2.0) {
-        harness.down(point(x, leaf.top() + px(4.0)));
+        harness.press(point(x, leaf.top() + px(4.0)));
         let range = harness.frame()?.range;
         assert_eq!(Some(range.start), nearest(&xs, x), "press at {x:?}");
         assert!(range.is_empty());
@@ -286,7 +260,7 @@ fn fragments_equal_s2_output_and_hit_boundaries_at_a_half_pixel_origin() -> Test
     assert!(probes > 100);
     // A boundary picked by hit paints exactly at that boundary's glyph edge.
     let (from, to) = (xs.get(2).copied(), xs.get(9).copied());
-    harness.down(point(from.ok_or("short")?, leaf.top() + px(4.0)));
+    harness.press(point(from.ok_or("short")?, leaf.top() + px(4.0)));
     harness.drag(point(to.ok_or("short")?, leaf.top() + px(4.0)));
     let frame = harness.frame()?;
     assert_eq!(frame.range, 2..9);
@@ -308,7 +282,7 @@ fn fragments_are_culled_to_a_scroll_view_and_follow_its_offset() -> TestResult {
         .join("\n");
     let mut harness = Harness::new(None, scrolled(&content, 60.0))?;
     harness.select_all()?;
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     let frame = harness.frame()?;
     assert_eq!(frame.range, 0..content.len());
     assert_eq!(frame.expected.len(), 50);
@@ -388,7 +362,7 @@ fn fragments_follow_a_pinned_sticky_header() -> TestResult {
     }
     // A press on the pinned header resolves against the geometry it painted at.
     let leaf = harness.frame()?.leaf;
-    harness.down(point(leaf.left() + px(0.5), leaf.top() + px(2.0)));
+    harness.press(point(leaf.left() + px(0.5), leaf.top() + px(2.0)));
     harness.drag(point(leaf.right() + px(50.0), leaf.top() + px(2.0)));
     let frame = harness.frame()?;
     assert_eq!(frame.range, 0.."header".len());
@@ -423,7 +397,7 @@ fn selection_alpha_multiplies_modal_fade_and_ancestor_opacity() -> TestResult {
             .background_executor
             .advance_clock(Duration::from_millis(milliseconds));
         while harness.cx.background_executor.tick() {}
-        harness.refresh();
+        harness.redraw();
     };
     advance(&mut harness, 100);
     harness.select_all()?;
@@ -440,24 +414,20 @@ fn selection_alpha_multiplies_modal_fade_and_ancestor_opacity() -> TestResult {
     let opaque = harness.frame()?;
     assert!((opaque.color.a - SELECTION_ALPHA).abs() < f32::EPSILON);
     // A static ancestor opacity multiplies the same way.
-    commit(
-        &mut harness.cx,
-        &harness.entity,
-        vec![Op::Patch {
-            id: id(BOX),
-            props: tansy_core::PropsPatch {
-                style: tansy_core::Patch::Set(
-                    Style {
-                        opacity: Some(tansy_core::Opacity::new(0.5)?),
-                        background: Some(Color::from([255, 255, 255, 255])),
-                        ..Style::default()
-                    }
-                    .into(),
-                ),
-                ..tansy_core::PropsPatch::default()
-            },
-        }],
-    )?;
+    harness.commit(vec![Op::Patch {
+        id: id(BOX),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(
+                Style {
+                    opacity: Some(tansy_core::Opacity::new(0.5)?),
+                    background: Some(Color::from([255, 255, 255, 255])),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..tansy_core::PropsPatch::default()
+        },
+    }])?;
     let half = harness.frame()?;
     assert!((half.color.a - SELECTION_ALPHA * 0.5).abs() < f32::EPSILON);
     assert_eq!(half.drawn, half.expected);
@@ -478,19 +448,19 @@ fn unchanged_selection_computes_once_and_recomputes_on_resize_and_scale() -> Tes
     let first = harness.frame()?;
     assert!(first.drawn.len() > 1, "wrapped rows expected");
     for _ in 0..100 {
-        harness.refresh();
+        harness.redraw();
         let frame = harness.frame()?;
         assert_eq!(frame.drawn, first.drawn);
         assert_eq!(frame.computes, first.computes);
     }
     harness.cx.simulate_resize(size(px(160.0), px(300.0)));
-    harness.refresh();
+    harness.redraw();
     let resized = harness.frame()?;
     assert_ne!(resized.leaf.size.width, first.leaf.size.width);
     assert_eq!(resized.computes, first.computes + 1);
     assert_eq!(resized.drawn, resized.expected);
     harness.cx.update(|window, _| window.set_scale_factor(1.25));
-    harness.refresh();
+    harness.redraw();
     let rescaled = harness.frame()?;
     assert_eq!(rescaled.computes, resized.computes + 1);
     assert_eq!(rescaled.drawn, rescaled.expected);
@@ -503,7 +473,7 @@ fn select_all_of_twenty_thousand_rows_draws_only_visible_rows() -> TestResult {
     let content = vec!["row"; 20_000].join("\n");
     let mut harness = Harness::new(None, scrolled(&content, 100.0))?;
     harness.select_all()?;
-    let viewport = harness.painted(VIEWPORT)?;
+    let viewport = harness.bounds(VIEWPORT)?;
     let frame = harness.frame()?;
     assert_eq!(frame.range, 0..content.len());
     assert_eq!(frame.expected.len(), 20_000);
@@ -541,7 +511,7 @@ fn right_to_left_selection_paints_without_panicking() -> TestResult {
         rect.left() >= frame.leaf.left() - px(0.01) && rect.right() <= frame.leaf.right() + px(0.01)
     }));
     // A partial range inside the right-to-left run.
-    harness.down(point(
+    harness.press(point(
         frame.leaf.left() + px(10.0),
         frame.leaf.top() + px(2.0),
     ));

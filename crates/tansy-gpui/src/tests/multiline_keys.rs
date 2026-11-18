@@ -3,13 +3,11 @@
 //! deletion, the Enter modes, and drags into rows scrolled out of view. The last test
 //! drives `MultilineState` directly to count the work of one vertical move.
 use super::*;
-use crate::application::Surface;
-use crate::tests::OpenActive;
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use std::{cell::RefCell, rc::Rc};
+use crate::tests::support::{TestWindow, test_window_harness};
+use crate::tests::{id, points};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 use tansy_core::{
-    Batch, InputEnter, InputStateRequest, Kind, Length, Multiline, NonNegative, Op, TextInputProps,
-    TextSelection,
+    InputEnter, InputStateRequest, Kind, Multiline, NonNegative, Op, TextInputProps, TextSelection,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -21,14 +19,6 @@ const LINE: f32 = 20.0;
 
 /// The test text system advances every ASCII glyph by 0.6 em: 6 points at size 10.
 const CHAR: f32 = 6.0;
-
-fn id(node: u64) -> NodeId {
-    NodeId::new(node).expect("test id")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap())
-}
 
 /// `l0` to `l{count - 1}`, one short paragraph each.
 fn lines(count: usize) -> String {
@@ -61,32 +51,16 @@ fn input(
 }
 
 struct Harness {
-    entity: Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 /// `field` alone at the window's top-left, focused by Tab.
 fn harness(app: &mut TestAppContext, field: TextInputProps) -> TestResult<Harness> {
     let root = NodeId::new(0)?;
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let sink = events.clone();
-    let (entity, cx) = app.add_active_window_view(|window, cx| {
-        let mut tree = Tree::new();
-        tree.add_root(root).expect("test root");
-        Surface::new(
-            tree,
-            root,
-            crate::Options::default().background,
-            Rc::new(move |event| sink.borrow_mut().push(event)),
-            window,
-            cx,
-        )
-    });
     let mut harness = Harness {
-        entity,
-        cx: cx.clone(),
-        events,
+        base: TestWindow::open(app),
     };
     harness.commit(vec![
         Op::Create {
@@ -99,46 +73,30 @@ fn harness(app: &mut TestAppContext, field: TextInputProps) -> TestResult<Harnes
         },
     ])?;
     harness.cx.simulate_keystrokes("tab");
-    harness.redraw();
+    harness.draw();
     harness.events.borrow_mut().clear();
     Ok(harness)
 }
 
 impl Harness {
+    /// [`TestWindow::commit`], then draws the frame at once ([`TestWindow::draw`]).
     fn commit(&mut self, ops: Vec<Op>) -> TestResult {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| {
-            entity.update(cx, |surface, cx| {
-                surface.apply(
-                    Batch {
-                        version: tansy_core::PROTOCOL_VERSION,
-                        ops,
-                    },
-                    cx,
-                )
-            })
-        })?;
-        self.redraw();
+        self.base.commit(ops)?;
+        self.draw();
         Ok(())
-    }
-
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     /// Each key, then a frame, as a user typing at human speed sees.
     fn keys(&mut self, keys: &str) {
         for key in keys.split(' ') {
             self.cx.simulate_keystrokes(key);
-            self.redraw();
+            self.draw();
         }
     }
 
     fn edit<R>(&mut self, read: impl FnOnce(&editing::EditState) -> R) -> TestResult<R> {
-        let entity = self.entity.clone();
-        self.cx
-            .update(|_, cx| entity.read(cx).tree.edit_state(id(INPUT)).map(read))
+        self.base
+            .read(|surface| surface.tree.edit_state(id(INPUT)).map(read))
             .ok_or_else(|| "edit state".into())
     }
 
@@ -158,9 +116,9 @@ impl Harness {
         self.edit(editing::EditState::revision)
     }
 
+    /// Unlike [`TestWindow::read`], runs `read` on the surface's renderer only.
     fn read<R>(&mut self, read: impl FnOnce(&Renderer) -> R) -> R {
-        let entity = self.entity.clone();
-        self.cx.update(|_, cx| read(&entity.read(cx).renderer))
+        self.base.read(|surface| read(&surface.renderer))
     }
 
     /// The caret the last paint drew.
@@ -189,9 +147,10 @@ impl Harness {
             .ok_or_else(|| "input scroll".into())
     }
 
-    /// Submit events posted since the last call, and whether any snapshot was.
+    /// Unlike [`TestWindow::take_events`], counts the submit events posted since the last
+    /// call and says whether any snapshot was.
     fn take_events(&mut self) -> (usize, bool) {
-        let events = std::mem::take(&mut *self.events.borrow_mut());
+        let events = self.base.take_events();
         let submits = events
             .iter()
             .filter(|event| matches!(event.kind, EventKind::Submit))
@@ -246,7 +205,7 @@ fn typing_and_a_js_acknowledgement_drop_the_goal() -> TestResult {
     assert_eq!(field.head()?, 11);
     // Typing makes a new revision: the next Up starts from the typed caret's x.
     field.cx.simulate_input("x");
-    field.redraw();
+    field.draw();
     assert_eq!(field.head()?, 12);
     field.keys("up");
     assert_eq!(field.head()?, 3, "x of `abx|`, not the old goal (byte 8)");
@@ -323,7 +282,7 @@ fn end_at_a_soft_wrap_draws_upstream_and_line_edges_follow_that_row() -> TestRes
     // Typing at the upper row's end inserts at its last byte; the new revision
     // draws downstream again.
     field.cx.simulate_input("x");
-    field.redraw();
+    field.draw();
     assert_eq!(field.text()?, "abcde xfghij");
     assert_eq!(field.head()?, 7);
     let caret = field.caret()?;
@@ -347,19 +306,19 @@ fn a_click_past_a_wrapped_rows_end_draws_the_caret_on_that_row() -> TestResult {
     let content = field.content()?;
     let point = field.at(0.0, 9.0)?;
     field.cx.simulate_click(point, Modifiers::default());
-    field.redraw();
+    field.draw();
     assert_eq!(field.head()?, 6);
     assert_eq!(field.caret()?.origin.y, content.origin.y);
     // A click at the same byte on row 1 draws downstream.
     let point = field.at(1.0, 0.0)?;
     field.cx.simulate_click(point, Modifiers::default());
-    field.redraw();
+    field.draw();
     assert_eq!(field.head()?, 6);
     assert_eq!(field.caret()?.origin.y, content.origin.y + px(LINE));
     // Shift-click extends from the anchor.
     let point = field.at(1.0, 3.0)?;
     field.cx.simulate_click(point, Modifiers::shift());
-    field.redraw();
+    field.draw();
     assert_eq!(field.selection()?, (6, 9));
     Ok(())
 }
@@ -539,7 +498,7 @@ fn a_drag_selects_into_rows_scrolled_out_of_view() -> TestResult {
         .cx
         .simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::default());
     assert_eq!(field.selection()?, (3, 19));
-    field.redraw();
+    field.draw();
     assert!(field.offset()? > px(0.0), "drag move reveals its head row");
     let caret = field.caret()?;
     let content = field.content()?;
@@ -547,12 +506,12 @@ fn a_drag_selects_into_rows_scrolled_out_of_view() -> TestResult {
     assert!(caret.bottom() <= content.bottom());
     // Quiet redraws do not advance the viewport while the pointer stays still.
     let offset = field.offset()?;
-    field.redraw();
+    field.draw();
     assert_eq!(field.offset()?, offset);
     field
         .cx
         .simulate_mouse_up(below, MouseButton::Left, Modifiers::default());
-    field.redraw();
+    field.draw();
     // Scrolled to row 16, a drag above the viewport reaches row 14 the same way.
     field.keys("cmd-down");
     let offset = field.offset()?;

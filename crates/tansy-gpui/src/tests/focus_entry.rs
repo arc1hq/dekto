@@ -1,9 +1,14 @@
 //! Protocol v52: a focus group's declared `focus_entry` cell is where Tab and Shift+Tab
 //! enter it, ahead of a selected or checked member, with no JS responder.
 use super::super::Renderer;
+use crate::tests::{
+    batch,
+    fixtures::{append, view},
+    id,
+};
 use tansy_core::{
-    Accessibility, AccessibilityState, Batch, FocusGroup, Kind, Modifiers, NodeId, Op, Patch,
-    Props, PropsPatch, Tree, ViewDeclarations, ViewPatch,
+    Accessibility, AccessibilityState, FocusGroup, Kind, Modifiers, Op, Patch, Props, PropsPatch,
+    Tree, ViewDeclarations, ViewPatch,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -15,31 +20,6 @@ const GROUP: u64 = 65_537;
 const CELL: u64 = 65_600;
 /// The stop after the group; identities rise in creation order, so it is the highest.
 const AFTER: u64 = 70_000;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("fixture ID")
-}
-
-fn view(value: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(value),
-        kind: Kind::View(props),
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
-    }
-}
-
-fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: tansy_core::PROTOCOL_VERSION,
-        ops,
-    }
-}
 
 fn member() -> Props {
     Props {

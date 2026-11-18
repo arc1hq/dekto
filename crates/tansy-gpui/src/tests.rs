@@ -11,15 +11,15 @@ use tansy_core::{Length, NonNegative, Op, PROTOCOL_VERSION, Props, Style};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-fn id(value: u64) -> NodeId {
+pub(crate) fn id(value: u64) -> NodeId {
     NodeId::new(value).expect("test ID")
 }
 
-fn points(value: f64) -> Length {
+pub(crate) fn points(value: f64) -> Length {
     Length::Points(NonNegative::new(value).expect("test points"))
 }
 
-fn batch(ops: Vec<Op>) -> Batch {
+pub(crate) fn batch(ops: Vec<Op>) -> Batch {
     Batch {
         version: PROTOCOL_VERSION,
         ops,
@@ -32,7 +32,7 @@ fn rooted_tree() -> Tree {
     tree
 }
 
-fn surface(
+pub(crate) fn surface(
     event: Rc<dyn Fn(Event)>,
     window: &mut gpui::Window,
     cx: &mut gpui::Context<Surface>,
@@ -136,7 +136,7 @@ fn quits() -> (crate::application::Exit, Log) {
 
 /// Applies one batch through the production surface path; GPUI's test harness then
 /// draws the window before the update returns.
-fn commit(
+pub(crate) fn commit(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<Surface>,
     ops: Vec<Op>,
@@ -156,7 +156,7 @@ fn mount(
 }
 
 /// Bounds the retained renderer painted `node` with in the window's latest frame.
-fn painted(
+pub(crate) fn painted(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<Surface>,
     node: NodeId,
@@ -164,7 +164,7 @@ fn painted(
     cx.update(|_, cx| view.read(cx).renderer.painted_bounds(node))
 }
 
-mod fixtures;
+pub(crate) mod fixtures;
 
 mod paragraphs;
 
@@ -199,6 +199,8 @@ mod scroll_indicators;
 mod hover;
 
 pub(crate) mod probe;
+
+pub(crate) mod support;
 
 mod focus;
 

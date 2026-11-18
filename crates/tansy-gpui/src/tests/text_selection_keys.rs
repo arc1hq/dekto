@@ -1,9 +1,13 @@
 //! Copy and Select All on a selectable-Text selection, by key and by Edit menu item,
 //! through GPUI's real key dispatch and the test platform's clipboard. A key is
 //! consumed exactly when `Window::dispatch_keystroke` reports that propagation stopped.
-use super::{fixtures::*, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, test_window_harness},
+    *,
+};
 use crate::app_menu::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui::{Action, Keystroke, MouseDownEvent, Pixels, Point, VisualTestContext};
+use gpui::{Action, Keystroke, Pixels, Point};
 use std::ops::Range;
 use tansy_core::{
     Finite, Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
@@ -37,31 +41,19 @@ const COPY_AND_SELECT_ALL: Items = [false, false, false, true, false, true];
 const SENTINEL: &str = "clipboard before";
 
 struct Harness {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Harness);
 
 impl Harness {
     /// A focusable Pressable, the selectable owner and a `TextInput`, in Tab order.
     fn new(app: &mut TestAppContext) -> Result<Self, Box<dyn Error>> {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let recorded = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| recorded.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
+        let base = TestWindow::open(app);
         let mut input = TextInputProps::default();
         *input.props.style = sized(200.0, 30.0);
         input.default_value = INPUT_TEXT.into();
-        let mut harness = Self {
-            entity,
-            cx: cx.clone(),
-            events,
-        };
+        let mut harness = Self { base };
         harness.commit(vec![
             view(
                 PRESSABLE,
@@ -99,59 +91,38 @@ impl Harness {
         Ok(harness)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn painted(&mut self, node: u64) -> Result<Bounds<Pixels>, Box<dyn Error>> {
-        painted(&mut self.cx, &self.entity, id(node))
-            .ok_or_else(|| format!("node {node} was not painted").into())
-    }
-
+    /// A primary-button press of `clicks` clicks at `position`.
     fn down(&mut self, position: Point<Pixels>, clicks: usize) {
-        self.cx.simulate_event(MouseDownEvent {
-            position,
-            click_count: clicks,
-            button: MouseButton::Left,
-            modifiers: Modifiers::default(),
-            first_mouse: false,
-        });
-    }
-
-    fn drag(&mut self, position: Point<Pixels>) {
-        self.cx
-            .simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        self.press_with(position, clicks, Modifiers::default(), MouseButton::Left);
     }
 
     /// Selects from inside the first row to inside the second, so the range starts
     /// after the first boundary, crosses the span and the LF, and ends before the end.
     fn select_partial(&mut self) -> Result<Range<usize>, Box<dyn Error>> {
-        let owner = self.painted(OWNER)?;
+        let owner = self.bounds(OWNER)?;
         self.down(point(owner.left() + px(20.0), owner.top() + px(4.0)), 1);
-        self.drag(point(owner.left() + px(20.0), owner.bottom() - px(4.0)));
+        let end = point(owner.left() + px(20.0), owner.bottom() - px(4.0));
+        self.drag(end);
+        self.release(end);
         let (_, range, _) = self.selection().ok_or("no selection after a drag")?;
         Ok(range)
     }
 
     /// A plain click in the owner: a collapsed selection that still has an owner.
     fn click_owner(&mut self) -> Result<(), Box<dyn Error>> {
-        let owner = self.painted(OWNER)?;
-        let position = point(owner.left() + px(20.0), owner.top() + px(4.0));
-        self.down(position, 1);
-        self.cx
-            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        let owner = self.bounds(OWNER)?;
+        self.click(point(owner.left() + px(20.0), owner.top() + px(4.0)));
         Ok(())
     }
 
     fn selection(&mut self) -> Option<(NodeId, Range<usize>, String)> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.selected_text())
+        self.read(|surface| surface.renderer.selected_text())
     }
 
     /// Dispatches one key-down as the platform does and returns whether it was
-    /// consumed (propagation stopped), then its key-up.
+    /// consumed (propagation stopped), then its key-up. Unlike [`TestWindow::key`] it
+    /// parses `source` as a keystroke with modifiers, goes through
+    /// `Window::dispatch_keystroke`, and settles the executor after.
     fn key(&mut self, source: &'static str) -> Result<bool, Box<dyn Error>> {
         let keystroke = Keystroke::parse(source)?;
         let up = keystroke.clone();
@@ -174,10 +145,7 @@ impl Harness {
     }
 
     fn focused_input(&mut self) -> Option<NodeId> {
-        self.cx.update(|_, cx| {
-            let surface = self.entity.read(cx);
-            surface.renderer.focused_input(&surface.tree)
-        })
+        self.read(|surface| surface.renderer.focused_input(&surface.tree))
     }
 
     /// Whether each Edit item is available, asked as `AppKit`'s validation asks.
@@ -267,7 +235,7 @@ fn cmd_a_selects_all_of_the_owner_from_a_click_or_a_partial_range() -> TestResul
     assert!(harness.key("cmd-c")?);
     assert_eq!(harness.clipboard().as_deref(), Some(CONTENT));
     // Select All ended the gesture: a later held move does not shrink it.
-    let owner = harness.painted(OWNER)?;
+    let owner = harness.bounds(OWNER)?;
     harness.cx.simulate_mouse_move(
         point(owner.left(), owner.top()),
         Some(MouseButton::Left),
@@ -341,7 +309,7 @@ fn cmd_c_under_an_open_menu_copies() -> TestResult {
             (id(ITEM), "c".to_owned(), false)
         ]
     );
-    assert!(harness.painted(MENU).is_ok());
+    assert!(harness.bounds(MENU).is_ok());
     Ok(())
 }
 
@@ -418,8 +386,9 @@ fn an_alert_sheet_withdraws_the_text_selection_items() -> TestResult {
     let mut harness = Harness::new(&mut app)?;
     let range = harness.select_partial()?;
     let gate = harness
+        .base
         .cx
-        .update(|_, cx| harness.entity.read(cx).alert_open.clone());
+        .update(|_, cx| harness.base.entity.read(cx).alert_open.clone());
     let redraw = |harness: &mut Harness| {
         harness.cx.update(|window, _| window.refresh());
         harness.cx.run_until_parked();
@@ -446,8 +415,9 @@ fn a_press_in_a_popover_box_clears_the_drawn_selection_in_the_next_frame() -> Te
     harness.select_partial()?;
     open_menu(&mut harness)?;
     let drawn = |harness: &mut Harness| {
-        harness.cx.update(|_, cx| {
+        harness.base.cx.update(|_, cx| {
             harness
+                .base
                 .entity
                 .read(cx)
                 .renderer
@@ -457,7 +427,7 @@ fn a_press_in_a_popover_box_clears_the_drawn_selection_in_the_next_frame() -> Te
         })
     };
     assert!(drawn(&mut harness) > 0);
-    let menu = harness.painted(MENU)?;
+    let menu = harness.bounds(MENU)?;
     // Below the item, inside the box: the popover consumes the press.
     harness.down(point(menu.left() + px(10.0), menu.bottom() - px(10.0)), 1);
     assert!(harness.selection().is_none());

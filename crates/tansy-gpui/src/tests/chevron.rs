@@ -2,8 +2,8 @@
 //! GPUI's scale-2 test window: intrinsic size on auto axes, one cached path in the
 //! declared ink centred in the content box, patches that change or remove the mark,
 //! and accessibility that sees nothing of it.
-use super::{fixtures::*, *};
-use gpui::{Hsla, Pixels, VisualTestContext, accesskit};
+use super::{fixtures::*, support::TestWindow, *};
+use gpui::{Pixels, accesskit};
 use tansy_core::{
     Accessibility, AccessibilityRole, Align, Chevron, ChevronDirection, Color, Edges, Opacity,
     Patch, PropsPatch, ViewDeclarations, ViewPatch,
@@ -23,48 +23,6 @@ const INK: Color = Color {
     b: 34,
     a: 255,
 };
-
-struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-}
-
-impl Window {
-    fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let (entity, cx) =
-            app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        Ok(Self { entity, cx })
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.entity.read(cx)))
-    }
-
-    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
-        self.read(|surface| surface.renderer.recorded_paths())
-    }
-
-    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
-        self.read(|surface| surface.renderer.painted_bounds(id(node)))
-    }
-
-    fn accessibility(&mut self) -> accesskit::TreeUpdate {
-        self.cx.update(|window, cx| {
-            let surface = self.entity.read(cx);
-            surface.renderer.accessibility_update(
-                &surface.tree,
-                Bounds::default(),
-                window.scale_factor(),
-            )
-        })
-    }
-}
 
 fn chevron(direction: ChevronDirection, color: Color) -> Chevron {
     Chevron { direction, color }
@@ -115,8 +73,8 @@ fn parent(style: &Style) -> Result<Op, Box<dyn Error>> {
     ))
 }
 
-fn mounted(app: &mut TestAppContext, mark: Props) -> Result<Window, Box<dyn Error>> {
-    Window::new(
+fn mounted(app: &mut TestAppContext, mark: Props) -> Result<TestWindow, Box<dyn Error>> {
+    TestWindow::new(
         app,
         vec![
             parent(&Style::default())?,
@@ -134,7 +92,7 @@ fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
 #[test]
 fn auto_sides_take_the_mark_and_declared_sides_win() -> TestResult {
     let mut app = TestAppContext::single();
-    let mut window = Window::new(
+    let mut window = TestWindow::new(
         &mut app,
         vec![
             parent(&Style::default())?,
@@ -209,7 +167,7 @@ fn paint_records_one_cached_path_in_the_declared_ink_centred_in_the_content_box(
 #[test]
 fn inherited_opacity_scales_the_ink_and_a_zero_opacity_mark_records_nothing() -> TestResult {
     let mut app = TestAppContext::single();
-    let mut window = Window::new(
+    let mut window = TestWindow::new(
         &mut app,
         vec![
             parent(&Style {
@@ -303,7 +261,7 @@ fn patches_change_the_ink_and_mark_and_reset_removes_both_paint_and_size() -> Te
 #[test]
 fn the_mark_paints_under_children_and_takes_no_hit_region() -> TestResult {
     let mut app = TestAppContext::single();
-    let mut window = Window::new(
+    let mut window = TestWindow::new(
         &mut app,
         vec![
             parent(&Style::default())?,
@@ -337,7 +295,7 @@ fn accessibility_publishes_nothing_for_the_mark() -> TestResult {
         style: sized(23.5, 17.5).into(),
         ..Props::default()
     };
-    let mut window = Window::new(
+    let mut window = TestWindow::new(
         &mut app,
         vec![
             parent(&Style::default())?,

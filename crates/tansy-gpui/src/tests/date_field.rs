@@ -7,12 +7,13 @@
 //! GPUI's test shaper gives every BMP character 0.6 em and every astral one 1.2 em, so
 //! widths here follow that table; A8's sizes against real `CoreText` advances are the
 //! pure-geometry test in `retained::date_field`.
+use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
 use crate::application::environment::NativeLocale;
 use crate::locale::Captured;
 use crate::retained::date_field::DateRowProbe;
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
-use gpui::{Hsla, Pixels, VisualTestContext};
+use gpui::{Hsla, Pixels};
 use std::cell::Cell;
 use std::sync::Arc;
 use tansy_core::{
@@ -79,16 +80,6 @@ fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
-fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
-    Bounds::new(
-        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
-        size(
-            px(bounds.size.width.0 / scale),
-            px(bounds.size.height.0 / scale),
-        ),
-    )
-}
-
 /// A column parent with 10 pt padding that does not stretch its children.
 fn padded(extra: &Style) -> Result<Op, Box<dyn Error>> {
     let edge = NonNegative::new(10.0)?;
@@ -108,9 +99,10 @@ fn padded(extra: &Style) -> Result<Op, Box<dyn Error>> {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     /// The padded parent holding `leaves` in order, in an active window whose palette
@@ -145,28 +137,24 @@ impl Window {
         app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
         // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
         // windows that tests of a background window need.
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-        let mut cx = cx.clone();
+        let mut window = Self {
+            base: TestWindow::open_inactive(app),
+        };
         if active {
-            super::activate(&mut cx);
+            super::activate(&mut window.cx);
         }
         let mut ops = vec![padded(parent)?];
         let ids: Vec<u64> = leaves.iter().map(|(node, _)| *node).collect();
         ops.extend(leaves.into_iter().map(|(node, props)| stepper(node, props)));
         ops.extend(ids.into_iter().map(|node| append(PARENT, node)));
         ops.push(append(0, PARENT));
-        commit(&mut cx, &entity, ops)?;
-        Ok(Self { entity, cx })
+        window.commit(ops)?;
+        Ok(window)
     }
 
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)
-    }
-
-    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
-        self.cx.update(|_, cx| read(self.entity.read(cx)))
-    }
-
+    /// Changes the surface directly and returns what `update` returned, then
+    /// [`TestWindow::redraw`]s. Unlike [`TestWindow::update`] it does not notify the
+    /// view.
     fn update<R>(&mut self, update: impl FnOnce(&mut Surface) -> R) -> R {
         let entity = self.entity.clone();
         let result = self
@@ -174,24 +162,6 @@ impl Window {
             .update(|_, cx| entity.update(cx, |surface, _| update(surface)));
         self.redraw();
         result
-    }
-
-    fn key(&mut self, name: &str) {
-        let keystroke = gpui::Keystroke {
-            key: name.to_owned(),
-            ..Default::default()
-        };
-        self.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
-    }
-
-    fn redraw(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
     }
 
     /// Solid-filled scene quads of the latest frame in `color`, in logical points.
@@ -230,18 +200,6 @@ impl Window {
             [(row, _)] => Ok(row.clone()),
             _ => Err(format!("one date row: {rows:?}").into()),
         }
-    }
-
-    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
-        self.read(|surface| surface.renderer.painted_bounds(id(node)))
-    }
-
-    fn counters(&mut self) -> crate::retained::Counters {
-        self.read(|surface| surface.renderer.counters())
-    }
-
-    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
-        self.read(|surface| surface.renderer.recorded_paths())
     }
 
     fn segments(
@@ -373,8 +331,8 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
             (NUMERIC, StepperProps::default()),
         ],
     )?;
-    window.cx.update(|gpui_window, cx| {
-        window.entity.update(cx, |surface, cx| {
+    window.base.cx.update(|gpui_window, cx| {
+        window.base.entity.update(cx, |surface, cx| {
             surface.install_environment(
                 gpui_window,
                 cx,
@@ -404,8 +362,9 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
             locale: Arc::clone(locale),
             fallback: None,
         };
-        window.cx.update(|_, cx| {
+        window.base.cx.update(|_, cx| {
             window
+                .base
                 .entity
                 .update(cx, |surface, cx| surface.locale_changed(captured, cx));
         });
@@ -874,8 +833,8 @@ fn an_appearance_switch_recolours_ink_and_arrows_without_reshaping() -> TestResu
     assert_ne!(dark.stepper.ink, LIGHT.ink);
     current.set(dark);
     let before = window.counters();
-    window.cx.update(|gpui_window, cx| {
-        window.entity.update(cx, |surface, cx| {
+    window.base.cx.update(|gpui_window, cx| {
+        window.base.entity.update(cx, |surface, cx| {
             surface.refresh_selection_colors(gpui_window, cx);
         });
     });
@@ -967,8 +926,8 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
     );
     // Dark: a dark fill under the light ink (CUA-2: ink 223 on white was 1.3:1).
     current.set(palette().with_appearance(gpui::WindowAppearance::Dark));
-    window.cx.update(|gpui_window, cx| {
-        window.entity.update(cx, |surface, cx| {
+    window.base.cx.update(|gpui_window, cx| {
+        window.base.entity.update(cx, |surface, cx| {
             surface.refresh_selection_colors(gpui_window, cx);
         });
     });

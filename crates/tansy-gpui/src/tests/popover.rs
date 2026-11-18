@@ -1,23 +1,19 @@
 //! Popover placement and invalidation through the production surface.
 use crate::headless::Headless;
-use crate::tests::OpenActive;
+use crate::tests::{
+    OpenActive,
+    fixtures::{append, view},
+    id, points,
+};
 use gpui::{Bounds, point, px, size};
 use tansy_core::{
-    Batch, EventKind, Finite, Kind, Layer, Length, NodeId, NonNegative, Op, Patch, PopoverAlign,
+    Batch, EventKind, Finite, Kind, Layer, Length, NonNegative, Op, Patch, PopoverAlign,
     PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props,
     PropsPatch, Style,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap_or_else(|error| unreachable!("fixture ID: {error}"))
-}
-fn points(value: f64) -> Length {
-    Length::Points(
-        NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture length: {error}")),
-    )
-}
 fn sized(width: f64, height: f64) -> Style {
     Style {
         width: Some(points(width)),
@@ -34,18 +30,6 @@ fn declaration(anchor: PopoverAnchor) -> PopoverLayer {
         match_width: false,
         navigation: PopoverNavigation::Tab,
         initial_focus: PopoverInitialFocus::First,
-    }
-}
-fn view(value: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(value),
-        kind: Kind::View(props),
-    }
-}
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
     }
 }
 fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {

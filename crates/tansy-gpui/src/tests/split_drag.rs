@@ -1,8 +1,9 @@
 //! Split divider paint, pointer bands, cursors and drags through the production
 //! element in GPUI's scale-2 test window, with real pinned Taffy laying the panes out,
 //! and the `split_change` snapshots they, resizes, requests and visibility post (SV-5).
+use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
-use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, VisualTestContext};
+use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput};
 use tansy_core::{
     Color, Direction, DividerDrag, Layer, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
     PopoverLayer, PopoverNavigation, PopoverSide, Position, PropsPatch, Split, SplitPane,
@@ -129,52 +130,16 @@ fn redeclare(node: u64, min: f64, max: f64) -> Op {
 }
 
 struct Window {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Rc<RefCell<Vec<Event>>>,
+    base: TestWindow,
 }
+
+test_window_harness!(Window);
 
 impl Window {
     fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let events: Rc<RefCell<Vec<Event>>> = Rc::default();
-        let emitted = events.clone();
-        let (entity, cx) = app.add_active_window_view(move |window, cx| {
-            surface(
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                window,
-                cx,
-            )
-        });
-        let mut cx = cx.clone();
-        commit(&mut cx, &entity, ops)?;
-        cx.run_until_parked();
-        Ok(Self { entity, cx, events })
-    }
-
-    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
-        commit(&mut self.cx, &self.entity, ops)?;
-        self.cx.run_until_parked();
-        Ok(())
-    }
-
-    fn hover(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
-    }
-
-    fn press(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn drag(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
-    }
-
-    fn release(&mut self, x: f32, y: f32) {
-        self.cx
-            .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+        let mut base = TestWindow::open(app).parking();
+        base.commit(ops)?;
+        Ok(Self { base })
     }
 
     /// Every focus, blur and press event delivered since the last call.
@@ -193,14 +158,10 @@ impl Window {
 
     /// Pane `node`'s native size and collapse.
     fn pane(&mut self, node: u64) -> Option<(f64, bool)> {
-        self.cx.update(|_, cx| {
-            let state = self.entity.read(cx).tree.pane_state(id(node))?;
+        self.read(|surface| {
+            let state = surface.tree.pane_state(id(node))?;
             Some((state.size?.get(), state.collapsed))
         })
-    }
-
-    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
-        painted(&mut self.cx, &self.entity, id(node))
     }
 
     /// The scene quads of the latest frame drawn in `color`, in logical points.
@@ -215,25 +176,15 @@ impl Window {
                         .as_solid()
                         .is_some_and(|solid| rgba8(solid) == color)
                 })
-                .map(|quad| {
-                    Bounds::new(
-                        point(
-                            px(quad.bounds.origin.x.0 / scale),
-                            px(quad.bounds.origin.y.0 / scale),
-                        ),
-                        size(
-                            px(quad.bounds.size.width.0 / scale),
-                            px(quad.bounds.size.height.0 / scale),
-                        ),
-                    )
-                })
+                .map(|quad| logical(quad.bounds, scale))
                 .collect()
         })
     }
 
     fn band(&mut self, x: f32, y: f32) -> Option<NodeId> {
+        let entity = self.entity.clone();
         self.cx.update(|_, cx| {
-            self.entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, _| {
                 surface.renderer.divider_split_at(point(px(x), px(y)))
             })
         })
@@ -241,8 +192,9 @@ impl Window {
 
     /// The divider cursor the element applies this frame, as it asks for it.
     fn cursor(&mut self) -> Option<(CursorStyle, bool)> {
+        let entity = self.entity.clone();
         self.cx.update(|_, cx| {
-            self.entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, _| {
                 let Surface { tree, renderer, .. } = surface;
                 renderer
                     .divider_cursor(tree)
@@ -252,18 +204,11 @@ impl Window {
     }
 
     fn dragged(&mut self) -> Option<(NodeId, NodeId)> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.dragged_panes())
+        self.read(|surface| surface.renderer.dragged_panes())
     }
 
     fn phase(&mut self) -> Option<&'static str> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.split_phase(id(SPLIT)))
-    }
-
-    fn focused(&mut self) -> Option<NodeId> {
-        self.cx
-            .update(|_, cx| self.entity.read(cx).renderer.blocking_test_focus_target())
+        self.read(|surface| surface.renderer.split_phase(id(SPLIT)))
     }
 
     /// Every `split_change` delivered since the last call; other events are dropped.
@@ -358,19 +303,6 @@ fn resize(width: f64, height: f64) -> Op {
             ..PropsPatch::default()
         },
     }
-}
-
-fn rgba8(color: gpui::Hsla) -> Color {
-    let rgba = gpui::Rgba::from(color);
-    // Channels are in 0..=1, so the rounded products fit in u8.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let channel = |value: f32| (value * 255.0).round() as u8;
-    Color::from([
-        channel(rgba.r),
-        channel(rgba.g),
-        channel(rgba.b),
-        channel(rgba.a),
-    ])
 }
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -470,14 +402,14 @@ fn a_divider_press_focuses_presses_and_resizes_nothing() -> TestResult {
         ),
     )?;
     // Focus the trailing pane with an ordinary click first.
-    window.press(300.0, 50.0);
-    window.release(300.0, 50.0);
+    window.press((300.0, 50.0));
+    window.release((300.0, 50.0));
     assert_eq!(window.posted(), ["focus:65538", "press:65538"]);
-    window.press(200.0, 50.0);
+    window.press((200.0, 50.0));
     assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
-    window.release(200.0, 50.0);
+    window.release((200.0, 50.0));
     assert_eq!(window.posted(), Vec::<String>::new());
-    assert_eq!(window.focused(), Some(id(SECOND)));
+    assert_eq!(window.blocking_focus_target(), Some(id(SECOND)));
     assert_eq!(window.pane(FIRST), Some((200.0, false)));
     assert_eq!(window.dragged(), None);
     Ok(())
@@ -496,15 +428,15 @@ fn moves_clamp_to_both_panes_minimums_and_maximums() -> TestResult {
             ],
         ),
     )?;
-    window.press(200.0, 50.0);
-    window.drag(120.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((120.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((150.0, false)));
     assert_eq!(window.pane(SECOND), Some((450.0, false)));
-    window.drag(500.0, 50.0);
+    window.drag((500.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((300.0, false)));
     assert_eq!(window.pane(SECOND), Some((300.0, false)));
-    window.drag(260.0, 50.0);
-    window.release(260.0, 50.0);
+    window.drag((260.0, 50.0));
+    window.release((260.0, 50.0));
     // Laid out where the drag left the panes.
     assert_eq!(window.painted(SECOND), Some(rect(261.0, 0.0, 340.0, 100.0)));
     // The trailing pane's limits bind the other way round.
@@ -512,12 +444,12 @@ fn moves_clamp_to_both_panes_minimums_and_maximums() -> TestResult {
         redeclare(FIRST, 0.0, OPEN),
         redeclare(SECOND, 250.0, 420.0),
     ])?;
-    window.press(260.0, 50.0);
-    window.drag(0.0, 50.0);
+    window.press((260.0, 50.0));
+    window.drag((0.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((180.0, false)));
-    window.drag(600.0, 50.0);
+    window.drag((600.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((350.0, false)));
-    window.release(600.0, 50.0);
+    window.release((600.0, 50.0));
     assert_eq!(window.painted(FIRST), Some(rect(0.0, 0.0, 350.0, 100.0)));
     Ok(())
 }
@@ -535,28 +467,28 @@ fn collapsible_panes_collapse_at_half_their_minimum_and_return_in_the_same_drag(
             ],
         ),
     )?;
-    window.press(200.0, 50.0);
-    window.drag(51.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((51.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((100.0, false)));
-    window.drag(49.0, 50.0);
+    window.drag((49.0, 50.0));
     // Collapsed at its stored size; the other pane takes the divider's space too.
     assert_eq!(window.pane(FIRST), Some((100.0, true)));
     assert_eq!(window.pane(SECOND), Some((601.0, false)));
     assert_eq!(window.painted(SECOND), Some(rect(0.0, 0.0, 601.0, 100.0)));
     assert!(window.quads(DIVIDER).is_empty());
-    window.drag(70.0, 50.0);
+    window.drag((70.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((100.0, false)));
     assert_eq!(window.painted(SECOND), Some(rect(101.0, 0.0, 500.0, 100.0)));
     // The trailing pane collapses the same way.
-    window.drag(560.0, 50.0);
+    window.drag((560.0, 50.0));
     assert_eq!(
         window.pane(SECOND).map(|(_, collapsed)| collapsed),
         Some(true)
     );
     assert_eq!(window.pane(FIRST), Some((601.0, false)));
-    window.drag(450.0, 50.0);
+    window.drag((450.0, 50.0));
     assert_eq!(window.pane(SECOND), Some((150.0, false)));
-    window.release(450.0, 50.0);
+    window.release((450.0, 50.0));
     Ok(())
 }
 
@@ -578,21 +510,21 @@ fn edge_grips_restore_collapsed_first_and_last_panes() -> TestResult {
     assert!(window.quads(DIVIDER).is_empty());
     // The leading grip spans the first 7 points; a short move keeps it collapsed.
     assert_eq!(window.band(6.9, 50.0), Some(id(SPLIT)));
-    window.press(3.0, 50.0);
+    window.press((3.0, 50.0));
     assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
-    window.drag(30.0, 50.0);
+    window.drag((30.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((150.0, true)));
-    window.drag(160.0, 50.0);
-    window.release(160.0, 50.0);
+    window.drag((160.0, 50.0));
+    window.release((160.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((160.0, false)));
     assert_eq!(window.painted(SECOND), Some(rect(161.0, 0.0, 441.0, 100.0)));
     // The trailing grip ends at the content end. The divider's leading edge follows
     // the pointer, as it does from the leading grip.
     assert_eq!(window.band(595.1, 50.0), Some(id(SPLIT)));
-    window.press(599.0, 50.0);
+    window.press((599.0, 50.0));
     assert_eq!(window.dragged(), Some((id(SECOND), id(THIRD))));
-    window.drag(480.0, 50.0);
-    window.release(480.0, 50.0);
+    window.drag((480.0, 50.0));
+    window.release((480.0, 50.0));
     assert_eq!(window.pane(THIRD), Some((122.0, false)));
     assert_eq!(window.painted(SECOND), Some(rect(161.0, 0.0, 318.0, 100.0)));
     assert_eq!(window.painted(THIRD), Some(rect(480.0, 0.0, 122.0, 100.0)));
@@ -605,17 +537,17 @@ fn a_release_posts_the_final_inactive_snapshot_even_without_a_move() -> TestResu
     let mut window = Window::new(&mut app, three())?;
     let resting = shown(&[(FIRST, 200.0), (SECOND, 150.0), (THIRD, 249.0)], false);
     assert_eq!(window.phase(), Some("idle"));
-    window.press(200.0, 50.0);
+    window.press((200.0, 50.0));
     assert_eq!(window.phase(), Some("active"));
-    window.release(200.0, 50.0);
+    window.release((200.0, 50.0));
     // The release's frame posts the snapshot it owed, once, and owes nothing more.
     assert_eq!(window.phase(), Some("idle"));
     assert_eq!(window.snapshots(), [resting]);
-    window.hover(100.0, 50.0);
+    window.hover((100.0, 50.0));
     assert!(window.snapshots().is_empty());
     // A move without the button is a release that went elsewhere.
-    window.press(351.0, 50.0);
-    window.hover(300.0, 50.0);
+    window.press((351.0, 50.0));
+    window.hover((300.0, 50.0));
     assert_eq!(window.dragged(), None);
     assert_eq!(window.phase(), Some("idle"));
     assert_eq!(
@@ -642,23 +574,23 @@ fn destroy_hide_or_detach_ends_a_drag_silently() -> TestResult {
     for teardown in teardowns {
         let mut app = TestAppContext::single();
         let mut window = Window::new(&mut app, three())?;
-        window.press(200.0, 50.0);
-        window.drag(190.0, 50.0);
+        window.press((200.0, 50.0));
+        window.drag((190.0, 50.0));
         assert_eq!(window.pane(FIRST), Some((190.0, false)));
         window.commit(teardown)?;
         assert_eq!(window.dragged(), None);
         assert_eq!(window.phase(), Some("idle"));
-        window.drag(100.0, 50.0);
-        window.release(100.0, 50.0);
+        window.drag((100.0, 50.0));
+        window.release((100.0, 50.0));
         assert_eq!(window.phase(), Some("idle"));
     }
     // Destroying the split itself drops its state with the drag.
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
-    window.press(200.0, 50.0);
+    window.press((200.0, 50.0));
     window.commit(detach_and_destroy(0, SPLIT))?;
     assert_eq!(window.dragged(), None);
-    window.release(200.0, 50.0);
+    window.release((200.0, 50.0));
     Ok(())
 }
 
@@ -675,17 +607,17 @@ fn cursors_show_the_axis_and_one_way_arrows_at_limits() -> TestResult {
             ],
         ),
     )?;
-    window.hover(100.0, 50.0);
+    window.hover((100.0, 50.0));
     assert_eq!(window.cursor(), None);
     // The leading pane is at its minimum: the divider can only move right.
-    window.hover(200.0, 50.0);
+    window.hover((200.0, 50.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeRight, false)));
-    window.press(200.0, 50.0);
-    window.drag(300.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((300.0, 50.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeLeftRight, true)));
-    window.drag(700.0, 50.0);
+    window.drag((700.0, 50.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeLeft, true)));
-    window.release(700.0, 50.0);
+    window.release((700.0, 50.0));
     assert_eq!(window.cursor(), None);
     // A column split resizes up and down.
     let mut app = TestAppContext::single();
@@ -696,9 +628,9 @@ fn cursors_show_the_axis_and_one_way_arrows_at_limits() -> TestResult {
             vec![plain(200.0), plain(200.0)],
         ),
     )?;
-    window.hover(50.0, 200.0);
+    window.hover((50.0, 200.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeUpDown, false)));
-    window.hover(50.0, 210.0);
+    window.hover((50.0, 210.0));
     assert_eq!(window.cursor(), None);
     Ok(())
 }
@@ -707,12 +639,12 @@ fn cursors_show_the_axis_and_one_way_arrows_at_limits() -> TestResult {
 fn the_drag_cursor_stays_off_the_band_and_outside_the_split() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
-    window.press(200.0, 50.0);
-    window.drag(220.0, 400.0);
+    window.press((200.0, 50.0));
+    window.drag((220.0, 400.0));
     assert_eq!(window.band(220.0, 400.0), None);
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeLeftRight, true)));
     assert_eq!(window.pane(FIRST), Some((220.0, false)));
-    window.release(220.0, 400.0);
+    window.release((220.0, 400.0));
     assert_eq!(window.cursor(), None);
     Ok(())
 }
@@ -721,8 +653,8 @@ fn the_drag_cursor_stays_off_the_band_and_outside_the_split() -> TestResult {
 fn a_held_drag_keeps_its_panes_rigid_while_the_split_resizes() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
-    window.press(200.0, 50.0);
-    window.drag(180.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((180.0, 50.0));
     window.commit(vec![Op::Patch {
         id: id(SPLIT),
         props: PropsPatch {
@@ -734,7 +666,7 @@ fn a_held_drag_keeps_its_panes_rigid_while_the_split_resizes() -> TestResult {
     assert_eq!(window.painted(FIRST), Some(rect(0.0, 0.0, 180.0, 100.0)));
     assert_eq!(window.painted(SECOND), Some(rect(181.0, 0.0, 170.0, 100.0)));
     assert_eq!(window.painted(THIRD), Some(rect(352.0, 0.0, 349.0, 100.0)));
-    window.release(180.0, 50.0);
+    window.release((180.0, 50.0));
     Ok(())
 }
 
@@ -746,7 +678,7 @@ fn drag_moves_post_one_active_snapshot_per_frame_then_one_inactive_on_release() 
         window.snapshots().is_empty(),
         "the first resolution posts nothing"
     );
-    window.press(200.0, 50.0);
+    window.press((200.0, 50.0));
     assert!(window.snapshots().is_empty(), "a press changes no size");
     // Three moves before one frame: one snapshot, with the last move's sizes.
     window.turn(
@@ -761,9 +693,9 @@ fn drag_moves_post_one_active_snapshot_per_frame_then_one_inactive_on_release() 
         )]
     );
     // A move that changes nothing posts nothing.
-    window.drag(170.0, 50.0);
+    window.drag((170.0, 50.0));
     assert!(window.snapshots().is_empty());
-    window.drag(160.0, 50.0);
+    window.drag((160.0, 50.0));
     assert_eq!(
         window.snapshots(),
         [shown(
@@ -800,9 +732,9 @@ fn drag_moves_post_one_active_snapshot_per_frame_then_one_inactive_on_release() 
         window.snapshots().is_empty(),
         "a declaration alone moves nothing"
     );
-    window.press(150.0, 50.0);
-    window.drag(20.0, 50.0);
-    window.release(20.0, 50.0);
+    window.press((150.0, 50.0));
+    window.drag((20.0, 50.0));
+    window.release((20.0, 50.0));
     assert_eq!(
         window.snapshots(),
         [
@@ -846,9 +778,9 @@ fn an_unsubscribed_split_posts_nothing_until_it_subscribes() -> TestResult {
         &mut app,
         mount(props, vec![plain(200.0), plain(150.0), plain(249.0)]),
     )?;
-    window.press(200.0, 50.0);
-    window.drag(180.0, 50.0);
-    window.release(180.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((180.0, 50.0));
+    window.release((180.0, 50.0));
     window.commit(vec![resize(701.0, 100.0)])?;
     window.commit(vec![request(SECOND, Some(100.0), None)?])?;
     window.commit(vec![hide(THIRD, true)])?;
@@ -995,7 +927,7 @@ fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
     for (retire, revive) in restore {
         let mut app = TestAppContext::single();
         let mut window = Window::new(&mut app, three())?;
-        window.press(200.0, 50.0);
+        window.press((200.0, 50.0));
         // The release and the retiring commit land before one frame.
         window.turn(vec![released(200.0, 50.0)], retire)?;
         assert_eq!(window.phase(), Some("idle"));
@@ -1014,7 +946,7 @@ fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
     // and its channel is retired with it.
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
-    window.press(200.0, 50.0);
+    window.press((200.0, 50.0));
     window.turn(vec![moved(150.0, 50.0)], detach_and_destroy(0, SPLIT))?;
     assert!(window.snapshots().is_empty());
     Ok(())
@@ -1024,16 +956,18 @@ fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
 fn redraw_divider_release_draws_without_another_input() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
-    window.press(200.0, 50.0);
-    window.drag(170.0, 50.0);
+    window.press((200.0, 50.0));
+    window.drag((170.0, 50.0));
     window.snapshots();
     let before = window
+        .base
         .cx
-        .update(|_, cx| window.entity.read(cx).renderer.frames());
-    window.release(170.0, 50.0);
+        .update(|_, cx| window.base.entity.read(cx).renderer.frames());
+    window.release((170.0, 50.0));
     let after = window
+        .base
         .cx
-        .update(|_, cx| window.entity.read(cx).renderer.frames());
+        .update(|_, cx| window.base.entity.read(cx).renderer.frames());
     assert_eq!(after, before + 1);
     assert_eq!(window.dragged(), None);
     assert_eq!(
@@ -1064,8 +998,8 @@ fn closing_sheet_cancels_a_split_drag_in_its_subtree() -> TestResult {
         .ok_or("sheet split not painted")?
         .origin;
     let (x, y) = (f32::from(origin.x), f32::from(origin.y));
-    window.press(x + 200.0, y + 50.0);
-    window.drag(x + 190.0, y + 50.0);
+    window.press((x + 200.0, y + 50.0));
+    window.drag((x + 190.0, y + 50.0));
     assert!(window.dragged().is_some());
     window.commit(vec![Op::Patch {
         id: id(SPLIT),
@@ -1104,17 +1038,17 @@ fn last_drag_trades_with_the_last_pane_only() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, four(DividerDrag::Last, four_plain()))?;
     assert_eq!(sizes(&mut window), open([150.0, 150.0, 150.0, 151.0]));
-    window.press(150.0, 50.0);
+    window.press((150.0, 50.0));
     assert_eq!(window.dragged(), Some((id(FIRST), id(FOURTH))));
-    window.drag(250.0, 50.0);
+    window.drag((250.0, 50.0));
     assert_eq!(sizes(&mut window), open([250.0, 150.0, 150.0, 51.0]));
     // Laid out in the next frame: the middle panes move along, at their sizes.
     assert_eq!(window.painted(SECOND), Some(rect(251.0, 0.0, 150.0, 100.0)));
     assert_eq!(window.painted(FOURTH), Some(rect(553.0, 0.0, 51.0, 100.0)));
     // Dragging left grows the last pane.
-    window.drag(50.0, 50.0);
+    window.drag((50.0, 50.0));
     assert_eq!(sizes(&mut window), open([50.0, 150.0, 150.0, 251.0]));
-    window.release(50.0, 50.0);
+    window.release((50.0, 50.0));
     assert_eq!(sizes(&mut window), open([50.0, 150.0, 150.0, 251.0]));
     assert_eq!(window.painted(FOURTH), Some(rect(353.0, 0.0, 251.0, 100.0)));
     assert_eq!(
@@ -1136,15 +1070,15 @@ fn last_drag_trades_with_the_last_pane_only() -> TestResult {
 fn adjacent_drags_keep_their_v35_results() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, four(DividerDrag::Adjacent, four_plain()))?;
-    window.press(150.0, 50.0);
+    window.press((150.0, 50.0));
     assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
-    window.drag(250.0, 50.0);
+    window.drag((250.0, 50.0));
     assert_eq!(sizes(&mut window), open([250.0, 50.0, 150.0, 151.0]));
-    window.drag(50.0, 50.0);
+    window.drag((50.0, 50.0));
     assert_eq!(sizes(&mut window), open([50.0, 250.0, 150.0, 151.0]));
-    window.drag(-500.0, 50.0);
+    window.drag((-500.0, 50.0));
     assert_eq!(sizes(&mut window), open([0.0, 300.0, 150.0, 151.0]));
-    window.release(-500.0, 50.0);
+    window.release((-500.0, 50.0));
     assert_eq!(window.painted(SECOND), Some(rect(1.0, 0.0, 300.0, 100.0)));
     Ok(())
 }
@@ -1162,14 +1096,14 @@ fn the_divider_before_the_last_pane_drags_as_adjacent() -> TestResult {
             pane(151.0, 30.0, 220.0, false, false),
         ];
         let mut window = Window::new(&mut app, four(drag, panes))?;
-        window.press(452.0, 50.0);
+        window.press((452.0, 50.0));
         assert_eq!(window.dragged(), Some((id(THIRD), id(FOURTH))));
         let mut steps = Vec::new();
         for x in script {
-            window.drag(x, 50.0);
+            window.drag((x, 50.0));
             steps.push((sizes(&mut window), window.cursor()));
         }
-        window.release(455.0, 50.0);
+        window.release((455.0, 50.0));
         steps.push((sizes(&mut window), window.cursor()));
         results.push(steps);
     }
@@ -1187,27 +1121,27 @@ fn last_drag_stops_at_either_panes_limit_and_others_keep_their_sizes() -> TestRe
         pane(151.0, 60.0, 180.0, false, false),
     ];
     let mut window = Window::new(&mut app, four(DividerDrag::Last, panes))?;
-    window.press(150.0, 50.0);
+    window.press((150.0, 50.0));
     // Left: the last pane reaches its 180-point maximum before the first its minimum.
-    window.drag(-1000.0, 50.0);
+    window.drag((-1000.0, 50.0));
     assert_eq!(sizes(&mut window), open([121.0, 150.0, 150.0, 180.0]));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeRight, true)));
     // Right: the last pane stops at its 60-point minimum; nothing cascades.
-    window.drag(1000.0, 50.0);
+    window.drag((1000.0, 50.0));
     assert_eq!(sizes(&mut window), open([241.0, 150.0, 150.0, 60.0]));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeLeft, true)));
-    window.release(1000.0, 50.0);
+    window.release((1000.0, 50.0));
     // The leading pane's own minimum binds once the last pane may grow further.
     window.commit(vec![redeclare(FOURTH, 60.0, OPEN)])?;
-    window.press(241.0, 50.0);
-    window.drag(-1000.0, 50.0);
+    window.press((241.0, 50.0));
+    window.drag((-1000.0, 50.0));
     assert_eq!(sizes(&mut window), open([100.0, 150.0, 150.0, 201.0]));
-    window.release(-1000.0, 50.0);
+    window.release((-1000.0, 50.0));
     // A hovered divider shows the pair's limit: the first pane is at its minimum.
-    window.hover(100.0, 50.0);
+    window.hover((100.0, 50.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeRight, false)));
     // The middle divider pairs the second pane with the last; neither is at a limit.
-    window.hover(251.0, 50.0);
+    window.hover((251.0, 50.0));
     assert_eq!(window.cursor(), Some((CursorStyle::ResizeLeftRight, false)));
     Ok(())
 }
@@ -1222,18 +1156,18 @@ fn last_drag_never_collapses_a_pane() -> TestResult {
         pane(151.0, 100.0, OPEN, true, false),
     ];
     let mut window = Window::new(&mut app, four(DividerDrag::Last, panes))?;
-    window.press(150.0, 50.0);
-    window.drag(-1000.0, 50.0);
+    window.press((150.0, 50.0));
+    window.drag((-1000.0, 50.0));
     assert_eq!(sizes(&mut window), open([100.0, 150.0, 150.0, 201.0]));
-    window.drag(1000.0, 50.0);
+    window.drag((1000.0, 50.0));
     assert_eq!(sizes(&mut window), open([201.0, 150.0, 150.0, 100.0]));
-    window.release(1000.0, 50.0);
+    window.release((1000.0, 50.0));
     // The divider before the last pane does not collapse it either.
     let divider = f32::from(window.painted(FOURTH).ok_or("last pane painted")?.origin.x) - 1.0;
-    window.press(divider, 50.0);
-    window.drag(1000.0, 50.0);
+    window.press((divider, 50.0));
+    window.drag((1000.0, 50.0));
     assert_eq!(window.pane(FOURTH), Some((100.0, false)));
-    window.release(1000.0, 50.0);
+    window.release((1000.0, 50.0));
     Ok(())
 }
 
@@ -1277,9 +1211,9 @@ fn a_hidden_or_collapsed_last_pane_hands_the_trade_to_the_previous_one() -> Test
                 Some(last)
             ]
         );
-        window.press(150.0, 50.0);
+        window.press((150.0, 50.0));
         assert_eq!(window.dragged(), Some((id(FIRST), id(THIRD))));
-        window.drag(190.0, 50.0);
+        window.drag((190.0, 50.0));
         assert_eq!(
             sizes(&mut window),
             [
@@ -1289,7 +1223,7 @@ fn a_hidden_or_collapsed_last_pane_hands_the_trade_to_the_previous_one() -> Test
                 Some(last)
             ]
         );
-        window.release(190.0, 50.0);
+        window.release((190.0, 50.0));
         assert_eq!(window.painted(THIRD), Some(rect(494.0, 0.0, 110.0, 100.0)));
     }
     Ok(())
@@ -1310,9 +1244,9 @@ fn divider_inset_shortens_the_fill_but_not_the_band() -> TestResult {
     // The band still spans the whole cross extent.
     assert_eq!(window.band(200.0, 0.25), Some(id(SPLIT)));
     assert_eq!(window.band(200.0, 27.75), Some(id(SPLIT)));
-    window.press(200.0, 0.25);
-    window.drag(220.0, 0.25);
-    window.release(220.0, 0.25);
+    window.press((200.0, 0.25));
+    window.drag((220.0, 0.25));
+    window.release((220.0, 0.25));
     assert_eq!(window.pane(FIRST), Some((220.0, false)));
     // An inset of half the extent or more paints nothing; the band remains.
     for inset in [14.0, 20.0] {
@@ -1363,16 +1297,16 @@ fn under_last_a_grip_restores_its_collapsed_pane_and_never_collapses_it_again() 
     )?;
     assert_eq!(window.pane(FIRST), Some((150.0, true)));
     let third = window.pane(THIRD);
-    window.press(3.0, 50.0);
+    window.press((3.0, 50.0));
     // A grip keeps its own pair: the collapsed pane and its in-flow neighbour.
     assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
     // The first move restores the pane at least at its minimum, and moving back
     // towards the edge does not collapse it again.
-    window.drag(30.0, 50.0);
+    window.drag((30.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((100.0, false)));
-    window.drag(0.0, 50.0);
+    window.drag((0.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((100.0, false)));
-    window.release(0.0, 50.0);
+    window.release((0.0, 50.0));
     assert_eq!(
         window.pane(THIRD),
         third,

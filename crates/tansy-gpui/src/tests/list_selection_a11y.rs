@@ -3,17 +3,17 @@
 //! focused list's active descendant, and the snapshot rebuild a selection change costs.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, id, points};
 use gpui::{
     Bounds, Entity, TestAppContext, VisualTestContext,
     accesskit::{self, Action, Role},
 };
 use std::{cell::RefCell, error::Error, rc::Rc};
 use tansy_core::{
-    Accessibility, AccessibilityRole, Batch, Event, EventKind, ItemExtent, Kind, Length, ListAxis,
+    Accessibility, AccessibilityRole, Batch, Event, EventKind, ItemExtent, Kind, ListAxis,
     ListConfig, ListExtent, ListMetadata, ListRowKind, ListRowMetadata, ListRowsRequest, ListRun,
-    ListSelectionRequest, ListSplice, NodeId, NonNegative, Op, Props, SelectionConfig,
-    SelectionHighlight, SelectionMode, SelectionRange, Style, Tree,
+    ListSelectionRequest, ListSplice, NodeId, Op, Props, SelectionConfig, SelectionHighlight,
+    SelectionMode, SelectionRange, Style, Tree,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -21,14 +21,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const LIST: u64 = 65_536;
 const OTHER: u64 = 65_537;
 const FIRST: u64 = 70_000;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).unwrap())
-}
 
 fn selectable(mode: SelectionMode) -> SelectionConfig {
     SelectionConfig {

@@ -1,28 +1,18 @@
 //! Split resolution against real pinned Taffy in a GPUI headless executor window.
 use super::*;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, batch, id};
 use gpui::{IntoElement, TestAppContext, point, px, size};
 use tansy_core::{
-    Batch, Direction, Length, Op, PROTOCOL_VERSION, Patch, PropsPatch, Split, SplitPane,
-    SplitPaneRequest, SplitPriority,
+    Direction, Length, Op, Patch, PropsPatch, Split, SplitPane, SplitPaneRequest, SplitPriority,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap()
-}
 fn number(value: f64) -> tansy_core::NonNegative {
     tansy_core::NonNegative::new(value).unwrap()
 }
 fn points(value: f64) -> Length {
     Length::Points(number(value))
-}
-fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: PROTOCOL_VERSION,
-        ops,
-    }
 }
 fn create_view(value: u64, parent: u64, props: Props) -> Vec<Op> {
     vec![

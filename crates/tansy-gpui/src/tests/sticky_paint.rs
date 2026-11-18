@@ -1,78 +1,16 @@
 //! Fixed sticky presentation through the production headless surface.
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{
+    OpenActive, commit,
+    fixtures::{append, view},
+    id, painted, points, surface,
+};
 use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, point, px};
 use std::{cell::RefCell, error::Error, rc::Rc};
-use tansy_core::{
-    Batch, Event, EventKind, Kind, Length, NodeId, NonNegative, Op, Props, Style, Tree,
-};
+use tansy_core::{Event, EventKind, Kind, NodeId, NonNegative, Op, Props, Style};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test ID")
-}
-
-fn points(value: f64) -> Length {
-    Length::Points(NonNegative::new(value).expect("test length"))
-}
-
-fn view(value: u64, props: Props) -> Op {
-    Op::Create {
-        id: id(value),
-        kind: Kind::View(props),
-    }
-}
-
-fn append(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: id(parent),
-        child: id(child),
-    }
-}
-
-fn surface(
-    event: Rc<dyn Fn(Event)>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<Surface>,
-) -> Surface {
-    let mut tree = Tree::default();
-    tree.add_root(id(0)).expect("test root");
-    Surface::new(
-        tree,
-        id(0),
-        crate::Options::default().background,
-        event,
-        window,
-        cx,
-    )
-}
-
-fn commit(
-    cx: &mut gpui::VisualTestContext,
-    entity: &gpui::Entity<Surface>,
-    ops: Vec<Op>,
-) -> Result<(), tansy_core::ApplyError> {
-    cx.update(|_, cx| {
-        entity.update(cx, |surface, cx| {
-            surface.apply(
-                Batch {
-                    version: tansy_core::PROTOCOL_VERSION,
-                    ops,
-                },
-                cx,
-            )
-        })
-    })
-}
-
-fn painted(
-    cx: &mut gpui::VisualTestContext,
-    entity: &gpui::Entity<Surface>,
-    node: NodeId,
-) -> Option<Bounds<gpui::Pixels>> {
-    cx.update(|_, cx| entity.read(cx).renderer.painted_bounds(node))
-}
 use tansy_core::{
     Color, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowKind,
     ListRowMetadata, ListRowsRequest, ListRun, Overscan,
