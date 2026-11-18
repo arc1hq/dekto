@@ -20,6 +20,7 @@ import {
   View,
 } from "./renderer.js";
 import {
+  normalizeStyle,
   type StyleInput,
   StyleSheet,
   type TextStyle,
@@ -48,8 +49,14 @@ export interface PickerProps
   /** Defaults to true; false removes the trigger's press and focus. */
   enabled?: boolean;
   placeholder?: string;
-  /** Text style shared by item titles and the trigger's value; its colour wins. */
+  /**
+   * Text style shared by item titles and the trigger's value; its colour wins, and the
+   * trigger's chevrons take it too, so a Picker on the app's own surface reads in
+   * either appearance.
+   */
   itemStyle?: StyleInput<TextStyle>;
+  /** The open list's highlighted-item fill; see `Menu`'s `highlightColor`. */
+  highlightColor?: string;
   /**
    * Applied directly to the trigger Pressable, which is also the menu anchor, over the
    * default face, which follows the window's appearance; its colours win.
@@ -256,6 +263,10 @@ export function Picker(props: PickerProps): ReactNode {
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
   const dark = useColorScheme() === "dark";
+  // An app's value colour, never the placeholder's, also draws the chevrons: the
+  // default chevron ink is chosen for the default face only. `style` is a ViewStyle
+  // and has no colour, so `itemStyle` is the one source.
+  const appInk = normalizeStyle(props.itemStyle, "Text").color;
   // A closed pop-up button: the label names it, the value is the shown text, and its
   // content is hidden below so the published node is childless.
   const trigger: PressableProps = {
@@ -374,7 +385,12 @@ export function Picker(props: PickerProps): ReactNode {
           text,
         ),
         createElement("View", {
-          chevron: dark ? DARK_CHEVRON : LIGHT_CHEVRON,
+          chevron:
+            appInk === undefined
+              ? dark
+                ? DARK_CHEVRON
+                : LIGHT_CHEVRON
+              : { direction: "up_down", color: appInk },
         }),
       ),
     ),
@@ -389,6 +405,9 @@ export function Picker(props: PickerProps): ReactNode {
         // Opens on the selected item, as a native pop-up button does.
         initialFocus: "checked",
         ...(label === undefined ? {} : { accessibilityLabel: label }),
+        ...(props.highlightColor === undefined
+          ? {}
+          : { highlightColor: props.highlightColor }),
         onRequestClose: () => setOpen(false),
       },
       // AnchoredMenu renders nothing while closed, so rows are built only when open.

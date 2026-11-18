@@ -5199,7 +5199,8 @@ CUA-5's capture of the old 15 pt magnifier, which GPUI draws as the colour emoji
 18.5 pt of ink starting 9.5 pt in (CoreText predicts 9.25). Bezel colours, the emoji's
 colour and the rendered layout are not checked on screen. Used, SearchField adds
 605 B gzip (ceiling 610), up from 433 B. The frame box and SearchField's own copy of
-ComboBox's placement split cost about 125 B of that.
+ComboBox's placement split cost about 125 B of that. DARK-POLISH (below) later set the
+bezel colours from a probe and left the field's text colour to the native inks.
 
 ### Text-field focus ring (TI-1)
 
@@ -6510,6 +6511,8 @@ is not on screen (`isShown` stays false), and the real panel is a vibrant
 colour. A Popover `style` with `backgroundColor` keeps that colour in both appearances.
 The panel flips only when JS commits. The gallery's Popover card now sets white, because
 its content is pinned black. Menu and Picker panels stay white with pinned black text.
+DARK-POLISH (below) moved the Dark panel to `#242424` (36), NSPopover's material over
+the Dark window drawn offscreen.
 `Menu.Item` `children` documents that every Text inside must set a colour.
 
 **Tests.**
@@ -6877,7 +6880,8 @@ read offscreen. Its Dark placeholder read 154 on 30, white at about 0.55.
     (`/tmp/tansy-darktext3/probe/box.swift`; Light reads 249 on 255).
   - Card accents are mixed halfway to white in Dark.
   - Fields and Modal dialog panels follow the appearance, and the Popover card uses
-    Popover's default panel.
+    Popover's default panel. DARK-POLISH (below) replaced the unprobed Dark picks:
+    dialogs are 30 and the field border 47; the field fill stays 30.
   - Chips with their own light fills keep them and keep dark ink: list and hover rows,
     pressable items, message bubbles, section headers, drop zones, the context-menu
     area, tooltip and segment tools.
@@ -7433,8 +7437,8 @@ chevron and the Dark highlight have no app hook. An app that gives a Picker or a
 its own light surface in Dark can recolour the text through `itemStyle` or
 `titleStyle`, but its chevron stays white at 216 (about 1:1 on `#fafafa`) and its
 highlighted row stays 0,89,209 (about 2.6:1 under `#202020`). Before this stage both
-read in Dark. A fix (a chevron that follows the `itemStyle` colour, or a prop) is a
-separate decision.
+read in Dark. DARK-POLISH (below) closed this: the chevron follows an `itemStyle` colour,
+and Menu and Picker take a `highlightColor`.
 
 **Flip.** A live appearance change patches an open menu's panel, rows, titles, marks and
 separators and the Picker's face, text and chevron in one batch of patches only (no
@@ -7485,3 +7489,171 @@ Popover and ComboBox.
    focused: one repaint, no stale white panel or black chevron.
 5. The gallery's Picker and Menu cards in Dark, including disabled rows and the Picker
    placeholder (white at 140).
+
+## Dark fills and inks, second pass (DARK-POLISH)
+
+JS only: no native, wire or protocol change and no version bump. It covers the Popover's
+Dark panel, the SearchField's bezel and text ink, the gallery's unprobed Dark picks, and
+the Picker and Menu hooks an app needs on its own light surface.
+
+**Probe.** `/tmp/tansy-darkpolish/probe/` holds `probe.swift`, `vibrant.swift`,
+`panel.swift` and `alert.swift`, with output in `run.txt`, `vibrant.txt` and
+`panel.txt`. The probes run on macOS 26 with activation policy `.prohibited`; no window
+is ever ordered on screen. Each control is drawn with `cacheDisplay` into a device-RGB
+bitmap at 2×, over a parent view that fills a chosen backdrop (0, 30, 40 or 255, or none
+for raw alpha), so AppKit composites its own pixels. Backdrops read back exactly. A
+first run into a calibrated-RGB bitmap read 30 as 23 and was discarded. Translucent
+parts differ by a few levels between colour paths: NSBox reads 37 on 30 here and 40 on
+DARK-TEXT-3's path. The canonical numbers below are raw alpha plus arithmetic, checked
+against on-screen points where they exist. Alphas are unpremultiplied.
+
+| Part                                       | Light                            | Dark                                   |
+| ------------------------------------------ | -------------------------------- | -------------------------------------- |
+| NSTextField / NSComboBox fill              | opaque 255 on every backdrop     | opaque 30 on every backdrop            |
+| Their bezel line                           | black at 23/255: 232 on 255      | grey 127 at 22/255: 39 on 30, 47 on 40 |
+| NSSearchField fill                         | opaque 255                       | opaque 30                              |
+| NSSearchField line                         | black at 23/255, as above        | white at 22/255: 49 on its 30 fill     |
+| Field inside `.popover`                    | 255 on a 241 panel, line 219     | 30 on a 36 panel, line 44              |
+| `.popover`, within window                  | 241 over 255                     | 27 over 0, 36 over 30, 40 over 40      |
+| `.popover`, behind window                  | 199 on any backdrop (a fallback) | 75 on any backdrop (a fallback)        |
+| NSPanel frame (titled, utility, doc-modal) | 255                              | 30                                     |
+| NSAlert                                    | not measurable                   | not measurable                         |
+
+- **Lines.** The line sits 1 pt outside the control's frame, over what is behind the
+  control.
+- **Vibrant appearances.** The field under `vibrantDark` or `vibrantLight` draws the same
+  pixels as under `darkAqua` or `aqua`.
+- **NSAlert.** On macOS 26 the alert is an `NSGlassView` hosting SwiftUI. Offscreen it
+  draws nothing (255 everywhere in both appearances), so it is UNPROBED.
+
+**Calibration.** In Dark the offscreen field line (39) matches CUA-3's on-screen date
+and ComboBox bezel (39–40). In Light it does not: offscreen 232, on screen 243 (CUA-3,
+CUA-4). JSP-1's "AppKit 215 / 50" for the SearchField is this same line over its
+probe's 237 and 31 canvases. NSPopover's on-screen 20 (CUA-6) was read with black
+around the panel, so 20 is its value over black. The offscreen material gives 27 over
+black, about 8 levels high, so the offscreen number at 30 is not calibrated.
+
+**Popover (item 4, C6-3).** The Dark panel is `#242424` (36), the offscreen `.popover`
+material over the Dark window colour. That 36 comes from the within-window blend, the
+only mode that composites offscreen; NSPopover itself blends behind its window, and that
+mode draws a backdrop-independent fallback (75) offscreen. So 36 is a proxy. It is not 20, which is the over-black value. Light
+stays `#ffffff`: an offscreen fallback fill (241) is not proof against it. Border, radius
+and padding are unchanged, and an app `backgroundColor` still wins in both appearances.
+
+**Field in a popover (item 1, C7-3).** NSTextField keeps an opaque 30 bezel fill inside
+the material, so the field fill does not change. The gallery's `#1e1e1e` field already
+equals AppKit's. C7-3 is resolved by the panel value alone: the 30 field now sits on the
+36 panel, a small step (about 1.06:1) like AppKit's 30 on its material; whether it reads
+on screen is UNPROBED.
+
+**SearchField (item 2).**
+
+- **Text.** The input no longer sets a colour (it was `#1d1d1f` / `#f5f5f7`). The value
+  and placeholder take the native label and placeholder inks: Light value 39 on white
+  (was 29), Light placeholder 128, Dark value 221, Dark placeholder 154 on 30.
+  `inputStyle.color` still wins.
+- **Bezel.** It is `#f3f3f3` / `#ffffff` in Light (was `#c6c6c8` / `#ffffff`) and
+  `#313131` / `#1e1e1e` in Dark (was `#555558` / `#303033`).
+  - The Light line takes ComboBox's on-screen 243, because AppKit draws the same line
+    on all three text controls. The offscreen 232 is recorded, and the SearchField's
+    own on-screen line is UNPROBED.
+  - The Dark line is the offscreen 49.
+- The magnifier and cancel inks are unchanged.
+
+**ComboBox.** Its Light 243 / 255 and Dark 40 / 30 are within 3 levels of AppKit (on
+screen and offscreen), so it is unchanged.
+
+**Gallery (item 3).**
+
+| Pick               | Was       | Now                    | Why                                                          |
+| ------------------ | --------- | ---------------------- | ------------------------------------------------------------ |
+| Field fill         | `#1e1e1e` | `#1e1e1e` (unchanged)  | NSTextField's opaque Dark bezel fill                         |
+| Field border       | `#4a4740` | `#2f2f2f` (47)         | NSTextField's line on the 40 card                            |
+| Dialog panel       | `#2b2b2b` | `#1e1e1e` (30)         | NSPanel's frame drawn offscreen; NSAlert UNPROBED            |
+| Stepper field fill | none      | `#1e1e1e` in Dark only | the field fill, so the 47 line does not outline an empty box |
+
+- **Field border.** Tansy draws the border over the field's own fill, so one opaque value
+  cannot also give AppKit's 39 on a 30 panel or 44 on the popover. The border takes the
+  on-card value.
+- **Dialogs in Dark.** A field in a dialog sits on a panel of its own fill, as an
+  NSTextField does on an NSPanel. Only the line separates them.
+
+**Picker and Menu on app surfaces (item 5).**
+
+- **Chevron.** The Picker's chevrons take the colour that `itemStyle` resolves to,
+  through `normalizeStyle`, so nested arrays and registered sheets resolve as the Text
+  does. `style` is a `ViewStyle` with no colour, so `itemStyle` is the only source. The
+  chevron keeps the app's ink while the placeholder grey shows. Without an `itemStyle`
+  colour the chevrons are unchanged.
+  - This applies in Light too: an app that set an `itemStyle` colour in Light now gets
+    chevrons in that colour, where they were black before.
+- **`highlightColor` on Menu and Picker.** It replaces the focused-item fill in both
+  appearances. It is needed for legibility: `#202020` on `#0059d1` is about 2.6:1, and
+  the highlight is the row's `focusStyle`, which no item style reaches.
+  - It is registered once per colour (`useMemo`, `StyleSheet.create`), so a 250-row list
+    normalises it once.
+  - Without the prop the rows use the same registered highlight style objects as
+    before, so every golden is byte-identical.
+  - An invalid colour fails the render before any batch, as a style colour does.
+
+**Tests**, each failing on the base file. The mutations were run, then restored from a
+backup, and `cmp` was clean.
+
+- `search-field.test.ts`:
+  - no input colour, and the bezel line and fill per appearance (`light`, `dark`,
+    `null`);
+  - app colours win;
+  - base: 3 fail.
+- `popover.test.ts`: the Dark panel is 36. Base: 1 fails.
+- `picker.test.ts`:
+  - chevrons follow `itemStyle` (nested arrays, `false`, placeholder state, no colour);
+  - the app chevron survives a flip and patches on a change;
+  - `highlightColor` reaches the open list;
+  - app colours win;
+  - base: 7 fail.
+- `menu.test.ts`: `highlightColor` replaces the highlight in Light and Dark, patches the
+  open menu, resets, survives a flip, and rejects `blue`. Base menu: 5 fail (3 menu,
+  2 Picker).
+- `examples/gallery/src/text-ink.test.tsx`, new test:
+  - opens card 31's popover and card 18's menu dialog by native presses;
+  - asserts the popover 255 / 36, the dialog 255 / 30, the field 255,253,248 / 30 and
+    the border 201,194,178 / 47;
+  - asserts the Dark field fill differs from its panel, every Dark field with the 47
+    border paints 30 inside it, and card 35's SearchField bezel is 255 / 243 in Light
+    and 30 / 49 in Dark;
+  - runs the 3:1 audit over the open layers, where Dark adds no miss.
+  - Mutations: Popover base, SearchField base, dialog `#2b2b2b`, border `#4a4740` and
+    the stepper field without its Dark fill each fail it.
+- Light byte-diff of the gallery mount, base vs now (plain and with the popover, dialog
+  and Picker opened): 15,526 and 15,612 ops each, 2 differences each, both the
+  SearchField's: its bezel `border_color` 198 → 243 and the input's removed `color`.
+
+**Bundles** (gzip level 9, base acb0a912 → now). No ceiling moved.
+
+| Measurement                              | Base                      | Now                       |
+| ---------------------------------------- | ------------------------- | ------------------------- |
+| SearchField added (ceiling 610)          | 561                       | 558                       |
+| Public barrel                            | 94,133                    | 94,205                    |
+| Menu-only / Picker-only                  | 61,852 / 63,678           | 61,895 / 63,737           |
+| ComboBox / Table / Sheet / Stepper added | 2,060 / 2,005 / 214 / 135 | 2,052 / 2,007 / 213 / 132 |
+| Toolbar / window hooks / locale added    | 489 / 921 / 224           | 527 / 931 / 204           |
+
+Environment facades (1,079), DatePicker (906 / 4,236 / 3,530 / 4,397), Counter (60,473)
+and the forced Alert bundle (60,791) are unchanged. Menu-only and Picker-only bundles
+come from PICKER-DARK's `measure.mjs`.
+
+**UNPROBED, for the next on-screen check:**
+
+- the Dark Popover (36) beside a real NSPopover over the window, and whether its 30
+  field reads on the 36 panel;
+- the SearchField's own Light line (243 expected) and Dark line (49);
+- NSAlert's glass panel against the gallery's 30 dialogs;
+- the 47 field border on the 40 card against an NSTextField on an NSBox.
+
+**Not changed, outside these paths:**
+
+- Sheet's Dark panel is `#2b2b2b` (43). The offscreen `.sheet` material over the 30
+  window reads 30.
+- The gallery's `DARK_CARD` 40 is 3 levels above this probe's 37 (path difference).
+- `docs/protocol.md` lines ~3343–3349 still say Popover's Dark panel is `#1e1e1e`.
+- Popover's Dark border is still `#c6c6c8`.

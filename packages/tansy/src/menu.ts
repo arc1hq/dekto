@@ -4,6 +4,7 @@ import {
   Fragment,
   type ReactNode,
   useContext,
+  useMemo,
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
@@ -56,6 +57,13 @@ interface MenuOptions extends Pick<AccessibilityProps, "accessibilityLabel"> {
    * both, and then the items' default ink should be overridden to match.
    */
   style?: StyleInput<ViewStyle>;
+  /**
+   * Fill of the highlighted item, in place of the default: a pale accent in Light,
+   * `NSColor.selectedContentBackgroundColor` in Dark, each chosen for the default ink.
+   * A menu that paints its own surface and ink sets one its ink reads on; no item
+   * style can, because the highlight follows native focus. Hex or `rgb()`.
+   */
+  highlightColor?: string;
 }
 
 export interface MenuProps extends MenuOptions {
@@ -254,12 +262,14 @@ export function usePopoverLayer(spec: PopoverLayerSpec): ReactNode {
 }
 
 /**
- * Present inside a menu; `close` is the menu's `onRequestClose` and `dark` whether it
- * draws its Dark look. The menu reads the appearance once for all of its items.
+ * Present inside a menu; `close` is the menu's `onRequestClose`, `dark` whether it
+ * draws its Dark look and `highlight` the focused item's fill, one object for every
+ * item. The menu reads the appearance once for all of its items.
  */
 const MenuContext = createContext<{
   close: (() => void) | undefined;
   dark: boolean;
+  highlight: ViewStyle;
 } | null>(null);
 
 const BORDER = "#c6c6c8";
@@ -309,8 +319,18 @@ const styles = StyleSheet.create({
  * another package component whose own host element carries the token.
  */
 export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
-  const { onRequestClose } = props;
+  const { onRequestClose, highlightColor } = props;
   const dark = useColorScheme() === "dark";
+  // Registered once per colour, so a long list normalises the overlay once, not per row.
+  const highlight = useMemo(
+    () =>
+      highlightColor === undefined
+        ? dark
+          ? styles.darkHighlight
+          : styles.highlight
+        : StyleSheet.create({ app: { backgroundColor: highlightColor } }).app,
+    [dark, highlightColor],
+  );
   return usePopoverLayer({
     component: "Menu",
     anchor: props.anchor,
@@ -327,7 +347,7 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
     onRequestClose,
     children: createElement(
       MenuContext.Provider,
-      { value: { close: onRequestClose, dark } },
+      { value: { close: onRequestClose, dark, highlight } },
       props.children,
     ),
   });
@@ -371,7 +391,7 @@ function MenuItem(props: MenuItemProps): ReactNode {
       onPress?.();
       close?.();
     };
-    row.focusStyle = menu.dark ? styles.darkHighlight : styles.highlight;
+    row.focusStyle = menu.highlight;
   }
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;

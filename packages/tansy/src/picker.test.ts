@@ -1404,5 +1404,96 @@ test("app colours win over the Dark Picker", () => {
   expect(look.border).toEqual([18, 52, 86, 255]);
   expect(look.value).toEqual([32, 32, 32, 255]);
   expect(look.item).toEqual([32, 32, 32, 255]);
+  // The chevrons take the app's value ink, so they read on the app's own face.
+  expect(look.chevron).toEqual({
+    direction: "up_down",
+    color: [32, 32, 32, 255],
+  });
   expect(runtime.errors).toEqual([]);
 });
+
+const placeholderSpec: Spec = {
+  accessibilityLabel: "Size",
+  placeholder: "Choose",
+  items: choices,
+};
+
+test.each(["light", "dark", null] as const)(
+  "the %s chevrons follow an itemStyle colour, resolved like the Text's, and not the placeholder's",
+  (scheme) => {
+    const runtime = realm(script, scheme);
+    runtime.page({
+      ...spec,
+      itemStyle: [
+        { color: "#ff0000" },
+        false,
+        [{ fontSize: 12 }, { color: "#00ff00" }],
+      ],
+    });
+    expect(pickerLook(runtime).chevron).toEqual({
+      direction: "up_down",
+      color: [0, 255, 0, 255],
+    });
+    expect(pickerLook(runtime).value).toEqual([0, 255, 0, 255]);
+    // While the placeholder shows, its own grey draws the text and the chevrons keep
+    // the app's ink.
+    const empty = realm(script, scheme);
+    empty.page({ ...placeholderSpec, itemStyle: { color: "#202020" } });
+    expect(
+      replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style
+        ?.color,
+    ).toEqual(scheme === "dark" ? [255, 255, 255, 140] : [128, 128, 128, 255]);
+    expect(
+      created(empty.batches).find((node) => node.props.chevron)?.props.chevron,
+    ).toEqual({ direction: "up_down", color: [32, 32, 32, 255] });
+    // An itemStyle with no colour keeps the appearance's default chevrons.
+    const plain = realm(script, scheme);
+    plain.page({ ...spec, itemStyle: { fontSize: 12 } });
+    expect(pickerLook(plain).chevron).toEqual(
+      scheme === "dark" ? DARK_PICKER.chevron : LIGHT_PICKER.chevron,
+    );
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("an app-coloured chevron keeps its ink across a flip, and changing the colour patches it", () => {
+  const runtime = realm(script, "dark");
+  runtime.page({ ...spec, itemStyle: { color: "#202020" } });
+  runtime.flip("light");
+  expect(pickerLook(runtime).chevron).toEqual({
+    direction: "up_down",
+    color: [32, 32, 32, 255],
+  });
+  const before = runtime.batches.length;
+  runtime.page({ ...spec, itemStyle: { color: "#303030" } });
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(runtime.batches.at(-1)?.ops.every((op) => op.op === "patch")).toBe(
+    true,
+  );
+  expect(pickerLook(runtime).chevron).toEqual({
+    direction: "up_down",
+    color: [48, 48, 48, 255],
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+test.each(["light", "dark"] as const)(
+  "highlightColor reaches the open %s list; without it the list keeps the default",
+  (scheme) => {
+    const runtime = realm(script, scheme);
+    runtime.page({ ...spec, highlightColor: "#cfe0ff" });
+    open(runtime);
+    expect(pickerLook(runtime).highlights).toEqual([
+      { background: [207, 224, 255, 255] },
+      { background: [207, 224, 255, 255] },
+      undefined,
+    ]);
+    const plain = realm(script, scheme);
+    plain.page(spec);
+    open(plain);
+    expect(pickerLook(plain).highlights).toEqual(
+      (scheme === "dark" ? DARK_OPEN : LIGHT_OPEN).highlights,
+    );
+    expect(runtime.errors).toEqual([]);
+  },
+);

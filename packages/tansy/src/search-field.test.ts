@@ -387,29 +387,68 @@ test("public package gzip delta and unused SearchField leaves 0 B", async () => 
   expect(unused).toBe(await bundle(unusedEntry, true));
 });
 
-test("light and dark appearances declare matching text and field colours", () => {
-  for (const scheme of ["light", "dark"] as const) {
+test.each([
+  ["light", [243, 243, 243, 255], [255, 255, 255, 255]],
+  ["dark", [49, 49, 49, 255], [30, 30, 30, 255]],
+  [null, [243, 243, 243, 255], [255, 255, 255, 255]],
+] as const)(
+  "the %s bezel is AppKit's and the text takes the native inks (DARK-POLISH)",
+  (scheme, line, fill) => {
     const runtime = realm(scheme);
     runtime.page({});
-    expect(input(runtime).props.style?.color).toEqual(
-      scheme === "dark" ? [245, 245, 247, 255] : [29, 29, 31, 255],
-    );
-    const fields = runtime.batches
+    // No colour on the input: the value and the placeholder follow the native label
+    // and placeholder inks, which flip with the window and no commit.
+    expect(input(runtime).props.style).not.toHaveProperty("color");
+    const bezels = runtime.batches
       .flatMap((batch) => batch.ops)
-      .filter((op) => op.op === "create" && "view" in op.kind);
-    expect(fields).toContainEqual(
+      .filter(
+        (op) =>
+          op.op === "create" &&
+          "view" in op.kind &&
+          op.kind.view.style?.border_width === 1,
+      );
+    expect(bezels).toEqual([
       expect.objectContaining({
         kind: {
           view: expect.objectContaining({
             style: expect.objectContaining({
-              background:
-                scheme === "dark" ? [48, 48, 51, 255] : [255, 255, 255, 255],
+              border_color: [...line],
+              background: [...fill],
             }),
           }),
         },
       }),
-    );
+    ]);
     expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("an app's text colour and bezel colours still win in both appearances", () => {
+  for (const scheme of ["light", "dark"] as const) {
+    const runtime = realm(scheme);
+    runtime.page({
+      inputStyle: { color: "#102030" },
+      style: { backgroundColor: "#fafafa", borderColor: "#808080" },
+    });
+    expect(input(runtime).props.style?.color).toEqual([16, 32, 48, 255]);
+    const bezel = runtime.batches
+      .flatMap((batch) => batch.ops)
+      .find(
+        (op) =>
+          op.op === "create" &&
+          "view" in op.kind &&
+          op.kind.view.style?.border_width === 1,
+      );
+    expect(bezel).toMatchObject({
+      kind: {
+        view: {
+          style: {
+            background: [250, 250, 250, 255],
+            border_color: [128, 128, 128, 255],
+          },
+        },
+      },
+    });
   }
 });
 /** Every create op of every batch, by id, and each child's parent. */

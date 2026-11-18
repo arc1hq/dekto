@@ -419,3 +419,141 @@ test("open Picker and Menu layers follow the appearance and read on every fill",
   );
   expect(face.map(Math.round)).toEqual([57, 57, 57, 255]);
 });
+
+/** The created node `match` picks, by its create op; throws when there is none. */
+function createdNode(
+  batches: Batch[],
+  match: (op: Extract<Batch["ops"][number], { op: "create" }>) => boolean,
+): Extract<Batch["ops"][number], { op: "create" }> {
+  for (const batch of batches)
+    for (const op of batch.ops) if (op.op === "create" && match(op)) return op;
+  throw new Error("No such node");
+}
+
+test("the open Popover and a dialog take AppKit's panel fills and their fields read as fields", () => {
+  // Card 31's popover form and card 18's menu dialog, opened by native presses.
+  const presses = ["Rename…", "Open menu dialog"] as const;
+  const opened = {
+    light: mount("light", undefined, presses),
+    dark: mount("dark", undefined, presses),
+  };
+  for (const [scheme, look] of [
+    // Light is unchanged: white panels and the gallery's own warm field.
+    [
+      "light",
+      {
+        popover: [255, 255, 255, 255],
+        dialog: [255, 255, 255, 255],
+        field: [255, 253, 248, 255],
+        border: [201, 194, 178, 255],
+      },
+    ],
+    // DARK-POLISH offscreen probes: NSPopover's material over the 30 window (36), an
+    // NSPanel's content fill (30), NSTextField's opaque 30 bezel fill and its line on
+    // the 40 card (47).
+    [
+      "dark",
+      {
+        popover: [36, 36, 36, 255],
+        dialog: [30, 30, 30, 255],
+        field: [30, 30, 30, 255],
+        border: [47, 47, 47, 255],
+      },
+    ],
+  ] as const) {
+    const batches = opened[scheme];
+    const { parents, kinds, firstRaw, surface } = tree(batches);
+    const window = NATIVE[scheme].window;
+    const popover = createdNode(
+      batches,
+      (op) =>
+        op.kind.view?.layer !== undefined &&
+        op.kind.view.accessibility?.label === "Rename",
+    );
+    const field = createdNode(
+      batches,
+      (op) => op.kind.text_input?.accessibility?.label === "Name",
+    );
+    // The form's field sits inside the popover layer.
+    let at: number | undefined = field.id;
+    while (at !== undefined && at !== popover.id) at = parents.get(at);
+    expect(at).toBe(popover.id);
+    const heading = [...kinds].find(
+      ([node, kind]) =>
+        kind === "text" && firstRaw.get(node) === "Menu inside a dialog",
+    )?.[0];
+    const dialog = heading === undefined ? undefined : parents.get(heading);
+    if (dialog === undefined) throw new Error("No dialog panel");
+    expect([scheme, surface(popover.id, window)]).toEqual([
+      scheme,
+      look.popover,
+    ]);
+    expect([scheme, surface(dialog, window)]).toEqual([scheme, look.dialog]);
+    expect([scheme, surface(field.id, window)]).toEqual([scheme, look.field]);
+    expect([scheme, field.kind.text_input?.style?.border_color]).toEqual([
+      scheme,
+      look.border,
+    ]);
+  }
+  // C7-3: in Dark the field's fill differs from the popover panel it sits on, as an
+  // NSTextField's does inside an NSPopover.
+  const dark = tree(opened.dark);
+  const name = createdNode(
+    opened.dark,
+    (op) => op.kind.text_input?.accessibility?.label === "Name",
+  ).id;
+  expect(dark.surface(name, NATIVE.dark.window)).not.toEqual(
+    dark.surface(dark.parents.get(name) ?? -1, NATIVE.dark.window),
+  );
+  // Every Dark field with the gallery's 47 border paints NSTextField's opaque 30 fill
+  // inside it, so no field is an unfilled outline on the 40 card.
+  const bordered: string[] = [];
+  for (const batch of opened.dark)
+    for (const op of batch.ops) {
+      if (op.op !== "create" || op.kind.text_input === undefined) continue;
+      const border = op.kind.text_input.style?.border_color;
+      if (JSON.stringify(border) !== "[47,47,47,255]") continue;
+      const label = op.kind.text_input.accessibility?.label ?? String(op.id);
+      bordered.push(label);
+      expect([label, dark.surface(op.id, NATIVE.dark.window)]).toEqual([
+        label,
+        [30, 30, 30, 255],
+      ]);
+    }
+  expect(bordered).toEqual(expect.arrayContaining(["Name", "Minutes field"]));
+  // Card 35's SearchField bezel: NSSearchField's opaque 30 fill and 49 line in Dark,
+  // 255 and ComboBox's 243 line in Light.
+  for (const [scheme, fill, line] of [
+    ["light", [255, 255, 255, 255], [243, 243, 243, 255]],
+    ["dark", [30, 30, 30, 255], [49, 49, 49, 255]],
+  ] as const) {
+    const batches = opened[scheme];
+    const { parents, surface } = tree(batches);
+    const search = createdNode(
+      batches,
+      (op) => op.kind.text_input?.accessibility?.label === "Search names",
+    );
+    const bezel = parents.get(search.id);
+    if (bezel === undefined) throw new Error("No search bezel");
+    expect([scheme, surface(bezel, NATIVE[scheme].window)]).toEqual([
+      scheme,
+      fill,
+    ]);
+    expect([
+      scheme,
+      createdNode(batches, (op) => op.id === bezel).kind.view?.style
+        ?.border_color,
+    ]).toEqual([scheme, line]);
+  }
+  // Every text and field in the open layers reads at least 3:1; Dark adds no miss.
+  const remaining = illegible(opened.light, "light");
+  const added = illegible(opened.dark, "dark").filter((entry) => {
+    const index = remaining.indexOf(entry);
+    if (index < 0) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+  expect(added).toEqual([]);
+  for (const text of ["Name", "Menu inside a dialog"])
+    expect(JSON.stringify(opened.dark)).toContain(JSON.stringify(text));
+});

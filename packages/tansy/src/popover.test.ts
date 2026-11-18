@@ -300,12 +300,13 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
   expect(runtime.errors).toEqual([]);
 });
 
-// v51 text with no colour is near-white in Dark, so the default panel takes the system
-// window colour of the appearance; an app's own panel colour is kept in both.
+// v51 text with no colour is near-white in Dark, so the default panel follows the
+// appearance: white in Light, NSPopover's material over the Dark window (36) in Dark,
+// lighter than a field's opaque 30 bezel fill; an app's own panel colour is kept in both.
 test.each(["light", "dark", null] as const)(
   "the default panel follows the %s appearance and an app background wins",
   (scheme) => {
-    const panel = scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255];
+    const panel = scheme === "dark" ? [36, 36, 36, 255] : [255, 255, 255, 255];
     const runtime = realm(script, scheme);
     runtime.page({ visible: true, accessibilityLabel: "Rename" });
     expect(onlyLayer(runtime.batches[0]).props.style).toEqual({

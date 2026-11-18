@@ -96,6 +96,7 @@ interface MenuSpec {
   onRequestClose?: () => void;
   accessibilityLabel?: string;
   style?: Record<string, unknown>;
+  highlightColor?: string;
   items?: (ItemSpec | SeparatorSpec | "separator")[];
 }
 interface ContextHandlers {
@@ -1147,5 +1148,57 @@ test("app colours win over the Dark menu", () => {
   ]);
   expect(withRole(runtime.batches, "none")[0]?.props.style?.background).toEqual(
     [204, 204, 204, 255],
+  );
+});
+
+// An app that paints its own light menu in Dark gives dark ink, which reads about
+// 2.6:1 on the default Dark highlight; only a menu-level colour can change the fill
+// native focus shows, because no item style reaches the focus overlay.
+test.each(["light", "dark"] as const)(
+  "highlightColor replaces the %s highlight on every enabled item, and an open menu repaints when it changes",
+  (scheme) => {
+    const runtime = realm(script, scheme);
+    runtime.page({ ...lookMenu, highlightColor: "#cfe0ff" });
+    expect(menuLook(runtime.batches).highlights).toEqual([
+      { background: [207, 224, 255, 255] },
+      { background: [207, 224, 255, 255] },
+    ]);
+    // Everything else keeps the appearance's default look.
+    const look = scheme === "dark" ? DARK_MENU : LIGHT_MENU;
+    expect({ ...menuLook(runtime.batches), highlights: [] }).toEqual({
+      ...look,
+      highlights: [],
+    });
+    runtime.page({ ...lookMenu, highlightColor: "rgb(10, 20, 30)" });
+    expect(runtime.batches).toHaveLength(2);
+    expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+    expect(menuLook(runtime.batches).highlights).toEqual([
+      { background: [10, 20, 30, 255] },
+      { background: [10, 20, 30, 255] },
+    ]);
+    // Removing it restores the default highlight.
+    runtime.page(lookMenu);
+    expect(menuLook(runtime.batches)).toEqual(look);
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("highlightColor survives a live flip and an invalid one fails before any batch", () => {
+  const runtime = realm(script, "light");
+  runtime.page({ ...lookMenu, highlightColor: "#cfe0ff" });
+  runtime.flip("dark");
+  expect(menuLook(runtime.batches)).toEqual({
+    ...DARK_MENU,
+    highlights: [
+      { background: [207, 224, 255, 255] },
+      { background: [207, 224, 255, 255] },
+    ],
+  });
+  // Named colours need hex, as everywhere else; the open menu fails before any batch.
+  const invalid = realm(script, "dark");
+  invalid.page({ ...lookMenu, highlightColor: "blue" });
+  expect(invalid.batches).toEqual([]);
+  expect(String(invalid.errors[0]?.[1])).toMatch(
+    /focusStyle\.backgroundColor: invalid value blue/,
   );
 });

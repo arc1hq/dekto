@@ -29,8 +29,9 @@ interface PopoverOptions
    */
   onRequestClose?: () => void;
   /**
-   * Style of the popover box, over the default bordered box in the system window colour:
-   * white in Light and #1e1e1e in Dark. A `backgroundColor` here is used in both.
+   * Style of the popover box, over the default bordered box: white in Light and #242424
+   * in Dark, NSPopover's material over the Dark window colour. A `backgroundColor` here
+   * is used in both.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -43,10 +44,14 @@ export interface PopoverProps extends PopoverOptions {
   anchor: ReactNode | MenuPoint;
 }
 
-// `NSColor.windowBackgroundColor` as DARK-TEXT-1 probed it offscreen, as Modal's opaque
-// fill uses: 255 in Light and 30 in Dark. An offscreen NSPopover never shows, so its own
-// vibrant panel was not measured. Text with no colour follows the system label colour
-// (v51), near-white in Dark, so the Dark panel keeps a popover's own text readable.
+// Light is `NSColor.windowBackgroundColor`, 255, as Modal's opaque fill. NSPopover's
+// panel is a vibrant material whose Dark value depends on what is behind it: 20 on
+// screen over a black desktop (CUA-6). Offscreen (DARK-POLISH) only the within-window
+// blend of the `.popover` material composites, a proxy for the real behind-window one:
+// 27 over black, 36 over the 30 window, 40 over 40. Dark takes 36, the value over the
+// window colour, so a field, whose NSTextField bezel fill stays an opaque 30 inside the
+// material, is not the panel's colour. Text with no colour follows the system label
+// colour (v51), near-white in Dark, so the panel keeps its text readable.
 const box = {
   borderWidth: 1,
   borderColor: "#c6c6c8",
@@ -56,7 +61,7 @@ const box = {
 
 const styles = StyleSheet.create({
   light: { ...box, backgroundColor: "#ffffff" },
-  dark: { ...box, backgroundColor: "#1e1e1e" },
+  dark: { ...box, backgroundColor: "#242424" },
 });
 
 function AnchoredPopover(

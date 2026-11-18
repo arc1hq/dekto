@@ -3344,9 +3344,9 @@ records the contract change in what native draws for it.
   opaque fill follows the appearance: `NSColor.windowBackgroundColor` as probed, white
   in Light and `#1e1e1e` in Dark (it was white in both), so its own unset text stays
   readable. `Sheet`'s Dark panel was already `#2b2b2b`. Popover's default panel
-  follows the appearance the same way (DARK-TEXT-2): white in Light and `#1e1e1e` in
-  Dark, the window colour, because NSPopover's own vibrant panel could not be measured
-  offscreen; its border, radius and padding are unchanged, and a Popover `style` that
+  follows the appearance the same way (DARK-TEXT-2): white in Light and, since
+  DARK-POLISH, `#242424` in Dark (the `.popover` material over the window colour, a
+  proxy: NSPopover's own vibrant panel blends behind its window and was not measured); its border, radius and padding are unchanged, and a Popover `style` that
   sets `backgroundColor` keeps that colour in both appearances. Like Modal's fill, it
   changes only when JS commits. Since PICKER-DARK (no wire change) Menu and Picker
   panels, faces, text and chevrons also follow the appearance through

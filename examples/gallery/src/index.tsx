@@ -68,9 +68,14 @@ const FIELD_BORDER = 1;
 const DARK_CARD = "#282828";
 /** Secondary text on Dark cards, the gallery header's Dark muted grey. */
 const DARK_SECONDARY = "#a8a59c";
-/** A Dark field: the Dark window colour, inset into the card. */
+/**
+ * A Dark field, as NSTextField draws its bezel (DARK-POLISH offscreen probe): an opaque
+ * NSColor.textBackgroundColor fill, 30 on every surface, inside the material of a
+ * popover too, and a line of grey 127 at 22/255, which is 47 on the 40 card. Tansy
+ * draws the border over the field's own fill, so it takes the on-card value.
+ */
 const DARK_FIELD = "#1e1e1e";
-const DARK_FIELD_BORDER = "#4a4740";
+const DARK_FIELD_BORDER = "#2f2f2f";
 
 // Every section is a numbered, titled card with its own accent colour, so the same
 // section can be found and compared on screen between two renderers.
@@ -206,8 +211,8 @@ const darkStyles = StyleSheet.create({
   title: { fontSize: 20, fontWeight: "bold" },
   subtitle: { fontSize: 12, color: DARK_SECONDARY },
   card: { ...lightStyles.card, backgroundColor: DARK_CARD },
-  // The Dark Sheet panel's fill, so a dialog reads like one.
-  dialog: { backgroundColor: "#2b2b2b" },
+  // An NSPanel's content fill, the Dark window colour (30), drawn offscreen.
+  dialog: { backgroundColor: "#1e1e1e" },
   caption: { fontSize: 11, color: DARK_SECONDARY },
   listText: { fontSize: 11 },
   body: { fontSize: 14 },
@@ -220,7 +225,13 @@ const darkStyles = StyleSheet.create({
     borderColor: DARK_FIELD_BORDER,
     backgroundColor: DARK_FIELD,
   },
-  stepperField: { ...lightStyles.stepperField, borderColor: DARK_FIELD_BORDER },
+  // Light leaves the white card under it; Dark takes the field fill, or the 47 line
+  // would outline an unfilled box on the 40 card.
+  stepperField: {
+    ...lightStyles.stepperField,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
   sectionFilter: {
     ...lightStyles.sectionFilter,
     borderColor: DARK_FIELD_BORDER,
