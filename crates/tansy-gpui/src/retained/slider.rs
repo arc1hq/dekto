@@ -46,7 +46,7 @@ use tansy_core::{
 const TRACK_THICKNESS: f32 = 4.0;
 
 /// Width of the thumb's outline, drawn in the track colour so a thumb whose colour
-/// matches the background (white on the default white window) still shows its edge.
+/// matches the background (a white thumb on a white window) still shows its edge.
 const THUMB_OUTLINE: f32 = 1.0;
 
 /// Width of the focus ring around the thumb: the width of the ring border Checkbox

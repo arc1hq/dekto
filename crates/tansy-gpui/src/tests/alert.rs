@@ -857,6 +857,108 @@ fn quit_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut Te
     );
 }
 
+/// Routes quit requests from a stand-in for the quit Apple Event handler, which posts
+/// with `try_send` on a one-slot channel exactly as `quit_event` does.
+fn system_quit_route(
+    cx: &mut TestAppContext,
+    exit: &crate::application::Exit,
+) -> async_channel::Sender<()> {
+    let (requests, received) = async_channel::bounded(1);
+    let exit = exit.clone();
+    cx.update(|cx| crate::application::receive_system_quit(cx, received, exit, ()));
+    requests
+}
+
+#[gpui::test]
+fn a_system_quit_ends_the_sheet_once_and_quits_once(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    let requests = system_quit_route(cx, &torn.exit);
+    // Logout and a Dock Quit can both arrive before the route runs.
+    assert!(requests.try_send(()).is_ok());
+    assert!(requests.try_send(()).is_err());
+    // Nothing runs inside the posting callback.
+    assert!(torn.log.borrow().is_empty());
+    assert!(torn.completions.borrow().is_empty());
+    cx.run_until_parked();
+    // A request while the platform quits changes nothing.
+    assert!(requests.try_send(()).is_ok());
+    cx.run_until_parked();
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+}
+
+#[gpui::test]
+fn a_system_quit_with_no_alert_quits_at_once(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (presenter, specs, _) = sheet_seam(&log, &DuringEnd::default());
+    let (_, controller, completions) = controlled(cx, presenter);
+    exit.attach(controller);
+    let requests = system_quit_route(cx, &exit);
+    assert!(requests.try_send(()).is_ok());
+    cx.run_until_parked();
+    assert_eq!(*log.borrow(), ["quit"]);
+    assert!(specs.borrow().is_empty());
+    assert!(completions.borrow().is_empty());
+}
+
+#[gpui::test]
+fn a_system_quit_keeps_its_hook_after_quitting(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (requests, received) = async_channel::bounded(1);
+    let hook = Rc::new(());
+    let owned = hook.clone();
+    cx.update(|cx| crate::application::receive_system_quit(cx, received, exit, owned));
+    assert!(requests.try_send(()).is_ok());
+    cx.run_until_parked();
+    assert_eq!(*log.borrow(), ["quit"]);
+    // A later quit event must still meet a live handler, not an unregistered one.
+    assert_eq!(Rc::strong_count(&hook), 2);
+    assert!(requests.try_send(()).is_ok());
+    cx.run_until_parked();
+    assert_eq!(*log.borrow(), ["quit"]);
+}
+
+/// A system quit takes the same path as menu Quit: the platform quit runs the
+/// existing `on_app_quit` teardown (here `App::shutdown` stands in for `AppKit`'s
+/// `terminate:`), which closes transport and releases a JS thread blocked in
+/// `submit_blocking`. The route itself never waits for that thread.
+#[test]
+fn a_system_quit_never_waits_on_a_blocked_submitter() -> TestResult {
+    let mut cx = TestAppContext::single();
+    let (handle, receiver) = handle(1);
+    handle.submit(batch(vec![]))?;
+    let blocked = std::thread::spawn({
+        let handle = handle.clone();
+        move || handle.submit_blocking(batch(vec![]))
+    });
+    let teardowns = Rc::new(std::cell::Cell::new(0));
+    let observed = teardowns.clone();
+    cx.update(|cx| {
+        crate::application::install_shutdown(
+            cx,
+            receiver,
+            Rc::new(RefCell::new(Ok(()))),
+            Box::new(move |result| {
+                assert!(result.is_ok());
+                observed.set(observed.get() + 1);
+            }),
+        );
+    });
+    let exit = crate::application::Exit::new(Rc::new(|cx: &mut gpui::App| cx.shutdown()));
+    let requests = system_quit_route(&mut cx, &exit);
+    assert!(requests.try_send(()).is_ok());
+    cx.run_until_parked();
+    assert_eq!(teardowns.get(), 1);
+    let released = blocked
+        .join()
+        .unwrap_or_else(|_| unreachable!("the submitter thread does not panic"));
+    assert!(matches!(released, Err(crate::SubmitError::Closed(_))));
+    Ok(())
+}
+
 /// A valid request for sibling menu tests.
 pub(super) fn menu_request() -> AlertRequest {
     request(AlertRequestId::FIRST)

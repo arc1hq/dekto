@@ -2279,8 +2279,10 @@ platform's `quit` does nothing. Nothing here was run on screen.
 `AppKit` does not terminate while a sheet is attached, even to a closed window, so
 before AL-5 neither the last-window close nor Quit exited with an alert up (AL-4b).
 Every quit the runner makes now goes through one helper, `application::Exit`:
-the last-window close, the JS quit channel (`Handle::quit`), the Quit menu item, and
-the startup failures (before the window exists, so there is nothing to end). The
+the last-window close, the JS quit channel (`Handle::quit`), the Quit menu item, the
+quit Apple Event that `AppKit` delivers for Dock Quit, logout and scripted quits
+(QUIT-1, see "Quit Apple Event hook" below), and the startup failures (before the
+window exists, so there is nothing to end). The
 runner never removes its window itself. A quit runs `prompt::Controller::tear_down`,
 then asks the platform to quit:
 
@@ -2313,9 +2315,11 @@ Escape: the pinned backend gives Escape only to a `cancel`-style button
 (`window.rs:1772`), so an alert with no `cancel` button stays open when the user
 presses Escape (measured in AL-4). Return still answers the first button.
 
-Not covered: an `AppKit`-initiated termination that does not go through the runner,
-such as Quit from the Dock or logout, still meets the attached sheet. GPUI exposes no
-`applicationShouldTerminate:` hook to run the teardown first.
+Quits that `AppKit` starts on its own (Dock Quit, logout, restart, shutdown, a
+scripted quit) arrive as the quit Apple Event. Since QUIT-1 that event's handler is
+Tansy's, and it routes through `Exit` like menu Quit. Before QUIT-1, `AppKit`'s own
+handler refused the event while a sheet with two or more buttons was attached, and
+with a one-button sheet it pressed that button. See "Quit Apple Event hook (QUIT-1)".
 
 ## Programmatic list scrolling (SC2, protocol v29)
 
@@ -6447,3 +6451,101 @@ its content is pinned black. Menu and Picker panels stay white with pinned black
 - That a flip in System Settings repaints the fill and the text together.
 - That a `#1e1e1e` Popover panel with the `#c6c6c8` border reads acceptably against a
   real NSPopover in Dark.
+
+## Quit Apple Event hook (QUIT-1)
+
+Quits that `AppKit` starts without the runner arrive as the quit Apple Event
+(`kCoreEventClass`, `kAEQuitApplication`). That covers a scripted quit
+(`osascript -e 'tell application … to quit'`) and logout, restart and shutdown, which
+add a `kAEQuitReason` parameter (`AERegistry.h`: "in a kAEQuitApplication event, this
+parameter if present is the reason the quit is being sent"). Dock Quit and Activity
+Monitor's Quit are expected to send it too. Only the event itself was measured, sent
+by process ID from another process; no real Dock, script or logout sent it. `AppKit`'s own
+handler checks the attached sheet before it calls `terminate:`. Measured on macOS 26
+with a plain `NSAlert` sheet and a quit event sent from another process:
+
+| Sheet               | `AppKit`'s handler                                        |
+| ------------------- | --------------------------------------------------------- |
+| two or more buttons | replies `userCanceledErr` (-128); app keeps running       |
+| one button          | presses that button (completion with its tag), then quits |
+| none                | `terminate:` at once                                      |
+
+In the first case neither `terminate:` nor a delegate `applicationShouldTerminate:`
+is called, so adding that delegate method to GPUI's `GPUIApplicationDelegate` (which
+has none, `gpui_macos/src/platform.rs:75-160`) would not help. A -128 reply to
+loginwindow is expected to cancel the logout (not measured). With the old code, the
+Tansy runner with a two-button alert answered -128 and was still running 5 s later. A one-button alert
+quit, but through `AppKit`'s button press. Tansy's routing says that press reaches JS
+as `button 0` rather than `window_closed`; that was inferred and not observed, because
+the process exited first.
+
+`quit_event.rs` replaces the event's handler. It is the only module in `tansy-gpui`
+allowed `unsafe_code`, and it holds four `unsafe` sites, each with a `// SAFETY:`
+proof:
+
+- the `define_class!` declaration of `TansyQuitEventHandler`, an `NSObject` subclass
+  with one ivar, an `async_channel::Sender<()>`, and one method,
+  `handleQuitEvent:withReplyEvent:`, whose object arguments are taken as optional;
+- `init` on the new object;
+- `setEventHandler:andSelector:forEventClass:andEventID:`;
+- `removeEventHandlerForEventClass:andEventID:`.
+
+The last two are sent with `msg_send!`, because objc2-foundation 0.3.2 gates their
+typed bindings behind `objc2-core-services`, which the workspace does not lock. objc2
+checks their `UInt32` code encodings against the runtime in debug builds. A `Hook`
+owns the handler. Its `Drop` removes the registration before it releases the handler,
+so the manager never calls a released object.
+
+The method only posts `()` with `try_send` on a one-slot channel and returns. The
+event gets an empty (success) reply, so a logout is never cancelled and waits for the
+process to exit. `application::receive_system_quit` is a foreground task. It takes the
+first request and runs `Exit::quit`, outside the `AppKit` callback and with no app
+borrow held: the alert resolves `window_closed`, the sheet ends in a later task, and
+then `App::quit` runs. Two guards keep this to one quit:
+
+1. `App::quit` sends `terminate:` directly (`gpui_macos/src/platform.rs:578-595`) and
+   posts no quit event, so the exit never re-enters the handler.
+2. A second event while the first request is pending finds the slot full. One after
+   the route ran is received and ignored.
+
+The task owns the hook for the app's life, so a later event still meets a live
+handler. It is installed in the run callback, which GPUI calls from
+`applicationDidFinishLaunching:`, after `AppKit` registered its own handler, so
+Tansy's replaces it. If a later GPUI registers a quit event handler of its own after
+that point, it would silently replace Tansy's. The real-app check below would catch
+that. With no sheet up, the exit is `App::quit` at once, as before. The route never
+touches JS or the command channel. The existing `on_app_quit` teardown interrupts JS
+as it does for menu Quit, so a hung JS thread does not delay the exit.
+
+Tests: `quit_event::tests` sends real quit events to its own process (the Apple Event
+Manager dispatches those directly on the calling thread). One event posts one request,
+a second absorbs into the pending one, a third posts again after the first is taken,
+and dropping the hook releases the handler. The `alert` tests cover the route:
+
+- a quit with a sheet up ends the sheet, then quits once, with one `window_closed`;
+- requests before and after the route ran change nothing;
+- a quit with no alert quits at once;
+- the hook outlives the first quit;
+- a JS submitter blocked in `submit_blocking` is released by the teardown, and the
+  route does not wait for it.
+
+Real-app check, debug build, no screen control: a scratch app opens an alert at launch
+and a separate process sends it the quit event by PID
+(`NSAppleEventDescriptor(processIdentifier:)`).
+
+| Case                                        | Old code            | QUIT-1                                    |
+| ------------------------------------------- | ------------------- | ----------------------------------------- |
+| two buttons                                 | -128, still running | success reply, exit 0 in 0.37 s           |
+| one button                                  | exit 0              | exit 0 in 0.38 s, JS gets `window_closed` |
+| two buttons, reason `kAEReallyLogOut`       | not run             | success reply, exit 0 in 0.39 s           |
+| two buttons, JS spinning in an endless loop | -128, still running | success reply, exit 0 in 0.38 s           |
+| two events at once                          | not run             | both succeed, exit 0, one completion      |
+| no alert                                    | exit 0 in 0.15 s    | exit 0 in 0.16 s                          |
+
+No case wrote a crash report. Times include the 0.1 s exit poll.
+
+Not verified: a real Dock menu Quit and a real logout, restart or shutdown. Both need
+an on-screen check. That Dock Quit sends this event, rather than calling `terminate:`,
+comes from the event's documented role, not a measurement. `AppKit`'s default handler
+also does work that Tansy does not use: it consults `NSDocumentController` and passes
+the quit reason on. Tansy's replacement drops both.

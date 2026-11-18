@@ -1860,6 +1860,8 @@ pub fn run_with_environment(
             install_shutdown(cx, receiver.clone(), result.clone(), shutdown);
         }
         let exit = Exit::new(Rc::new(|cx: &mut gpui::App| cx.quit()));
+        #[cfg(target_os = "macos")]
+        install_system_quit(cx, exit.clone());
         let effects = Rc::new(crate::app_menu::Native { exit: exit.clone() });
         if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
             *result.borrow_mut() = Err(error.into());
@@ -2081,6 +2083,40 @@ pub(crate) fn receive_quit(
             batches.close();
             cx.update(|cx| exit.quit(cx));
         }
+    })
+    .detach();
+}
+
+/// Makes `AppKit`'s quit Apple Event quit through `exit`. Runs inside
+/// `applicationDidFinishLaunching:`, after `AppKit` registered its own handler for the
+/// event, so this one replaces it.
+#[cfg(target_os = "macos")]
+fn install_system_quit(cx: &gpui::App, exit: Exit) {
+    let (quit_events, quit_requests) = async_channel::bounded(1);
+    let hook = crate::quit_event::install(quit_events);
+    receive_system_quit(cx, quit_requests, exit, hook);
+}
+
+/// Routes quits the platform starts on its own (`AppKit`'s quit Apple Event: a
+/// scripted quit and logout's reason-tagged quit, and Dock Quit as expected but not
+/// measured) into `exit`, exactly once: the first request runs
+/// [`Exit::quit`], and later ones change nothing while the platform quits. `hook` is
+/// what posts the requests; the route owns it for as long as the app runs, so a later
+/// request still finds a live handler. Never waits on JS. Only macOS has a platform
+/// quit event; tests drive the route on every platform.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn receive_system_quit<Hook: 'static>(
+    cx: &gpui::App,
+    requests: async_channel::Receiver<()>,
+    exit: Exit,
+    hook: Hook,
+) {
+    cx.spawn(async move |cx| {
+        let _hook = hook;
+        if requests.recv().await.is_ok() {
+            cx.update(|cx| exit.quit(cx));
+        }
+        while requests.recv().await.is_ok() {}
     })
     .detach();
 }

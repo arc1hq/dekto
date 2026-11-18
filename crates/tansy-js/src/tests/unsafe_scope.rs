@@ -1,7 +1,11 @@
 use std::{fs, path::Path};
 
-/// The one file allowed to leave safe Rust: the engine heap probe.
-const HEAP_PROBE: &str = "crates/tansy-js/src/heap_probe.rs";
+/// The files allowed to leave safe Rust: the engine heap probe and, by the user's
+/// QUIT-1 decision (2026-11-18), `tansy-gpui`'s quit Apple Event handler.
+const ALLOWED: [&str; 2] = [
+    "crates/tansy-js/src/heap_probe.rs",
+    "crates/tansy-gpui/src/quit_event.rs",
+];
 
 /// Workspace-relative `path:line` of every Rust line that leaves safe Rust or names
 /// the lint that forbids doing so.
@@ -62,16 +66,26 @@ fn has_unsafe_keyword(line: &str, keyword: &str) -> bool {
 }
 
 #[test]
-fn only_the_heap_probe_leaves_safe_rust() -> super::TestResult {
+fn only_the_allowed_files_leave_safe_rust() -> super::TestResult {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let sites = sites_outside_safe_rust(root)?;
     let elsewhere: Vec<_> = sites
         .iter()
-        .filter(|site| !site.starts_with(&format!("{HEAP_PROBE}:")))
+        .filter(|site| {
+            !ALLOWED
+                .iter()
+                .any(|file| site.starts_with(&format!("{file}:")))
+        })
         .collect();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
-    // The scan finds the probe's own blocks and lint allowance, so it does see code.
-    assert!(sites.len() >= 3, "{sites:?}");
+    // The scan finds each allowed file's own blocks and lint allowance, so it does see code.
+    for file in ALLOWED {
+        let found = sites
+            .iter()
+            .filter(|site| site.starts_with(&format!("{file}:")))
+            .count();
+        assert!(found >= 2, "{file}: {sites:?}");
+    }
     Ok(())
 }
 

@@ -13,6 +13,8 @@ mod motion;
 mod overlay;
 mod paragraph;
 mod prompt;
+#[cfg(target_os = "macos")]
+mod quit_event;
 mod retained;
 mod scroller;
 mod selection_colors;
