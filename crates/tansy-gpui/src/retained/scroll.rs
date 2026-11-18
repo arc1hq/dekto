@@ -31,8 +31,6 @@ pub(super) struct OrdinaryScroll {
     axes: Scroll,
     offset: Axes,
     max: Axes,
-    /// No frame has drawn its indicator yet; the first one flashes it.
-    unflashed: bool,
 }
 
 impl OrdinaryScroll {
@@ -42,7 +40,6 @@ impl OrdinaryScroll {
             axes,
             offset: Axes::ZERO,
             max: Axes::ZERO,
-            unflashed: true,
         })
     }
 
@@ -142,8 +139,6 @@ pub(super) enum ScrollState {
         axes: Scroll,
         offset: LogicalAxes,
         max: LogicalAxes,
-        /// No frame has drawn its indicator yet; the first one flashes it.
-        unflashed: bool,
     },
 }
 
@@ -155,7 +150,6 @@ impl ScrollState {
                 axes,
                 offset: LogicalAxes::ZERO,
                 max: LogicalAxes::ZERO,
-                unflashed: true,
             })
         } else {
             OrdinaryScroll::new(axes).map(Self::Ordinary)
@@ -265,16 +259,6 @@ impl ScrollState {
     /// Applies a displacement obtained from existing f32 focus geometry.
     pub(super) fn consume_drawing(&mut self, delta: Axes) -> bool {
         self.consume(&mut delta.into())
-    }
-
-    /// Whether a frame drawing its indicator for the first time must flash it; true
-    /// once per scroll area, and cleared by asking.
-    pub(super) fn take_flash(&mut self) -> bool {
-        let unflashed = match self {
-            Self::Ordinary(state) => &mut state.unflashed,
-            Self::List { unflashed, .. } => unflashed,
-        };
-        std::mem::take(unflashed)
     }
 
     /// Computes small overlay geometry after taking the ratio in stored precision.

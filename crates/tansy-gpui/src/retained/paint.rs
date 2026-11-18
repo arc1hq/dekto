@@ -567,6 +567,12 @@ impl Renderer {
         }
     }
 
+    /// Whether no scroll indicator has state and the frame read no clock for one.
+    #[cfg(test)]
+    pub(crate) fn indicators_idle(&self) -> bool {
+        self.animation.indicators_idle()
+    }
+
     /// Tests recorded order before GPUI splits disjoint border strips into scene quads.
     #[cfg(test)]
     pub(crate) fn image_between_quad_runs(&self, id: tansy_core::NodeId) -> bool {
@@ -2347,14 +2353,14 @@ fn record_input(
     let mut indicators = [None, None];
     let mut indicator_alpha = 0.0;
     let mut offset = Pixels::ZERO;
-    if let Some(scroll) = state.scroll.as_deref_mut() {
+    if let Some(&scroll) = state.scroll.as_deref() {
         let clip = outer.unwrap_or_else(|| traversal.hits.viewport());
         traversal
             .hits
             .push_scroller(ticket, visited.bounds, clip, visited.context.scroller);
         let own = padding_box(visited.bounds, traversal.layout.border(state.layout), scale);
         indicators = scroll.indicators(own);
-        indicator_alpha = shown_indicators(traversal.animation, scroll, id, indicators, own, clip);
+        indicator_alpha = shown_indicators(traversal.animation, id, indicators, own, clip);
         offset = px(scroll.drawing_offset().y);
     }
     if state.interest.any() {
@@ -2432,11 +2438,10 @@ fn record_input(
 }
 
 /// The alpha `id`'s overflowing indicator `bars` draw with in this recording: always
-/// one without overlay scrollers, otherwise per `indicator.rs`. The first recording
-/// that draws an area's bars asks for its flash.
+/// one without overlay scrollers, otherwise per `indicator.rs`, where an area that
+/// has not scrolled is hidden from the first frame that draws it.
 fn shown_indicators(
     animation: &mut super::animation::Animations,
-    scroll: &mut super::scroll::ScrollState,
     id: tansy_core::NodeId,
     bars: [Option<Bounds<Pixels>>; 2],
     viewport: Bounds<Pixels>,
@@ -2447,7 +2452,6 @@ fn shown_indicators(
     }
     animation.indicator(&super::indicator::Area {
         id,
-        flash: scroll.take_flash(),
         bars,
         viewport,
         clip,
@@ -2516,8 +2520,7 @@ fn visit_clipping(
         clip: Some(inner_id),
         scroller: context.scroller,
     };
-    let id = state.id;
-    if let Some(scroll) = state.scroll.as_deref_mut() {
+    if let Some(&scroll) = state.scroll.as_deref() {
         children.scroller = Some(traversal.hits.push_scroller(
             ticket,
             bounds,
@@ -2530,7 +2533,7 @@ fn visit_clipping(
             children.parent = children.parent.scrolled(scroll.drawing_offset(), scale);
         }
         let bars = scroll.indicators(own);
-        let alpha = shown_indicators(traversal.animation, scroll, id, bars, own, inner);
+        let alpha = shown_indicators(traversal.animation, state.id, bars, own, inner);
         if alpha > 0.0 {
             for bar in bars.into_iter().flatten() {
                 stack.push(scratch.defer(ClippedQuad {

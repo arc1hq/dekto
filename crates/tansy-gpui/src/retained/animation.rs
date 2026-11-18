@@ -298,6 +298,12 @@ impl Animations {
         self.indicators.hover(pointer)
     }
 
+    /// Whether no indicator has state and the frame read no clock: a window at rest.
+    #[cfg(test)]
+    pub(super) fn indicators_idle(&self) -> bool {
+        self.indicators.is_empty() && self.frame_time.is_none()
+    }
+
     /// When the surface timer must wake to start an indicator's fade.
     pub(super) fn indicator_deadline(&self) -> Option<Instant> {
         self.indicators.deadline()
@@ -543,7 +549,6 @@ impl Animations {
     /// Starts one recording of the frame; only the final one decides demand.
     pub(super) fn begin_recording(&mut self) {
         self.painted = false;
-        self.indicators.begin_recording();
         self.recording += 1;
         self.recorded = true;
     }
@@ -567,7 +572,7 @@ impl Animations {
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {
-        if (self.painted && !cx.reduce_motion()) || self.indicators.unstamped() {
+        if self.painted && !cx.reduce_motion() {
             window.request_animation_frame();
         }
     }

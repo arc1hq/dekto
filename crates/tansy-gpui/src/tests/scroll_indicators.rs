@@ -1,5 +1,6 @@
-//! Overlay scroll indicators hide at rest (SC-1). Fake-clock tests drive the production
-//! surface: the hold is waited out by the surface timer and only fades draw frames.
+//! Overlay scroll indicators hide at rest (SC-1), from the first frame that draws an
+//! area (SC-2). Fake-clock tests drive the production surface: the hold is waited out by
+//! the surface timer and only fades draw frames.
 use super::{fixtures::*, *};
 use gpui::{Background, ScaledPixels, ScrollDelta, ScrollEvent, VisualTestContext};
 use std::{cell::Cell, time::Duration};
@@ -16,6 +17,11 @@ fn list() -> Vec<Op> {
 
 /// `list`, with rows that take keyboard focus when `focusable`.
 fn rows(focusable: bool) -> Vec<Op> {
+    rows_from(VIEWPORT, focusable)
+}
+
+/// `rows` with the container at `base`, its content at `base + 1` and its rows after.
+fn rows_from(base: u64, focusable: bool) -> Vec<Op> {
     let content = Style {
         shrink: Some(
             NonNegative::new(0.0).unwrap_or_else(|error| unreachable!("test number: {error}")),
@@ -24,7 +30,7 @@ fn rows(focusable: bool) -> Vec<Op> {
     };
     let mut ops = vec![
         view(
-            VIEWPORT,
+            base,
             Props {
                 scroll: Scroll::Vertical,
                 style: Style {
@@ -35,11 +41,11 @@ fn rows(focusable: bool) -> Vec<Op> {
                 ..Props::default()
             },
         ),
-        view(CONTENT, styled(content)),
+        view(base + 1, styled(content)),
     ];
     for index in 0..50 {
         ops.push(view(
-            FIRST_ROW + index,
+            base + 2 + index,
             Props {
                 focusable,
                 ..styled(Style {
@@ -48,10 +54,10 @@ fn rows(focusable: bool) -> Vec<Op> {
                 })
             },
         ));
-        ops.push(append(CONTENT, FIRST_ROW + index));
+        ops.push(append(base + 1, base + 2 + index));
     }
-    ops.push(append(VIEWPORT, CONTENT));
-    ops.push(append(0, VIEWPORT));
+    ops.push(append(base, base + 1));
+    ops.push(append(0, base));
     ops
 }
 
@@ -127,7 +133,7 @@ fn timer_starts(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) -> usi
     cx.update(|_, cx| view.read(cx).indicator_timer.starts)
 }
 
-/// Mounts the list under overlay scrollers and lets its first-appearance flash end.
+/// Mounts the list under overlay scrollers: it rests hidden from its first frame.
 fn mounted_at_rest(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) -> TestResult {
     mounted_rows_at_rest(cx, view, false)
 }
@@ -141,12 +147,20 @@ fn mounted_rows_at_rest(
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, view, &setting, &reads);
     commit(cx, view, rows(focusable))?;
-    next(cx);
-    advance(cx, 2000);
-    next(cx);
-    assert!(bars(cx).is_empty());
-    assert_eq!(next(cx), 0);
+    assert_quiet(cx, view);
     Ok(())
+}
+
+/// Asserts that the frame just drawn shows no indicator and left nothing to run: no
+/// indicator state, no clock read for it, no frame requested and no timer armed.
+fn assert_quiet(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) {
+    assert!(bars(cx).is_empty(), "no indicator is drawn");
+    assert!(
+        cx.update(|_, cx| view.read(cx).renderer.indicators_idle()),
+        "no indicator state and no frame clock"
+    );
+    assert_eq!(next(cx), 0, "no frame is requested");
+    assert_eq!(timer_starts(cx, view), 0, "no indicator timer is armed");
 }
 
 /// Asserts that a window at rest neither draws nor requests anything for a while.
@@ -159,59 +173,86 @@ fn assert_at_rest(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) {
     assert!(bars(cx).is_empty());
 }
 
+// AppKit shows no knob when a scroll view first appears, at launch or after (CUA-5: 3
+// launches, a new NSScrollView and 3 new windows), so neither does Tansy.
 #[test]
-fn a_new_area_flashes_once_then_rests_hidden_without_frames_or_timers() -> TestResult {
+fn a_first_drawn_overflowing_scroll_view_shows_nothing_and_requests_nothing() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
     assert_eq!(reads.get(), 1);
     commit(cx, &view, list())?;
-    // The first frame notes the flash after its clock was read: nothing is drawn yet
-    // and one frame is requested to stamp it.
-    assert!(bars(cx).is_empty());
-    assert_eq!(next(cx), 1);
-    assert!(bars(cx).is_empty(), "the flash starts transparent");
-    advance(cx, 250);
-    assert_eq!(next(cx), 1);
-    assert_eq!(
-        bars(cx),
-        [shade(0.5)],
-        "half way through the 500 ms fade in"
-    );
-    advance(cx, 250);
-    assert_eq!(next(cx), 1);
-    assert_eq!(bars(cx), [shade(1.0)]);
-    // Fully shown: the hold until 1 s is the timer's, not frames'.
-    assert_eq!(next(cx), 0);
-    assert_eq!(timer_starts(cx, &view), 1);
-    let before = frames(cx, &view);
-    advance(cx, 499);
-    assert_eq!(frames(cx, &view), before);
-    advance(cx, 1);
-    assert_eq!(
-        frames(cx, &view),
-        before + 1,
-        "the timer draws the fade's start"
-    );
-    assert_eq!(bars(cx), [shade(1.0)]);
-    advance(cx, 125);
-    assert_eq!(next(cx), 1);
-    assert_eq!(
-        bars(cx),
-        [shade(0.5)],
-        "half way through the 250 ms fade out"
-    );
-    advance(cx, 125);
-    assert_eq!(next(cx), 1);
-    assert!(bars(cx).is_empty());
-    assert_eq!(next(cx), 0);
+    assert_quiet(cx, &view);
     assert_at_rest(cx, &view);
-    // A redraw of the same area never flashes again.
     cx.update(|window, _| window.refresh());
-    assert!(bars(cx).is_empty());
-    assert_eq!(next(cx), 0);
+    assert_quiet(cx, &view);
     assert_eq!(reads.get(), 1, "the style is not read per frame");
+    // It overflows and draws its bar once scrolled.
+    wheel(cx, &view, -100.0)?;
+    assert_eq!(bars(cx), [shade(1.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_first_drawn_overflowing_list_shows_nothing_and_requests_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
+    follow(cx, &view, &setting, &reads);
+    let mut ops = vec![
+        super::fixtures::view(
+            VIEWPORT,
+            Props {
+                list: Some(Box::new(tansy_core::ListConfig {
+                    outline: false,
+                    row_metadata: tansy_core::ListMetadata::default(),
+                    reorder: false,
+                    selection: None,
+                    windowed: false,
+                    axis: tansy_core::ListAxis::Vertical,
+                    extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
+                    overscan: None,
+                })),
+                style: sized(200.0, 200.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(0, VIEWPORT),
+    ];
+    for index in 0..50 {
+        ops.push(super::fixtures::view(FIRST_ROW + index, Props::default()));
+        ops.push(append(VIEWPORT, FIRST_ROW + index));
+    }
+    commit(cx, &view, ops)?;
+    assert_quiet(cx, &view);
+    assert_at_rest(cx, &view);
+    wheel(cx, &view, -100.0)?;
+    assert_eq!(bars(cx), [shade(1.0)], "the list overflows");
+    Ok(())
+}
+
+#[test]
+fn a_scroll_view_mounted_after_launch_shows_nothing_and_requests_nothing() -> TestResult {
+    const REPLACEMENT: u64 = 70_000;
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    mounted_at_rest(cx, &view)?;
+    // A remount: the area is destroyed and a new one takes its place.
+    let mut ops = vec![
+        Op::Remove {
+            parent: id(0),
+            child: id(VIEWPORT),
+        },
+        Op::Destroy { id: id(VIEWPORT) },
+    ];
+    ops.extend(rows_from(REPLACEMENT, false));
+    commit(cx, &view, ops)?;
+    assert_quiet(cx, &view);
+    assert_at_rest(cx, &view);
+    let replacement = painted(cx, &view, id(REPLACEMENT)).ok_or("replacement not painted")?;
+    wheel_at(cx, replacement.center(), -100.0);
+    assert_eq!(bars(cx), [shade(1.0)], "the new area overflows");
     Ok(())
 }
 
@@ -330,7 +371,7 @@ fn legacy_scrollers_always_show_and_activation_rereads_the_style() -> TestResult
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     assert_eq!(reads.get(), before + 1);
-    assert!(bars(cx).is_empty(), "an area already drawn does not flash");
+    assert!(bars(cx).is_empty(), "overlay hides a resting bar");
     wheel(cx, &view, -100.0)?;
     assert_eq!(bars(cx), [shade(1.0)]);
 
@@ -350,19 +391,20 @@ fn legacy_scrollers_always_show_and_activation_rereads_the_style() -> TestResult
 }
 
 #[test]
-fn reduce_motion_skips_the_fades_and_the_timer_alone_hides() -> TestResult {
+fn reduce_motion_skips_the_fade_and_the_timer_alone_hides() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
     commit(cx, &view, list())?;
-    // The stamping frame runs even with motion reduced; the flash then shows at once.
-    assert_eq!(next(cx), 1);
+    assert_quiet(cx, &view);
+    assert_at_rest(cx, &view);
+    wheel(cx, &view, -100.0)?;
     assert_eq!(bars(cx), [shade(1.0)]);
     assert_eq!(next(cx), 0);
     let before = frames(cx, &view);
-    advance(cx, 999);
+    advance(cx, 499);
     assert_eq!(frames(cx, &view), before);
     advance(cx, 1);
     assert!(
@@ -370,11 +412,6 @@ fn reduce_motion_skips_the_fades_and_the_timer_alone_hides() -> TestResult {
         "hidden by the timer's frame, with no fade"
     );
     assert_eq!(next(cx), 0);
-    wheel(cx, &view, -100.0)?;
-    assert_eq!(bars(cx), [shade(1.0)]);
-    assert_eq!(next(cx), 0);
-    advance(cx, 500);
-    assert!(bars(cx).is_empty());
     assert_at_rest(cx, &view);
     Ok(())
 }
@@ -419,7 +456,11 @@ fn a_wheel_under_a_still_pointer_on_the_strip_holds_the_bar() -> TestResult {
     // No pointer move follows the wheel: the frame resolves hover against its strips.
     wheel_at(cx, strip, -100.0);
     assert_eq!(bars(cx), [shade(1.0)]);
-    assert_eq!(timer_starts(cx, &view), 1, "only the flash armed a timer");
+    assert_eq!(
+        timer_starts(cx, &view),
+        0,
+        "a hovered bar has no deadline to wait for"
+    );
     advance(cx, 2000);
     assert_eq!(next(cx), 0);
     assert_eq!(
@@ -495,17 +536,8 @@ fn a_multiline_input_hides_its_bar_at_rest_and_shows_it_while_scrolling() -> Tes
             append(0, INPUT),
         ],
     )?;
-    assert_eq!(next(cx), 1, "the flash is stamped");
-    advance(cx, 500);
-    next(cx);
-    assert_eq!(
-        bars(cx),
-        [shade(1.0)],
-        "the input's bar flashes like a container's"
-    );
-    advance(cx, 2000);
-    next(cx);
-    assert!(bars(cx).is_empty());
+    assert_quiet(cx, &view);
+    assert_at_rest(cx, &view);
     let field = painted(cx, &view, id(INPUT)).ok_or("input not painted")?;
     wheel_at(cx, field.center(), -20.0);
     assert_eq!(bars(cx), [shade(1.0)]);

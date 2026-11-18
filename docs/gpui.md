@@ -6018,7 +6018,15 @@ knob alpha in an unordered window:
 The sampled fade is S-shaped and about half way at its midpoint, so Tansy uses GPUI's
 `ease_in_out`. A content-size change of a real NSScrollView (2000 → 4000 pt) and its
 first attachment did not flash, but that window never reached a screen, so this does
-not show what AppKit does on screen.
+not show what AppKit does on screen. `flashScrollers` is AppKit's explicit call; Tansy
+never makes it (SC-2, below).
+
+**On screen, AppKit does not flash a new scroll view (CUA-5).** AppKit showed no knob in
+any of 7 tries. In 3 launches of a probe app, sampled from process start, the scroll
+view's strip stayed at rest from the window's first frame (0.17–0.20 s) to 2.7 s. After
+launch, the probe made a new NSScrollView once and a new window 3 times; each was
+sampled for 2 s from about 0.25 s after creation. SC-1's first-appearance flash showed
+on all 6 Tansy launches, so SC-2 removed it.
 
 **Behaviour.** Every scroll that moves an offset shows the bar at once and restarts a
 500 ms hold, then the bar fades out over 250 ms. Sources: wheel and trackpad (only the
@@ -6026,28 +6034,30 @@ containers that moved), keyboard focus reveals (`reveal_rect`), list keyboard re
 and page/home/end, placeholder reveals, programmatic list scrolls (`place_list_scroll`)
 and keyboard traversal reveals, multiline caret reveals, and selection and reorder
 autoscroll. Layout anchoring, restores, clamps and `reset_list_offset` move offsets
-without showing anything, as a content-size change does not show AppKit's knob. Each
-area flashes once (fade in 500 ms, hold to 1 s, fade out 250 ms) on the first frame
-that draws it with overflow; a remounted node is a new area. While the pointer is over
+without showing anything, as a content-size change does not show AppKit's knob. An area
+that appears, at launch, in a new window or as a remounted node, is hidden from its
+first frame until it scrolls (SC-2). While the pointer is over
 the 17 pt strip (AppKit's regular overlay scroller width on macOS 26) along the edge of
 a shown or fading bar, the bar stays fully shown. Leaving the strip or the window
 restarts the hold. Hover is resolved on every pointer move and, against the strips just recorded, after every frame's recording at the still pointer, so a wheel under a resting pointer holds the bar and an area that moves away releases it. A hidden bar ignores the pointer. Tansy's bar has no hit region,
-so it never intercepts presses, shown or hidden. Reduce Motion skips both fades: a bar
+so it never intercepts presses, shown or hidden. Reduce Motion skips the fade: a bar
 appears at full alpha and disappears when its hold ends.
 
 **Cost.** `Animations` keeps a sparse `HashMap<NodeId, Shown>` of bars that are not
 hidden (`retained/indicator.rs`). At rest it is empty, so `begin_frame` reads no clock
 for it, a drawn scroll area with overflow costs one emptiness test, pointer moves test
-nothing, and no frame or timer is requested. `ScrollState` gains one flag for the
-flash, and `NodeState` keeps its size. Alpha is a pure function of the latest activity,
-hover and the frame's clock. A rehover second recording therefore draws the same value,
+nothing, and no frame or timer is requested. This holds from a window's first frame:
+no per-area state exists for indicators, and `NodeState` keeps its size. Alpha is a
+pure function of the latest activity, hover and the frame's clock. A rehover second
+recording therefore draws the same value,
 and an occluded window that misses frames catches up. The hold is waited out by one
 surface timer (`Surface::arm_indicator_timer`, re-armed after every paint like the
-tooltip timer); frames are requested only while an alpha moves. Activity noted during
-a recording, after the clock was read (only a first-frame flash), requests exactly one
-frame to stamp it, even under Reduce Motion. Entries the final recording did not draw
-are dropped at `end_frame`, so culled, scrolled-out and detached areas are hidden when
-drawn again.
+tooltip timer); frames are requested only while an alpha moves. Entries exist only
+after a scroll, which is noted in event handlers, prepaint or layout and never inside a
+recording, and paint reads the clock before every recording while an entry exists, so
+every entry is stamped by the frame that first draws it. Entries the final recording
+did not draw are dropped at `end_frame`, so culled, scrolled-out and detached areas are
+hidden when drawn again.
 
 **Style reads.** `crate::scroller::Preference` reads `preferredScrollerStyle` at
 startup and on every window activation (the reduce-motion path), never per frame. Tansy
@@ -6055,9 +6065,9 @@ does not subscribe to `NSPreferredScrollerStyleDidChangeNotification`, so a chan
 while Tansy stays active applies at the next activation. Root `Cargo.toml` enables
 objc2-app-kit's `NSScroller` feature for the binding.
 
-**Not established; for the next on-screen check:** the 500 ms hold and 250 ms fade on
-screen; whether AppKit flashes on window appearance and on a content-size change;
-whether hovering the hidden knob's strip reveals it (the imp reveals once told the
+**Not established; for the next on-screen check:** whether AppKit shows the knob on a
+content-size change on screen (CUA-5 settled the hold, the fade and a scroll view's
+first appearance); whether hovering the hidden knob's strip reveals it (the imp reveals once told the
 pointer entered, but the pair-level pointer calls did nothing, so the tracking rule
 lives in NSScroller); and AppKit's Reduce Motion behaviour. Known differences: AppKit
 expands the knob and shows a track on hover, and Tansy does not; AppKit holds the knob
@@ -6336,3 +6346,38 @@ assertions that expected opaque black for unset text now expect the label ink (a
 **On-screen only.** Ink against a real NSTextField label and editable field in Light,
 Dark and with Increase Contrast; that a flip in System Settings repaints open windows;
 gallery cards in Dark.
+
+## No scroller flash when a scroll area first appears (SC-2)
+
+CUA-5 checked SC-1 on screen. AppKit showed no knob when a scroll view first appeared,
+in any of 7 tries: 3 app launches sampled from process start, a new NSScrollView after
+launch, and 3 new windows. Tansy flashed the gallery's page scroller on all 6 launches.
+SC-2 removes the flash. No AppKit path that flashes on its own was measured, so nothing
+of it is kept:
+
+- `indicator.rs` has no flash cause, flash constants or fade-in. A shown entry always
+  means "scrolled: shown at once, held 500 ms, faded 250 ms".
+- `ScrollState` has no per-area flash flag. `shown_indicators` no longer takes the
+  scroll state, so the paint sites in `visit_clipping` and `record_input` copy it as
+  they did before SC-1.
+- `Indicators` has no `unstamped` flag, and `Animations::request_frame` is as it was
+  before SC-1. The flag existed only for a flash noted mid-recording without a clock.
+  `scrolled` is now the only source of entries. Every one of its 12 call sites runs in
+  an event handler, in prepaint autoscroll or in layout. `begin_frame` or
+  `ensure_clock` reads the clock before every recording while an entry exists. A
+  clock-less sample of an existing entry is therefore unreachable, and it is asserted
+  so. A one-off run of the whole workspace suite with overlay forced on never reached
+  that assertion.
+- A remounted area (for example a ScrollView in a row that a virtualised list
+  remounts) is a new area, and it is also hidden until it scrolls.
+
+The wheel show, the hold, the fade, the hover-strip hold, Reduce Motion and the legacy
+"Always" style are unchanged.
+
+Tests (`tests/scroll_indicators.rs`): a first-drawn overflowing ScrollView, List and
+multiline TextInput, a ScrollView remounted after launch, and a first frame under
+Reduce Motion. For each, the first frame draws no bar, leaves no indicator state, reads
+no frame clock for it, requests no frame and arms no timer. 10 s later the window is
+still at rest. Each area then shows its bar on a wheel, which proves it overflows. All
+five fail on SC-1's code, as do the other tests whose helper now asserts a quiet first
+frame.

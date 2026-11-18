@@ -1,7 +1,8 @@
 //! Visibility of overlay scroll indicators, as `AppKit`'s overlay scroller style shows
 //! its knobs: hidden at rest, shown at once while content scrolls, held for a short
-//! delay after the last scroll, then faded out. A scroll area that is drawn for the
-//! first time with overflow flashes its indicator once (fade in, hold, fade out).
+//! delay after the last scroll, then faded out. A scroll area that appears shows
+//! nothing until it scrolls: on screen, `AppKit` shows no knob when a scroll view or its
+//! window first appears (docs/gpui.md, SC-2).
 //!
 //! Only indicators that are not hidden have state, so a window at rest keeps this map
 //! empty, reads no clock for it, arms no timer and requests no frame. The alpha of an
@@ -14,9 +15,8 @@
 //! The timings were read from `AppKit` itself, without a screen (docs/gpui.md, "Overlay
 //! scroll indicators hide at rest"): `NSScrollerImpPair` asks for the knob alpha 1 with
 //! duration 0 when content scrolls, asks for alpha 0 with duration 0.25 s 0.5 s after
-//! the last scroll (or after a scroll gesture ends), and on `flashScrollers` fades the
-//! knob in over 0.5 s and starts the fade out 1.0 s after the flash. The sampled fade
-//! is S-shaped, about half way at its midpoint.
+//! the last scroll (or after a scroll gesture ends). The sampled fade is S-shaped, about
+//! half way at its midpoint.
 use gpui::{Bounds, Pixels, Point};
 use std::{
     collections::HashMap,
@@ -30,31 +30,16 @@ const HOLD: Duration = Duration::from_millis(500);
 /// How long a hiding indicator takes to fade out.
 const FADE_OUT: Duration = Duration::from_millis(250);
 
-/// How long a flashed indicator takes to fade in.
-const FLASH_IN: Duration = Duration::from_millis(500);
-
-/// From the start of a flash to the start of its fade out.
-const FLASH_HOLD: Duration = Duration::from_millis(1000);
-
 /// Width of the strip along a scroll area's edge that holds a shown indicator while
 /// the pointer is over it: `AppKit`'s regular overlay scroller width on macOS 26
 /// (`NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)`, read by the
 /// probe).
 const HOVER_STRIP: f32 = 17.0;
 
-/// Why an indicator is shown, which decides how it appears and how long it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cause {
-    /// Content moved: shown at once, held for `HOLD`.
-    Scroll,
-    /// First drawn with overflow: faded in over `FLASH_IN`, held until `FLASH_HOLD`.
-    Flash,
-}
-
-/// One indicator that is not hidden.
+/// One indicator that is not hidden: its content scrolled, so it is shown at once and
+/// held for `HOLD` after the latest scroll.
 #[derive(Clone, Copy, Debug)]
 struct Shown {
-    cause: Cause,
     /// The latest activity; `None` until a frame's clock stamps it, since activity is
     /// noted where no clock is at hand.
     since: Option<Instant>,
@@ -93,8 +78,6 @@ impl Sample {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Area {
     pub(super) id: NodeId,
-    /// Drawn for the first time with overflow: flash once.
-    pub(super) flash: bool,
     /// Its bars, vertical then horizontal, as `ScrollState::indicators` places them.
     pub(super) bars: [Option<Bounds<Pixels>>; 2],
     /// Its padding box, which the bars run along.
@@ -106,7 +89,8 @@ pub(super) struct Area {
 /// The facts of the recording that samples.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
-    /// The frame's clock; `None` when nothing animated as the frame began.
+    /// The frame's clock; `None` when nothing animated as the frame began, which
+    /// implies that no indicator has state.
     pub(super) now: Option<Instant>,
     /// Identifies the recording, for `end_frame`.
     pub(super) recording: u64,
@@ -121,9 +105,6 @@ pub(super) struct Indicators {
     /// that reports nothing) every indicator is always shown, as before this existed.
     overlay: bool,
     shown: HashMap<NodeId, Shown>,
-    /// The latest recording drew an indicator noted after the frame's clock was read,
-    /// so the next frame must run to stamp it, with motion reduced or not.
-    unstamped: bool,
 }
 
 impl Indicators {
@@ -150,14 +131,12 @@ impl Indicators {
             return;
         }
         let entry = self.shown.entry(id).or_insert(Shown {
-            cause: Cause::Scroll,
             since: None,
             hovered: false,
             fading: false,
             strips: [None, None],
             drawn: 0,
         });
-        entry.cause = Cause::Scroll;
         entry.since = None;
         entry.fading = false;
     }
@@ -169,8 +148,8 @@ impl Indicators {
         }
     }
 
-    /// What one recording draws for `area`'s indicators at `frame`. A flash request
-    /// for an indicator already shown keeps its state.
+    /// What one recording draws for `area`'s indicators at `frame`: hidden unless its
+    /// content scrolled, including the first frame that draws it.
     // Called once per drawn scroll area with overflow: inlined so an empty map costs
     // one test; the rest stays out of line.
     #[inline]
@@ -178,68 +157,39 @@ impl Indicators {
         if !self.overlay {
             return Sample::SHOWN;
         }
-        if self.shown.is_empty() && !area.flash {
+        if self.shown.is_empty() {
             return Sample::HIDDEN;
         }
         self.sample_shown(area, frame)
     }
 
-    /// `sample` for a window where some indicator is shown or flashes.
+    /// `sample` for a window where some indicator is shown.
     #[cold]
     #[inline(never)]
     fn sample_shown(&mut self, area: &Area, frame: Frame) -> Sample {
-        let entry = if area.flash {
-            self.shown.entry(area.id).or_insert(Shown {
-                cause: Cause::Flash,
-                since: None,
-                hovered: false,
-                fading: false,
-                strips: [None, None],
-                drawn: 0,
-            })
-        } else if let Some(entry) = self.shown.get_mut(&area.id) {
-            entry
-        } else {
+        let Some(entry) = self.shown.get_mut(&area.id) else {
             return Sample::HIDDEN;
         };
         entry.drawn = frame.recording;
         entry.strips = strips(area);
-        let snap = frame.snap;
         let Some(now) = frame.now else {
-            // Noted during this frame's recording, after the clock was read: shown as
-            // it starts, and the next frame stamps it.
-            self.unstamped = true;
-            return Sample {
-                alpha: if entry.cause == Cause::Flash && !snap {
-                    0.0
-                } else {
-                    1.0
-                },
-                animating: false,
-            };
+            // Entries are made only by `scrolled`, which runs in event handlers, prepaint
+            // and layout, never inside a recording; `Animations::begin_frame` and
+            // `ensure_clock` read the clock before any recording while one exists.
+            unreachable!("paint reads the clock before recording a shown indicator");
         };
         let since = *entry.since.get_or_insert(now);
         if entry.hovered {
             entry.fading = false;
             return Sample::SHOWN;
         }
-        let (fade_in, hold) = match entry.cause {
-            Cause::Scroll => (None, HOLD),
-            Cause::Flash => (Some(FLASH_IN), FLASH_HOLD),
-        };
         let elapsed = now.saturating_duration_since(since);
-        if elapsed < hold {
+        if elapsed < HOLD {
             entry.fading = false;
-            return match fade_in {
-                Some(duration) if !snap && elapsed < duration => Sample {
-                    alpha: gpui::ease_in_out(elapsed.as_secs_f32() / duration.as_secs_f32()),
-                    animating: true,
-                },
-                _ => Sample::SHOWN,
-            };
+            return Sample::SHOWN;
         }
-        let fading = elapsed.saturating_sub(hold);
-        if snap || fading >= FADE_OUT {
+        let fading = elapsed.saturating_sub(HOLD);
+        if frame.snap || fading >= FADE_OUT {
             self.shown.remove(&area.id);
             return Sample::HIDDEN;
         }
@@ -248,16 +198,6 @@ impl Indicators {
             alpha: 1.0 - gpui::ease_in_out(fading.as_secs_f32() / FADE_OUT.as_secs_f32()),
             animating: true,
         }
-    }
-
-    /// Starts one recording; only the final one decides whether a frame must stamp.
-    pub(super) fn begin_recording(&mut self) {
-        self.unstamped = false;
-    }
-
-    /// Whether the next frame must run to stamp activity noted during this one.
-    pub(super) fn unstamped(&self) -> bool {
-        self.unstamped
     }
 
     /// Ends a painted frame: forgets every indicator its final recording did not draw
@@ -275,16 +215,7 @@ impl Indicators {
         self.shown
             .values()
             .filter(|entry| !entry.hovered && !entry.fading)
-            .filter_map(|entry| {
-                let since = entry.since?;
-                Some(
-                    since
-                        + match entry.cause {
-                            Cause::Scroll => HOLD,
-                            Cause::Flash => FLASH_HOLD,
-                        },
-                )
-            })
+            .filter_map(|entry| Some(entry.since? + HOLD))
             .min()
     }
 
@@ -308,7 +239,6 @@ impl Indicators {
             entry.hovered = hovered;
             entry.fading = false;
             if !hovered {
-                entry.cause = Cause::Scroll;
                 entry.since = None;
             }
             changed = true;
@@ -357,10 +287,9 @@ mod tests {
         }
     }
 
-    fn area(flash: bool) -> Area {
+    fn area() -> Area {
         Area {
             id: node(),
-            flash,
             bars: [
                 Some(Bounds {
                     origin: point(px(92.0), px(2.0)),
@@ -387,16 +316,10 @@ mod tests {
         }
 
         /// Records one frame at `milliseconds` and ends it.
-        fn frame(
-            &mut self,
-            indicators: &mut Indicators,
-            milliseconds: u64,
-            flash: bool,
-            snap: bool,
-        ) -> Sample {
+        fn frame(&mut self, indicators: &mut Indicators, milliseconds: u64, snap: bool) -> Sample {
             self.recording += 1;
             let sample = indicators.sample(
-                &area(flash),
+                &area(),
                 Frame {
                     now: Some(self.start + Duration::from_millis(milliseconds)),
                     recording: self.recording,
@@ -422,16 +345,13 @@ mod tests {
     fn hidden_at_rest_and_shown_without_overlay() {
         let mut clock = Clock::new();
         let mut indicators = overlay();
-        assert_eq!(
-            clock.frame(&mut indicators, 0, false, false),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 0, false), Sample::HIDDEN);
         assert!(indicators.is_empty());
         assert_eq!(indicators.deadline(), None);
         assert!(indicators.set_overlay(false));
         indicators.scrolled(node());
         assert!(indicators.is_empty());
-        assert_eq!(clock.frame(&mut indicators, 0, true, false), Sample::SHOWN);
+        assert_eq!(clock.frame(&mut indicators, 0, false), Sample::SHOWN);
         assert!(indicators.is_empty());
     }
 
@@ -441,28 +361,19 @@ mod tests {
         let mut indicators = overlay();
         indicators.scrolled(node());
         assert_eq!(indicators.deadline(), None, "not stamped before a frame");
-        assert_eq!(clock.frame(&mut indicators, 0, false, false), Sample::SHOWN);
+        assert_eq!(clock.frame(&mut indicators, 0, false), Sample::SHOWN);
         assert_eq!(indicators.deadline(), Some(clock.at(500)));
-        assert_eq!(
-            clock.frame(&mut indicators, 499, false, false),
-            Sample::SHOWN
-        );
-        let start = clock.frame(&mut indicators, 500, false, false);
+        assert_eq!(clock.frame(&mut indicators, 499, false), Sample::SHOWN);
+        let start = clock.frame(&mut indicators, 500, false);
         assert_eq!(start.alpha.to_bits(), 1.0_f32.to_bits());
         assert!(start.animating);
         assert_eq!(indicators.deadline(), None, "frames drive the fade");
-        let middle = clock.frame(&mut indicators, 625, false, false);
+        let middle = clock.frame(&mut indicators, 625, false);
         assert!((middle.alpha - 0.5).abs() < 1e-6);
         assert!(middle.animating);
-        assert_eq!(
-            clock.frame(&mut indicators, 750, false, false),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 750, false), Sample::HIDDEN);
         assert!(indicators.is_empty());
-        assert_eq!(
-            clock.frame(&mut indicators, 800, false, false),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 800, false), Sample::HIDDEN);
     }
 
     #[test]
@@ -470,53 +381,44 @@ mod tests {
         let mut clock = Clock::new();
         let mut indicators = overlay();
         indicators.scrolled(node());
-        clock.frame(&mut indicators, 0, false, false);
+        clock.frame(&mut indicators, 0, false);
         indicators.scrolled(node());
-        assert_eq!(
-            clock.frame(&mut indicators, 400, false, false),
-            Sample::SHOWN
-        );
+        assert_eq!(clock.frame(&mut indicators, 400, false), Sample::SHOWN);
         assert_eq!(indicators.deadline(), Some(clock.at(900)));
-        assert_eq!(
-            clock.frame(&mut indicators, 899, false, false),
-            Sample::SHOWN
-        );
-        assert!(clock.frame(&mut indicators, 1000, false, false).alpha < 1.0);
+        assert_eq!(clock.frame(&mut indicators, 899, false), Sample::SHOWN);
+        assert!(clock.frame(&mut indicators, 1000, false).alpha < 1.0);
         indicators.scrolled(node());
-        assert_eq!(
-            clock.frame(&mut indicators, 1010, false, false),
-            Sample::SHOWN
-        );
+        assert_eq!(clock.frame(&mut indicators, 1010, false), Sample::SHOWN);
         assert_eq!(indicators.deadline(), Some(clock.at(1510)));
     }
 
     #[test]
-    fn flash_fades_in_holds_and_fades_out_once() {
+    fn a_first_drawn_area_is_hidden_and_leaves_no_state() {
         let mut clock = Clock::new();
         let mut indicators = overlay();
-        let first = clock.frame(&mut indicators, 0, true, false);
-        assert_eq!(first.alpha.to_bits(), 0.0_f32.to_bits());
-        assert!(first.animating);
-        let rising = clock.frame(&mut indicators, 250, false, false);
-        assert!((rising.alpha - 0.5).abs() < 1e-6);
-        assert_eq!(
-            clock.frame(&mut indicators, 500, false, false),
-            Sample::SHOWN
+        // The first frame of a window at rest reads no clock.
+        clock.recording += 1;
+        let first = indicators.sample(
+            &area(),
+            Frame {
+                now: None,
+                recording: clock.recording,
+                snap: false,
+            },
         );
-        assert_eq!(indicators.deadline(), Some(clock.at(1000)));
-        assert!(clock.frame(&mut indicators, 1125, false, false).alpha < 0.51);
-        assert_eq!(
-            clock.frame(&mut indicators, 1250, false, false),
-            Sample::HIDDEN
-        );
-        // A flash request for a shown indicator keeps its state.
-        indicators.scrolled(node());
-        clock.frame(&mut indicators, 2000, false, false);
-        assert_eq!(
-            clock.frame(&mut indicators, 2100, true, false),
-            Sample::SHOWN
-        );
-        assert_eq!(indicators.deadline(), Some(clock.at(2500)));
+        indicators.end_frame(clock.recording);
+        assert_eq!(first, Sample::HIDDEN);
+        assert!(indicators.is_empty());
+        assert_eq!(indicators.deadline(), None);
+        for milliseconds in [0, 250, 500, 1000, 1250] {
+            assert_eq!(
+                clock.frame(&mut indicators, milliseconds, false),
+                Sample::HIDDEN
+            );
+            assert!(indicators.is_empty());
+        }
+        assert_eq!(clock.frame(&mut indicators, 0, true), Sample::HIDDEN);
+        assert!(indicators.is_empty());
     }
 
     #[test]
@@ -525,89 +427,55 @@ mod tests {
         let mut indicators = overlay();
         // Hidden: the pointer over the strip shows nothing.
         assert!(!indicators.hover(Some(point(px(95.0), px(100.0)))));
-        assert_eq!(
-            clock.frame(&mut indicators, 0, false, false),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 0, false), Sample::HIDDEN);
         indicators.scrolled(node());
-        clock.frame(&mut indicators, 0, false, false);
+        clock.frame(&mut indicators, 0, false);
         // 17 pt strip along the right edge, the whole height.
         assert!(!indicators.hover(Some(point(px(82.0), px(150.0)))));
         assert!(indicators.hover(Some(point(px(84.0), px(150.0)))));
         assert_eq!(indicators.deadline(), None);
-        assert_eq!(
-            clock.frame(&mut indicators, 5000, false, false),
-            Sample::SHOWN
-        );
+        assert_eq!(clock.frame(&mut indicators, 5000, false), Sample::SHOWN);
         assert!(indicators.hover(Some(point(px(50.0), px(150.0)))));
-        assert_eq!(
-            clock.frame(&mut indicators, 6000, false, false),
-            Sample::SHOWN
-        );
+        assert_eq!(clock.frame(&mut indicators, 6000, false), Sample::SHOWN);
         assert_eq!(indicators.deadline(), Some(clock.at(6500)));
         // Leaving the window also releases the hold.
         assert!(indicators.hover(Some(point(px(90.0), px(10.0)))));
         assert!(indicators.hover(None));
-        clock.frame(&mut indicators, 7000, false, false);
+        clock.frame(&mut indicators, 7000, false);
         assert_eq!(indicators.deadline(), Some(clock.at(7500)));
         // Hovering a fading indicator shows it again.
-        assert!(clock.frame(&mut indicators, 7600, false, false).animating);
+        assert!(clock.frame(&mut indicators, 7600, false).animating);
         assert!(indicators.hover(Some(point(px(90.0), px(10.0)))));
-        assert_eq!(
-            clock.frame(&mut indicators, 7650, false, false),
-            Sample::SHOWN
-        );
+        assert_eq!(clock.frame(&mut indicators, 7650, false), Sample::SHOWN);
     }
 
     #[test]
-    fn reduce_motion_skips_both_fades() {
+    fn reduce_motion_skips_the_fade() {
         let mut clock = Clock::new();
         let mut indicators = overlay();
-        assert_eq!(clock.frame(&mut indicators, 0, true, true), Sample::SHOWN);
-        assert_eq!(
-            clock.frame(&mut indicators, 999, false, true),
-            Sample::SHOWN
-        );
-        assert_eq!(
-            clock.frame(&mut indicators, 1000, false, true),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 0, true), Sample::HIDDEN);
         indicators.scrolled(node());
-        assert_eq!(
-            clock.frame(&mut indicators, 2000, false, true),
-            Sample::SHOWN
-        );
-        assert_eq!(
-            clock.frame(&mut indicators, 2500, false, true),
-            Sample::HIDDEN
-        );
+        assert_eq!(clock.frame(&mut indicators, 2000, true), Sample::SHOWN);
+        assert_eq!(indicators.deadline(), Some(clock.at(2500)));
+        assert_eq!(clock.frame(&mut indicators, 2499, true), Sample::SHOWN);
+        assert_eq!(clock.frame(&mut indicators, 2500, true), Sample::HIDDEN);
         assert!(indicators.is_empty());
     }
 
     #[test]
-    fn an_undrawn_indicator_is_forgotten_and_noted_activity_without_a_clock_shows() {
+    fn an_undrawn_indicator_is_forgotten_and_a_removed_one_too() {
         let mut clock = Clock::new();
         let mut indicators = overlay();
         indicators.scrolled(node());
-        clock.frame(&mut indicators, 0, false, false);
+        assert_eq!(clock.frame(&mut indicators, 0, false), Sample::SHOWN);
         clock.recording += 1;
         indicators.end_frame(clock.recording);
         assert!(indicators.is_empty());
+        assert_eq!(clock.frame(&mut indicators, 10, false), Sample::HIDDEN);
         indicators.scrolled(node());
-        let unstamped = indicators.sample(
-            &area(false),
-            Frame {
-                now: None,
-                recording: clock.recording,
-                snap: false,
-            },
-        );
-        assert_eq!(unstamped.alpha.to_bits(), 1.0_f32.to_bits());
-        assert!(indicators.unstamped(), "the next frame stamps it");
-        indicators.begin_recording();
-        assert!(!indicators.unstamped());
-        assert_eq!(indicators.deadline(), None);
+        assert_eq!(indicators.deadline(), None, "not stamped before a frame");
         indicators.remove(node());
         assert!(indicators.is_empty());
+        assert_eq!(clock.frame(&mut indicators, 20, false), Sample::HIDDEN);
     }
 }
