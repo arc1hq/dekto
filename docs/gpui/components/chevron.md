@@ -1,0 +1,63 @@
+# Chevron mark
+
+A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`down`) or
+pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it.
+`tansy_gpui::retained::chevron` builds the marks and the round-capped stroke builder
+(`chevron::Stroke`) the date arrows share ([date picker](date-picker.md));
+`retained::paint::record_chevron` records them.
+
+## Measured targets
+
+An offscreen probe rendered NSComboBox and NSPopUpButton at regular size into 2x bitmaps
+(never key, so the inactive look; macOS 26.5.1):
+
+- NSComboBox: a 7.5 × 4.5 pt chevron (15 × 9 px) whose box is centred exactly in its
+  button, with whole-pixel edges (as CUA-3 measured on screen), the same enabled,
+  disabled, Light and Dark.
+- NSPopUpButton: an up over a down chevron, each 7.5 × 4.5 pt, centres 6 pt apart; a
+  pull-down draws one down chevron.
+- Stroke: 45 degree arms, a 1.45–1.55 pt stroke, round caps and join, about 14 pt² of
+  ink per chevron. Offscreen inks differ from on-screen ones, so the ink is what JS
+  declares.
+
+## Template
+
+Both marks are built once (`LazyLock`); paint only translates them. `MARK` has reach
+3.0 pt and half stroke 0.75 pt, so the box is exactly 7.5 × 4.5 pt; `PAIR_PITCH` is
+6 pt. Each chevron is 18 triangles tiled without overlap, because GPUI blends each path
+triangle over the last and an overlap would double a translucent ink. Cap and join
+vertices lie on the box's extreme points, so the path bounds are the true ink box, which
+is also the View's intrinsic size on auto axes (`chevron::intrinsic` through
+`layout::native_intrinsic`).
+
+## Placement on device pixels
+
+`chevron::path` centres the box in the content box and rounds its origin to whole device
+pixels, so at 2x the 15 × 9 px box lies on pixel edges as AppKit's does; drift from the
+centre is at most half a device pixel. `f32::round` breaks ties away from zero, so a mark
+at negative window coordinates (off screen) rounds the other way.
+
+AppKit places chevron boxes by no single rule, so each mark follows the control it
+imitates. NSDatePicker lays each arrow box 0.25 pt up and left of its half's centre at
+both sizes and scales, and the date arrows follow it (`stepper::DATE_BOX_SHIFT`,
+[date picker](date-picker.md#arrows-and-chevrons)); centring had put the Up box half a
+pixel low and the pair 19 px apart against AppKit's 20 (CUA-6). The NSPopUpButton pair
+and pull-down sit 0.5 px below the centre of their frame and a 1x ComboBox reads neither
+centred nor floored, so the mark keeps rounding: floor would lift a Picker whose centre
+lands on a whole pixel by one device pixel. At 2x the ComboBox and gallery Picker centre
+on half pixels, where both rules agree. The numeric Stepper's mitred ST-7 shape stays
+unchanged: no translation fits both its chevrons, so its Up/Down spacing, not its
+alignment, is the mismatch ([stepper](stepper.md#chevrons)). The evidence is Tansy's
+triangles through DP-FIX-7's 4x MSAA emulator against AppKit's coverage maps.
+
+## Paint and accessibility
+
+`Interest::CHEVRON` is a bit of the `NATIVE` mask, so Views without a chevron take no new
+branch ([paint loop](paint-loop.md#native-content)). The out-of-line `record_chevron`
+pushes one `PaintOp::Path` in the declared colour times the inherited opacity, after the
+background and before children and border, under the clip in effect, and nothing at zero
+opacity. The mark adds nothing to accessibility. Still to check on screen: antialiasing
+of the 1.5 pt stroke against AppKit at 1x and 2x (GPUI uses 4x MSAA for paths), the Dark
+inks, and whether the active pop-up's accent box and white chevrons should be built.
+
+Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7

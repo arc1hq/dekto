@@ -1,4 +1,4 @@
-//! Release CPU benchmark of the native tooltip (`docs/gpui.md`, tooltip section):
+//! Release CPU benchmark of the native tooltip (`docs/gpui/components/tooltip.md`):
 //! `cargo run --release -p tansy-gpui --features test-support --example tooltip_timing`.
 //!
 //! A binary of its own so that `render_timing` stays the same code as without these

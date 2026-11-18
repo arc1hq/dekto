@@ -1031,8 +1031,8 @@ fn consumer(
 }
 
 /// As `consumer`, with the adapter's view focus state given: macOS reports the view
-/// unfocused while the window is not key, and GPUI can leave it unfocused (docs/gpui.md
-/// workaround 13).
+/// unfocused while the window is not key, and GPUI can leave it unfocused
+/// (`docs/gpui/workarounds.md` §13).
 fn consumer_with_host_focus(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,

@@ -672,8 +672,8 @@ impl Surface {
 }
 
 /// The task that re-reads the caret settings. It lives in its own module because of
-/// codegen, not structure (PF-3, docs/gpui.md): spawned inline in
-/// `install_selection_colors`, it regrouped the crate's codegen units and cost
+/// codegen, not structure (PF-3, `docs/decisions/PF-3.md`): spawned inline
+/// in `install_selection_colors`, it regrouped the crate's codegen units and cost
 /// `paint::drain` a register-allocation draw, about 5% of a focus frame.
 mod caret_changes {
     use crate::application::Surface;

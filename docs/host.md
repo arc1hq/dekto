@@ -71,7 +71,7 @@ reply independently of event queue capacity. Promise resolvers stay on the JS th
 Completion is a later native task, after the current turn and its microtask drain.
 Fatal/shutdown takes precedence and discards pending resolvers/results. A runner
 quit or window close first resolves a pending alert `window_closed` and ends its
-sheet (`docs/gpui.md`, AL-5); shutdown may still discard that result. Completion
+sheet (`docs/gpui/components/alert.md`, "Window close and quit"); shutdown may still discard that result. Completion
 rotates with environment delivery and ordinary Events and can overtake queued node events:
 there is no total ordering or text-sealing guarantee between service tasks and
 node events. EventLog's ordering among node events is unchanged. The slot is
@@ -89,9 +89,9 @@ redefined afterwards, and if that setter throws, the Promise rejects with the th
 value instead of staying pending.
 The runner presents each accepted request as a native window-modal sheet through
 GPUI's `Window::prompt`; commits and alerts share one ordered command queue, so an
-alert never overtakes an earlier commit (`docs/gpui.md`, AL-2). A JS alert submitted during the native About sheet waits for About to close; closing the window or quitting instead dismisses that waiting alert as `window_closed`.
+alert never overtakes an earlier commit (`docs/gpui/components/alert.md`, "Ordering"). A JS alert submitted during the native About sheet waits for About to close; closing the window or quitting instead dismisses that waiting alert as `window_closed`.
 The public facade is
-`Alert.alert` / `Alert.show` (`docs/gpui.md`, AL-3).
+`Alert.alert` / `Alert.show` (`docs/gpui/components/alert.md`, "JS API").
 
 ### Heap exhaustion
 

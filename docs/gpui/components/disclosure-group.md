@@ -1,0 +1,23 @@
+# DisclosureGroup
+
+`DisclosureGroup` (`packages/tansy/src/disclosure.ts`) is JS-only: a Pressable header
+over retained `hidden` content, with no wire type of its own.
+
+`title` takes text or a React node (give a node an `accessibilityLabel`). `expanded`
+with `onExpandedChange` controls expansion; `defaultExpanded` (false) makes it
+uncontrolled; combining the two throws. `onExpandedChange` reports the requested boolean
+in either mode. `disabled` removes header press and focus and dims the header. `style`,
+`headerStyle` and `contentStyle` style the group and its two wrappers. `markStyle`
+styles the ▸/▾ mark Text, named like RadioGroup's `labelStyle`; unset, the mark sends no
+style and follows the system label colour, so an app that draws its own light surface in
+Dark sets a colour there, as on its title.
+
+The header is one focusable button with an accessibility-hidden text mark and declared
+`accessibilityState.expanded`; pointer, Space, Enter and assistive activation use the
+native press path ([button](button.md#activation-keys)). Children always mount, even
+when initially collapsed, and only the content wrapper's `hidden` changes, so React
+state and native input text survive. There is no lazy prop: one lifetime keeps state
+preservation predictable. Animated height is out of scope. The pinned AccessKit macOS
+adapter does not map `expanded`, so VoiceOver does not announce expanded or collapsed.
+
+Stage IDs: DISC-1, JSP-1

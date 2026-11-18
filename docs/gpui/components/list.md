@@ -1,0 +1,187 @@
+# List
+
+The native List: windowing, row placement and its per-pass memo, programmatic
+scrolling, commit-path hashing, content coordinates, the logical-row store and anchor
+restore. It lives in `retained/list.rs`
+(`Renderer::layout_list`, `PlacementMemo`, `RowWorkBudget`,
+`Renderer::place_list_scroll`), `retained/list_logical.rs` (`LogicalRows`) and
+`retained/list_index.rs` (`RowIndex`). Why JS mounts only rows near the viewport:
+[LIST-WINDOW](../../decisions/LIST-WINDOW.md). Related: [sticky](sticky.md), [list selection](list-selection.md),
+[scroll indicator](scroll-indicator.md).
+
+## Row work budgets
+
+Estimated (measured) lists share 32 intrinsic row computations per surface frame
+(`ROW_COMPUTATIONS_PER_FRAME`). Each visits at most 512 candidate rows and keeps at most
+512 ready islands per frame (`MAX_ADMITTED_ROWS`); skipped spans paint as placeholders.
+Fixed lists use declared extents and consume no computations; a fixed list with row
+metadata admits its focus, header, anchor, viewport and overscan rows under the same
+512 cap. Candidates are admitted in
+phase order and deduplicated before the cap: focus destination (including a held scroll
+target), sticky header (only on surfaces with row metadata), natural leading anchor,
+viewport, overscan. Viewport and overscan gathering are each bounded to 512. The
+candidate-order cache key includes the phase policy and the held destination.
+
+## Placement memo
+
+`PlacementMemo` lets a later phase of one `layout_list_set` pass skip re-placing a list
+whose inputs are unchanged, so a quiet frame places each window once. An entry is reused
+only while present, with equal index revision, window key (metadata identity, active
+sticky marker and occupied extent, mounted-index revision, geometry, offset, focus) and
+geometry bits, and with admission not full. The final phase also releases rows and
+requests continuations, so it skips only after a placement that kept no stale row and
+found every admitted row ready.
+
+Invalidation is per list, never surface-wide. A placement of list L reads only L's rows
+(slots, Taffy dirtiness, forced bounds), children and admission, and its remembered
+extents when windowed. The tree is immutable during a pass and `convert_styles` runs
+first, so inside a pass:
+
+- realizing, laying out or releasing a row of L, or placing L, drops L's entry and every
+  enclosing list's entry (a realization stops at nested lists and every row is its own
+  Taffy root; the nearest enclosing list is cached per pass, O(1) per level);
+- releasing a row also drops every list nested in it;
+- surface-cap eviction from L drops L's entry only.
+
+Outside a pass (commit-time releases), row work drops every entry, since a moved row's
+former parent may already be retired. All three skip paths (mounted measured, windowed
+measured, fixed sticky) replay the placement under `cfg(test)` and assert that nothing
+changed, restoring the memo and work counters afterwards; release builds return on a hit.
+
+## Programmatic scrolling
+
+`Renderer::prepare_list_scrolls` keeps the latest `ChangeSet::list_scrolls` target per
+list (`Renderer::list_scrolls`), across commits while the list is hidden. A request
+cancels its own list's pending or settling focus reveal and any Tab waiting on one of its
+rows. It never moves focus and posts no event. A scroll-only change set names no live
+node, so apply sets `a11y_dirty` itself. Destroying the list or removing its `list`
+config drops the request.
+
+It is consumed in the list's next `layout_list`, after splice restore, keyed anchor
+restore and the clamp, and before `reveal_list_row`: it replaces its own commit's anchor,
+and only a reveal native input started later can still move the list. The offset is
+absolute and `place_logical` clamps it:
+
+- `index`: `start - view_position * (viewport - extent) - view_offset`; starts include
+  leading padding, a hidden row starts where the next shown row does, an index past the
+  end aligns the last row, an empty list goes to 0;
+- `offset`: as given; `end`: `length - viewport`;
+- lists with `row_metadata` align through [`sticky_aligned`](sticky.md#programmatic-scrolling).
+
+Fixed lists solve exactly: one `rank` in `LogicalRows` (windowed) or one `logical_node`
+plus one prefix walk (mounted). A windowed request clears `last_posted`, so the frame's
+`list_range` posts without travel hysteresis; unmounted rows show as placeholders until
+JS answers.
+
+Measured lists hold `index` and `end` targets (`Focus::scroll_holds`, one `ScrollHold`
+per list, at most 24 bytes). While held, the two measured correction sites keep the
+target's screen position (or the end) instead of the leading row's; the mounted target
+joins focus-destination admission under the same budgets, while an unmounted one costs no
+tokens; and every pass that accepts measurements re-solves the target, including its own
+`view_position * delta_extent`, before placing rows. The hold ends
+(`Renderer::release_settled_list_scrolls`) when every window is ready and the target is
+mounted, and on `cancel_reveal` (wheel, primary press, focus change), a newer request, a
+splice, a `list` change, a mounted-list child change or destruction. A commit that only
+mounts rows keeps it. A hold whose target never mounts asks for no frames. With nothing
+waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes.
+
+`render_timing --list-scroll-only` runs the scroll-design shapes (index jumps on fixed,
+measured and sticky lists up to 1M rows, mounted scrolling, append-then-end) and fails on
+any bound, never on timing: tree visits per solve `2*ceil(log2 capacity)+5` fixed and
+`3*ceil(log2 capacity)+5` measured (sticky adds one marker query and up to three
+placements of at most six logical queries each); at most 3 sticky placements
+(`STICKY_PLACEMENTS`); exactly one range post per windowed intent, none for mounted
+lists; a hold settles within 16 continuation frames after its target mounts
+(`HOLD_SETTLE_FRAMES`); every frame within 32 measurements and 512 admissions. The
+runner's real-bundle test jumps through a List ref to row 500,000 of 1M and checks the
+exact 10,000,000-point offset.
+
+## Node-keyed hashing
+
+The list commit path keys its tables with `tansy_core::NodeMap` / `NodeSet`
+(`NodeIdState`): `RowIndex` positions, the renderer's `list_indices`, `windowed_lists`,
+`list_restores` and `estimated_lists`, a windowed list's `identities`, and the arena maps
+(`tansy_core::tree::Tree` and `retained::nodes::Nodes` field `ids`). Keys stay random per
+table because bundles choose node ids. std's SipHash is fast only when LLVM inlines it
+into each lookup, which unrelated code can flip; `NodeIdState` hashes the one word with
+straight-line code, so an O(n) rebuild costs the same either way. `rebuild_list_index`
+looks up windowed state once per rebuild. Convert other node-keyed tables when a profile
+shows them per row.
+
+## Content coordinates
+
+List content lengths, scroll maxima, offsets, anchors and wheel remainders use f64 logical
+points without a separate 2^24-point content cap. The row count and per-row extent bounds
+keep content below 2^50 points, including gaps and padding. Fixed, measured and windowed
+rows subtract their logical offset before narrowing to f32 device coordinates; paint, hit
+testing and accessibility consume those relative placements. Indicator ratios also stay
+f64 until their viewport-relative geometry is narrowed. Ordinary ScrollView geometry keeps
+its Taffy f32 content limit.
+
+## Logical-row store
+
+A windowed list's logical rows (`retained::list_logical`) are run-length chunks on the
+leaves of one summary tree, with empty leaves between chunks (a packed-memory array). The
+first measurement in a never-measured run densifies its 64-row window (`DENSE_ROWS`) by a
+local rewrite of that chunk and its two neighbours. Only one small aligned window of
+leaves moves to make room, so a measurement pass that opens k windows costs
+O(k (64 + log² C)) amortized for C chunks, whatever C is. Cap eviction finds the first and
+last evictable chunks through the tree and forgets them the same way. Two cases still
+rebuild the whole store in O(C): a batch that opens at least C / 16 windows
+(`MERGE_PASS_RATIO`), which is O(64k) anyway, and every commit with splices. A JS that
+prepends on every commit therefore pays one O(C) pass per commit, never one per
+measurement pass.
+
+The 4 MiB per-list and 16 MiB per-surface caps (`LIST_REMEMBERED_BYTES`,
+`SURFACE_REMEMBERED_BYTES`) bound real allocation. The charge is the heap of every Dense
+chunk's rows (5 bytes a row, `DENSE_ROW_BYTES`) plus 112 bytes a leaf (`LEAF_BYTES`): a
+64-byte `Option<Chunk>` slot and two 24-byte tree nodes. Leaves are counted as the
+allocated capacity, but at least 8/3 per chunk (`RESERVED_LEAVES / RESERVED_PER`). That
+floor is the hysteresis. A growth doubles the leaves at 3/4 full, which leaves 3/8 of them
+full, so after a growth the floor already covers them and the charge does not jump.
+Without the floor, one pass would forget a third of the remembered rows. A shrink only
+lowers the charge. A 1M-row scroll-through plateaus under the list cap
+(`a_million_row_scroll_through_plateaus_under_the_list_cap`).
+
+## Anchor restore across a commit
+
+Every commit edits the index in place: every range answer, every hide or unhide of a
+mounted row, every estimate change and every splice. Before the edit, the anchor restore
+reads everything it needs from the old rows: the old offset, the anchor row's old extent
+and the old start of the fallback row. While the index is still unedited, `PendingEdits`
+decides whether the anchor survives the commit's splices and stays visible, and otherwise
+which row is the fallback. It reads the commit's splice map, its sorted collapse edits (in
+rows after the splices) and the new estimate, in O((S + M)(log S + log C + 64)) for S
+splices and M edits.
+
+The fallback is the nearest old row after the anchor (else before it) that survives the
+splices and will be positive. With no survivor, the list keeps its current offset, clamped
+to `0 ..= max(0, total - viewport)` in the new content; an emptied list therefore lands at
+0. Inserted rows never qualify. Splices and edits keep every survivor's remembered extent
+and state, so the fallback is the nearer of two candidates:
+
+- the nearest survivor that is positive under its old visibility and the new estimate and
+  that no edit collapses. The search jumps over removed ranges and steps past rows the
+  edits collapse;
+- the nearest edit that unhides a survivor with a positive extent.
+
+Each value comes from the same call on the same index that a restore over a copy would
+make, so the offset is bit-identical to that restore. A seeded property test checks this
+over 200 to 1M rows, with commits that mix inserts, removals and moves (including of the
+anchor row) with collapse edits and estimate changes. Deriving the old start from the new
+one minus the edits' summed deltas would not be bit-identical: f64 sums depend on the
+summary tree's shape, which the edits change.
+
+No commit copies the index; a renderer test counts copies across mounts, hides, an
+estimate patch and splices.
+
+## Invariants
+
+- Nothing waits on JS; range requests are coarse and leave the frame through `App::defer`
+  ([workarounds §14](../workarounds.md#14-windowed-list-range-requests-leave-the-frame-through-appdefer)).
+- Per surface frame at most 32 intrinsic computations; per list at most 512 admissions.
+- Range requests use a coarse travel threshold, and a `tansy-js` test (`windowed_heap`)
+  bounds the JS heap while a 100,000-row list scrolls; see
+  [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
+
+Stage IDs: SC2, SC5, SCROLL-DESIGN, LBP-4, GPUI-NODEHASH, LC-6, LC-12

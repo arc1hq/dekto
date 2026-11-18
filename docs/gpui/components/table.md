@@ -1,0 +1,113 @@
+# Table
+
+A table is a View declaring `table` whose only split child is its column header and
+whose only list child is its vertical, fixed-extent body. Column widths are the
+header's pane sizes, so drags, priorities, `split_change` and `set_split_pane` are the
+[SplitView](split.md)'s. JS is `packages/tansy/src/table.ts` (`Table`, `TableText`,
+`TABLE_COLORS`). Native, the body follows the header in the same frame with no JS:
+`tansy_gpui::retained::table` (`mirror_tables`, `prepare_table_stripes`), the cell
+override `retained::layout::table_cell_style`, stripe colours
+`selection_colors::StripeColors`, and row naming
+`retained::a11y::lists::table_row_semantics`.
+
+## Cells and registry
+
+A `table_cell` View is active when its parent is a row (direct core child) of a list
+whose parent is a registered table; the shape rule makes that list the body. Every
+other cell (under a plain View, in a non-body list, nested in a cell, in a header pane,
+detached) is inert and keeps the app's style. Activity is re-evaluated at every style
+conversion, so registration never decides geometry.
+
+A table is registered while it declares `table` (`refresh_props`, beside splits); when
+it goes, its cells are restyled without the override. Cells are registered per table
+and column while active. Storage is O(realized cells), never O(rows). A commit, only
+while a table exists, marks a table dirty when its children or a child's `split` or
+`list` change, and restyles cells whose activity may have changed.
+
+## Column mirror
+
+After `layout_splits` and before `layout_lists`, `mirror_tables` reads each shown
+header's in-flow panes in child order (a collapsed pane is a zero-width column at the
+content end) from the header's content-box start, both edges rounded to device pixels
+as paint snaps them. A changed column restyles exactly its registered cells.
+
+The override places a cell absolutely at `left = x`, `width = w` from its row's
+padding-box start, filling the row's height. Native owns position, inset, width and
+its limits, height, margins and flex sizing; padding, border, alignment, overflow and
+paint stay the app's, across its own patches. Out-of-range columns are zero wide at the
+content end; a missing cell leaves a gap; child order does not matter. Only rows whose
+cell boxes changed recompute their island, and rows realized by scrolling convert with
+the current columns.
+
+Contract: header and body share one horizontal inset and rows have no horizontal
+padding or margin; breaking it misaligns pixels, never panics. A table inside a list
+row gets its columns one frame late (a frame is requested), and a header laid out in
+a row island is read as of the previous frame.
+
+Restyle bounds, enforced by `render_timing -- --table-only` (100,000 rows, 8 columns;
+timings observational): a drag tick does one O(header panes) read; an adjacent pair
+restyles 2 cells per realized row, and the header's `drag: "last"` makes divider k of C
+restyle C − k per row. A window resize restyles 1 cell per row under
+`columnResizing: "lastColumn"` (the last column holds 249 against 250) and every cell
+under `"uniform"`. Quiet frames restyle nothing.
+
+## AppKit inset style
+
+The JS Table draws only the macOS inset style, measured on `NSTableView` (macOS 26.5):
+
+- 10-point side gutters and 5 points above row 0 (`INSET_GUTTER`, `INSET_TOP`) are
+  padding on the header split and the body list, not on the table View, so the header
+  rule and the body's viewport and scroller reach the table's edges (container padding
+  put the scroller 9 points inward). The top space scrolls and is unstriped.
+- `headerHeight` (default 28) includes a 1-point rule, so the body starts 28 points
+  below the header top; 0 drops both. Header separators stop 6 points short of each end
+  (`RuledSplitView` with `divider_inset: 6`).
+- The table paints `controlBackgroundColor` (Light white, Dark RGB 30) unless the app
+  sets `backgroundColor`. `TableText` is one line, truncated, in `labelColor` (85%
+  black or white: RGB 39 over white, RGB 221 over RGB 30) under the app's `color`.
+  Header colours are `TABLE_COLORS`.
+
+Bundle budget: the test "Table adds at most 2,100 B gzip and leaves 0 B when unused" in
+`packages/tansy/src/table.test.ts` allows the 2,000 B design budget plus about 90 B
+for the inset style the Table owns. Apps that do not import Table pay nothing, and its
+runtime graph is React plus package files.
+
+## Stripes
+
+`alternatingRowBackgrounds` (wire `alternating: true`) paints one background per
+logical row at the row's border box, the selection fill's span, with the same
+`ROW_FILL_RADIUS` (6-point) ends: stripe and selection corners measured identical
+within 0.15 device pixels at 2x. Parity follows visible rank, so the first body row is
+even and hidden rows break nothing. Placeholders are striped, and below the last row
+stripes continue at `item_extent + gap` to the viewport end, as AppKit fills its clip
+view. Row boxes and the body's padding box keep stripes 10 points in from each edge.
+
+The palette ([appearance](appearance.md)) reads `alternatingContentBackgroundColors`
+in the window's appearance when it has exactly two convertible members, compositing
+odd over even so both are opaque (Dark's odd is white at 4.7%). Otherwise the measured
+pairs apply: Light #FFFFFF / RGB(244,245,245), Dark RGB(30,30,30) / RGB(41,41,41).
+
+`prepare_table_stripes` recomputes only when a body's stamp (list selection stamp
+minus selection revision, plus palette) changes: O(viewport rows) boxes, then rows
+past the end at most one per device pixel, so a hostile sub-pixel `item_extent` cannot
+loop long. `queue_sticky` records them under the selection fills and rows.
+
+## Accessibility
+
+Bodies keep the List's ListBox semantics ([list selection](list-selection.md)). An
+unlabeled row joins its active cells in column order as `Name: report.pdf, Size: 3 KB`,
+each title being the header pane's declared label or bounded summary. Empty cells add
+nothing; an empty title adds only the cell text; a row's own label wins. A row shares
+the `MAX_SUMMARY_NODES` (512) and `MAX_ACCESSIBILITY_TEXT_BYTES` (4,096) budgets,
+titles and punctuation included, cut at a character boundary. Titles are cached per
+table per snapshot; a title edit rebuilds one snapshot. Cell groups use their column
+title unless labelled. Placeholders stay unnamed and busy.
+
+## Invariants
+
+- Without tables: one `is_empty` test per commit, retired node, recording and frame
+  with splits, and one `Option` test per list in the paint hook; `TableCounters` and
+  `StripeCounters` stay zero. The per-node loop gains nothing.
+- Tests: `tests::table_layout`, `tests::table_paint`, `tests::table_a11y`.
+
+Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10

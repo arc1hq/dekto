@@ -1,0 +1,183 @@
+# Focus
+
+The shared native focus mechanism, in `retained/focus.rs` (`Renderer::group_entry`,
+`Renderer::group_key`, `Renderer::grid_destination`, `Renderer::pointer_focus`),
+`retained/a11y/actions.rs` (`accessibility_click`) and `retained/a11y/semantics.rs`.
+A component's own focus look and keys stay in its doc, for example
+[date picker](date-picker.md) and [stepper](stepper.md).
+
+## Focus groups are one Tab stop
+
+A View with `focus_group` is one native Tab stop. Entry picks, in this order:
+
+1. The declared entry cell, if the group declares `focus_entry` and that cell has a
+   stop (see [Declared entry cell](#declared-entry-cell)).
+2. The first eligible stop that declares `checked: true` or `selected: true`, in
+   forward tree order. Shift+Tab uses forward order here too.
+3. Otherwise the first member for Tab and the last member for Shift+Tab.
+4. An empty group is skipped, or focuses itself when its own `focusable` is true.
+
+Hidden subtrees, closed layers and unfocusable members are skipped. A nested group is
+one stop whose own selection is resolved only when entry reaches it. Tab from any
+member leaves its outermost group within the current blocking scope, with no JS
+round trip. One link walk serves nodes and group stops alike. Modal initial focus, tab-popover initial focus and pending
+List-row search use the same entry rule; menu navigation keeps its own node walk, and
+pointer and accessibility focus can still target single members.
+
+Entry visits mounted nodes only, so it cannot find a checked member in an unmounted
+List row. The selection scan and the fallback scan each visit a group's stops at most
+once, nested groups are resolved only during fallback, start normalisation walks the
+ancestors once, and leaving a group skips its subtree. Entry is therefore linear in
+the mounted subtree size; `tests::focus_group::thousand_member_entry_and_exit_have_linear_visit_counts`
+bounds it over 1,000 members.
+
+## Declared entry cell
+
+A group View may declare `focus_entry` (protocol v52), the position of one of its
+direct children. Hidden children and children with no stop still count as positions.
+`declared_entry` tries that cell first, for Tab and Shift+Tab alike, and takes its stop
+the way a grid takes a cell's stop (`cell_stop`): the cell itself, a nested group's
+entry, or the first stop inside it in forward pre-order. A position past the last
+child, or a cell with no stop (hidden, unfocusable, closed, passive), yields nothing,
+and the selection rule decides unchanged. Every entry path uses it: Tab, Shift+Tab, a
+scope that is itself a group, modal initial focus, and an arrow onto a nested group.
+
+`group_entry` reads the declaration once per entry. An undeclared group costs no extra
+visit; a declared one costs one visit per sibling hop plus the cell's stop walk, linear
+in the position. `tests::focus_entry::an_undeclared_group_costs_exactly_the_selection_walk_and_a_declared_one_its_position`
+pins 2 visits for a 1,000-member group selected first and 1,001 for one selected last.
+Plain sibling Tab (`tab_from`, `next`, `previous`, `can_focus`) never reaches
+`group_entry`.
+
+A change to `focus_entry` sets the existing `NodeChange::focus_group` bit, because the
+32-byte change record has no free bit. Its consumers, the cached accessibility snapshot
+rebuild and the selected-style ownership of the group's cells (re-owned once, O(cells)),
+never run per frame and invalidate neither layout nor paint. The calendar is the one
+user. Why it is a group-level position and not a per-cell flag:
+[CAL-ENTRY](../../decisions/CAL-ENTRY.md).
+
+## Arrow keys and automatic activation
+
+Declared groups take Left/Right for `horizontal`, Up/Down for `vertical`, and all four
+for `both`. Home/End go to the first or last eligible stop in every orientation.
+Repeated key-downs navigate and Shift takes part; Control, Alt, platform and function
+modifiers bypass group navigation. A key on an axis the group does not accept bubbles to
+the first accepting ancestor group within the blocking scope. A nested group is one stop
+and resolves its own entry when an arrow lands on it. TextInput, Slider and Stepper keep
+their editing keys (`is_editing_control`), and menu type-ahead and menu navigation run
+first. Arrows wrap only when the group declares `wrap`; at a no-wrap edge the key is
+consumed without a move or an activation. A move sets focus-visible and requests scroll
+reveal.
+
+With `activation: "automatic"` a move posts exactly key_down(old), blur(old),
+focus(new), press(new). The press is posted only when the destination is pressable and
+is not an editing control. Key-up keeps the original key-down
+target. The consumed-key branch skips Slider and input defaults and stops GPUI
+propagation, so a group key that lands on a Slider cannot also adjust its value.
+
+Navigation and activation need no JS responder. One ancestor walk plus one stop scan
+(nested entry scans are disjoint) keeps per-key work linear.
+`render_timing --group-keys-only` (Home/End) and `--group-tab-only` (entry and exit)
+time production dispatch at 10, 100 and 1,000 members; the timings are informational
+and the test visit counts are the bound.
+
+## Grid groups
+
+A `focus_group` with `columns` (protocol v47) is a grid, always with orientation
+`both`. Its cells are the group's direct children, counted as positions even when
+hidden or without a stop. `group_key` keeps the node its walk up to the group came
+from, which is the current cell. `grid_destination` handles the four arrows; Home/End
+fall through to `group_destination` unchanged.
+
+The target is `columns` cells away for Up/Down and one cell for Left/Right, reached by
+sibling steps and probed with `cell_stop`. A target past the grid's ends consumes the
+key without a move, because the cells between would be a sideways move in the row
+(Mar 3 Up would land on Mar 1). A target inside the grid with no stop walks back towards
+the current cell and takes the first cell that has one, as AppKit clamps (DP-0); if
+none has one, the key is still consumed and focus stays. Only Left/Right from the first
+or last cell wrap, and only with `wrap` (`grid_wrap`).
+
+Every sibling step and probe is counted in `focus.visits`.
+`tests::focus_group::grid_navigation_visits_are_linear_in_columns` bounds a key at
+4 × (`columns` + depth) visits over 1,000 cells, sparse grids included.
+`render_timing --calendar-keys-only` (`gate_grid_key`) gates the same bound (depth 3)
+and one drawn frame per key on a 42-cell grid and on 1,000-cell grids of 7 and 100
+columns.
+
+## Focus-group accessibility
+
+A published node with `focus_group.orientation` `"horizontal"` or `"vertical"` carries
+that AccessKit orientation; `"both"` and an absent group leave it unset. This runs on
+the common realised and estimated node semantics path, so it covers groups in List rows
+outside the layout window. The focus declaration infers no accessibility role. A
+focus-group-only patch invalidates the snapshot through `NodeChange::focus_group` in
+the renderer's live-change invalidation and does no style conversion, paint, layout write or text work; replacing or resetting the
+orientation rebuilds the snapshot, so no old orientation survives in the quiet-frame
+cache (`retained::a11y` test `focus_group_only_patches_rebuild_only_the_cached_snapshot`).
+
+The pinned macOS adapter (`accesskit_macos-0.26.3/src/node.rs`) maps RadioGroup to
+AXRadioGroup (line 147), RadioButton to AXRadioButton (57), TabList to AXTabGroup (166)
+and Tab to AXRadioButton (165) with subrole AXTabButton (276). AXValue reads `toggled`
+for a radio's checked state (324–326) and `selected` for a tab (327–331). Orientation
+maps to AXOrientation (610–619); `accesskit_consumer-0.38.0/src/node.rs:570–578`
+supplies horizontal for a TabList with no orientation, so a TabList under `both` reads
+horizontal and other roles read unknown. The adapter reads neither `position_in_set`,
+`size_of_set` nor the `radio_group` relation, and Tansy publishes none of them.
+
+Radio and tab items must declare their accessible labels: the consumer does not derive
+them from contents. `retained::a11y::semantics` test
+`focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer` covers both
+role pairs, all three orientations, checked or selected state and child order.
+
+## Assistive press focuses its target
+
+An AccessKit Click on a `press` node that can take focus (focusable, shown, in the
+current focus scope) moves focus to it before the press is queued.
+`accessibility_click` calls the pointer path itself, `Renderer::pointer_focus`, with
+the target as the hit, so eligibility, the single blur and focus pair, and leaving
+focus-visible off are the pointer's own rules. The blur and focus events queue before
+`press` in the same ordered queue, so when JS opens a popover from that press,
+`prepare_modal_focus` records the pressed node as the return target and closing returns
+focus there (`tests::accessibility::click_opening_a_menu_makes_its_trigger_the_return_focus_target`,
+the MENU-S10 defect).
+
+A `press` node that cannot take focus leaves focus where it is. A TextInput takes
+keyboard-visible focus with reveal. Slider and Stepper Click is not a press.
+Revalidation (`actionable`) is unchanged. The Click does not set the last input to
+Pointer (`focus.last_input`), so a newly opened menu's initial focus still follows what
+the user last did.
+
+## Primary presses without a focus destination
+
+When no eligible hit ancestor accepts focus (`pointer_focus_target` returns `None`), a
+primary press keeps both the current focus target and its focus-visible state. Empty
+background, hover-only Views and unfocusable press targets therefore emit no Blur or
+Focus and do not restyle the retained focus. The last input still becomes Pointer, and
+pending Tab traversal and focus reveal are cancelled.
+
+Two native selection gestures take the responder explicitly, and an eligible hit
+ancestor wins over both. A valid selectable-Text start clears retained focus, so Text
+Copy, Select All and active emphasis work; invalid or occluded Text hits never take the
+responder. A selectable-list row or background found only by geometry focuses its
+eligible list; an ineligible list keeps the prior focus.
+
+Modal restoration, explicit accessibility Blur, focus invalidation, context presses,
+popover dismissal and divider drags keep their own rules. Presses still settle
+composition before dispatch. A SearchField cancel press keeps the field's focus and
+edit routing ([search field](search-field.md)). Apps that relied on a background click
+to blur and commit an edit must use an explicit commit action or move focus to an
+eligible responder; there is no wire prop for this.
+
+## Invariants
+
+- No focus-group key, entry or activation waits on JS or reads unmounted List rows.
+- Entry is linear in the mounted subtree; a declared entry is linear in its position.
+- A grid key costs O(`columns`) visits, never a scan of the group.
+- No group keeps state between keys: no remembered member, map or member vector.
+- Tab never activates.
+
+Not verified on screen: VoiceOver and Accessibility Inspector acceptance of group
+roles, orientation and labels (SEG-6), and a real VoiceOver AXPress (the tests drive
+`application::accessibility_action`).
+
+Stage IDs: AX-PRESS-FOCUS, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10

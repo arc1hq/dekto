@@ -1,0 +1,156 @@
+# SplitView
+
+`SplitView` lays out panes along a row or column with draggable dividers. Native owns
+every live pane size; JS declares ranges and initial state, sends commands and
+observes snapshots. JS is `packages/tansy/src/split-view.ts`. Pane state is in
+`tansy_core` (`PaneState`, `SplitPane`, `SplitChange`); layout, dividers, drags and
+snapshots are `tansy_gpui::retained::split` (`layout_splits`, `SplitLayout`,
+`dividers`, `press_divider`); divider accessibility is `retained::a11y::dividers`. The
+wire is the protocol's Version 35 section. A [table](table.md) header is a split.
+
+## Declarations
+
+`SplitView` renders a View carrying `split`, each `SplitView.Pane` one carrying
+`split_pane`, both defaulting to `overflow: "hidden"`. Declarations are canonical
+(wire defaults omitted, so the default split is `{}` and an equal render sends
+nothing). `defaultSize` and `defaultCollapsed` (or an initial `collapsed`) are read on
+mount only. A changed range, priority or flag patches the whole `split_pane` with the
+mount-time initial state. The default divider is 15% black, or 15% white when
+`useColorScheme()` is dark, so a scheme change patches `split`.
+
+Render-time validation throws before a batch exists: direction, thickness `0..=64`
+(default 1), hex colour, sizes `0..=2^24`, `maxSize >= minSize`, integer priority
+`1..=999`, booleans, a nonempty `id`, not both `collapsed` and `defaultCollapsed`.
+Development builds warn on duplicate ids and on main-axis sizing styles native
+overrides (`width`/`height` along the split, their min and max, flex keys). The
+component imports only React and the reconciler host.
+
+## Commands
+
+`collapsed` is a command on change, not a controlled prop: when it changes to a value
+other than the last observed state, the pane sends one `set_split_pane {collapsed}` and
+records it as observed. Observed state is the later of the last native report and the
+last JS command; a report-only state would go stale on an unsubscribed split and drop a
+later command, and the rule keeps a command's echo from calling `onCollapsedChange`.
+
+Ref methods (`setPaneSize`, `setPaneCollapsed`, `togglePane`) use the List scroll
+mailbox: calls merge into a per-pane pending command sent at commit. All commands for
+one pane in a batch, a same-commit prop change included, merge into one
+`set_split_pane` after the creates and patches, because core rejects a second
+(`split_requests`). Ref commands are sent even when equal to the observed state, which
+can be stale. An unknown id warns; a pane destroyed before commit drops its command.
+
+## Layout
+
+Visible in-flow panes use their stored size as flex basis, their declared min and max,
+and zero main-axis margins; cross-axis styles stay. Hidden and collapsed panes are
+detached but keep layout nodes and return sizes. Absolute children are overlays.
+
+Panes without a stored size share remaining space equally. Otherwise the lowest
+holding priority absorbs a resize in proportion to stored sizes. Commands, revealed
+panes and dragged panes form the top tier (1000), keeping their size while siblings
+absorb the change. A tier that hits its limits is frozen at Taffy's result and the next
+is promoted. All splits, nested ones included, share `MAX_SPLIT_PASSES` (3) extra root
+computes per frame; remaining tiers continue next frame. Pinning every pane makes one
+tier that Taffy scales together, so a reset requests all panes but one.
+
+Readback never changes the tree revision or rewrites Taffy bases in a steady frame, so
+equal inputs keep the cached result; input changes rebase before layout, so nested
+splits resize together.
+
+## Dividers
+
+Each frame paints one divider per gap between consecutive in-flow panes, after the
+panes, in `divider_color` at the split's accumulated opacity under its children's
+clip. Zero thickness or a transparent colour paints nothing. `divider_inset` points are
+removed from both cross-axis ends of the fill (nothing paints once twice the inset
+reaches the extent).
+
+Each divider records an occluding pointer band at least `DIVIDER_BAND` (7 points)
+wide, centred on the gap, spanning the full cross extent, above the panes and below
+later layers. A collapsed first or last pane leaves a band at the content edge, a grip
+that drags it back out; a collapsed middle pane has none. Row bands show
+`ResizeLeftRight`, or `ResizeRight`/`ResizeLeft` at the minimum or maximum position;
+column bands `ResizeUpDown`, `ResizeDown`, `ResizeUp`. A pane that can still collapse
+is never at that limit. A held drag requests its cursor window-wide.
+
+## Drags
+
+A primary press on a band starts a native drag before the press would focus, press,
+select a row, start a text selection or arm a reorder, so it does none of these
+(`press_divider` runs before `press_disclosure` and `press`). The press changes no
+size, and no JS runs during the drag.
+
+`SplitLayout::trade` maps a band to the two panes a move resizes; drags, cursors,
+Splitter values and ranges and accessibility actions all read it. The pair keeps its
+combined span, so other panes keep their exact size; each pane clamps to its limits
+and nothing cascades.
+
+- `drag: "adjacent"` (default): the band's own panes. A collapsible pane collapses once
+  it would fall under half its minimum, keeping its return size; the other takes the
+  span up to its maximum. Coming back past that point in the same drag restores it at
+  its minimum.
+- `drag: "last"`: the pane before the divider and `SplitLayout::last`, the last in-flow
+  pane when the bands were built. Nothing collapses. Edge grips keep their adjacent
+  pair and only restore, at the minimum on the first move. The panes between the pair
+  become the lowest flexible tier and, with zero residual, keep their bases.
+
+`drag` and `divider_inset` have no public prop; the internal `RuledSplitView` sets them
+for the Table header.
+
+Moves write native pane state and pin the pair, so container resizes go to other
+panes. Any button release ends the drag and owes a final `active: false` snapshot, as
+do a move without the primary button, a press during the drag and cancel-held-press
+(deactivation, alert sheets). A commit that destroys, detaches or hides the split or a
+pane, removes the declaration or resets a pane ends it silently.
+
+## Snapshots
+
+`split_change` is posted at the end of layout's split resolution, never from pointer
+or action handlers. Each split keeps its last observed snapshot: panes in child order
+as `{node, size, collapsed}` (a collapsed pane reports its return size; hidden and
+absolute children are not panes). A shown split posts when the pane list, a collapsed
+state or a size (by more than 0.01 pt) differs, which covers drags, resizes, effective
+requests, collapse, hide and unhide. Moves within one frame post one snapshot, and the
+transport's latest channel keeps only the newest per split.
+
+`active` is true while a pointer drag is held; the frame after a release posts
+`active: false` even if nothing changed; a move and release within one frame post only
+that final snapshot. Nothing posts for a first resolution, a no-op request, a hidden or
+detached split (an owed release snapshot is dropped) or an unsubscribed split, which
+still updates its observation, so subscribing later posts nothing until something
+changes. Destroying a split retires its channel (`ChangeSet::retired_channels`),
+dropping values the transport holds.
+
+JS subscribes when `onPanesChange` is set or any Pane (registered through context, so
+wrapped or conditional Panes count) has `onCollapsedChange`; an interest change patches
+`split` in the next commit. Snapshots route to the split View even while it is hidden.
+For each listed pane of the split it records the state under the pane's `id` and its
+observed collapsed state, then calls `onCollapsedChange` per change, then
+`onPanesChange(panes, {active})`. `panes` has a null prototype.
+
+## Accessibility
+
+Each divider between two in-flow panes publishes a synthetic `Splitter`, keyed by
+(split, ordinal) in its own hash domain, between its panes (pane 0, divider 0, pane 1,
+…). Grips publish nothing. Bounds are the pointer band; orientation is vertical in a
+row split; the value is the position in points from the content-box start; min and max
+are the positions reachable without collapsing.
+
+Increment and Decrement move `DIVIDER_STEP` (10 pt); `SetValue` moves to a position.
+Each runs the drag arithmetic once with both panes pinned, clamps, never collapses, and
+the next resolution posts one `active: false` snapshot. A request is a no-op when the
+split is not shown, actionable or painted in the latest frame, the ordinal is out of
+range, a neighbour is no longer an in-flow pane with native state, or the target is not
+finite. Click and Focus are consumed so GPUI cannot synthesize a press. Size changes
+mark values stale and a quiet frame rewrites them in place, as for sliders.
+
+## Invariants
+
+- Steady frames allocate nothing; snapshots cost O(children) per split per layout.
+  Without splits each hook (layout entry, move, press, cursor, release) is one check.
+- The split flag shares an existing mask test in the per-node paint loop; a separate
+  per-node test is not allowed ([paint loop](paint-loop.md)).
+- Tests: `tests::split`, `tests::split_drag`, `tests::split_a11y`.
+
+Stage IDs: SV-3, SV-4, SV-5, SV-6, SV-7a, TB-9

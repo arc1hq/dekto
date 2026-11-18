@@ -2,7 +2,7 @@
 //! its knobs: hidden at rest, shown at once while content scrolls, held for a short
 //! delay after the last scroll, then faded out. A scroll area that appears shows
 //! nothing until it scrolls: on screen, `AppKit` shows no knob when a scroll view or its
-//! window first appears (docs/gpui.md, SC-2).
+//! window first appears (`docs/gpui/components/scroll-indicator.md`, SC-2).
 //!
 //! Only indicators that are not hidden have state, so a window at rest keeps this map
 //! empty, reads no clock for it, arms no timer and requests no frame. The alpha of an
@@ -12,11 +12,11 @@
 //! out by the surface's timer (`Surface::arm_indicator_timer`); frames are requested
 //! only while an alpha moves.
 //!
-//! The timings were read from `AppKit` itself, without a screen (docs/gpui.md, "Overlay
-//! scroll indicators hide at rest"): `NSScrollerImpPair` asks for the knob alpha 1 with
-//! duration 0 when content scrolls, asks for alpha 0 with duration 0.25 s 0.5 s after
-//! the last scroll (or after a scroll gesture ends). The sampled fade is S-shaped, about
-//! half way at its midpoint.
+//! The timings were read from `AppKit` itself, without a screen
+//! (`docs/gpui/components/scroll-indicator.md`, "Show, hold and fade"):
+//! `NSScrollerImpPair` asks for the knob alpha 1 with duration 0 when content scrolls,
+//! asks for alpha 0 with duration 0.25 s 0.5 s after the last scroll (or after a scroll
+//! gesture ends). The sampled fade is S-shaped, about half way at its midpoint.
 use gpui::{Bounds, Pixels, Point};
 use std::{
     collections::HashMap,

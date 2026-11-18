@@ -2387,7 +2387,8 @@ fn record_input(
     let mut indicator_alpha = 0.0;
     let mut offset = Pixels::ZERO;
     // Borrowed, not copied: this is inlined into `drain`, where a copy cost about 30
-    // more stack reloads and 5% on a focus frame of plain Views (PF-2, docs/gpui.md).
+    // more stack reloads and 5% on a focus frame of plain Views (PF-2,
+    // `docs/decisions/PF-2.md`).
     if let Some(scroll) = state.scroll.as_deref() {
         let clip = outer.unwrap_or_else(|| traversal.hits.viewport());
         traversal

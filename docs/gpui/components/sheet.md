@@ -1,0 +1,180 @@
+# Sheet
+
+A `Sheet` is an in-window, window-modal panel: a root layer that Tansy draws itself,
+centred over a grey wash, as macOS 26 draws an alert sheet. It is not an AppKit sheet.
+The JS component is `packages/tansy/src/sheet.ts`. Native placement and the backdrop
+are `tansy_gpui::retained::sheet` (`place`, `clip`, `backdrop`, `SHEET_MARGIN`), the
+size cap `retained::layout::sheet_style`, the cold paint path
+`retained::paint::place_sheet`, and motion `retained::animation`. Native AppKit alerts
+are a separate component ([alert](alert.md)).
+
+## Lifecycle and blocking
+
+A sheet shares the modal visual lifetime executor and the topmost blocking scope with
+modals. Entry starts on first draw and completes after 250 ms ease-out; exit starts at
+apply with a 200 ms ease-in deadline. The surface timer posts `dismiss` without drawing
+and notifies the surface to remove the exit image. Reduce motion snaps, reopening
+cancels the dismissal, detach and destroy cancel the lifetime, and mounting closed
+emits neither lifecycle event. Focus closes at apply and follows the shared
+initial-focus, Tab-wrapping and return-chain rules ([focus](focus.md)). A closed sheet
+invalidates popover anchors and is excluded from visibility and focus traversal.
+
+Escape and ⌘. cancel the topmost blocking layer after its focused node's key-down, by
+the cancel-key rule in [protocol](../../protocol.md#layers-v20) (`focus::layer_cancel`);
+a reorder session suppresses it. Outside presses and window deactivation do not request
+a sheet's dismissal.
+
+### Reduce motion without activation
+
+`Surface::refresh_layer_motion` reads the Reduce motion preference at most once per
+batch, before the modal clock is prepared and renderer changes apply, when the batch
+creates, re-declares, attaches or detaches a layer whose final declaration has entry
+or exit motion: a sheet, or a modal with `fade` or `slide`. Closing counts, so an exit
+never arms from a stale flag; re-attaching an open layer counts, because it starts a
+new entry with an unchanged declaration. A modal with `none`, a popover (menus and
+Picker lists included), the native tooltip and a batch that touches no animated layer
+cause no read. No render path reads AppKit. Window activation remains the refresh
+point for style transitions and ActivityIndicator ([appearance](appearance.md)).
+
+## Layout and placement
+
+The sheet layer View is the panel. `layout::sheet_style` takes it out of the root's
+flex flow like a popover (absolute, auto insets, zero margin, no grow or shrink, auto
+basis, no `align_self`) and caps the maximum size to the window minus `SHEET_MARGIN`
+(20 points) on every side. A declared width, height and minimum are honoured; a
+declared maximum (a percentage resolves against the window) is lowered to the cap;
+declared margins, insets and position are ignored. The cap uses the window size the
+frame lays out at, which `Renderer::prepare_sheet_layout` records before styles are
+converted. A size change restyles every sheet, so a resize costs the one compute the
+new size needs anyway. `SHEET_MARGIN` is an in-window policy, not a measured native
+value: the measured native sheet never reached a window edge.
+
+Placement follows the measurement of macOS 26 sheets, not a titlebar attachment.
+`sheet::place` centres the laid-out border box in the window content area on both
+axes, never closer than the margin to the top or left edge, rounded to whole device
+pixels. It runs every frame from the current layout, so a resize re-places the panel
+in that frame with no JS and no continuation frame. A panel whose declared minimum
+exceeds the cap starts at the margin. The subtree paints and takes hits inside the
+window minus the margins (`sheet::clip`, pushed at the layer), so an oversize panel, or
+content overflowing a capped one, is clipped there.
+
+## Paint and hits
+
+Sheets take the cold root-layer path shared with popovers and modals
+([window](window.md#root-layer-order)). For a drawn sheet, `place_sheet` records, in
+order: a full-window backdrop quad in the appearance's wash at alpha
+`wash alpha × backdrop sample` (nothing at zero); the full-window input barrier
+(`HitIndex::sheet_backdrop`); the panel, as a pinned visit at the placed origin. The
+pinned path moves painted bounds, hits and descendant geometry together, so Lists,
+sticky headers, anchors and focus reveal see the placed panel. There is no exterior
+shadow, because the measured native sheet has none. `record_node` has no sheet call or
+branch.
+
+The barrier is a region with its own role (the `Backdrop` hit role) that occludes every
+region and wheel container below it. Hover, presses and context-menu presses resolve on
+it to nothing: outside the panel the cursor is the arrow, and a press posts no event,
+moves no focus, requests no close and opens no menu. A sheet's motion sample therefore
+never asks the per-node loop for the modal occluder (`ModalSample::occludes` is false
+for sheets).
+
+### Wash colour
+
+The wash is cached in `SelectionColors::sheet_backdrop`, resolved from GPUI's
+`Window::appearance` with the native selection colours; its appearance subscription
+notifies on a wash change alone, and nothing per node or per frame calls the platform.
+Light is `#aaaaaa` at alpha 0.6, an exact match of the measured native wash. Dark is
+black at alpha 0.55: a least-squares fit through the origin of the measured Dark
+samples (`dimmed = original × (1 − alpha)`) gives 0.5481 across all nine channels. The
+saturated blue sample differs by up to eight levels, so Dark is an approximate fit, not
+exact native compositing.
+
+## Motion
+
+Motion is opacity and backdrop only: the panel fades with `opacity = shown`, the wash
+with `backdrop = shown`, with no translation, and fade frames do no layout compute and
+no restyle. There is no scale animation because the pinned GPUI cannot scale a painted
+subtree: `Quad` and `PolychromeSprite` have no transform
+(`crates/gpui/src/scene.rs:535-544`, `scene.rs:749-758`), `Window::paint_glyph`
+inserts every glyph sprite with `TransformationMatrix::unit()`
+(`crates/gpui/src/window.rs:5132`, `:5142`), and only `paint_svg` takes a
+transformation (`window.rs:5235-5241`). Scaling text would need a reshape every frame.
+`render_timing --sheet-only` draws a mid-entry fade frame and a quiet frame of a 300 by
+200 sheet over 5,000 siblings, and fails unless they draw a partial and a full
+backdrop.
+
+## Initial focus
+
+A sheet's initial focus on a TextInput, an editing destination that keeps
+keyboard-visible focus with reveal ([focus](focus.md)), is marked focus-visible instead
+of inheriting the opener's hidden focus visibility, as an AppKit `NSTextField` in a
+sheet shows its ring without a keyboard event. Initial focus on buttons, modal layers
+and popovers is unchanged.
+
+## Accessibility
+
+The sheet layer publishes `Role::Dialog` with the modal flag, through the same code as
+modals; a declared `dialog` or `alertdialog` role wins and keeps the flag. Bounds are
+the placed panel's border box: `a11y::Snapshot::queue_layer` (the root-layer path
+popovers use) queues a sheet at the root's child origin moved by `sheet::place`, with
+its subtree clipped to `sheet::clip`, exactly as paint does. Both read the current
+layout and the window size it used, never the motion sample, so a sheet mid-fade
+publishes its final rectangle, descendants publish at their placed positions, and an
+oversize panel publishes the part inside the margins. Every input is in the snapshot cache key (layout generation, surface bounds,
+scale), so sheets need no per-frame record like popovers' anchor check. While the sheet
+is the topmost blocking layer, the root publishes only it and the shown layers after it
+(the modal rule). A closed sheet is concealed at apply, so the page returns at
+`open: false` and dismissal alone changes nothing published.
+
+Development builds warn "Sheet: set accessibilityLabel so assistive technology can name
+the sheet" for an unlabelled sheet layer; production strips the warning.
+
+## Close Window gate
+
+`Renderer::sheet_presented(tree)` is true while some rooted sheet layer that is not
+declared hidden is open, or is closed and still in its exit fade (`dismiss` not yet
+posted). It is O(root layers) and reads only committed layer state and the motion
+deadlines, on the GPUI thread. `Surface::window_items` withdraws Close Window (⌘W)
+while it holds, read at render. Restoring at `dismiss` rather than at `open: false`
+follows AppKit, where the window cannot close until the sheet has ended and been
+ordered out; during the exit fade the wash still covers the window.
+
+The rule is "a sheet is presented", not "the topmost blocking layer is a sheet": a
+Picker menu or an Alert opened inside a sheet keeps ⌘W withdrawn, as an attached sheet
+does in AppKit, and a modal or popover alone does not withdraw it. About, Minimize, Zoom
+and the Edit menu are unaffected (a sheet's text fields keep Cut, Copy and Paste). The
+opening commit, the closing commit and the dismissal timer each notify the surface, so
+the next render refreshes the item; Close Window's action also rechecks the committed
+renderer state and the alert flag when it runs, for a sheet-opening commit not yet
+rendered.
+
+## Close button
+
+The same `Surface::window_items` update reconciles the window's red close button with
+`sheet_presented`, even without an application menu. It starts enabled, is disabled
+once at presentation and restored once at dismissal (after the exit fade). Quiet and
+fade frames make no platform call. A hidden sheet, a modal or a popover alone leaves
+it enabled; a Picker or modal above a sheet does not release it; overlapping sheet
+lifetimes do not flicker. `appkit::close_button_enabled` finds the window by identity,
+does nothing for GPUI test windows, changes only
+`standardWindowButton(CloseButton).setEnabled` (never the yellow or green control) and
+never runs from layout, prepaint or paint.
+
+While `alert_open` holds, AppKit owns the button through its real NSAlert sheet: Tansy
+makes no chrome call and forgets its remembered value. The first render after the alert
+ends reconciles again, because AppKit may have re-enabled it: disabled if a Tansy sheet
+remains, enabled if none does, so a sheet that opens or finishes dismissing under the
+alert cannot override AppKit's control. Window removal and Quit follow
+[alert](alert.md#window-close-and-quit) and need no enabled write: the Surface and its
+native window are disposed together and never reused, and a new Surface starts enabled.
+
+## Invariants
+
+- A surface with no sheets takes no sheet path in any frame (`Sheets::is_empty`).
+- Placement, clip and accessibility bounds come from the same layout and window size,
+  so painted, hit and published rectangles agree, including mid-fade and after a
+  resize.
+- Fade frames run no layout compute and no restyle; no per-frame platform call.
+- Nothing outside the panel receives hover, cursor, press or context-menu input while
+  a sheet is drawn.
+
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS

@@ -1,0 +1,138 @@
+# Picker
+
+`Picker` (`packages/tansy/src/picker.ts`) is a controlled single-choice pop-up button,
+like NSPopUpButton. The closed control is a `Pressable` trigger declared
+`accessibilityRole: "combobox"`. The open list is a [Menu](menu.md) (`AnchoredMenu`)
+anchored to the trigger itself, so placement, initial focus, navigation, type-ahead and
+dismissal are the native menu's. Picker adds closed type-select in JS. No native, wire
+or protocol code is specific to Picker; the trigger's accessibility uses the general
+value publication in `crates/tansy-gpui/src/retained/a11y.rs` `describe`.
+
+## Items and selection
+
+Children are `Picker.Item` elements with `label` (string), `value` (string or finite
+number, unique within the Picker) and `enabled` (default true). `null`, `undefined` and
+booleans are skipped, as React skips them. Any other child, at any array depth, throws a
+`TypeError`, including functions and symbols, which React's visitor would drop silently.
+`Picker.Item` rendered outside a Picker throws. `selectedValue` picks the item whose
+label and checked state are shown; no match shows `placeholder`.
+`onValueChange(value, index)` is called only for a different enabled choice, with the
+zero-based item index, and the owner decides whether to apply it. `enabled: false` on
+the Picker removes the trigger's press and focus.
+
+Items are parsed once per `children` reference (`useMemo`). A render that throws caches
+nothing, so bad children throw on every render. Arrays, elements and primitives are
+walked directly; only other objects (portals, lazy, iterables) go through React's
+`Children.forEach`, which costs several times the item checks in QuickJS. Values are
+indexed in two maps. Number values are keyed by their string form, because QuickJS-NG
+hashes a number key from its float64 bits so small integers share a few buckets, which
+makes integer keys quadratic. The string form is unique per number and maps `-0` and `0`
+to one key, as `Map`'s SameValueZero does. A closed Picker builds no menu rows.
+
+## Opening
+
+A press on the trigger (pointer, Enter, Space), or Up or Down while it is focused, opens
+the menu at `"bottom-start"`, offset 2, at least as wide as the trigger, with
+`initial_focus: "checked"`, so the selected item is focused and revealed as in a native
+pop-up button (see [menu](menu.md#initial-focus)). Choosing an item calls
+`onValueChange` if the value differs, then closes; the menu also closes on
+`request_close` like any menu.
+
+## Closed type-select
+
+A focused, enabled, closed Picker handles printable JS `key_down` events itself, using
+the host's monotonic `performance.now()`. The next enabled item whose lowercase label
+starts with the prefix is selected without opening; the scan starts after the current
+selection and wraps, or at item zero with no selection. The prefix rules match the
+[menu's](menu.md#type-ahead): Shift and repeats participate, Control, Option, Command
+and Fn bypass matching, a key equal to the whole one-character prefix restarts it, and a
+longer prefix keeps a matching current item. Keys at most 1,000 ms apart extend the
+prefix; a larger gap restarts it. No match sends no callback. Blur and opening reset the
+prefix.
+
+Space extends a live non-empty prefix; otherwise it opens the menu. Native Space still
+draws its pressed overlay and posts key-up followed by a separate `press`; JS cannot
+suppress the overlay or that default dispatch, so Picker records the consumed Space and
+ignores that one release press; later pointer activation still works.
+
+Lowercase labels and the longest label length are computed on the first key and kept
+with the parsed items. Each key scans at most one cycle of items without allocating an
+item collection or folded labels. The prefix is capped at the longest folded label plus
+one unit, which records an unmatched overflow until expiry. Closed matching receives the
+protocol's `key` string, so unlike open-menu matching it cannot use GPUI's `key_char`
+for layout-specific typed text.
+
+## Accessibility
+
+The trigger publishes `Role::ComboBox` with the Picker's label (`accessibilityLabel` or
+`aria-label`), `accessibilityHint`, the shown text as its value, `expanded` while open,
+`disabled`, and Click when pressable. Its visible content is hidden
+(`accessibilityElementsHidden`), so the published node is childless. The value is app
+data, so it is cut on a code-point boundary to the wire's 4096-byte accessibility text
+limit instead of failing the batch; the visible text is never cut.
+
+`accessibility.value.text` publishes as AccessKit's string value independently of the
+label. Label-role nodes keep their text or label as value; TextInput and Slider keep
+their live values even when a declaration changes their role. Realized nodes and list
+nodes without layout share this policy in `describe`. A combobox's children follow the
+ordinary hidden-subtree rules; Tansy hides nothing on the app's behalf. Nested
+comboboxes count as controls for content-only summaries, so their labels and text do not
+enter an outer heading's name. A value-only patch rebuilds only the cached snapshot,
+with no derived work, dirty layout or generation change
+(`a_value_only_patch_rebuilds_only_the_cached_snapshot`); the commit still requests a
+GPUI frame, as a label change does.
+
+In pinned `accesskit_macos` 0.26.3, `src/node.rs:102` maps ComboBox to
+`NSAccessibilityPopUpButtonRole`; `src/node.rs:332-333` returns the string value after
+the toggled and Tab states and before the numeric value; `src/node.rs:536-553` serves
+`accessibilityValue`. A trigger showing "Medium" exposes `AXValue = "Medium"`; a toggled
+state, if an app also declares one, takes precedence. The [ComboBox](combobox.md) input,
+an editable text field, publishes `EditableComboBox` instead.
+
+## Appearance
+
+The trigger reads `useColorScheme()` once (`null` counts as Light). A live flip patches
+the face, text and chevron in one batch; a flip to the same appearance sends nothing.
+The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in both
+appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
+wide, value and chevron 8 pt apart.
+
+| Part         | Light         | Dark                                               |
+| ------------ | ------------- | -------------------------------------------------- |
+| Face         | `#ffffff`     | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Border       | `#c6c6c8`     | white at 25/255 (`separatorColor`)                 |
+| Focus border | `#007aff`     | `#007aff` (`controlAccentColor`)                   |
+| Value text   | `#000000`     | white at 216/255 (`labelColor`)                    |
+| Placeholder  | `#808080`     | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron      | black, opaque | white at 216/255                                   |
+| Disabled     | opacity 0.5   | opacity 0.5                                        |
+
+The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
+a child View. Dark is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
+RGBA): the face is white at 20/255 with no stroke, 47.6 composited on the 30 window,
+matching the on-screen 47. A translucent face keeps AppKit's relation to whatever is
+under it; an opaque 47 would nearly vanish on a 40 card (it reads 57 there). For text
+and chevron ink the coverage peak reads 219, but the on-screen inks (36 on 236, 223
+on 47) are exactly `labelColor` at 216/255, so Tansy uses that. The colours are explicit
+rather than the native unset ink, so face, text and chevron change in the same JS batch;
+the chevron colour must be explicit on the wire anyway.
+
+The 1 pt border is Tansy's (AppKit draws no stroke); it keeps the Light geometry and
+carries the focus border. Light's `#808080` placeholder is `secondaryLabelColor`
+composited on white. Light keeps Tansy's white bordered face with black ink;
+NSPopUpButton's own Light face is 236 with label ink (36 on it), recorded but not
+adopted. App colours win: `style` merges over the face, and `itemStyle` styles both the
+trigger's value and the item titles, its colour also drawing the chevron, so a Picker on
+an app's own surface reads in either appearance. `highlightColor` sets the open list's
+highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
+reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
+checked on screen: the Dark Picker beside an NSPopUpButton (face 47 on 30, text and
+chevron 223, the weight of the white-at-25 rim) and the disabled rows and placeholder in
+Dark.
+
+## Invariants
+
+- Closed re-renders do no per-item work beyond the one parse per `children` reference.
+- Type-select per key is bounded by one item cycle and allocates no collection.
+
+Stage IDs: PICK-P3a, PICK-P3b, PICK-P5, PICK-P5b, PICK-P6, PICK-P7, PICKER-DARK, CUA-5, DARK-TEXT-1, DARK-POLISH, CHEV-1

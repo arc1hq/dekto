@@ -1,0 +1,184 @@
+# Appearance
+
+The shared mechanism by which native follows the system appearance: the per-window
+palette of system colours (`tansy_gpui::selection_colors`, `SelectionColors`), the window
+background, the Reduce motion preference (`tansy_gpui::motion`), and the AppKit Light and
+Dark measurements that JS components take their fills from. Each component's own inks are
+in its doc. JS reads the appearance through `useColorScheme` ([services](services.md));
+the native palette has its own subscription and never waits for JS.
+
+## The palette
+
+`SelectionColors` is one `Copy` value per window. The renderer caches it and paint only
+reads it; no render, layout or paint path calls AppKit.
+
+- **Resolution.** The reader resolves every member inside
+  `performAsCurrentDrawingAppearance` of the window's `effectiveAppearance` (appearance,
+  Increase Contrast, accent), in sRGB with alpha kept, using only safe binding calls.
+- **Fallbacks.** `with_appearance` sets each member's measured value for GPUI's
+  `WindowAppearance`; a system read replaces a member only when it converted to finite
+  values. GPUI's test window and non-macOS builds use the fallbacks throughout.
+- **Refresh points.** `Surface::install_selection_colors` reads before the first frame,
+  so a window opened in Dark creates everything in Dark. It then re-reads on GPUI's
+  `observe_window_appearance` (its own subscription, not the throttled environment
+  delivery JS uses) and on every window activation (`Surface::activation_changed`),
+  because accent and contrast change in System Settings while another app is in front.
+  The caret settings ride the same points ([text input](text-input.md#blink-settings)).
+- **Push.** `Renderer::set_selection_colors` compares the whole palette; only a change
+  calls `cx.notify()`. Changed text inks also run `refresh_text_inks`, one pass over the
+  live nodes that rebuilds each paragraph and input look. Nothing relays out and no JS
+  runs.
+- **Lifetime.** Closing the window drops the subscription and the reader.
+
+| Member                                       | System colour                                                                  | Used by                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `active`, `inactive`                         | `selectedTextBackgroundColor`, `unemphasizedSelectedTextBackgroundColor`       | text selections ([selectable text](selectable-text.md), [text input](text-input.md)) |
+| `content_active`, `content_inactive`         | `selectedContentBackgroundColor`, `unemphasizedSelectedContentBackgroundColor` | list, table and outline rows ([list selection](list-selection.md))                   |
+| `secondary_label`, `alternate_selected_text` | `secondaryLabelColor`, `alternateSelectedControlTextColor`                     | outline chevrons ([outline](outline.md))                                             |
+| `stepper`                                    | `keyboardFocusIndicatorColor` (`ring`) and measured chrome                     | [stepper](stepper.md), [date picker](date-picker.md), the text-field ring            |
+| `stripes`                                    | `alternatingContentBackgroundColors`                                           | [table](table.md)                                                                    |
+| `sheet_backdrop`                             | measured wash                                                                  | [sheet](sheet.md)                                                                    |
+| `ink`                                        | `labelColor`, `placeholderTextColor`                                           | [text](text.md#default-text-ink), [text input](text-input.md)                        |
+| `insertion_point`                            | `textInsertionPointColor` (macOS 14+)                                          | [text input](text-input.md#insertion-point-colour)                                   |
+| `window_background`                          | `windowBackgroundColor`                                                        | the window fill (below)                                                              |
+
+## System selection colours
+
+Text selections fill with the emphasised pair member or the unemphasised one; each
+control states when it is emphasised ([selectable text](selectable-text.md#paint),
+[text input](text-input.md#selection-emphasis), [list selection](list-selection.md)).
+Every path multiplies the system alpha by the accumulated element opacity once. The
+reorder gap line uses the active colour at alpha 1 and the reorder preview's placeholder
+uses it at the preview opacity ([reorder](reorder-dnd.md)). Failed members fall back
+independently: translucent blue (hsla 0.58, 0.9, 0.55, 0.35) for the four
+backgrounds, grey for ordinary chevrons and white for selected ones.
+
+Tests install a counting `TestReader` global and call `Surface::refresh_selection_colors`
+directly, because GPUI's test window keeps its appearance callback private at this pin.
+Whether the colours match `NSTextView` across accents and Increase Contrast needs a real
+display.
+
+## Default text inks
+
+`TextInks { label, placeholder }` holds `labelColor` and `placeholderTextColor`, used by
+[text](text.md#default-text-ink) and [text input](text-input.md#value-and-placeholder-inks).
+The fallbacks (`TextInks::LIGHT`, `DARK`) come from an offscreen `NSAppearance(named:)`
+probe:
+
+| Appearance                           | `labelColor`             | `placeholderTextColor` fallback |
+| ------------------------------------ | ------------------------ | ------------------------------- |
+| `aqua`, high-contrast `aqua`         | 0, 0, 0 at 216/255       | black at 0.5 (probe 127/255)    |
+| `darkAqua`, high-contrast `darkAqua` | 255, 255, 255 at 216/255 | white at 140/255                |
+
+Whether a window under Increase Contrast resolves `labelColor` differently from the named
+high-contrast appearances was not measured.
+
+## Window background
+
+A window whose `tansy_gpui::Options::background` is `None` (the default, used by the
+runner and every example) fills with the palette's `window_background`,
+`windowBackgroundColor`. Unset text is near-white in Dark, so the fill must follow the
+appearance too.
+
+- `Renderer::window_fill(explicit)` returns the explicit colour when the options set one,
+  else the cached `window_background`. `RetainedElement::paint` passes it as the fill
+  `record_frame` paints first. No `NSColor` call happens per frame.
+- Measured fallbacks: 255 in Light and 30 in Dark (`controlBackgroundColor` reads the
+  same). `SelectionColors::FALLBACK`'s `window_background` is white, so GPUI's test window
+  and non-macOS builds paint a Light window.
+- A changed `window_background` makes `set_selection_colors` report a change, so the next
+  frame paints the new fill together with the new inks. A background-only change rebuilds
+  no paragraph.
+- An explicit `Some(colour)`, white included, never reads the palette.
+
+Modal's opaque fill follows the same values in JS: `#ffffff` in Light or an unknown
+appearance, `#1e1e1e` (30) in Dark (`packages/tansy/src/modal.ts`), which NSPanel's
+offscreen frame matches.
+
+## Reduce motion
+
+`motion::Preference::platform` reads
+`NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion` and sets GPUI's
+`App::set_reduce_motion`. The reads run on GPUI's main thread, outside layout and paint:
+
+- once when the production surface starts (`Surface::follow_motion`);
+- on every window activation (`Surface::refresh_preferences`);
+- at most once per batch that opens, closes or re-declares an animated layer
+  (`Surface::refresh_layer_motion`, see [sheet](sheet.md#reduce-motion-without-activation)).
+
+With the flag set, ActivityIndicator draws a static arc and transitions snap to their
+targets without requesting frames; a change mid-transition snaps it at the next read.
+Headless surfaces inject a reader (`Preference::new`); non-macOS readers leave GPUI's flag
+alone ([workarounds §7](../workarounds.md#7-animation-scheduling-one-coalesced-next-frame-request)).
+
+At objc2-app-kit 0.3.2 `NSWorkspace::sharedWorkspace`
+(`objc2-app-kit-0.3.2/src/generated/NSWorkspace.rs:50`) and the setting's getter
+(`generated/NSAccessibility.rs:166`) are safe bindings. Registering for the change
+notification in objc2-foundation 0.3.2 needs unsafe calls
+(`objc2-foundation-0.3.2/src/generated/NSNotification.rs:145`, `:212`), so Tansy reads at
+activation and layer boundaries instead; a change made while Tansy stays active and opens
+no animated layer is seen at the next activation.
+
+## AppKit Light and Dark measurements
+
+The probe draws each control with `cacheDisplay` into a device-RGB bitmap at 2x over a
+chosen backdrop (0, 30, 40, 255, or none for raw alpha), macOS 26, no window on screen.
+Translucent parts vary by a few levels between colour paths (NSBox: 37 or 40 on 30), so
+the canonical numbers are raw (unpremultiplied) alpha plus arithmetic, checked against
+on-screen points where they exist.
+
+| Part                                       | Light                            | Dark                                   |
+| ------------------------------------------ | -------------------------------- | -------------------------------------- |
+| NSTextField / NSComboBox fill              | opaque 255 on every backdrop     | opaque 30 on every backdrop            |
+| Their bezel line                           | black at 23/255: 232 on 255      | grey 127 at 22/255: 39 on 30, 47 on 40 |
+| NSSearchField fill                         | opaque 255                       | opaque 30                              |
+| NSSearchField line                         | black at 23/255, as above        | white at 22/255: 49 on its 30 fill     |
+| Field inside `.popover`                    | 255 on a 241 panel, line 219     | 30 on a 36 panel, line 44              |
+| `.popover`, within window                  | 241 over 255                     | 27 over 0, 36 over 30, 40 over 40      |
+| `.popover`, behind window                  | 199 on any backdrop (a fallback) | 75 on any backdrop (a fallback)        |
+| NSPanel frame (titled, utility, doc-modal) | 255                              | 30                                     |
+| NSBox fill                                 | 249 on 255                       | 40 on 30                               |
+
+- The bezel line sits 1 pt outside the control's frame, over what is behind the control.
+- Under `vibrantDark` and `vibrantLight` a field draws the same pixels as under `darkAqua`
+  and `aqua`.
+- NSAlert on macOS 26 is an `NSGlassView` hosting SwiftUI and draws nothing offscreen, so
+  it is unprobed.
+- **Calibration.** In Dark the offscreen field line (39) matches the on-screen date field
+  and ComboBox bezels (39 to 40). In Light it does not: offscreen 232, on screen 243. An
+  NSPopover read 20 on screen with black around it, which is its value over black; the
+  offscreen material gives 27 over black, about 8 levels high, so the offscreen value over
+  30 is uncalibrated.
+
+## Per-component Dark choices
+
+Full ink tables are in each component's doc; this is the reasoning from the table above.
+
+- **[Popover](popover.md).** Dark `#242424` (36) is the within-window `.popover` blend over
+  the 30 window, a proxy (NSPopover blends behind its window, which draws only a fallback
+  offscreen), not the over-black 20. Light stays `#ffffff`; the offscreen 241 is a
+  fallback, not evidence. A field's 30 fill on the 36 panel is a small step (about
+  1.06:1), as on AppKit's material. The Dark border stays `#c6c6c8`.
+- [SearchField](search-field.md), [ComboBox](combobox.md), [Menu](menu.md) and
+  [Picker](picker.md) (including `highlightColor`) state their own choices.
+- **[Sheet](sheet.md).** The Dark panel is `#2b2b2b` (43) in `packages/tansy/src/sheet.ts`.
+  The offscreen `.sheet` material over the 30 window reads 30; the panel was not changed.
+
+## Gallery
+
+In Dark, `examples/gallery/src/index.tsx` uses NSBox's 40 for cards (`DARK_CARD`), 30 for
+fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's line on
+the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
+
+Unprobed on screen: the Dark Popover beside a real NSPopover; the SearchField's lines (243
+and 49 expected); NSAlert's glass panel against the 30 dialogs; the 47 border against an
+`NSTextField` on an `NSBox`; a System Settings flip repainting fill and text together.
+
+## Invariants
+
+- No render, layout or paint path calls AppKit. Appearance, accent and preference reads
+  happen at install, on appearance change, on activation and at layer boundaries.
+- An appearance change never runs JS, relays out or sends a batch on the native side.
+- A refresh that changes nothing repaints nothing.
+
+Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3

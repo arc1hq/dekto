@@ -1,0 +1,154 @@
+# Menu bar
+
+Every Tansy app has a native macOS menu bar: the default bar without a JS declaration,
+the declared menus mapped onto native menus with one. The default bar, actions and
+platform effects are `tansy_gpui::app_menu` (`menus`, `PlatformEffects`,
+`MenuCommand`, `MenuDisabled`, `RebuildBudget`). The declaration grammar and its
+validation are `tansy_core::menu_bar` (`MenuShortcut`), the JS API
+`packages/tansy/src/menu-bar.ts`. Item availability is decided on the Surface
+(`application::Surface::window_items` and the Edit item listeners).
+
+## Default bar
+
+`tansy-gpui` installs the bar at startup, before any JS runs:
+
+- App menu: About _Name_, a separator, Services, Hide _Name_, Hide Others, Show All,
+  Quit _Name_.
+- Edit menu: Undo, Redo, Cut, Copy, Paste, Select All, each with its `OsAction`.
+- Window menu: Minimize, Zoom, Close Window. AppKit makes the menu named exactly
+  "Window" the window list.
+
+_Name_ is `Options::app_name`. The runner (`tansy_runner::app_name`) takes `<Name>`
+from an executable at `<Name>.app/Contents/MacOS/<file>`, else the window title, else
+"Tansy". The bold first title in the bar is AppKit's (the bundle or process name), not
+this name.
+
+## Label-only shortcuts
+
+Menu shortcuts (⌘H, ⌥⌘H, ⌘Q, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘M, ⌘W and every declared
+shortcut) are labels only. Every binding requires the `tansy_menu_label` key context
+(`app_menu::LABEL_CONTEXT`), which no element declares, so GPUI never matches one at
+key time and keys keep their route: JS `key_down`, then the focused TextInput's own
+clipboard and undo keys. The macOS backend still shows each binding as its item's key
+equivalent, because it falls back to an action's first binding. Only a key nobody
+consumed (`performKeyEquivalent:` returns NO) reaches the menu bar, where AppKit
+validates the item and dispatches its action; a focused TextInput never leaves ⌘C and
+the rest to the menu. Bindings load only through `KeyBinding::load` and
+`KeyBindingContextPredicate::parse`. A failure of the default bar is `RunError::Menu`,
+returned before any menu, binding or listener is installed.
+
+## App items
+
+Hide, Hide Others, Show All and Quit are app-level `on_action` listeners, available
+with no window, with no focus and while an alert sheet is up. The platform calls go
+through `PlatformEffects`; the headless harness counts them (`Headless::menu_effects`),
+because GPUI's test platform does not implement hiding. Quit goes through the runner's
+exit (`application::Exit`, see [alert](alert.md#window-close-and-quit)), then
+`App::quit`: on macOS `terminate:`, `applicationWillTerminate:`, then `App::shutdown`.
+The `on_app_quit` teardown closes the transport, which releases a JS thread blocked in
+`submit_blocking`; the runner's shutdown then interrupts and joins JS and exits. Quit
+has no veto.
+
+About presents a native sheet through the alert controller
+([alert](alert.md#about-sheet-and-a-waiting-alert)). Its listener is conditional, so it
+lives on the Surface: GPUI's global listeners cannot express conditional availability.
+
+## Edit menu
+
+Undo, Redo, Cut, Copy, Paste and Select All act on the focused TextInput, else on the
+window's text selection. For a focused input each item runs the input's key path
+(`Surface::run_input_action`, the part of the key handler after the key is mapped) with
+the `KeyAction` its shortcut maps to (Undo and Redo `Edit(Undo | Redo)`, Cut and Copy
+`Copy { cut }`, Paste `Paste`, Select All `Edit(SelectAll)`), then settles the
+composition and notifies, as a key does. Clipboard writes, the paste byte budget,
+read-only and length refusals, history grouping, controlled-input revisions and
+replies, marked text and multiline all behave exactly as for the key. An item is not a
+key: it posts no `key_down` or `key_up`, only the edit's own `change_text` and
+selection events. Without a focused input, Copy and Select All act on the text
+selection (`Surface::run_selection_action`; see [selectable text](selectable-text.md)).
+
+### Availability
+
+AppKit validates an item with `App::is_action_available`: does the action have a
+listener on the active window's focused dispatch path in the last drawn frame, or a
+global listener (`crates/gpui/src/app.rs:2885`, `crates/gpui/src/window.rs:3581`,
+`crates/gpui/src/key_dispatch.rs:382`)? The Surface host div is that path, because the
+Surface keeps GPUI focus. The Surface registers an item's listener only while the item
+applies, by one rule, `Renderer::edit_availability`. With a focused input (live, shown
+and inside the top modal's scope): Select All always, Copy with a non-empty selection,
+Paste, Undo and Redo when `editable`, Cut when both. Without one, the window's text
+selection (`Renderer::text_edit_availability`) offers Copy with a non-empty selection,
+and Select All. With neither, every item shows disabled. Undo and Redo do not check
+for history: an empty history is the key's no-op.
+
+The rule is at most one frame old, since every focus, selection and prop change
+notifies, and it decides only the greyed look. A chosen item re-resolves its target
+when it runs and does nothing if there is none, so an item offered by a frame whose
+input has since been destroyed changes nothing.
+
+## Window menu
+
+Minimize and Zoom use window listeners and `PlatformEffects`, so tests never call
+GPUI's unimplemented test-platform methods. Close Window removes the window; the
+last-window observer then quits through `application::Exit`, including the alert
+sheet teardown. Close Window is withdrawn while a Tansy sheet is presented
+([sheet](sheet.md#close-window-gate)).
+
+## Native-sheet gate
+
+The alert controller owns one shared `alert_open` flag, set while a JS alert or the
+About sheet is up. While it holds, the Surface withdraws the Edit, Close Window and
+About listeners; Minimize, Zoom and the global Quit and Hide listeners stay. The Edit
+gate wraps `edit_availability` once, and stale Edit and Close listeners also check the
+flag when dispatched. Sheet completion notifies the Surface, which restores the
+listeners in its next frame.
+
+## JS declarations
+
+The declaration grammar, its limits, standard-menu placement, `menu_select` tokens and
+the null default are in [protocol](../../protocol.md#menu-bars-and-window-declarations-v30).
+Accepted `ChangeSet::menu_bar` changes map the root's retained declaration to native
+menus in the apply task. The App menu always keeps About, Services, Hide, Hide Others,
+Show All and Quit, and declared `app_items` follow About. Roles reuse the default
+actions and conditional listeners, including the native-sheet gate.
+
+An enabled command with a shortcut uses `MenuCommand`; a disabled one uses
+`MenuDisabled`, which has no listener (AppKit validation overrides GPUI's disabled
+bit). Commands without shortcuts use separate enabled and disabled action types that
+never enter the keymap. Global command listeners post `menu_select` for stale tokens
+too, because GPUI keeps old native tags; JS filters them.
+
+Shortcut strings come only from core's validated closed grammar
+(`MenuShortcut::is_valid`) and load fallibly as label-only bindings. Enter and Tab are
+not in the grammar, because the pinned macOS key-equivalent conversion does not map
+them. Replacing the declaration clears and reinstalls the owned keymap. The protocol's
+cap of 128 custom shortcuts matters natively because GPUI scans bindings by action type
+while it builds the native menu: payload comparisons are bounded by 128² plus fixed
+native-role work, not by the square of all commands. A loading failure
+of the closed grammar is an internal assertion, and in release builds a typed
+`MenuShortcut` diagnostic that leaves the previous bar intact.
+
+## Rebuild budget
+
+GPUI's macOS backend never frees its `menu_actions` allocations, so native rebuilds are
+bounded (`app_menu::RebuildBudget`): at most one per accepted batch and one per 250 ms
+(`RebuildBudget::INTERVAL`), the startup interval included. A single foreground timer
+reads the latest retained declaration, which coalesces intermediate changes. The
+cumulative cap is 2,000,000 action items (`RebuildBudget::CAP`), counting duplicate
+native roles and every startup action; the startup bar counts against it. On
+exhaustion, one final rebuild restores the exact default bar and keymap, which removes
+custom commands whose JS handlers may already be stale; its fixed 14-action cost may
+exceed the cap. No further rebuild happens; later commits still validate and retain,
+and one typed `MenuBudget` diagnostic is deferred. The cap bounds the leak at roughly
+64 MB at an estimated 32 bytes per action, a design estimate, not a measured
+process-memory bound.
+
+## Invariants
+
+- No menu shortcut is ever matched at key time; keys reach JS and the focused input
+  first.
+- Quit, Hide, Hide Others and Show All are always available and never wait on JS.
+- No render, layout or paint path calls JS or rebuilds the native menu.
+- Native rebuilds are bounded per batch, per 250 ms and in total.
+
+Stage IDs: MB-M0a, MB-M0b, MB-M0c, MB-M0d, MB-M2, MB-FIX

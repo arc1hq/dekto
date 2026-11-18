@@ -816,7 +816,7 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   after it in paint order. Nothing below it is published. Closing (`open: false`)
   removes the layer immediately; scope changes invalidate the accessibility cache.
   AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
-  `docs/gpui.md` §13 still applies).
+  `docs/gpui/workarounds.md` §13 still applies).
 
 ### Sheet wire declaration (v37)
 
@@ -2177,7 +2177,7 @@ declared `focus_entry` cell (Version 52), else its checked, then selected, membe
 (else first/last); arrow keys along its orientation,
 Home and End move within it (wrapping when declared); `activation: "automatic"`
 presses the newly focused member; its orientation is published to accessibility.
-See docs/gpui.md (SEG-2, SEG-3, SEG-4).
+See docs/gpui/components/focus.md (SEG-2, SEG-3, SEG-4).
 
 Version 33 adds drag-and-drop declarations and outcomes. Host interface remains 3.
 
@@ -3468,7 +3468,7 @@ declarations and their patch, and its change shares a bit.
   span), TextInput and Image, completed from `style` like the other overlays. A Slider,
   Stepper or ActivityIndicator host node carrying it throws `<type> does not support
   inactiveStyle`; an Image's may not set padding. `ToolbarItem` declares the measured
-  dimming (docs/gpui.md, "Toolbar inactive dimming").
+  dimming (docs/gpui/components/toolbar.md, "Inactive dimming").
 - **Shared fixture.** `fixtures/protocol/inactive-style.json` creates the overlay on all
   four kinds, sets, keeps and resets it, rolls back a batch whose last op patches an
   ActivityIndicator (`kind`), and rejects null, array, string, number, boolean and

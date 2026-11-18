@@ -1,0 +1,197 @@
+# TextInput
+
+TextInput is the native editable field, single-line or multiline. Editing state and
+commands live in `tansy_core::editing`. Shaping, look and paint are `retained::input`
+(multiline rows in `retained::input_lines`), the insertion point's ink and blink are
+`retained::input_caret`, and the focus ring is drawn by `retained::paint` (`field_ring`,
+`record_field_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
+grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
+row kept flush with the content box bottom), keys and their benchmarks are in
+[workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the
+field's look: inks, selection emphasis, focus ring and caret.
+
+## Value and placeholder inks
+
+An input whose style declares no colour draws its value and marked-text underline in
+`TextInks::label` (`NSColor.labelColor`) and its placeholder in `TextInks::placeholder`
+(`NSColor.placeholderTextColor`), both from the window's palette
+([appearance](appearance.md#default-text-inks)). On screen an editable `NSTextField` draws
+its value at 38 to 39 on white and 221 on 30: that is `labelColor` (about 0.85 alpha), not
+the opaque `textColor`. Its Dark placeholder reads 154 on 30, white at 140/255.
+
+An explicit style colour wins for the value and keeps its placeholder at
+`PLACEHOLDER_ALPHA` (0.5) of itself. `Look::of` resolves both into `Look`'s `color` and
+`placeholder_color`, which all three placeholder sites (single-line shaping, the reorder
+preview, multiline rows) read. A flip changes `Look`, so the palette refresh drops the
+input's shapes and multiline rows.
+
+## Selection emphasis
+
+A TextInput's selection uses the active system colour
+([appearance](appearance.md#system-selection-colours)) while the window is active, the
+surface holds GPUI focus and the input is the focus target (`Renderer::emphasized_input`),
+else the inactive one. A single-line input hides its highlight when it is not the focus
+target, as `NSTextField` does, keeping the range for refocus. A multiline input keeps
+drawing its unfocused range in the inactive colour, as `NSTextView` does. The caret,
+input-method coordinates and edit routing follow focus, not emphasis.
+
+## Focus ring
+
+AppKit rings an editable `NSTextField`, `NSSearchField` or `NSComboBox` while it is first
+responder of the key window, after a click as well as after Tab, and an inactive window
+hides it. Tansy matches that.
+
+- `focus::is_text_field` is an editable single-line TextInput whose accessibility state
+  does not declare it disabled. `Focus::text_field` caches the answer for the focus
+  target. `change_focus` sets it and `refresh_text_field` re-reads it after every commit
+  (one tree read), so an `editable` or accessibility patch takes effect in that commit.
+- `Focus::shows_ring_on` is true for the focus target of an active window while focus is
+  keyboard-visible or the target is a text field. It is the single predicate behind
+  `focus_style`, overlay cursors, paragraph activity and the Slider and Stepper rings.
+  `window_active` restyles a text field, so its overlay leaves and returns with
+  activation.
+- `Focus::visible`, the keyboard modality, is unchanged: a click never sets it. A modal or
+  menu opened after a click in a field still focuses its first control without
+  focus-visible.
+- So a declared `focus_style` on an editable single-line TextInput applies after pointer
+  focus too, as Chromium's `:focus-visible` does for text inputs.
+- Read-only inputs, multiline inputs (a text view has no ring) and inputs that declare
+  `accessibilityState.disabled` keep the keyboard-only rule, as do buttons, sliders,
+  steppers and lists. The date field keeps its own ([date picker](date-picker.md)).
+
+While a focused text field shows its focus style and declares no `focus_style` of its own,
+paint rings one box. A declared overlay is the field's indicator instead, as for Slider
+and Stepper.
+
+- **Box.** The input's own box when it paints a border or a fill. Otherwise its parent's
+  box when the parent paints a border: the bezel View that a
+  [SearchField](search-field.md) and a [ComboBox](combobox.md) draw around their
+  borderless input. Otherwise the input's own box. The rule reads retained `Decoration`,
+  so no wire field names the box.
+- **Geometry.** One border-only quad from `FIELD_RING_OUTSET` (2 pt) outside the box's
+  border box to `FIELD_RING_INSET` (1.5 pt) inside it, 3.5 pt wide. AppKit's bezel line
+  runs from 1 pt outside the control frame to the frame (a Tansy field box's border box
+  is its outer edge) and its ring from 3 pt outside the frame to 0.5 pt inside. The outer
+  corner radius is the box's plus `FIELD_RING_RADIUS_OUTSET` (2.75), clamped to half the
+  ring's shorter side, because `Window::paint_quad` passes radii to the shader unclamped.
+- **Colour.** `keyboardFocusIndicatorColor` at its own alpha (`SelectionColors::stepper.ring`),
+  multiplied by the box's inherited opacity.
+- **Order.** `record_node` defers the ring before the box's border, so it pops after the
+  box's children and border, under the ancestors' clip. AppKit's ring tints the bezel line
+  rather than sitting under it, and the ring stays below later siblings and layers.
+- **Cost.** `field_ring` runs once per frame: nothing without a focused text field,
+  otherwise one focus-style check and at most two slot reads. The paint loop adds one slot
+  compare per painted node and calls the cold `record_field_ring` for the ringed box.
+
+AppKit measurements (offscreen probe on macOS 26, on-screen captures for the radii), the
+same for all three controls and both appearances:
+
+- The bezel corner fits a 6.375 pt circle and the ring's outer corner 9.125 pt, against
+  an emulation of GPUI's quad shader (plain row fits read both 0.125 pt low). So
+  SearchField and ComboBox declare 6.375 and the ring adds 2.75. The offset is empirical:
+  AppKit has one bezel radius, so a box of another radius gets it untested. GPUI's inner
+  corner is then 5.625 against AppKit's fitted 4.7; a uniform border quad cannot draw
+  both.
+- `keyboardFocusIndicatorColor` is sRGB (0, 103, 244) in Light and (26, 169, 255) in
+  Dark, both at alpha 0.498, and the ring composites at exactly that alpha.
+- `NSTextField` refuses first responder when read-only or disabled, `NSSearchField` and
+  `NSComboBox` when read-only (disabled probed on `NSTextField` only).
+
+## Insertion point colour
+
+The caret of a focused editable TextInput, single-line or multiline, draws in
+`SelectionColors::insertion_point`, whatever `color` its style declares. AppKit's
+insertion point does not follow `textColor`: a field editor whose `textColor` is
+`systemRed` and an `NSTextView` whose `textColor` is green both keep
+`textInsertionPointColor`.
+
+- `textInsertionPointColor` (macOS 14+, behind `objc2::available!`) resolved to sRGB
+  (0, 122, 255), opaque, in every appearance, the same as `controlAccentColor` (on screen
+  (52, 120, 246) after colour management). A failed or missing read keeps
+  `INSERTION_POINT`. It refreshes with the palette and is not baked into `Look`.
+- A read-only input, or one whose accessibility state declares `disabled`, keeps a steady
+  caret in its value ink. The marked-text underline always keeps the value ink.
+- AppKit's bar is 2 pt wide (radius 1.1) but reads about 1 pt on screen, so `CARET_WIDTH`
+  is 1 pt.
+
+## Blink
+
+AppKit (`NSTextInsertionIndicator`, macOS 26) runs one repeating animation group on the
+indicator's opacity: an on segment (`NSTextInsertionPointBlinkPeriodOn`, 650 ms unset)
+ramping 0 to 1 in four 37.5 ms steps and holding, then an off segment (`…Off`, 350 ms)
+ramping back the same way. Below 150 ms the four steps spread over the whole segment (a
+100 ms segment has 25 ms steps). An edit removes the group and shows the caret solid for
+one on segment, then re-adds it starting at its off segment. A window that resigns key
+hides the indicator, and a non-empty selection hides it.
+
+Native paints the caret on or off and switches where AppKit's ramp crosses half opacity,
+`BlinkPeriods::half_ramp` = `min(75 ms, segment / 2)`, so each toggle is one repaint
+([decision](../../decisions/CARET-1.md)).
+
+- From a restart the caret is shown for `on + half(off)`, hidden until
+  `on + off + half(on)`, then repeats every `on + off`: by default shown 725 ms, then
+  hidden 350 / shown 650 ms. A boundary belongs to the phase it starts and the next
+  deadline is strictly later, so no zero-length timer can arm.
+- The phase is keyed on (input, `EditState::revision`). Core bumps the revision on every
+  text, selection and marked-text change, so an edit, a caret move, a selection change,
+  an input-method update and a focus change restart it solid. Regaining key restarts it
+  too: an inactive frame draws no caret, which clears the key.
+- A focused editable input hides its caret while its selection is non-empty, and nothing
+  wakes; read-only and disabled inputs keep theirs.
+- A hidden phase or range skips only the caret quad. Caret geometry, `caret_bounds`,
+  `Coordinates` and every IME rectangle stay unchanged.
+
+It blinks only when all of these hold: a focused editable input, an active window, an
+empty selection, blinking allowed by the settings, a caret the frame recorded
+(`drew_caret`: not culled, and the multiline caret row inside the viewport), and a
+renderer clock. The clock is read only once the rest hold. Otherwise there is no deadline
+and no timer.
+
+`Renderer::caret_frame` (`#[inline(never)]`) runs once after the recording pass, reads the
+executor clock once and returns a `Caret`, which `emit` passes in `Marks` to the
+`PaintOp::Input` arm alone. `Surface::arm_caret_timer` runs from the element's paint and
+keeps at most one task, replaced when the deadline changes and dropped when there is none.
+Its wake only calls `cx.notify()`, so a blink lays out, shapes and measures nothing, sends
+no batch, runs no JS, and keeps going while JS is blocked.
+
+## Blink settings
+
+`CaretSettings { periods, steady }` lives in the renderer's blink state, not in
+`SelectionColors`, so `Traversal` does not grow, and `selection_colors::caret_reader` reads it at the palette refresh
+points. A change repaints once and restarts the caret. GPUI's test window reads AppKit's
+defaults, so no test reads the user's settings.
+
+- **Periods.** `NSUserDefaults.doubleForKey:` reads `NSTextInsertionPointBlinkPeriodOn`
+  and `…Off`, so launch arguments, the app domain and the global domain apply as for
+  AppKit. `BlinkPeriods::from_milliseconds` follows the probe: each key falls back alone
+  to its default when not a positive finite number. AppKit honoured every positive value
+  probed (0.01 ms to 10^8 ms); native clamps to [1 ms, 10^8 ms]
+  (`MIN_SEGMENT_MILLISECONDS`, `MAX_SEGMENT_MILLISECONDS`) to keep the cycle non-zero and
+  every deadline representable.
+- **Prefer non-blinking.** `AXPrefersNonBlinkingTextInsertionIndicator` (macOS 15+) and its
+  change notification are read through `non_blinking` ([decision](../../decisions/CARET-1.md)).
+  With it on, the caret stays shown and no timer runs. A per-surface observer on the
+  default notification center (`com.apple.accessibility.non.blinking.cursor.status` on
+  macOS 26) posts on a channel and the surface re-reads the settings.
+- `NSUserDefaultsDidChangeNotification` is not observed (Foundation does not post it for
+  another process's changes), so a defaults change waits for the next activation or
+  appearance change.
+
+## Differences from AppKit
+
+- Not reproduced: the four-step ramp, the ~0.2 s fade-in on regaining key and about 50 ms
+  of restart latency.
+- Unmeasured: whether AppKit restarts on a key or click that changes neither text nor
+  selection (native does not); AppKit's caret with "Prefer non-blinking" on; which center
+  the system posts that change to (the default one is documented, and activation re-reads
+  anyway); a selection inside marked text.
+- Not captured on screen beside `NSTextField`: Tansy's blink, accent caret, ring, value
+  ink and Dark placeholder.
+
+## Invariants
+
+- No caret, ring or ink path calls into JS or reads AppKit during render, layout or paint.
+- At most one caret timer per surface; no timer without a blinking caret.
+- A blink changes no geometry and no input-method coordinates.
+
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6

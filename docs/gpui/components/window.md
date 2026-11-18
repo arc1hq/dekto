@@ -1,0 +1,277 @@
+# Window
+
+A Tansy app has exactly one native window, opened by
+`tansy_gpui::application::run_with_environment`. Sheets, modals, popovers, tooltips
+and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
+([alert](alert.md)) and open no surface. Modules: `tansy_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
+`retained::window_drag`, `retained::hit` (`HitIndex::drag_hit`), `quit_event`, and the
+root-layer path in `retained::mod` and `retained::paint`.
+
+## Activation
+
+The signal is "window is key", GPUI's `Window::is_window_active`: AppKit draws a window
+that resigned key inside an active app the same as a window of an inactive app. A
+surface starts in the state its window has when it is built, not in "active".
+`Surface::new` calls `Surface::activation_changed`, the method the
+`observe_window_activation` subscription runs on every later change, so both share one
+path. `Renderer::window_active` returns early only when the flag already matches; the
+flag starts at "active", so an initial inactive call is never swallowed and an initial
+active call is a no-op. The creation-time sync runs before `install_selection_colors`,
+so an active window reads the platform colours once; at creation nothing is pressed,
+shown or pending, so the inactive branch only sets the flag the first frame reads, posts
+no event and arms no timer.
+
+While the window is inactive the renderer draws no focus ring, grey Stepper and date
+chevrons, inactive selection fills, and every declared `inactive_style` overlay
+([toolbar](toolbar.md#inactive-dimming), [TL-5 decision](../../decisions/TL-5.md)).
+Deactivation also hides the tooltip, cancels a held press
+([alert](alert.md#cancelled-presses)), stops a Stepper repeat, cancels a reorder drag
+and asks an open blocking popover to close. Activation re-reads the platform
+preferences and selection colours, which may have changed while another app was active.
+
+Pinned GPUI facts to re-check on upgrade: `Window::new` opens the platform window,
+then seeds `Window::active` from `PlatformWindow::is_active()`
+(`crates/gpui/src/window.rs:1677`, `:1716`; `is_window_active` returns it,
+`window.rs:3204`), which on macOS is `isKeyWindow`
+(`crates/gpui_macos/src/window.rs:1848`). With `focus` and `show` set (the
+`WindowOptions` defaults, `crates/gpui/src/platform.rs:2801`), `MacWindow::open`
+(`crates/gpui_macos/src/window.rs:985`) calls `makeKeyAndOrderFront` (`window.rs:1314`)
+before that read. `App::open_window` builds the root view (`crates/gpui/src/app.rs:1616`)
+before the first `window.draw` (`app.rs:1625`), so the creation-time state is the
+first frame's. Later changes arrive from `windowDidBecomeKey:` and `windowDidResignKey:`
+through `window_did_change_key_status` (`crates/gpui_macos/src/window.rs:3217`), which
+spawns the activate callback on the foreground executor to set `Window::active` and run
+the observers (`crates/gpui/src/window.rs:2181–2193`). A window that becomes key during
+creation still delivers one callback, which changes nothing.
+
+### Launch order
+
+`run_with_environment` calls `cx.activate(true)` before it opens the window, because a
+window can only be key in an active app. The run callback runs from
+`applicationDidFinishLaunching:` (`crates/gpui_macos/src/platform.rs:1316`, the call at
+`:1349`) after the activation policy is set (`:1320`), and `App::activate`
+(`crates/gpui/src/app.rs:1641`) is only `activateIgnoringOtherApps:` on macOS
+(`crates/gpui_macos/src/platform.rs:647–650`), needs no window, and does nothing on
+Linux and Windows. If AppKit activates asynchronously, the surface is built inactive
+and the observer flips it; only an on-screen launch can show which happens.
+
+### Test windows
+
+GPUI's `TestWindow::is_active` is always `false`
+(`crates/gpui/src/platform/test/window.rs:432`); its `activate` delivers the change
+through `set_active_window` on the next park (`platform/test/platform.rs:391–410`) and
+runs `bounds_changed`, which re-reads the platform scale
+(`crates/gpui/src/window.rs:3004`). Every test window is active unless its test is about
+an inactive window. Unit tests open windows through `tests::OpenActive`
+(`add_active_window_view`, `add_active_window`, `open_active_window`): GPUI's opener,
+then `headless::activate`, which `Headless::build` and the accessibility measurement
+harness also call. It activates through the platform path, parks so the change lands
+before the caller commits, and restores a scale the test set (`bounds_changed` would
+reset it to 2x). Opening a second window deactivates the first, so a test finishes
+with each window before opening the next; GPUI's raw openers remain only for an
+inactive or throwaway second window. A test must not depend on how many frames the
+surface drew before its first commit: activation adds one (two with a set scale).
+
+## Titlebar
+
+The runner accepts `--titlebar standard` (the default), `--titlebar transparent` (a 52
+point bar) or `--titlebar transparent:<points>` with a finite height in 28..=96.
+Repeated flags and invalid values are usage errors (exit 2), parsed before the bundle
+is read, so no window opens. Native embedders set `tansy_gpui::Options::titlebar` to
+`Titlebar::Standard` or `Titlebar::Transparent { height }`; an invalid height is
+`RunError::Titlebar`.
+
+Transparent mode extends content beneath the native controls and gives the app
+ownership of titlebar dragging ([window drag](#window-drag)). The controls are centred
+in the bar before the first frame, using the live close button `NSView` height and a 19
+point left inset (`application::TRAFFIC_LIGHT_X`; `TRAFFIC_LIGHT_HEIGHT`, 14 points,
+only bootstraps before the live frame is read). The window keeps its native title for
+accessibility, Mission Control and menus. `useTitlebar()` receives the launch height
+and the leading space: the live zoom button's right edge plus 8.5 points (the measured
+unified-toolbar item gap), rounded up. Full screen and missing controls publish zero
+leading space; the reserved height stays. Bounds and appearance observations use the
+coalesced environment revisions and invalid-sample diagnostics
+([services](services.md#environment)).
+
+## Title and edited state
+
+A window declaration in JS sets the title and the edited indicator
+([protocol](../../protocol.md#menu-bars-and-window-declarations-v30)). Changes defer
+`set_window_title` and `set_window_edited` to a window update outside the surface
+lease; nothing runs in render, layout or paint.
+
+## Window drag
+
+`retained::window_drag` turns a primary press-down without Control into a native window
+move when the press lands on a `window_drag` View, or in the implicit titlebar strip of
+a transparent titlebar, and nothing on its hit path takes the press. JS sees no event,
+so a window moves while the JS thread is blocked and before the first commit.
+
+The element runs the claim after popover light dismiss and context-menu routing, and
+before the composition commit and every other press step (divider, disclosure,
+stepper, press, input, text, slider, list, reorder). The walk starts at the node hover
+resolves to (`HitIndex::drag_hit`) and goes up the whole path to the root, O(depth),
+never visiting siblings. It claims nothing when it meets a layer, or a node that some
+press step takes:
+
+- `window_drag::press_interactive`: `press`, `context_menu`, `focus::can_focus`,
+  TextInput, Slider, Stepper, selectable Text, and a node whose
+  `accessibility.state.disabled` is true;
+- `Renderer::list_takes_press` (the list steps' own resolver,
+  `HitIndex::list_press_target`): a selecting list, or a reordering one with a row
+  under the pointer;
+- a divider or disclosure band as the topmost region, or a disabled box above it
+  ([below](#disabled-controls)).
+
+The walk covers the whole path because focus goes to any eligible ancestor and a press
+marks every pressable region under the pointer, so a region nested in a Pressable never
+claims. Otherwise the first `window_drag` View on the path claims; failing that, the
+strip claims when the titlebar is transparent and `y < titlebar.height` (the
+environment's published `titlebar`). Full screen never claims; with the standard
+titlebar there is no strip.
+
+A region inside a modal, sheet or popover never claims. A press on a modal's own box
+(its backdrop) or a sheet's wash claims only inside the strip and, for a sheet, outside
+its painted panel. A blocking layer occludes every region below it, so no lower
+`window_drag` View claims while it is up. A press outside an open popover posts its
+`request_close` as before, and the same press may then claim from the region under the
+popover's full-window region, as a transient `NSPopover`'s close continues into a move;
+padding inside the popover, and an unpainted blocking layer, still absorb the press
+whole.
+
+A claim records a `DragArm` (origin, click count, claim, whether the window was
+active). It focuses, presses, selects and arms nothing else, so no focus or blur event
+is posted; it drops stale press marks, cancels a pending Tab traversal and leaves a
+composition alone. The first move with the primary button held at least
+`WINDOW_DRAG_THRESHOLD` (1 point) from the origin disarms and calls
+`WindowControl::start_move`: AppKit moves a titlebar on its first 1 point step, so a
+smaller slip during a double-click still zooms and any larger one moves. A primary
+release with a click count of 2 and no move calls `WindowControl::double_click`, which
+applies the system's titlebar double-click setting through GPUI. The claim disarms on
+every press-down; on a move with the button up (AppKit's drag loop swallows the
+release, so nothing waits for one); when a window that was active at press-down
+deactivates; and on a commit that destroys, detaches or hides the claiming View or
+resets its `window_drag` (`Renderer::commit_window_drag`, one `Option` test when not
+armed).
+
+Effects go through the `WindowControl` trait. `Native` calls GPUI's
+`Window::start_window_move` and `Window::titlebar_double_click`; tests install a
+recorder as the `window_drag::Controls` global, because GPUI's test window does not
+move. The element makes the call after the surface lease ends, while the triggering
+event is still current, because AppKit's move loop and a zoom can call back into the
+window. A `window_drag` View takes a hover-only hit region (its clipped border box): it
+joins hover and occlusion like any region and takes no press, pressed state or `press`
+event. Nodes without the prop do no new work.
+
+### Disabled controls
+
+A press on a disabled control takes the press and moves nothing, as AppKit's disabled
+controls do. JS sends a disabled control (a disabled `ToolbarItem` among them) no
+press, focus, overlay or cursor, so without this rule a press on it would drag the
+window.
+
+A View or Image whose `accessibility.state.disabled` is true carries the
+`Interest::DISABLED` flag, and paint records its clipped border box with
+`HitIndex::push_disabled`, right after the node's own region if it has one. The box
+goes into a list beside the hit regions, not into them, and stores how many regions
+were recorded before it, so it lies above those and below every later region. Only
+`HitIndex::drag_hit` reads the list: when a disabled box contains the press above the
+topmost region (below the popover's full-window region when the press has just
+light-dismissed one), the claim is taken. A box under a modal or sheet barrier lies
+below the barrier, so the barrier's strip rule is unchanged. A region painted inside a
+disabled node lies above its box, and its walk meets the disabled node, which
+`press_interactive` counts as taking the press. Hover, pressed state, focus, cursors,
+context-menu presses and press delivery never see the list: a disabled child of a
+hoverable or pressable ancestor still hovers, shows the cursor of, and delivers its
+press to that ancestor. Only View and Image record a box; a disabled Text records none,
+and a disabled TextInput is still a TextInput, which the walk treats as taking the
+press.
+
+The flag comes from `Interest::new` on every props refresh. An accessibility-only
+commit skips that refresh, so every live change with `accessibility` set re-reads the
+flag alone (`Renderer::refresh_disabled`, one slot lookup). A tree without disabled
+nodes pays one mask test per node in paint (`Interest::RECORDED`), an empty list
+cleared with the frame, and one empty-list test per press-down. `Region` stays 56 bytes
+and `NodeState` 200 (both asserted in tests). With disabled boxes, a press-down costs
+O(painted disabled boxes). `render_timing -- --window-drag-only` times press and
+release at depth 64 with and without a region.
+
+## Quit
+
+Every quit goes through `application::Exit`, which tears down a native alert sheet
+first ([alert](alert.md#window-close-and-quit)). Quits that AppKit starts without the
+runner arrive as the quit Apple Event (`kCoreEventClass`, `kAEQuitApplication`): a
+scripted quit, and logout, restart and shutdown, which add a `kAEQuitReason` parameter.
+Dock Quit and Activity Monitor's Quit are expected to send it too (not measured).
+AppKit's own handler checks the attached sheet before it calls `terminate:`: on macOS
+26 a plain `NSAlert` sheet with two or more buttons makes it reply `userCanceledErr`
+(-128) and keep running, one button is pressed and the app quits, and with none it
+terminates at once. Tansy therefore replaces the handler; why a delegate method cannot
+help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
+
+`quit_event::install` registers a `TansyQuitEventHandler` (an `NSObject` subclass whose
+one ivar is an `async_channel::Sender<()>`). `quit_event.rs` is one of the two
+`tansy-gpui` modules allowed `unsafe_code` (the other is `non_blinking.rs`, the caret
+blink setting lookup), and each of its `unsafe` sites carries a `// SAFETY:` proof.
+`setEventHandler:…` and `removeEventHandlerForEventClass:…` are sent with `msg_send!`,
+because objc2-foundation 0.3.2 gates their typed bindings behind
+`objc2-core-services`, which the workspace does not lock; objc2 checks their `UInt32`
+encodings in debug builds. A `quit_event::Hook` owns the handler, and its `Drop`
+removes the registration before it releases the handler.
+
+The handler only posts `()` with `try_send` on a one-slot channel and returns, and the
+event gets an empty (success) reply, so a logout is never cancelled and waits for the
+process to exit. `application::receive_system_quit`, a foreground task, takes the first
+request and runs `Exit::quit` outside the AppKit callback with no app borrow held.
+Exactly one quit happens: `App::quit` sends `terminate:` directly
+(`crates/gpui_macos/src/platform.rs:578-595`) and posts no quit event, so the exit
+never re-enters the handler; a second event while a request is pending finds the slot
+full, and one after the route ran is received and ignored. The task owns the hook for
+the app's life, so a later event still meets a live handler. It is installed in the run
+callback (`application::install_system_quit`), which GPUI calls from
+`applicationDidFinishLaunching:` after AppKit registered its own handler, so Tansy's
+replaces it (the upgrade risk is in the QUIT-1 decision). The route never touches JS or the command channel, and the
+`on_app_quit` teardown interrupts JS as for menu Quit, so a hung JS thread does not
+delay the exit.
+`quit_event::tests` sends real quit events to its own process: the Apple Event Manager
+dispatches those directly on the calling thread.
+
+## Root layer order
+
+The protocol's paint order (a root's ordinary children in child order, then its layers
+in child order, later layers on top) is produced at commit.
+`Renderer::order_root_layers` moves the root's layer slots, in child order, to the end
+of the root's painted child slot list (Taffy keeps core order) and records the tail as
+`root_layers`, one `paint::RootLayer` per layer (its slot, and whether it is a popover
+or sheet that `place_layer` places, or a modal that enters like a child).
+
+It runs whenever the root's child slot list is rebuilt: every commit that changes the
+root's children or any root child's layer declaration, `hidden` or parent.
+`prepare_layers` runs `refresh_layers` for those commits and resyncs the root, and
+`attach_children` reorders after `refresh_layers`, so the popover and sheet sets it
+reads are current. It reads each root child once (`Counters::layer_order_reads`); a
+root without layers clears the list and reads nothing.
+
+A frame tests `root_layers.is_empty()`; a surface without root layers never enters
+`queue_layers`. With layers, the cold `paint::queue_layers` truncates the root's slot
+list to its ordinary prefix (a length store), queues every layer in order
+(`Visit::Layer` for a popover or sheet, `Visit::Enter` for a modal) behind the root
+visit, and `paint::restore_layers` appends the tail back after the walk into the
+capacity the truncate left, so it never allocates. That is O(layers) per frame, with no
+per-root-child work; a `debug_assert!` checks that the stored tail matches the slot
+list. Every root layer kind takes this path. Hit order follows paint order because the
+same walk records both, and accessibility walks the same slot list
+(`a11y::Snapshot::queue_children`), so it publishes layers in paint order.
+
+## Invariants
+
+- One native window per app; every other surface-like thing is a layer or an AppKit
+  sheet on it.
+- The initial activation state and every change share `Surface::activation_changed`.
+- A window drag never waits on JS, posts no JS event and touches no focus, press or
+  selection state. The claim walk is O(depth).
+- A quit happens once, never waits on JS, and never cancels a logout.
+- A frame does no per-root-child work to order layers; ordering happens at commit,
+  O(root children).
+
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, MB-M2, AL-5

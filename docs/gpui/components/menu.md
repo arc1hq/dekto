@@ -1,0 +1,227 @@
+# Menu
+
+A menu is a [popover layer](popover.md) with `navigation: "menu"`. Rust owns its initial
+focus, arrow and Home/End navigation, type-ahead, pointer highlight and dismissal; JS
+mounts it and reacts to `press` and `request_close`. The native side is in
+`crates/tansy-gpui/src/retained/focus.rs` (`settle_modal_focus`, `menu_destination`,
+`menu_type_ahead`, `checked_item`, `menu_pointer_focus`, `route_key`) and
+`retained/popover.rs` (`TypeAhead`). Context-menu input is in `retained/context_menu.rs`
+and `HitIndex::context_target`. The JS components are `Menu`, `Menu.Item` and
+`Menu.Separator` in `packages/tansy/src/menu.ts`; [Picker](picker.md) opens its list
+through the same `AnchoredMenu`.
+
+## Menu component
+
+`Menu` takes `anchor` (an element inside one plain anchor View, or a window point such
+as a context-menu request's page point), `visible` (default false), `placement`
+(`"<side>"` or `"<side>-<align>"`, default `"bottom-start"`; anything else throws before
+any batch), `offset` (0 to 2^24, default 0), `matchAnchorWidth`, `onRequestClose`,
+`style`, `highlightColor` and `accessibilityLabel`. Only an open menu mounts its layer
+and builds rows; opening and closing are one commit each. The layer View is focusable,
+so a pointer open focuses the menu itself with no item highlighted.
+
+`Menu.Item` is a focusable `Pressable` row: a 20 pt mark column (`✓` when checked,
+hidden from accessibility) and either `title` or custom `children`. A press calls
+`onPress`, then the menu's `onRequestClose`. `disabled` removes press and focus, so
+navigation skips it, and draws it at opacity 0.4. Its role is `menuitem`,
+`menuitemcheckbox` when `checked` is given, or `menuitemradio` with
+`role: "menuitemradio"`, whose `checked` is its state. `Menu.Separator` is a
+non-focusable 1 pt line with 4 pt vertical margins, role `none`.
+
+## Initial focus
+
+When a `"menu"` popover becomes the topmost blocking layer and no restored return target
+is eligible, `settle_modal_focus` picks the item. With `initial_focus: "checked"`,
+`checked_item` walks the layer's descendants in pre-order with the arrow keys' `next`
+link walk (so hidden and closed-layer subtrees are skipped) and returns the first node
+that can take focus and declares `accessibility.state.checked == true` (any role;
+`mixed` does not count; the layer itself is not an item). It stops at the first match,
+allocates nothing, and applies after keyboard and pointer opens alike. Otherwise, or
+with no checked item, or with `"first"` (the wire default), a keyboard open focuses the
+first focusable descendant and a pointer open focuses the layer.
+
+The surface records the last input modality: Pointer on primary or secondary press-down
+(including presses a popover consumed), Keyboard on every key-down. Focus is visible
+after a keyboard open, not after a pointer open. The step sets `focus.reveal`, so the
+next layout scrolls the item into view in every scroll ancestor. The queued focus event
+is a notification. A checked item in a virtualised List row that JS has not mounted is
+not found, and the menu opens by the `"first"` rules.
+
+An assistive press on a trigger makes that trigger the return target, so closing returns
+focus to it, not to the node focused before
+(`click_opening_a_menu_makes_its_trigger_the_return_focus_target`; mechanism in
+[focus](focus.md)).
+
+## Keyboard navigation
+
+Only the topmost menu (`Renderer::menu_scope`) moves the native highlight. Up and Down
+traverse native tree links in pre-order, skip hidden subtrees and unfocusable items, and
+wrap without selecting the layer; from the layer, Down selects the first item and Up the
+last. Repeats navigate. Home and End select the first and last item. Each move requests
+the same scroll-ancestor reveal as Tab. Up, Down, Home and End are consumed even when
+nothing is focusable, and focus is kept. Tab and Shift+Tab are still routed as key
+events but move nothing inside a menu. Left and Right have no menu default; there is no
+horizontal menu-bar traversal. Focus changes emit at most one blur/focus pair.
+
+## Type-ahead
+
+The native key path searches only the topmost menu, after the cancel key and before
+navigation and activation (`Renderer::menu_type_ahead`). It takes a printable single
+character (any Unicode scalar that is not a control character) or GPUI's named `space`.
+Production dispatch passes `Keystroke::key_char` when present, else `key`
+(`Renderer::key_with_character`); JS key events and the activation and control defaults
+keep `key`. Pinned GPUI documents `key` as the ASCII-equivalent key and `key_char` as
+the typed character (`crates/gpui/src/platform/keystroke.rs:22-32`) and builds
+`key_char` with Shift and Option applied (`crates/gpui_macos/src/events.rs:464-473`), so
+Shift+1 searches "!" and non-ASCII layouts search their typed character. Control,
+Option, Command and Fn bypass type-ahead; Shift and repeats participate.
+
+Each popover keeps a lowercase prefix and the time of its previous key across commits
+(`popover::TypeAhead`); removing the popover drops both. The renderer captures
+`BackgroundExecutor` at commit and reads `now()` per key. A gap strictly greater than
+one second restarts the prefix; at exactly one second it still extends. There is no task
+or timer; tests advance the fake executor clock. Space activates when the prefix is
+empty or expired; otherwise it extends the prefix, and a consumed Space starts no
+pressed state and no release press.
+
+The search runs in this order:
+
+1. A key equal to the whole one-character prefix restarts it, so repeating a character
+   cycles through the items that start with it.
+2. A longer prefix first tests the focused item: typing "save" over Save / Save as keeps
+   Save.
+3. Otherwise a forward scan starts after the focused item, wraps once, skips hidden
+   subtrees and unfocusable items, and keeps focus when nothing matches.
+
+A match takes focus with focus-visible and is revealed. Names reuse the list-row policy:
+the declared accessibility label, otherwise the 512-node, 4096-byte subtree summary
+(`a11y::navigation_name_matches`). Matching streams Unicode lowercase scalars without
+allocating a folded name, stops at the first mismatch or a completed prefix, and reuses
+one `PrefixSearch` traversal store across candidates. The prefix is capped at three
+times the name byte budget (the maximum Unicode lowercase expansion); overflow stays
+unmatched until expiry.
+
+The scan is linear in the menu subtree. Nested focusable items can share summary
+subtrees: with N menu nodes and F candidates, summaries visit at most 512F nodes and
+emit at most 4096F name bytes, a bound of O(N + 512²F + 4096F), linear under the fixed
+caps. Pending summary storage is bounded by 512² entries and reused for the whole key.
+
+## Controls keep their keys
+
+When the focused node is a TextInput, Slider or Stepper (`is_editing_control`),
+type-ahead and Home/End navigation are skipped: inputs keep their editing commands,
+Space and printable text, and sliders keep Left/Right, Home/End and page keys. Up and
+Down still navigate the menu. `Renderer::key` reports when menu navigation or type-ahead
+consumed a key; the production dispatcher then skips the slider and input defaults and
+stops propagation, so Up/Down cannot edit the input that lost focus or adjust a slider
+that just gained it. Key events keep their targets and order.
+
+## Activation keys
+
+Menu items activate like every focused pressable (Enter once per press, Space on
+release): see [button](button.md#activation-keys).
+
+## Pointer
+
+Pointer movement means a change from the surface's last stored pointer position
+(`Renderer::pointer_moved`). A replay at the same position returns before hit testing,
+hover recomputation or menu highlighting, which covers macOS GPUI's held-button
+synthetic MouseMove replay without a timer or JS work; the [tooltip](tooltip.md) relies
+on the same rule.
+
+Only real MouseMove dispatch calls `menu_pointer_focus`. The menu's placed box gates it,
+and the topmost hit must lie in the menu subtree. The innermost eligible hit ancestor
+takes focus with focus-visible; padding falls back to the focusable layer; leaving the
+menu keeps focus. A closing modal above a restored menu still occludes it, so moving
+across the menu keeps the restored item until the modal's exit deadline passes; then
+pointer-follow resumes, including the layer fallback. Layout re-hover only changes
+hover, so scrolling or keyboard navigation under a resting pointer never reselects its
+item.
+
+## Context-menu input
+
+A secondary press-down, or a primary press-down with Control, goes to
+`Renderer::context_press` after the popover consumption step and before window-drag
+claims, composition, focus, caret, slider and pressed-state handling. Control-click
+never presses, as on macOS. The target is `HitIndex::context_target`: it walks the
+regions under the pointer topmost first, stops at the first occluder (and at a sheet
+backdrop), and asks the renderer whether each candidate is live and declares
+`context_menu` now, because regions are a frame old. In a paragraph the innermost
+interested span comes before the paragraph (ranges built like press ranges in
+`paragraph::styled`). It posts `context_menu {x, y}` in window points and marks nothing,
+so the release completes no press. JS decides what opens, usually a `Menu` anchored at
+that point.
+
+`context_menu` gives a node hover interest (`Interest::new`), so a context-menu-only
+View gets a region and occludes hover and the cursor below it, as press interest does;
+regions carry no context-menu flag. A paragraph's context-menu ranges sit behind an
+`Option<Box<..>>` in `text::Targets`, `None` unless the paragraph or a span declares
+`context_menu`, so ordinary paragraphs pay nothing (`targets_stay_120_bytes`).
+
+## Accessibility
+
+The layer publishes `Menu` ([popover](popover.md#accessibility) holds bounds, background
+omission and invalidation). `menuitem`, `menuitemcheckbox` and `menuitemradio` publish
+their roles, `checked` as `Toggled` and `disabled` as disabled. In pinned
+`accesskit_macos` 0.26.3 all three map to `NSAccessibilityMenuItemRole`
+(`src/node.rs:52`, `:139`, `:140`), and the checked state reaches macOS only as
+`accessibilityValue`: `NodeWrapper::value` returns `Value::Bool(toggled != False)`
+(`src/node.rs:323-326`), boxed as an `NSNumber` (`src/node.rs:536-552`). The adapter has
+no `AXMenuItemMarkChar`, so VoiceOver may not announce "checked".
+
+`ShowContextMenu` is advertised and handled only where `context_menu` is set. The
+request runs the shared `actionable` revalidation and posts at the bottom-left corner of
+the node's box from the latest painted frame (`Renderer::context_menu_at_box`); a culled
+or never-painted node has no box, so it does nothing. The macOS adapter does not route
+this action, so on macOS it is reachable only through AccessKit directly. A node in a
+List row outside the realized window does not advertise it, because it never has a
+painted box (`Actions::unpainted`, applied where `unrealized_actions` builds the set, so
+`Actions::of` stays walk-free). A realized node culled by an ancestor clip still
+advertises it and gets a no-op.
+
+## Appearance
+
+`AnchoredMenu` reads `useColorScheme()` once and hands `dark` and the highlight style to
+its items and separators through `MenuContext`, so a 250-row list adds no subscription
+per row. `null` counts as Light. A live appearance change patches an open menu's panel,
+rows, titles, marks and separators in one batch of patches (no creates); a closed menu,
+or a flip to the same appearance, sends nothing.
+
+| Part                | Light                 | Dark                                         |
+| ------------------- | --------------------- | -------------------------------------------- |
+| Panel fill          | `#ffffff`             | `#424242` (66)                               |
+| Border, separators  | `#c6c6c8`             | white at 25/255 (`separatorColor`)           |
+| Titles, check marks | `#000000`             | white at 216/255 (`labelColor`)              |
+| Highlight (focus)   | `#d5e3fb` under black | `#0059d1` (`selectedContentBackgroundColor`) |
+| Disabled item       | opacity 0.4           | opacity 0.4                                  |
+
+The panel is 1 pt bordered, radius 6, padding 4, at least 160 pt wide; items have 3 pt
+vertical and 12 pt right padding and radius 4. Dark 66 is what AppKit draws offscreen
+for `NSVisualEffectView` `.menu` behind a window, distinct from the 30 window, a 40 card
+and the Picker face; the real vibrant panel was not measured. Text cannot change colour
+with native focus, so the highlight must be a fill the resting ink reads on; the Dark
+label ink on `#0059d1` is about 5:1, close to AppKit's white-on-accent row. Titles and
+marks are explicit colours, not the native unset ink, so the panel and its text change
+in the same JS batch. A custom `children` row with no colour takes the native label ink,
+which reads on the default panel in both appearances.
+
+App styles win: Menu `style`, `Menu.Item` `style` and `titleStyle`, and `Menu.Separator`
+`style` merge after the defaults. `highlightColor` (hex or `rgb()`) replaces the
+highlight fill; a menu with its own surface and ink must set one its ink reads on, since
+no item style can follow native focus. The gallery test
+`examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 66 Dark) and that
+each menu row's ink reads at least 3:1 on its highlight. Not yet checked on screen: a
+real NSMenu in Dark (fill, rim, separators, and whether its highlight is
+`selectedContentBackgroundColor` or the accent, with opaque white text) and a live
+System Settings flip with a menu open.
+
+## Invariants
+
+- No menu key, highlight, reveal or type-ahead step waits on JS or uses a GPUI focus
+  API.
+- Type-ahead per key is linear in the menu subtree under fixed caps, with reused
+  storage; no per-key collection scales with the item count.
+- Same-position pointer replays do no hit testing.
+- The Light defaults are the reconciler goldens; Dark changes only Dark.
+
+Stage IDs: MENU-S4, MENU-S4b, MENU-S5, MENU-S5R, MENU-S6, MENU-S6R, MENU-S7, MENU-S9, MENU-S10, MENU-FIX, MENU-FIX2, PICK-P3b, ENTER-REPEAT, PICKER-DARK, DARK-TEXT-1, DARK-POLISH
