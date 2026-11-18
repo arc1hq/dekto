@@ -226,9 +226,7 @@ function tree(batches: Batch[]) {
 /**
  * Each Text that starts a colour chain (its parent is not a Text), each nested span
  * that declares its own colour, and each TextInput, whose ink (explicit, or the
- * native label ink) reads below 3:1 against what it paints over. DateCalendar's
- * today digit is left out: the package draws NSDatePicker's measured accent on its
- * own box, and which digit it is depends on the clock.
+ * native label ink) reads below 3:1 against what it paints over.
  */
 function illegible(batches: Batch[], scheme: "light" | "dark"): string[] {
   const { parents, kinds, colors, firstRaw, surface } = tree(batches);
@@ -241,7 +239,6 @@ function illegible(batches: Batch[], scheme: "light" | "dark"): string[] {
       kind === "text" && parent !== undefined && kinds.get(parent) === "text";
     const declared = colors.get(node);
     if (nested && declared === undefined) continue;
-    if (declared?.join() === CALENDAR_TODAY[scheme].join()) continue;
     const below = surface(node, native.window);
     const ink = over(declared ?? native.label, below);
     if (contrast(ink, below) < 3)
@@ -249,12 +246,6 @@ function illegible(batches: Batch[], scheme: "light" | "dark"): string[] {
   }
   return found;
 }
-
-/** DateCalendar's accent ink of each appearance (`date-calendar.ts`). */
-const CALENDAR_TODAY = {
-  light: [41, 98, 217, 255],
-  dark: [36, 88, 202, 255],
-} as const satisfies Record<string, Rgba>;
 
 /** Every numbered card's fill as painted, keyed by its title. */
 function cardSurfaces(
