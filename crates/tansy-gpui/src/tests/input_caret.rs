@@ -4,8 +4,16 @@
 //! selection is empty. An edit, caret move, input-method update, focus gain or regaining
 //! key shows it solid and restarts the phase; a blink wake only repaints. A read-only
 //! input keeps its steady value-ink caret, and without a blinking caret nothing wakes.
+//!
+//! CARET-1b: the user's blink periods set the phases, "Prefer non-blinking text insertion
+//! indicator" keeps the caret steady with no timer, and a non-empty selection hides an
+//! editable input's caret as `AppKit` hides its insertion point. Settings come from an
+//! injected reader; no test reads the user's real defaults.
 use super::{fixtures::*, *};
-use crate::selection_colors::{INSERTION_POINT, SelectionColors, TestReader, TextInks};
+use crate::retained::{BlinkPeriods, CaretSettings};
+use crate::selection_colors::{
+    INSERTION_POINT, SelectionColors, TestCaretReader, TestReader, TextInks,
+};
 use gpui::{Entity, Hsla};
 use std::cell::Cell;
 use std::time::Duration;
@@ -55,13 +63,29 @@ struct Field<'app> {
     cx: &'app mut VisualTestContext,
     events: Rc<RefCell<Vec<Event>>>,
     palette: Rc<Cell<SelectionColors>>,
+    settings: Rc<Cell<CaretSettings>>,
 }
 
 /// An active window over `ops`, its palette read from a cell the test can change.
 fn field(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Field<'_>, Box<dyn Error>> {
+    field_with(app, CaretSettings::DEFAULT, ops)
+}
+
+/// An active window over `ops`, its palette and caret settings (starting at `initial`)
+/// read from cells the test can change.
+fn field_with(
+    app: &mut TestAppContext,
+    initial: CaretSettings,
+    ops: Vec<Op>,
+) -> Result<Field<'_>, Box<dyn Error>> {
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let read = palette.clone();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    let settings = Rc::new(Cell::new(initial));
+    let read_settings = settings.clone();
+    app.update(|cx| {
+        cx.set_global(TestReader(Rc::new(move |_| read.get())));
+        cx.set_global(TestCaretReader(Rc::new(move || read_settings.get())));
+    });
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
     let (entity, cx) = app.add_active_window_view(move |window, cx| {
@@ -78,6 +102,7 @@ fn field(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Field<'_>, Box<dyn Er
         cx,
         events,
         palette,
+        settings,
     })
 }
 
@@ -139,6 +164,21 @@ impl Field<'_> {
                 .find(|quad| quad.bounds == caret)
                 .and_then(|quad| quad.background.as_solid())
         })
+    }
+
+    /// Changes the caret settings and posts what the system's change notification
+    /// would; the surface re-reads them on its own task.
+    fn notify_settings(&mut self, settings: CaretSettings) -> TestResult {
+        self.settings.set(settings);
+        let sender = self.read(|surface| {
+            surface
+                .selection_colors
+                .as_ref()
+                .map(|controller| controller.caret_changes.clone())
+        });
+        sender.ok_or("the window is open")?.try_send(())?;
+        self.cx.run_until_parked();
+        Ok(())
     }
 
     /// Re-resolves the palette, as an appearance change, accent change or activation does.
@@ -530,5 +570,218 @@ fn a_multiline_caret_scrolled_out_of_view_arms_nothing() -> TestResult {
     let (frames, starts) = (field.frames(), field.starts());
     field.advance(5_000);
     assert_eq!((field.frames(), field.starts()), (frames, starts));
+    Ok(())
+}
+
+const STEADY: CaretSettings = CaretSettings {
+    steady: true,
+    ..CaretSettings::DEFAULT
+};
+
+fn periods(on: f64, off: f64) -> CaretSettings {
+    CaretSettings {
+        periods: BlinkPeriods::from_milliseconds(on, off),
+        steady: false,
+    }
+}
+
+#[test]
+fn the_user_blink_periods_set_the_phases() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field_with(
+        &mut app,
+        periods(200.0, 800.0),
+        vec![input(INPUT, None, false, true), append(0, INPUT)],
+    )?;
+    field.keys("tab");
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    let frames = field.frames();
+    // 200 ms on, then 75 ms into the 800 ms off segment, as `AppKit` measured.
+    field.advance(274);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    field.advance(1);
+    assert_eq!(field.caret(INPUT, false), None);
+    field.advance(799);
+    assert_eq!(field.caret(INPUT, false), None);
+    field.advance(1);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    field.advance(200);
+    assert_eq!(field.caret(INPUT, false), None);
+    assert_eq!(field.frames(), frames + 3, "one frame per toggle");
+    Ok(())
+}
+
+#[test]
+fn a_settings_refresh_restarts_the_caret_solid_under_the_new_periods() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(
+        &mut app,
+        vec![input(INPUT, None, false, true), append(0, INPUT)],
+    )?;
+    field.keys("tab");
+    field.advance(725);
+    assert_eq!(field.caret(INPUT, false), None);
+    // Activation re-reads the settings with the palette.
+    field.settings.set(periods(100.0, 100.0));
+    let frames = field.frames();
+    field.refresh(&SelectionColors::FALLBACK);
+    assert_eq!(field.frames(), frames + 1, "the change repaints");
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    // 100 ms on plus half of a 100 ms off ramp.
+    field.advance(149);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    field.advance(1);
+    assert_eq!(field.caret(INPUT, false), None);
+    // An unchanged read repaints nothing.
+    let frames = field.frames();
+    field.refresh(&SelectionColors::FALLBACK);
+    assert_eq!(field.frames(), frames);
+    Ok(())
+}
+
+#[test]
+fn prefer_non_blinking_keeps_the_caret_shown_with_no_timer() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field_with(
+        &mut app,
+        STEADY,
+        vec![
+            input(INPUT, None, false, true),
+            append(0, INPUT),
+            input(MULTILINE, None, true, true),
+            append(0, MULTILINE),
+        ],
+    )?;
+    field.keys("tab");
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    let frames = field.frames();
+    field.advance(5_000);
+    assert_eq!((field.frames(), field.starts()), (frames, 0));
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    // An edit keeps it shown and still arms nothing.
+    field.cx.simulate_input("x");
+    field.cx.run_until_parked();
+    field.advance(5_000);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    assert_eq!(field.starts(), 0);
+    field.keys("tab");
+    field.advance(5_000);
+    assert_eq!(field.caret(MULTILINE, true), Some(INSERTION_POINT));
+    assert_eq!(field.starts(), 0);
+    Ok(())
+}
+
+#[test]
+fn the_non_blinking_change_notification_rereads_the_setting() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(
+        &mut app,
+        vec![input(INPUT, None, false, true), append(0, INPUT)],
+    )?;
+    field.keys("tab");
+    field.advance(725);
+    assert_eq!(field.caret(INPUT, false), None);
+    let frames = field.frames();
+    field.notify_settings(STEADY)?;
+    assert_eq!(field.frames(), frames + 1);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    let (frames, starts) = (field.frames(), field.starts());
+    field.advance(5_000);
+    assert_eq!(
+        (field.frames(), field.starts()),
+        (frames, starts),
+        "the timer was dropped"
+    );
+    // A notification that changes nothing repaints nothing.
+    field.notify_settings(STEADY)?;
+    assert_eq!(field.frames(), frames);
+    // Turning it off blinks again, from a solid restart.
+    field.notify_settings(CaretSettings::DEFAULT)?;
+    assert_eq!(field.starts(), starts + 1);
+    field.advance(724);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    field.advance(1);
+    assert_eq!(field.caret(INPUT, false), None);
+    Ok(())
+}
+
+#[test]
+fn a_range_selection_hides_an_editable_caret_and_keeps_its_geometry() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(
+        &mut app,
+        vec![
+            input(INPUT, None, false, true),
+            append(0, INPUT),
+            input(MULTILINE, None, true, true),
+            append(0, MULTILINE),
+        ],
+    )?;
+    field.keys("tab");
+    field.keys("shift-left");
+    // `AppKit` hides the insertion point beside a selection (CARET-1 probe).
+    assert_eq!(field.caret(INPUT, false), None);
+    assert!(
+        field.caret_bounds(INPUT, false).is_some(),
+        "its geometry is kept"
+    );
+    let frames = field.frames();
+    field.advance(5_000);
+    assert_eq!(field.frames(), frames, "nothing wakes beside a selection");
+    assert_eq!(field.caret(INPUT, false), None);
+    // Collapsing the selection shows it solid and restarts the blink.
+    field.keys("right");
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    field.advance(724);
+    assert_eq!(field.caret(INPUT, false), Some(INSERTION_POINT));
+    // Multiline hides it the same way.
+    field.keys("tab");
+    assert_eq!(field.caret(MULTILINE, true), Some(INSERTION_POINT));
+    field.keys("shift-left");
+    assert_eq!(field.caret(MULTILINE, true), None);
+    assert!(field.caret_bounds(MULTILINE, true).is_some());
+    field.keys("right");
+    assert_eq!(field.caret(MULTILINE, true), Some(INSERTION_POINT));
+    Ok(())
+}
+
+#[test]
+fn a_range_selection_hides_the_caret_even_when_it_would_not_blink() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field_with(
+        &mut app,
+        STEADY,
+        vec![input(INPUT, None, false, true), append(0, INPUT)],
+    )?;
+    field.keys("tab");
+    field.keys("cmd-a");
+    assert_eq!(field.caret(INPUT, false), None);
+    assert!(field.caret_bounds(INPUT, false).is_some());
+    Ok(())
+}
+
+#[test]
+fn a_read_only_caret_stays_beside_a_range_selection() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(
+        &mut app,
+        vec![
+            input(READ_ONLY, Some(RED), false, false),
+            append(0, READ_ONLY),
+        ],
+    )?;
+    field.keys("tab");
+    field.keys("shift-left");
+    let selected = field
+        .read(|surface| surface.renderer.painted_input(id(READ_ONLY)))
+        .ok_or("the input painted")?;
+    assert!(selected.selection.is_some(), "the range is selected");
+    let red = Hsla::from(gpui::Rgba {
+        r: 1.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    });
+    assert_eq!(field.caret(READ_ONLY, false), Some(red), "today's rule");
     Ok(())
 }

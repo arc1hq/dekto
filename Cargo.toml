@@ -45,7 +45,9 @@ objc2 = "=0.6.5"
 # standalone weekday names ("Su") exist only as formatted `cccccc` output, never as a symbol list.
 # QUIT-1: NSAppleEventManager registers tansy-gpui's quit Apple Event handler; NSAppleEventDescriptor
 # and NSError let its test send that event to its own process.
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError"] }
+# CARET-1b: NSUserDefaults reads the caret blink periods; NSNotification observes the
+# non-blinking accessibility setting's change.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification"] }
 # NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: tansy-gpui resolves
 # the system text selection colours under the window's effective appearance.
 # NSButton and NSControl: tansy-gpui greys the close button for in-window sheets.

@@ -1,11 +1,13 @@
 //! The system's selection, outline, default text, insertion point and window background
-//! colours. They are resolved from the platform only when a surface installs, when its
-//! window's effective appearance changes and when the window becomes active (accent and
-//! contrast settings change while another app is in front), never from a render, layout
-//! or paint path. The renderer keeps the result as plain colours, including the
-//! appearance-specific sheet wash, that paint reads.
+//! colours, and the insertion point's blink settings. They are resolved from the platform
+//! only when a surface installs, when its window's effective appearance changes and when
+//! the window becomes active (accent, contrast and caret settings change while another
+//! app is in front), never from a render, layout or paint path; the non-blinking caret
+//! setting is also re-read when the system reports its change. The renderer keeps the
+//! result as plain values, including the appearance-specific sheet wash, that paint reads.
 
 use crate::application::Surface;
+use crate::retained::CaretSettings;
 use gpui::{App, Context, Hsla, Window};
 use std::rc::Rc;
 
@@ -526,19 +528,90 @@ mod native {
     }
 }
 
-/// What a surface keeps to re-resolve its colours, until its window closes.
+/// Resolves the insertion point's blink settings. Called only outside render, layout and
+/// paint.
+pub(crate) type CaretReader = Rc<dyn Fn() -> CaretSettings>;
+
+/// The caret reader a surface in `window` resolves with: the platform's for a window with
+/// an `AppKit` view, otherwise `AppKit`'s defaults (GPUI's test window, so tests of other
+/// crates never read the user's real settings), or in this crate's tests a test's
+/// replacement.
+pub(crate) fn caret_reader(window: &Window, cx: &App) -> CaretReader {
+    #[cfg(test)]
+    {
+        let _ = window;
+        cx.try_global::<TestCaretReader>().map_or_else(
+            || Rc::new(|| CaretSettings::DEFAULT) as CaretReader,
+            |TestCaretReader(reader)| reader.clone(),
+        )
+    }
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let _ = cx;
+        if crate::appkit::native_window(window).is_some() {
+            Rc::new(platform_caret)
+        } else {
+            Rc::new(|| CaretSettings::DEFAULT)
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), not(test)))]
+    {
+        let _ = (window, cx);
+        Rc::new(|| CaretSettings::DEFAULT)
+    }
+}
+
+/// Replaces the caret reader for every surface created while it is set.
+#[cfg(test)]
+pub(crate) struct TestCaretReader(pub(crate) CaretReader);
+
+#[cfg(test)]
+impl gpui::Global for TestCaretReader {}
+
+/// `NSTextInsertionPointBlinkPeriodOn` and `…Off` through `NSUserDefaults`, whose search
+/// list puts launch arguments before the app's domain and the global domain as `AppKit`
+/// reads them, and the non-blinking accessibility setting.
+#[cfg(all(target_os = "macos", not(test)))]
+fn platform_caret() -> CaretSettings {
+    use objc2_foundation::{NSUserDefaults, ns_string};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    CaretSettings {
+        periods: crate::retained::BlinkPeriods::from_milliseconds(
+            defaults.doubleForKey(ns_string!("NSTextInsertionPointBlinkPeriodOn")),
+            defaults.doubleForKey(ns_string!("NSTextInsertionPointBlinkPeriodOff")),
+        ),
+        steady: crate::non_blinking::prefers_non_blinking(),
+    }
+}
+
+/// What a surface keeps to re-resolve its colours and caret settings, until its window
+/// closes.
 pub(crate) struct Controller {
     reader: Reader,
+    caret: CaretReader,
     _subscriptions: [gpui::Subscription; 2],
+    /// Re-reads the caret settings for each message on the change channel.
+    _caret_changes: gpui::Task<()>,
+    /// Posts the system's non-blinking setting changes on that channel; `None` before
+    /// macOS 15. Dropped before the task, so no post outlives its receiver's purpose.
+    #[cfg(all(target_os = "macos", not(test)))]
+    _observer: Option<crate::non_blinking::Observer>,
+    /// The change channel's sender, so tests post what the system would.
+    #[cfg(test)]
+    pub(crate) caret_changes: async_channel::Sender<()>,
 }
 
 impl Surface {
-    /// Resolves the colours before the first frame and re-resolves them on every
-    /// appearance change of `window`, independently of environment delivery.
+    /// Resolves the colours and caret settings before the first frame, re-resolves them
+    /// on every appearance change of `window`, independently of environment delivery,
+    /// and re-reads the caret settings when the system reports a change of the
+    /// non-blinking setting.
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
         self.renderer
             .set_selection_colors(&self.tree, &read(window));
+        let caret = caret_reader(window, cx);
+        self.renderer.set_caret_settings(caret());
         let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
             surface.refresh_selection_colors(window, cx);
         });
@@ -550,22 +623,55 @@ impl Surface {
                 let _ = surface.update(cx, |surface, _| surface.selection_colors = None);
             }
         });
+        let (changes, notifications) = async_channel::bounded(1);
+        let caret_changes = cx.spawn(async move |surface, cx| {
+            while notifications.recv().await.is_ok() {
+                if surface.update(cx, Self::refresh_caret_settings).is_err() {
+                    break;
+                }
+            }
+        });
+        #[cfg(all(target_os = "macos", not(test)))]
+        let observer = crate::non_blinking::observe(
+            objc2_foundation::NSNotificationCenter::defaultCenter(),
+            changes,
+        );
+        #[cfg(all(not(target_os = "macos"), not(test)))]
+        drop(changes);
         self.selection_colors = Some(Controller {
             reader: read,
+            caret,
             _subscriptions: [appearance, closed],
+            _caret_changes: caret_changes,
+            #[cfg(all(target_os = "macos", not(test)))]
+            _observer: observer,
+            #[cfg(test)]
+            caret_changes: changes,
         });
     }
 
-    /// Re-resolves the colours and redraws only when they changed. Nothing to do once
-    /// the window has closed.
+    /// Re-resolves the colours and caret settings and redraws only when they changed.
+    /// Nothing to do once the window has closed.
     pub(crate) fn refresh_selection_colors(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(controller) = &self.selection_colors else {
             return;
         };
-        if self
+        let colors = self
             .renderer
-            .set_selection_colors(&self.tree, &(controller.reader)(window))
-        {
+            .set_selection_colors(&self.tree, &(controller.reader)(window));
+        let caret = self.renderer.set_caret_settings((controller.caret)());
+        if colors || caret {
+            cx.notify();
+        }
+    }
+
+    /// Re-reads the caret settings alone, as the non-blinking change notification asks,
+    /// and redraws only when they changed.
+    fn refresh_caret_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(controller) = &self.selection_colors else {
+            return;
+        };
+        if self.renderer.set_caret_settings((controller.caret)()) {
             cx.notify();
         }
     }

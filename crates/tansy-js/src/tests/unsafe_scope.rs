@@ -1,10 +1,13 @@
 use std::{fs, path::Path};
 
-/// The files allowed to leave safe Rust: the engine heap probe and, by the user's
-/// QUIT-1 decision (2026-11-18), `tansy-gpui`'s quit Apple Event handler.
-const ALLOWED: [&str; 2] = [
+/// The files allowed to leave safe Rust: the engine heap probe, by the user's QUIT-1
+/// decision (2026-11-18) `tansy-gpui`'s quit Apple Event handler, and by CARET-1b's
+/// brief `tansy-gpui`'s run-time lookup of the non-blinking caret setting, a C function
+/// that no safe binding reaches.
+const ALLOWED: [&str; 3] = [
     "crates/tansy-js/src/heap_probe.rs",
     "crates/tansy-gpui/src/quit_event.rs",
+    "crates/tansy-gpui/src/non_blinking.rs",
 ];
 
 /// Workspace-relative `path:line` of every Rust line that leaves safe Rust or names

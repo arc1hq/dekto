@@ -75,6 +75,7 @@ pub(crate) use element::SurfaceElement;
 pub(crate) use input::{KeyAction, key_action, multiline_key_action};
 #[cfg(test)]
 pub(crate) use input::{PaintedInput, PaintedMultiline};
+pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 
 use crate::overlay::{self, Activity};
 use gpui::{Bounds, Hsla, Pixels, Point, Window};

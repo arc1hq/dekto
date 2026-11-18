@@ -7002,7 +7002,7 @@ window (`/tmp/tansy-caret1/probe/`), then matched it.
 - **Non-blinking setting.** `AXPrefersNonBlinkingTextInsertionIndicator()` is a public
   C function in `Accessibility.framework` (macOS 15+, `AXSettings.h`), with
   `AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification`. It read `false`
-  here. Native does not read it yet (see gaps).
+  here. Native honours it since CARET-1b (below).
 
 **What native does:**
 
@@ -7020,7 +7020,8 @@ window (`/tmp/tansy-caret1/probe/`), then matched it.
   has no `disabled` prop of its own, and that declaration still leaves it focusable. The marked-text underline keeps the value ink in both paint paths. They used
   to share the caret's colour; they no longer do.
 - **Blink.** Native paints the caret on or off and switches where AppKit's ramp crosses
-  half opacity, so each toggle is one repaint. From a restart: shown 0–725 ms (the
+  half opacity, so each toggle is one repaint. With the default periods (CARET-1b reads
+  the user's), from a restart: shown 0–725 ms (the
   650 ms hold plus 75 ms, half the ramp), hidden for 350 ms, then shown 650 ms and
   hidden 350 ms per 1 s cycle. Phase 0 is solid. A boundary belongs to the phase it
   starts, and the next deadline is always strictly later, so a wake at exactly the
@@ -7033,10 +7034,11 @@ window (`/tmp/tansy-caret1/probe/`), then matched it.
   too, because an inactive frame draws no caret (`paint.rs`'s `focused` already
   excludes inactive windows) and so clears the key.
 - **When it blinks.** Only when all of these hold: a focused editable input, an active
-  window, an empty selection, a caret the frame recorded (not culled, and the
-  multiline caret row in the viewport), and a renderer clock. The clock is read only
-  once the other conditions hold. Otherwise there is no deadline and no timer. A range
-  selection keeps today's steady caret.
+  window, an empty selection, blinking allowed by the settings (CARET-1b), a caret the
+  frame recorded (not culled, and the multiline caret row in the viewport), and a
+  renderer clock. The clock is read only once the other conditions hold. Otherwise
+  there is no deadline and no timer. Since CARET-1b an editable input hides its caret
+  beside a range selection; a read-only or disabled one keeps today's steady caret.
 - **Per frame.** `Renderer::caret_frame` (`retained/input_caret.rs`, `#[inline(never)]`)
   runs once, after the recording pass, before `emit`. It reads the clock once (the same
   executor clock as tooltips) and returns a `Caret`. `emit` receives it in a `Marks`
@@ -7087,25 +7089,111 @@ window (`/tmp/tansy-caret1/probe/`), then matched it.
   - `drew_caret` ignored: 1 fails (the scrolled-out multiline caret);
   - the disabled declaration ignored: 1 fails.
 
-**Gaps:**
+**Gaps** (the first two and the range selection closed by CARET-1b, below):
 
-- **`NSTextInsertionPointBlinkPeriodOn/Off` are not honoured.** Reading them needs
-  `NSUserDefaults`, which is a feature the root `Cargo.toml` does not enable for
-  `objc2-foundation`. Fix: add `"NSUserDefaults"` there, read both keys at the palette
-  refresh points, and feed `phase()` an (on, off) pair. The ramp offset stays 75 ms.
-- **`AXPrefersNonBlinkingTextInsertionIndicator` is not honoured.** No locked crate binds
-  it, so calling it needs `unsafe` FFI and a weak lookup, because the framework symbol
-  is missing before macOS 15 and the binary targets older systems. AppKit's own
-  behaviour with the setting on was not measured.
 - **Not reproduced:** the four-step ramp, which would take eight repaints a second
   instead of two; the ~0.2 s fade-in on regaining key; and about 50 ms of restart
-  latency. AppKit also hides the caret beside a range selection, while native keeps
-  today's steady caret there.
+  latency.
 - **Not measured:** whether AppKit restarts the phase on a key or click that leaves
   the text and selection unchanged. Native does not restart then, because the revision
   does not move.
 - **On screen:** not checked. Neither the blink nor the accent caret was captured
   against `NSTextField`.
+
+### Blink settings and range selection (CARET-1b)
+
+CARET-1b closes CARET-1's gaps 1, 2 and 4. The probes are in `/tmp/tansy-caret1b/probe/`
+(`blink2` and `blink3` set the keys in the registration domain of their own process
+only; nothing wrote the user's defaults or accessibility settings).
+
+**What AppKit does with the period defaults (probe, macOS 26):**
+
+- **Each key falls back alone.** On 200 with Off 0 gives 0.2 / 0.35 s. Unset, 0, a
+  negative value, `nan` and non-numeric strings each give that key's default
+  (650 or 350 ms).
+- **Any positive value is honoured**, read as a double: "300.7" gives a 0.3007 s
+  segment; 0.5, 0.01 and 1 ms all animate; Off = 10^8 ms gives a 100 000 s off
+  segment. No clamp was found at either end.
+- **The ramp compresses below 150 ms.** The four steps stay 37.5 ms in a segment of
+  at least 150 ms. A shorter segment spreads them over the whole segment (100 ms:
+  25 ms steps).
+- **A restart holds the caret solid for one on segment.** The group is then added,
+  starting at its off segment. With On = 1000 and 2000 ms the caret stayed solid for
+  that long before the first fade, so a very long On shows the caret solid. Values
+  above 2000 ms were not sampled past their on segment.
+
+**What native does:**
+
+- **Settings.** `CaretSettings { periods, steady }` lives in the renderer's blink
+  state, not in `SelectionColors`, so `Traversal` does not grow. It is read by its own
+  reader (`selection_colors::caret_reader`) at the palette refresh points: install,
+  appearance change and activation. A change repaints once, and a blinking caret
+  restarts solid under the new settings. A window without an `AppKit` view (GPUI's
+  test window) reads AppKit's defaults, so no test reads the user's real settings.
+- **Changed test.** In `tests/input.rs`,
+  `shift_click_and_drag_select_and_the_rectangle_matches_the_line` used to assert a
+  caret quad beside a selection. It now asserts the head geometry and no quad there.
+- **Periods.** `NSUserDefaults.doubleForKey:` reads `NSTextInsertionPointBlinkPeriodOn`
+  and `…Off`, so launch arguments, the app domain and the global domain apply as they
+  do for AppKit. `BlinkPeriods::from_milliseconds` follows the probe. A value that is
+  not a positive finite number takes that key's default. Other values clamp to
+  [1 ms, 10^8 ms]:
+  - The floor is Tansy's own deviation. It keeps the cycle non-zero, and AppKit below
+    1 ms flickers faster than any display frame anyway.
+  - The ceiling keeps every deadline representable and looks the same.
+- **Phase.** Each segment switches at half its ramp, `min(75 ms, segment / 2)`. From a
+  restart the caret is shown for `on + half(off)`, hidden until `on + off + half(on)`,
+  and then repeats every `on + off`. The defaults give CARET-1's 725 / 350 / 650 ms
+  exactly.
+- **Prefer non-blinking.** `non_blinking.rs` loads `Accessibility.framework` with
+  `dlopen` and looks up `AXPrefersNonBlinkingTextInsertionIndicator` and its
+  notification name with `dlsym` at run time. A missing symbol (macOS 11–14) reads
+  as "blink".
+  - It is the only route. The SDK declares the setting only in `AXSettings.h` (no
+    AppKit or Objective-C accessor), no crate in `Cargo.lock` binds the framework, and
+    a static link would fail to launch before macOS 15.
+  - It is `tansy-gpui`'s second allowlisted unsafe module, after `quit_event.rs`.
+  - With the setting on, the caret stays shown and no timer runs.
+  - A per-surface observer on the default notification center posts on a channel, and
+    the surface's task re-reads the settings. The name's value on macOS 26 is
+    `com.apple.accessibility.non.blinking.cursor.status`.
+  - `NSUserDefaultsDidChangeNotification` is not observed: Foundation does not post
+    it for changes from another process. Activation picks those up.
+- **Range selection.** A focused editable input hides its caret quad while its
+  selection is non-empty, single-line and multiline, and nothing wakes. Caret
+  geometry, `caret_bounds` and every IME rectangle are unchanged. Collapsing the
+  selection shows the caret solid and restarts the blink, through the edit revision.
+  Read-only inputs and inputs declared disabled keep today's caret beside a selection.
+
+**Tests:**
+
+- Phase units: the 200 / 800 ms periods, a 100 ms segment switching half way, per-key
+  fallback (0, negative, NaN, ±∞), the clamp at 10^-9 and 10^300, and a strictly-later
+  sweep over four period pairs.
+- Surface tests: the user periods set the phases; an activation re-read restarts the
+  caret solid under new periods and an unchanged read repaints nothing; prefer
+  non-blinking stays shown with zero timer starts (single-line, multiline, after an
+  edit); the change notification re-reads it both ways.
+- Range selection: hidden with its geometry kept and nothing waking, single-line and
+  multiline; hidden even with non-blinking on; a read-only caret stays beside a
+  selection.
+- `non_blinking.rs`: both symbols resolve on macOS 15+, and a post on a private
+  center reaches the channel, coalesces, ignores other names and stops when the
+  observer drops. No test reads the user's real defaults or accessibility setting.
+- Mutations, each run and restored: range never hidden, range allowed to blink,
+  steady ignored, periods ignored, the refresh skipping the caret, the notification
+  re-reading nothing, no restart on a change, a fixed 75 ms half ramp, keys falling
+  back together, and no floor. Each fails at least one test.
+
+**Gaps:**
+
+- AppKit's own caret with "Prefer non-blinking" on was not measured; the setting was
+  not toggled. Which center the system posts the change notification to is also
+  unverified. The default center is the documented one, and activation re-reads the
+  setting anyway.
+- A defaults change made by another process while the window stays key waits for
+  the next activation or appearance change.
+- A selection inside marked text was not measured.
 
 ## Chevron boxes on AppKit's pixel positions (CHEV-ALIGN)
 

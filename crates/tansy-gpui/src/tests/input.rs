@@ -313,10 +313,12 @@ fn shift_click_and_drag_select_and_the_rectangle_matches_the_line() -> TestResul
             .iter()
             .any(|quad| quad.bounds == rectangle.scale(scale))
     );
-    // The caret is at the head, the moving end, snapped the same way.
+    // The caret geometry is at the head, the moving end, snapped the same way; beside a
+    // range an editable input draws no caret quad there, as `AppKit` hides its
+    // insertion point (CARET-1b).
     let caret = painted.caret.ok_or("caret")?;
     assert!((device(caret.origin.x) - device(right)).abs() <= 0.5);
-    assert!(quads.iter().any(|quad| quad.bounds == caret.scale(scale)));
+    assert!(!quads.iter().any(|quad| quad.bounds == caret.scale(scale)));
     // Shift-click backwards keeps the anchor and reverses the selection.
     click(cx, at(0), px(15.0), true);
     assert_eq!(selection(cx, &entity, INPUT), (2, 0));
