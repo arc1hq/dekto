@@ -3392,6 +3392,10 @@ expansion, or `defaultExpanded` (false by default) for uncontrolled expansion;
 combining `expanded` and `defaultExpanded` throws. `onExpandedChange` reports the
 requested boolean in either mode. `disabled` removes header press and focus and dims
 it. `style`, `headerStyle` and `contentStyle` style the group and its two wrappers.
+`markStyle` (JSP-1) styles the ▸/▾ mark Text, named like RadioGroup's `labelStyle`.
+Unset, the mark sends no style, as before, so it follows the system label colour
+(v51). An app that draws its own light surface in Dark sets a colour there, as it
+does on its title. Used, DisclosureGroup adds 316 B gzip (298 B before).
 The header is one focusable button with a decorative text chevron and declared
 `accessibilityState.expanded`; pointer, Space, Enter and assistive activation use
 the native press path. Children always mount, even initially collapsed, and only
@@ -5143,6 +5147,40 @@ The highlight is native list selection paint (system accent) with white
 `selectedStyle` text; its radius is the native 6, not CB-0's ≈ 9, and it spans the
 row inset by the popup's 5 pt padding. At 50 items or more the list is windowed.
 Visual parity is CB-7's on-screen check.
+
+### SearchField (JS): frame and bezel (SF-1)
+
+`SearchField` (`packages/tansy/src/search-field.ts`) splits `style` the way ComboBox
+does. The placement keys (`width`, `minWidth`, `maxWidth`, `flex*`, margins,
+`position` and offsets) and `hidden` go on an outer box, the layout frame. Every
+other key styles the rounded bezel inside it, which has −1 margins on all sides, so
+it draws 1 pt outside the frame. Its default `height` is 26, so the frame
+is 24. A `style.height` is the drawn bezel's, as on ComboBox. The bezel stays the
+TextInput's parent, so the native ring still surrounds it (TI-1 below).
+
+**Probe** (`/tmp/tansy-jsp1/probe/sf.swift`, macOS 26.5.1). A borderless window
+that is never shown is drawn at 4× with `displayIgnoringOpacity`, in Light and
+Dark. Both appearances give the same geometry. At regular size an NSSearchField's
+`fittingSize` and `sizeToFit` height is 24, the same as NSComboBox's and
+NSTextField's. (At small size with the small system font its `fittingSize` is 22;
+Tansy exposes no control size.) Its bezel line draws from 1 pt outside the frame to the frame, so it is
+26 pt tall. The 22 pt frame that CUA-4's native app showed came from that app setting
+`height: 22` on the field; forced to 22, AppKit draws a 24 pt bezel. Measured from
+the drawn left edge at regular size:
+
+| Part                             | AppKit                                                | Tansy                                                                             |
+| -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Magnifier ink                    | 12.5 × 12.5 pt from x 8.5                             | emoji `🔍︎` at 10 pt: 12.5 pt ink from 1 + 6.75 + 0.75                              |
+| Text pen (value and placeholder) | x 25 (`searchTextRect` 22 + 2 in the frame)           | 1 + 6.75 + 14 advance + 3.25 gap                                                  |
+| Cap-height centre                | 0.25 to 0.375 pt below the bezel centre               | input centred, `top: 0.5` (as ComboBox)                                           |
+| Cancel ink                       | 13 × 13 pt, ending 6.5 pt inside the drawn right edge | `⊗` at 16 pt: 12.75 pt ink, ending 1.5 pt inside a 16 pt button, `paddingRight` 4 |
+
+The glyph numbers on the Tansy side are CoreText's (`probe/ink.swift`). They match
+CUA-5's capture of the old 15 pt magnifier, which GPUI draws as the colour emoji with
+18.5 pt of ink starting 9.5 pt in (CoreText predicts 9.25). Bezel colours, the emoji's
+colour and the rendered layout are not checked on screen. Used, SearchField adds
+605 B gzip (ceiling 610), up from 433 B. The frame box and SearchField's own copy of
+ComboBox's placement split cost about 125 B of that.
 
 ### Text-field focus ring (TI-1)
 

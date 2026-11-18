@@ -1,6 +1,11 @@
 import { createElement, type ReactNode, useState } from "react";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
-import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
+import {
+  type StyleInput,
+  StyleSheet,
+  type TextStyle,
+  type ViewStyle,
+} from "./style.js";
 
 /** A disclosure header and content that stays mounted while collapsed. */
 export interface DisclosureGroupProps {
@@ -22,6 +27,12 @@ export interface DisclosureGroupProps {
   headerStyle?: StyleInput<ViewStyle>;
   /** Style of the content wrapper, after its defaults. */
   contentStyle?: StyleInput<ViewStyle>;
+  /**
+   * Style of the ▸/▾ mark Text. Unset, it sends no style and follows the system
+   * label colour, like an unstyled title; an app that draws its own light surface in
+   * Dark (or dark in Light) sets a colour here as it does on its title.
+   */
+  markStyle?: StyleInput<TextStyle>;
   /** Header name; otherwise native derives it from the title's text. */
   accessibilityLabel?: string;
 }
@@ -81,7 +92,7 @@ export function DisclosureGroup(props: DisclosureGroupProps): ReactNode {
       header,
       createElement(
         Text,
-        { accessibilityElementsHidden: true },
+        { accessibilityElementsHidden: true, style: props.markStyle },
         expanded ? "▾" : "▸",
       ),
       typeof props.title === "string"

@@ -3,7 +3,12 @@ import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
-import { type Batch, type Event, PROTOCOL_VERSION } from "./protocol.js";
+import {
+  type Batch,
+  type Event,
+  type Op,
+  PROTOCOL_VERSION,
+} from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import { enUSLocale } from "./locale.test-helper.js";
 
@@ -366,9 +371,13 @@ test("public package gzip delta and unused SearchField leaves 0 B", async () => 
   }
   const full = await bundle("export * from './index.ts'", false);
   const baseline = await bundle("export * from './index.ts'", true);
+  const added = gzipSync(full).length - gzipSync(baseline).length;
   console.log(
-    `SearchField public entry gzip: full=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${gzipSync(full).length - gzipSync(baseline).length}`,
+    `SearchField public entry gzip: full=${gzipSync(full).length}, without=${gzipSync(baseline).length}, added=${added}`,
   );
+  // CB-FIX-4 measured 455 B and 7d933a18 433 B. SF-1's frame box and its copy of
+  // ComboBox's placement split cost about 125 B of the 605 B it measured.
+  expect(added).toBeLessThanOrEqual(610);
   expect(full).toContain("Clear search");
   expect(baseline).not.toContain("Clear search");
   const unusedEntry = "export { View, render } from './index.ts'";
@@ -403,9 +412,39 @@ test("light and dark appearances declare matching text and field colours", () =>
     expect(runtime.errors).toEqual([]);
   }
 });
-test("the bezel takes AppKit's text-field corner, 6.375 pt (CUA-4 C4-7)", () => {
+/** Every create op of every batch, by id, and each child's parent. */
+function tree(runtime: ReturnType<typeof realm>) {
+  const created = new Map<number, Extract<Op, { op: "create" }>>();
+  const parents = new Map<number, number>();
+  for (const op of runtime.batches.flatMap((batch) => batch.ops))
+    if (op.op === "create") created.set(op.id, op);
+    else if (op.op === "append") parents.set(op.child, op.parent);
+  const parentOf = (id: number) => {
+    const parent = parents.get(id);
+    if (parent === undefined) throw new Error(`No parent for ${id}`);
+    return parent;
+  };
+  const viewStyle = (id: number) => {
+    const op = created.get(id);
+    if (!op || !("view" in op.kind)) throw new Error(`No view ${id}`);
+    return op.kind.view.style ?? {};
+  };
+  const textStyle = (id: number) => {
+    const op = created.get(id);
+    if (!op || !("text" in op.kind)) throw new Error(`No text ${id}`);
+    return op.kind.text.style ?? {};
+  };
+  const textWith = (raw: string) => {
+    for (const [id, op] of created)
+      if ("raw" in op.kind && op.kind.raw === raw) return parentOf(id);
+    throw new Error(`No text ${raw}`);
+  };
+  return { parentOf, viewStyle, textStyle, textWith };
+}
+
+test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.375 (C4-7, SF-1)", () => {
   const runtime = realm();
-  runtime.page({});
+  runtime.page({ defaultValue: "query", style: { width: 200 } });
   const bezels = runtime.batches
     .flatMap((batch) => batch.ops)
     .filter(
@@ -417,8 +456,88 @@ test("the bezel takes AppKit's text-field corner, 6.375 pt (CUA-4 C4-7)", () => 
   // The one bordered View is the box the native TI-1 ring surrounds; the ring's
   // outer corner is then 6.375 + 2.75 = 9.125, AppKit's.
   expect(bezels).toHaveLength(1);
-  expect(bezels[0]).toMatchObject({
-    kind: { view: { style: { border_radius: 6.375, height: { points: 28 } } } },
+  const { parentOf, viewStyle } = tree(runtime);
+  const bezel = parentOf(input(runtime).id);
+  expect(bezels[0]).toMatchObject({ id: bezel });
+  const frame = parentOf(bezel);
+  expect(parentOf(frame)).toBe(0);
+  // NSSearchField's regular frame is 24 pt and its bezel draws 1 pt outside it on
+  // every side (JSP-1 offscreen probe, both appearances), as NSComboBox's does. The
+  // frame takes the placement keys and no height of its own: Taffy gives it the
+  // bezel's 26 less the two -1 margins.
+  expect(viewStyle(frame)).toEqual({ width: { points: 200 } });
+  expect(viewStyle(bezel)).toMatchObject({
+    height: { points: 26 },
+    margin: [-1, -1, -1, -1],
+    border_width: 1,
+    border_radius: 6.375,
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("magnifier, text and cancel sit at NSSearchField's insets (SF-1)", () => {
+  const runtime = realm();
+  runtime.page({ defaultValue: "query" });
+  const { parentOf, viewStyle, textStyle, textWith } = tree(runtime);
+  const bezel = parentOf(input(runtime).id);
+  // From the drawn left edge, AppKit's magnifier ink starts at 8.5 and its text
+  // pen at 25; the 10 pt emoji's ink starts 0.75 into its 14 pt advance (CoreText,
+  // which CUA-5's capture of the 15 pt glyph matches): 1 + 6.75 + 0.75 = 8.5 and
+  // 1 + 6.75 + 14 + 3.25 = 25. Its 12.5 pt ink is AppKit's 12.5 pt magnifier.
+  expect(viewStyle(bezel)).toMatchObject({
+    direction: "row",
+    align: "center",
+    gap: 3.25,
+    padding: [0, 4, 0, 6.75],
+  });
+  expect(textStyle(textWith("🔍︎"))).toMatchObject({ font_size: 10 });
+  // AppKit's cancel ink is 13 pt and ends 6.5 pt inside the drawn right edge: the
+  // 16 pt glyph's 12.75 pt ink ends 1.5 pt inside the 16 pt button, which ends
+  // 1 + 4 pt inside that edge.
+  const cancel = clearButton(runtime).id;
+  expect(viewStyle(cancel)).toMatchObject({
+    width: { points: 16 },
+    height: { points: 20 },
+  });
+  expect(textStyle(textWith("⊗"))).toMatchObject({ font_size: 16 });
+  expect(parentOf(cancel)).toBe(bezel);
+  // Half a point below centre, where AppKit's text sits in its bezel, as ComboBox's.
+  expect(input(runtime).props.style).toMatchObject({
+    inset: [{ points: 0.5 }, "auto", "auto", "auto"],
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("placement keys size the frame, every other key styles the bezel, hidden hides the frame", () => {
+  const runtime = realm();
+  runtime.page({
+    hidden: true,
+    style: [
+      { flexGrow: 1, marginTop: 8, maxWidth: 300 },
+      { height: 30, backgroundColor: "#ff0000" },
+    ],
+  });
+  const { parentOf, viewStyle } = tree(runtime);
+  const bezel = parentOf(input(runtime).id);
+  const frame = parentOf(bezel);
+  const ops = runtime.batches.flatMap((batch) => batch.ops);
+  expect(ops).toContainEqual(
+    expect.objectContaining({
+      op: "create",
+      id: frame,
+      kind: { view: expect.objectContaining({ hidden: true }) },
+    }),
+  );
+  expect(viewStyle(frame)).toEqual({
+    grow: 1,
+    margin: [8, 0, 0, 0],
+    max_width: { points: 300 },
+  });
+  // A height is the drawn bezel's, so the frame is 2 pt shorter, as ComboBox's.
+  expect(viewStyle(bezel)).toMatchObject({
+    height: { points: 30 },
+    background: [255, 0, 0, 255],
+    margin: [-1, -1, -1, -1],
   });
   expect(runtime.errors).toEqual([]);
 });

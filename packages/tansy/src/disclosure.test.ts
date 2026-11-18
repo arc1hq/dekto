@@ -59,6 +59,7 @@ interface DisclosureSpec {
   style?: Record<string, unknown>;
   headerStyle?: Record<string, unknown>;
   contentStyle?: Record<string, unknown>;
+  markStyle?: Record<string, unknown>;
 }
 interface Api {
   page(spec: DisclosureSpec): void;
@@ -352,6 +353,63 @@ test("node title, accessible name and all three style overrides reach their wrap
     expect.objectContaining({ op: "create", kind: { raw: "Node title" } }),
   );
   expect(runtime.errors).toEqual([]);
+});
+
+/** The Text holding one of `raws`, with that raw node's id. */
+function textOf(runtime: ReturnType<typeof realm>, raws: readonly string[]) {
+  const ops = runtime.batches.flatMap((batch) => batch.ops);
+  const texts = new Map<number, Props>();
+  const parents = new Map<number, number>();
+  let raw: number | undefined;
+  for (const op of ops)
+    if (op.op === "create" && "text" in op.kind) texts.set(op.id, op.kind.text);
+    else if (
+      op.op === "create" &&
+      "raw" in op.kind &&
+      raws.includes(op.kind.raw)
+    )
+      raw = op.id;
+    else if (op.op === "append") parents.set(op.child, op.parent);
+  const id = raw === undefined ? undefined : parents.get(raw);
+  const props = id === undefined ? undefined : texts.get(id);
+  if (raw === undefined || id === undefined || !props)
+    throw new Error(`Missing Text for ${raws.join(" or ")}`);
+  return { raw, id, props };
+}
+
+const mark = (runtime: ReturnType<typeof realm>) => textOf(runtime, ["▸", "▾"]);
+
+test("an unset markStyle sends the marks no style, so they follow the label ink", () => {
+  const runtime = realm();
+  runtime.page({});
+  expect(mark(runtime).props).toEqual({ accessibility: { hidden: true } });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("markStyle styles both marks and never the title", () => {
+  const runtime = realm();
+  // An app drawing a light surface in Dark pins the marks' ink as it does the title's.
+  runtime.page({ markStyle: { color: "#000000", fontSize: 11 } });
+  const collapsed = mark(runtime);
+  expect(collapsed.props).toEqual({
+    style: { color: [0, 0, 0, 255], font_size: 11 },
+    accessibility: { hidden: true },
+  });
+  expect(textOf(runtime, ["Details"]).props.style).toBeUndefined();
+  // Expanding swaps the glyph in the same Text, which keeps its style.
+  runtime.press(header(runtime).id);
+  const toggled = runtime.batches.at(-1)?.ops ?? [];
+  expect(toggled).toContainEqual(
+    expect.objectContaining({ id: collapsed.raw, text: "▾" }),
+  );
+  expect(toggled.some((op) => "id" in op && op.id === collapsed.id)).toBe(
+    false,
+  );
+  expect(runtime.errors).toEqual([]);
+  const expanded = realm();
+  expanded.page({ defaultExpanded: true, markStyle: { color: "#000000" } });
+  expect(mark(expanded).props.style).toEqual({ color: [0, 0, 0, 255] });
+  expect(expanded.errors).toEqual([]);
 });
 
 test("golden disclosure-toggle", () => {

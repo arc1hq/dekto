@@ -3350,7 +3350,8 @@ records the contract change in what native draws for it.
   appearances, so every Text in a Menu item's custom `children` must set its own
   `color`: colour does not inherit from a View, and unset text there is near-white
   on white in Dark. Checkbox, RadioGroup and DisclosureGroup labels and marks sit on
-  whatever the app draws and follow the label colour. Table, ComboBox, SearchField,
+  whatever the app draws and follow the label colour (DisclosureGroup's `markStyle`
+  sets its marks' colour, JSP-1). Table, ComboBox, SearchField,
   SegmentedControl, DateCalendar, Toolbar and the native Stepper and date field
   already declared or drew their own inks and are unchanged.
 - **Window background** (DARK-TEXT-2, no wire change). The native `Options.background`

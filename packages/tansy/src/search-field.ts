@@ -21,10 +21,33 @@ export interface SearchFieldProps
   onSubmit?: (text: string) => void;
   /** Called after onChangeText when Escape or the clear button clears text. */
   onClear?: () => void;
-  /** Outer rounded field style. */
+  /**
+   * The field's box. The keys that place it among its siblings (`width`,
+   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins,
+   * `position` and offsets) size an outer box, the layout frame; every other key
+   * styles the rounded bezel, which draws 1 pt outside the frame on every side, as
+   * NSSearchField's does, so its `height` (26 by default) is the frame's + 2.
+   */
   style?: StyleInput<ViewStyle>;
   /** TextInput style, after the borderless defaults. */
   inputStyle?: SingleLineTextInputProps["style"];
+}
+
+// Keys that place the field among its siblings; they go on the frame (as ComboBox's).
+const PLACEMENT =
+  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|position|inset|top|right|bottom|left|margin\w*)$/;
+
+/** Splits `style` into the frame's placement keys and the bezel's own keys. */
+function split(
+  style: StyleInput<ViewStyle>,
+  frame: Record<string, unknown>,
+  bezel: Record<string, unknown>,
+): void {
+  if (Array.isArray(style))
+    for (const entry of style) split(entry, frame, bezel);
+  else if (style)
+    for (const key of Object.keys(style))
+      (PLACEMENT.test(key) ? frame : bezel)[key] = Reflect.get(style, key);
 }
 
 /**
@@ -67,85 +90,103 @@ export function SearchField(props: SearchFieldProps): ReactNode {
     change("");
     onClear?.();
   };
+  const frame: Record<string, unknown> = {};
+  const bezel: Record<string, unknown> = {};
+  split(style, frame, bezel);
+  // NSSearchField (JSP-1 offscreen probe, regular size, both appearances): a 24 pt
+  // frame whose bezel draws 1 pt outside it on every side, 26 pt tall. From the
+  // drawn left edge its magnifier ink starts at 8.5 and its text pen at 25; its
+  // cancel ink ends 6.5 pt inside the drawn right edge.
   return createElement(
     View,
-    {
-      ...(hidden === undefined ? {} : { hidden }),
-      style: [
-        {
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          height: 28,
-          // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
-          borderRadius: 6.375,
-          borderWidth: 1,
-          borderColor: dark ? "#555558" : "#c6c6c8",
-          backgroundColor: dark ? "#303033" : "#ffffff",
-          paddingHorizontal: 7,
-        },
-        style,
-      ],
-    },
+    { style: frame, ...(hidden === undefined ? {} : { hidden }) },
     createElement(
-      Text,
+      View,
       {
-        accessibilityElementsHidden: true,
-        style: { color: secondary, fontSize: 15 },
-      },
-      "🔍︎",
-    ),
-    createElement(TextInput, {
-      ...inputProps,
-      value: text,
-      placeholder,
-      accessibilityRole: "searchbox",
-      onChangeText: (next, metadata) => {
-        composing.current = metadata.composing !== null;
-        change(next);
-      },
-      onSubmit: () => onSubmit?.(text),
-      onKeyDown: (event) => {
-        if (event.key === "escape" && !composing.current) clear();
-        onKeyDown?.(event);
-      },
-      style: [
-        {
-          flex: 1,
-          minWidth: 0,
-          height: 24,
-          borderWidth: 0,
-          backgroundColor: "transparent",
-          color: dark ? "#f5f5f7" : "#1d1d1f",
-          fontSize: 13,
-        },
-        inputStyle,
-      ],
-    }),
-    text !== "" && props.editable !== false
-      ? createElement(
-          Pressable,
+        style: [
           {
-            accessibilityLabel: "Clear search",
-            accessibilityRole: "button",
-            focusable: false,
-            onPress: clear,
-            style: {
-              width: 16,
-              height: 20,
-              alignItems: "center",
-              justifyContent: "center",
-            },
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3.25,
+            height: 26,
+            // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
+            borderRadius: 6.375,
+            borderWidth: 1,
+            borderColor: dark ? "#555558" : "#c6c6c8",
+            backgroundColor: dark ? "#303033" : "#ffffff",
+            paddingLeft: 6.75,
+            paddingRight: 4,
           },
-          createElement(
-            Text,
+          bezel,
+          { margin: -1 },
+        ],
+      },
+      createElement(
+        Text,
+        {
+          accessibilityElementsHidden: true,
+          // The emoji's 12.5 pt ink (CoreText) is AppKit's magnifier; it starts 0.75
+          // into a 14 pt advance, so the text pen lands 25 pt in.
+          style: { color: secondary, fontSize: 10 },
+        },
+        "🔍︎",
+      ),
+      createElement(TextInput, {
+        ...inputProps,
+        value: text,
+        placeholder,
+        accessibilityRole: "searchbox",
+        onChangeText: (next, metadata) => {
+          composing.current = metadata.composing !== null;
+          change(next);
+        },
+        onSubmit: () => onSubmit?.(text),
+        onKeyDown: (event) => {
+          if (event.key === "escape" && !composing.current) clear();
+          onKeyDown?.(event);
+        },
+        style: [
+          {
+            flex: 1,
+            minWidth: 0,
+            height: 24,
+            // Half a point below centre, where AppKit's text sits, as ComboBox's.
+            top: 0.5,
+            borderWidth: 0,
+            backgroundColor: "transparent",
+            color: dark ? "#f5f5f7" : "#1d1d1f",
+            fontSize: 13,
+          },
+          inputStyle,
+        ],
+      }),
+      text !== "" && props.editable !== false
+        ? createElement(
+            Pressable,
             {
-              accessibilityElementsHidden: true,
-              style: { color: secondary, fontSize: 14 },
+              accessibilityLabel: "Clear search",
+              accessibilityRole: "button",
+              focusable: false,
+              onPress: clear,
+              style: {
+                width: 16,
+                height: 20,
+                alignItems: "center",
+                justifyContent: "center",
+              },
             },
-            "⊗",
-          ),
-        )
-      : null,
+            createElement(
+              Text,
+              {
+                accessibilityElementsHidden: true,
+                // 12.75 pt of ink ending 1.5 pt inside the button, 6.5 pt inside the
+                // drawn edge: AppKit's 13 pt cancel button.
+                style: { color: secondary, fontSize: 16 },
+              },
+              "⊗",
+            ),
+          )
+        : null,
+    ),
   );
 }
