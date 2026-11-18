@@ -5688,8 +5688,9 @@ measured 127 and 159). The ink is AppKit's label colour, measured 38 / 223 (#262
 #dfdfdf), also the title's. Grey days and out-of-range days use the tertiary label
 colour, measured 189 / 94 on adjacent-month days (#bdbdbd, #5e5e5e); AppKit draws
 out-of-range days fainter still (about 62 in Dark), a level Tansy does not reproduce.
-Today's number is accent-coloured at the regular weight, as AppKit draws it. The ring is a
-reserved transparent 1 pt cell border that becomes Button's pale focus blue (#99caff)
+Today's number is accent-coloured at the regular weight, as AppKit draws it; in Dark it
+uses NSDatePicker's lighter today ink, 79 158 248 (CUA-7), not the selection accent.
+The ring is a reserved transparent 1 pt cell border that becomes Button's pale focus blue (#99caff)
 through `focusStyle`, so the inline calendar shows a native ring on the focused day (A7)
 with no JS. That ring is drawn around the day, not around the whole calendar as AppKit
 draws it, because Tansy focus sits on the cell.

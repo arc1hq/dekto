@@ -89,9 +89,10 @@ interface Swap {
 /**
  * Box fill, box border, ink, dim ink (also the box's heavier bottom edge), accent,
  * unemphasized selection fill, the secondary grey of the weekday row and header
- * controls, and the weekday hairline.
+ * controls, the weekday hairline, and today's digit ink.
  */
 type Palette = readonly [
+  string,
   string,
   string,
   string,
@@ -107,7 +108,8 @@ type Palette = readonly [
 // adjacent-month ink 189 / 94 (AppKit's label and tertiary label colours), whose
 // 189 / 94 also stands for the bottom edge's 193 / 88, the selected-day grey (N9),
 // the 127 / 159 of the weekday row, arrows and today dot, and the hairline under the
-// weekday row (N6).
+// weekday row (N6). Today's digit is the accent in Light; in Dark NSDatePicker draws
+// it lighter than the selection accent, 79 158 248 on the box's 41 (CUA-7).
 const LIGHT: Palette = [
   "#ffffff",
   "#e8e8e8",
@@ -117,6 +119,7 @@ const LIGHT: Palette = [
   "#dcdcdc",
   "#7f7f7f",
   "#e6e6e6",
+  "#2962d9",
 ];
 const DARK: Palette = [
   "#292929",
@@ -127,6 +130,7 @@ const DARK: Palette = [
   "#464646",
   "#9f9f9f",
   "#3d3d3d",
+  "#4f9ef8",
 ];
 
 // Positions are NSDatePicker's (CUA-2 to CUA-4 captures, in points from its
@@ -330,9 +334,8 @@ function Calendar(spec: CalendarSpec): ReactNode {
   const { days, min, max, disabled, focusable } = spec;
   const locale = useLocale();
   const dark = useColorScheme() === "dark";
-  const [box, border, ink, dim, accent, grey, secondary, hairline] = dark
-    ? DARK
-    : LIGHT;
+  const [box, border, ink, dim, accent, grey, secondary, hairline, todayInk] =
+    dark ? DARK : LIGHT;
   const today = useToday();
   const [swap, setSwap] = useState<Swap | null>(null);
   /** The key of the cell that shows `date`: the swapped pair trades keys. */
@@ -471,7 +474,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
             !enabled || civil.month !== month
               ? dim
               : day === today
-                ? accent
+                ? todayInk
                 : ink,
         },
       ],

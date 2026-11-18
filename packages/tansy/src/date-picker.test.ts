@@ -680,10 +680,12 @@ test("DatePicker's field adds at most 906 B gzip, the calendar paths their measu
   // the value's month when an app refuses another month's day (together 24, 23
   // and 30 B), then the focused node following an app's new value, with the paged
   // month folded into the state that records the last value (33, 45 and 29 B).
+  // Dark's own today ink (CUA-7) measured 4,198 B, 3,510 B and 4,375 B: one palette
+  // entry per appearance, and gzip's window moving the rest by -12 to +11 B.
   expect(overlay).toBeLessThanOrEqual(4200);
   expect(calendar).toBeLessThanOrEqual(3525);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4365);
+  expect(both).toBeLessThanOrEqual(4375);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

@@ -1763,6 +1763,8 @@ test("the selected day is grey with its own ink, and declares accent and white f
     background: [36, 88, 202, 255],
     color: [255, 255, 255, 255],
   });
+  // Dark today: NSDatePicker's lighter today ink, not the selection accent (CUA-7).
+  expect(look("2026-11-17").style?.color).toEqual([79, 158, 248, 255]);
   expectClean(runtime);
 });
 
