@@ -5734,8 +5734,12 @@ pair. So nothing is sent until the press, and that commit is the only one. Until
 lands (one frame or more while JS is busy), the ring sits on the stand-in's neighbour in
 the paged month; no selection changes. When native moves nowhere (a disabled
 neighbour, or a target past the grid's edge), the key-down moves from the value at once
-on the focused node. A paged month stays until the value really changes, so an app that
-rejects the day leaves the grid, and the focused node, as they are. A move the range
+on the focused node. That pick also shows the value's month at once, with the node
+native focused on the value through the swapped pair; an accepting app's new value
+overrides that in the same commit through the pending swap, so the accepted case is
+one batch as before, and an app that rejects the day leaves the value's month with the
+ring on the value (CAL-GREY, below; until then the paged month and the ring stayed,
+often on a grey day). A move the range
 refuses (the value at the bound that way, e.g. Dec 31 as the maximum, Previous, Right)
 shows the value's month in one batch, asks the app nothing, and puts the node native
 focused on the value through the swapped pair (DP-FIX-6, C4-6): before, the ring stayed
@@ -5746,6 +5750,32 @@ still picks the stand-in day; what AppKit's Space does there is unmeasured.
 **Deviation:** AppKit keeps showing the paged month after that first arrow, with the
 new value off the grid (`cal/native-03-right-key.png`); Tansy shows the value's month,
 as decided in AMENDMENTS-CUA2 C3-8.
+
+Calendar focus never rests on a grey day (CAL-GREY, AMENDMENTS-CUA2 C5-4). Tab and
+Shift+Tab enter the grid through native's group entry (`focus.rs` `group_entry`): the
+first focusable cell that declares `selected`, scanning forward both ways, else the
+first stop, or the last on Shift+Tab. So the inline calendar declares `selected` on the
+value only while its month is shown; in a month paged away from it (header paging with
+focus elsewhere: the buttons never take focus, so no node moves) it declares it on the
+shown month's first day in range instead, and the value, which may show there as a grey
+day, declares none. Tab and Shift+Tab both land on that day. Before, Tab landed on the
+first stop, usually a leading grey day (Nov 29 in December), or on the value's grey
+cell, and Shift+Tab on the last stop, a trailing grey day. That day has no fill and no
+overlay, so nothing is marked, as AppKit marks nothing in a paged calendar; the value's
+grey cell keeps its grey fill but loses the accent while the grid holds focus, because
+the overlay follows the declaration. The first arrow from that day still moves from the
+value (C3-8). The overlay calendar, which focus never enters, keeps declaring the value.
+**Deviation:** AppKit's Tab into a mouse-paged calendar rings the whole calendar and
+marks no cell (CUA-5); Tansy rings that first day (R9: Tansy rings a day, not the
+calendar). Any pick of another month's day, by click, native arrow, Home or End, or
+any pick while paged, sets the same pending swap and shows the value's month with the
+pressed node on the value, so an app that refuses the day leaves the ring on the value,
+never on the grey day native pressed; a refused day of the value's month leaves the
+ring where native put it and sends nothing, and edge paging the app refuses returns to
+the value the same way. A new value the app sets while the grid holds focus takes the
+focused node (one swapped pair, in the commit that shows the value, no extra batch), so
+the ring follows the value; a pick's pending swap overrides it, and a native arrow's
+pick, already on the focused node, moves no node.
 
 "Today" is read from `new Date()` with the local getters. One `setTimeout` per mounted
 calendar fires at the next local midnight; a new day rerenders and re-arms. The calendar
@@ -6696,3 +6726,54 @@ edges. A fit with that alignment matched AppKit's coverage map about ten times b
 - another width scales the shape.
 
 With the old scaled shape restored, both date tests fail (10.1875 pt²).
+
+## Calendar focus never rests on a grey day (CAL-GREY)
+
+AMENDMENTS-CUA2 C5-4 and DP-FIX-6's audit items 1 to 4. JS only
+(`packages/tansy/src/date-calendar.ts`); no native or protocol change. "Date calendar"
+above has the rules.
+
+**The AppKit fact.** CUA-5 recorded Tab into an NSDatePicker that was paged by mouse
+while focus was elsewhere: clicking a header arrow makes AppKit's calendar first
+responder, and when Tab comes back to it, a ring goes around the whole calendar and no
+cell is marked, with the paged month still shown. Tansy keeps R9, a ring on one day,
+and puts it on the paged month's first day in range.
+
+**What changed.**
+
+- **Tab entry (audit item 3).** In a month paged away from the value, the shown month's
+  first day in range declares `selected`, so native's group entry lands on it for Tab
+  and Shift+Tab alike. Before, Shift+Tab fell back to the last stop, a trailing grey
+  day. The value in its own month is still the target.
+- **Refused picks (items 1 and 2).** A pick while paged, or of another month's day,
+  shows the value's month with the pressed node on the value at once. An accepting
+  app's value wins in the same commit, so the accepted case still sends one batch.
+  This replaces DP-FIX-4's "an app that rejects the day keeps the paged month", for
+  the refused case only.
+- **App value changes (item 4).** While the grid holds focus, the focused node takes
+  the new value in the commit that shows it.
+
+**Costs.** Gzip level 9, against 4,143 B, 3,454 B and 4,305 B at the base:
+
+| Path               | CAL-GREY | Ceiling              |
+| ------------------ | -------- | -------------------- |
+| DatePicker overlay | 4,200 B  | 4,200 B, was 4,150 B |
+| DateCalendar       | 3,522 B  | 3,525 B, was 3,455 B |
+| Both               | 4,364 B  | 4,365 B, was 4,310 B |
+
+Items 1 to 3 cost 24, 23 and 30 B. Item 4 costs 33, 45 and 29 B, with the paged month
+folded into the state that records the last value. No path sends an extra batch.
+
+**Accessibility cost.** While paged away, the first day reports `selected` to
+assistive technology although it is not the value. Native entry reads only
+`selected`/`checked`, so JS has no other lever. A native entry hint, such as a focus
+group's own entry cell, would let the calendar keep `selected` on the value.
+
+**Remaining gaps.**
+
+- An app that accepts a pick only later (asynchronously) first shows the value's month
+  for at least a frame, then the accepted day.
+- A fast second arrow before JS's batch lands (DP-FIX-6 item 5) and a stale pending swap
+  (item 6) are unchanged. A refused pick now always leaves its pending swap behind.
+  If the value later becomes that day by another route while a different node holds
+  focus, the stale swap overrides item 4's swap, and that one ring does not follow.

@@ -675,10 +675,15 @@ test("DatePicker's field adds at most 906 B gzip, the calendar paths their measu
   // refuses while paged showing the value's month (C4-6, 11 to 21 B), and the
   // tile owning the band above its row (C4-4, -2 to +1 B). With CHEV-1's emitter
   // growth on top (merged on 043877f5): 4,147 B, 3,452 B and 4,309 B.
-  expect(overlay).toBeLessThanOrEqual(4150);
-  expect(calendar).toBeLessThanOrEqual(3455);
+  // CAL-GREY measured 4,200 B, 3,522 B and 4,364 B against 4,143 B, 3,454 B and
+  // 4,305 B: Tab entry on the shown month's first day while paged and the reset to
+  // the value's month when an app refuses another month's day (together 24, 23
+  // and 30 B), then the focused node following an app's new value, with the paged
+  // month folded into the state that records the last value (33, 45 and 29 B).
+  expect(overlay).toBeLessThanOrEqual(4200);
+  expect(calendar).toBeLessThanOrEqual(3525);
   // Shared code is counted once.
-  expect(both).toBeLessThanOrEqual(4310);
+  expect(both).toBeLessThanOrEqual(4365);
   expect(without.own).toBe(0);
   // Unused, the package carries none of it: no byte from either module, and the
   // bundle equals one built from a barrel without the exports, names aside.

@@ -592,8 +592,8 @@ test("Down on the last row, Left on the first cell and Right on the last page by
     expect(calls).toEqual([expected]);
     expectClean(runtime);
   }
-  // No in-month day is ever cell 41; focus rests there only when an app rejects the
-  // grey day native pressed. Right still pages.
+  // No in-month day is ever cell 41. Right from it still pages; an app that rejects
+  // that day shows the value's month with the focused node on the value (CAL-GREY).
   const rejecting = realm();
   const asked: string[] = [];
   rejecting.render("calendar", {
@@ -606,10 +606,11 @@ test("Down on the last row, Left on the first cell and Right on the last page by
   const settled = rejecting.batches.length;
   rejecting.key(last, "right");
   expect(asked).toEqual(["2026-11-08"]);
-  // The app rejected the day: nothing changes and the focused node stays.
-  expect(rejecting.batches).toHaveLength(settled);
+  expect(rejecting.batches).toHaveLength(settled + 1);
   expect(rejecting.live(last)).toBe(true);
-  expect(rejecting.label(last)).toBe(spoken("2026-11-07"));
+  expect(rejecting.label(last)).toBe(spoken("2026-10-10"));
+  expect(rejecting.state(last)).toEqual({ selected: true });
+  expect(title(rejecting)).toBe("Oct 2026");
   expectClean(rejecting);
 });
 
@@ -744,6 +745,21 @@ function title(runtime: Runtime): string {
   return String(runtime.node(child ?? 0).props.raw);
 }
 
+/**
+ * Native's Tab entry into the grid (`group_entry`, focus.rs): the first focusable
+ * cell that declares `selected`, scanning forward on Tab and Shift+Tab alike, else
+ * the first focusable cell, or the last on Shift+Tab.
+ */
+function entry(runtime: Runtime, reverse = false): string | undefined {
+  const stops = runtime
+    .cells()
+    .filter((id) => runtime.node(id).props.focusable === true);
+  const target =
+    stops.find((id) => runtime.state(id)?.selected === true) ??
+    (reverse ? stops.at(-1) : stops[0]);
+  return target === undefined ? undefined : runtime.label(target);
+}
+
 test("header buttons change only the shown month; the value and onChange stay (R6)", () => {
   const runtime = realm();
   const calls: string[] = [];
@@ -774,13 +790,19 @@ test("header buttons change only the shown month; the value and onChange stay (R
     "Nov 2026",
   ]);
   expect(calls).toEqual([]);
-  // The app's readout still holds the value; November shows no selected day.
+  // The app's readout still holds the value. November marks no day: only its
+  // first declares `selected`, with no fill or overlay, for native's Tab entry.
   expect(
     runtime.find((entry) => entry.props.raw === "2026-01-31"),
   ).toHaveLength(1);
-  expect(
-    runtime.cells().filter((id) => runtime.state(id)?.selected === true),
-  ).toEqual([]);
+  const declared = runtime
+    .cells()
+    .filter((id) => runtime.state(id)?.selected === true);
+  expect(declared.map(runtime.label)).toEqual([spoken("2026-11-01")]);
+  for (const id of declared) {
+    expect(runtime.node(id).props.style).not.toHaveProperty("background");
+    expect(runtime.node(id).props).not.toHaveProperty("selected_style");
+  }
   // Today in today's month does nothing.
   const before = runtime.batches.length;
   press("Today");
@@ -799,9 +821,16 @@ test("a new value, a pick or a click on the shown selected day shows the value's
   });
   runtime.press(headerButton(runtime, "Next month"));
   expect(title(runtime)).toBe("Dec 2026");
-  // December's grid opens on November 29: the value shows there, grey and selected.
+  // December's grid opens on November 29: the value shows there grey with its
+  // grey fill, and December 1 declares `selected` for Tab entry (CAL-GREY).
   const shownValue = runtime.cell(spoken("2026-11-30"));
-  expect(runtime.state(shownValue)).toEqual({ selected: true });
+  expect(runtime.state(shownValue)).toBeUndefined();
+  expect(runtime.node(shownValue).props.style).toMatchObject({
+    background: [220, 220, 220, 255],
+  });
+  expect(runtime.state(runtime.cell(spoken("2026-12-01")))).toEqual({
+    selected: true,
+  });
   // Clicking it picks nothing new but shows November again.
   runtime.press(shownValue);
   expect(calls).toEqual([]);
@@ -968,7 +997,7 @@ test("after header paging, a key native consumes moves from the value at once, a
   expectClean(runtime);
 });
 
-test("after header paging, an app that rejects the day keeps the paged month and the focused node (C3-8)", () => {
+test("after header paging, an app that rejects the day shows the value's month with the focused node on the value (CAL-GREY)", () => {
   const runtime = realm();
   const asked: string[] = [];
   runtime.render("calendar", {
@@ -981,15 +1010,232 @@ test("after header paging, an app that rejects the day keeps the paged month and
   press("Next month");
   press("Next month");
   expect(title(runtime)).toBe("Jan 2027");
-  // January 11 is in no grid that shows November: had the grid gone back, the
-  // node native focused would have been destroyed.
+  // January 11 is in no grid that shows November: the node native focused survives
+  // by taking the value's day, in the one batch the press sends.
   const right = runtime.cell(spoken("2027-01-11"));
   const settled = runtime.batches.length;
   runtime.arrow(focused, "right", right);
   expect(asked).toEqual(["2026-11-11"]);
-  expect(runtime.batches).toHaveLength(settled);
+  expect(runtime.batches).toHaveLength(settled + 1);
+  expect(title(runtime)).toBe("Nov 2026");
   expect(runtime.live(right)).toBe(true);
-  expect(runtime.label(right)).toBe(spoken("2027-01-11"));
+  expect(runtime.cells()).toContain(right);
+  expect(runtime.label(right)).toBe(spoken("2026-11-10"));
+  expect(runtime.state(right)).toEqual({ selected: true });
+  expect(runtime.node(right).props.focusable).toBe(true);
+  // The next arrow is ordinary: native's press asks for November 11 again.
+  runtime.arrow(right, "right", runtime.cell(spoken("2026-11-11")));
+  expect(asked).toEqual(["2026-11-11", "2026-11-11"]);
+  // DP-FIX-6's example: January 31, Next shows the February 28 stand-in; Right
+  // moves native focus to March 1, February's grey trailing day, and presses it.
+  // The app refuses February 1: January returns with that node on January 31.
+  const grey = realm();
+  const asks: string[] = [];
+  grey.render("calendar", {
+    value: "2026-01-31",
+    onChange: (iso: string) => asks.push(iso),
+  });
+  const held = grey.cell(spoken("2026-01-31"));
+  grey.focus(held);
+  grey.press(headerButton(grey, "Next month"));
+  expect(grey.label(held)).toBe(spoken("2026-02-28"));
+  const march = grey.cell(spoken("2026-03-01"));
+  const quiet = grey.batches.length;
+  grey.arrow(held, "right", march);
+  expect(asks).toEqual(["2026-02-01"]);
+  expect(grey.batches).toHaveLength(quiet + 1);
+  expect(title(grey)).toBe("Jan 2026");
+  expect(grey.label(march)).toBe(spoken("2026-01-31"));
+  expect(grey.state(march)).toEqual({ selected: true });
+  // An app that accepts the same day still sends one batch: its new value wins
+  // in the same commit, as before.
+  const accepting = realm();
+  const calls: string[] = [];
+  accepting.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-01-31",
+  });
+  const start = accepting.cell(spoken("2026-01-31"));
+  accepting.focus(start);
+  accepting.press(headerButton(accepting, "Next month"));
+  const next = accepting.cell(spoken("2026-03-01"));
+  const before = accepting.batches.length;
+  accepting.arrow(start, "right", next);
+  expect(calls).toEqual(["2026-02-01"]);
+  expect(accepting.batches).toHaveLength(before + 1);
+  expect(title(accepting)).toBe("Feb 2026");
+  expect(accepting.label(next)).toBe(spoken("2026-02-01"));
+  expect(accepting.state(next)).toEqual({ selected: true });
+  expectClean(runtime);
+  expectClean(grey);
+  expectClean(accepting);
+});
+
+test("Tab and Shift+Tab into a paged grid land on the value in its month, else the shown month's first day in range, never a grey day (CAL-GREY)", () => {
+  // CUA-5's sequence: the header is pressed while focus is elsewhere, so no node
+  // moves, and Tab then enters the paged grid.
+  const both = (runtime: Runtime) => [entry(runtime), entry(runtime, true)];
+  const runtime = realm();
+  runtime.render("calendar", { defaultValue: "2026-11-10" });
+  expect(both(runtime)).toEqual([spoken("2026-11-10"), spoken("2026-11-10")]);
+  runtime.press(headerButton(runtime, "Next month"));
+  // December's first stop is grey November 29 and its last grey January 9.
+  expect(both(runtime)).toEqual([spoken("2026-12-01"), spoken("2026-12-01")]);
+  // Paged back to the value's month, the value again.
+  runtime.press(headerButton(runtime, "Previous month"));
+  expect(both(runtime)).toEqual([spoken("2026-11-10"), spoken("2026-11-10")]);
+  // A value shown as a leading grey day (November 30 in December) or a trailing
+  // one (January 2 in December) is not a target either.
+  for (const [value, label] of [
+    ["2026-11-30", "Next month"],
+    ["2027-01-02", "Previous month"],
+  ] as const) {
+    const paged = realm();
+    paged.render("calendar", { value });
+    paged.press(headerButton(paged, label));
+    expect(title(paged)).toBe("Dec 2026");
+    expect(paged.cells().map(paged.label)).toContain(spoken(value));
+    expect(both(paged)).toEqual([spoken("2026-12-01"), spoken("2026-12-01")]);
+    expectClean(paged);
+  }
+  // A minimum inside the shown month: its first day in range.
+  const bounded = realm();
+  bounded.render("calendar", {
+    value: "2027-01-20",
+    minimumDate: "2026-12-15",
+  });
+  bounded.press(headerButton(bounded, "Previous month"));
+  expect(both(bounded)).toEqual([spoken("2026-12-15"), spoken("2026-12-15")]);
+  // Paged while focused, then Tab out and back in: the same target, and the
+  // first arrow from it still moves from the value (C3-8).
+  const calls: string[] = [];
+  const focused = realm();
+  focused.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-10",
+  });
+  const held = focused.cell(spoken("2026-11-10"));
+  focused.focus(held);
+  focused.press(headerButton(focused, "Next month"));
+  focused.blur(held);
+  expect(both(focused)).toEqual([spoken("2026-12-01"), spoken("2026-12-01")]);
+  const entered = focused.cell(spoken("2026-12-01"));
+  focused.focus(entered);
+  const right = focused.cell(spoken("2026-12-02"));
+  focused.arrow(entered, "right", right);
+  expect(calls).toEqual(["2026-11-11"]);
+  expect(title(focused)).toBe("Nov 2026");
+  expect(focused.label(right)).toBe(spoken("2026-11-11"));
+  // The overlay, which focus never enters, keeps declaring only the value.
+  const overlay = realm();
+  overlay.render("picker", {
+    value: "2026-11-30",
+    calendarOverlay: true,
+    accessibilityLabel: "Day",
+  });
+  const [field] = overlay.find((entry) => entry.kind === "stepper");
+  overlay.key(field ?? 0, "enter");
+  overlay.press(headerButton(overlay, "Next month"));
+  expect(
+    overlay
+      .cells()
+      .filter((id) => overlay.state(id)?.selected === true)
+      .map(overlay.label),
+  ).toEqual([spoken("2026-11-30")]);
+  expectClean(runtime);
+  expectClean(bounded);
+  expectClean(focused);
+  expectClean(overlay);
+});
+
+test("an app that refuses a day of another month shows the value's month with the focused node on the value (CAL-GREY)", () => {
+  // Unpaged: Right from November 30 moves native focus to grey December 1 and
+  // presses it; the app refuses, and the node native focused takes November 30.
+  const runtime = realm();
+  const asked: string[] = [];
+  runtime.render("calendar", {
+    value: "2026-11-30",
+    onChange: (iso: string) => asked.push(iso),
+  });
+  const value = runtime.cell(spoken("2026-11-30"));
+  runtime.focus(value);
+  const grey = runtime.cell(spoken("2026-12-01"));
+  const settled = runtime.batches.length;
+  runtime.arrow(value, "right", grey);
+  expect(asked).toEqual(["2026-12-01"]);
+  expect(runtime.batches).toHaveLength(settled + 1);
+  expect(title(runtime)).toBe("Nov 2026");
+  expect(runtime.label(grey)).toBe(spoken("2026-11-30"));
+  expect(runtime.state(grey)).toEqual({ selected: true });
+  // A click on a grey day the app refuses does the same: native focuses the cell
+  // it clicked, which then holds the value.
+  const clicked = runtime.cell(spoken("2026-12-05"));
+  runtime.blur(grey);
+  runtime.focus(clicked);
+  runtime.press(clicked);
+  expect(asked).toEqual(["2026-12-01", "2026-12-05"]);
+  expect(runtime.label(clicked)).toBe(spoken("2026-11-30"));
+  expect(runtime.state(clicked)).toEqual({ selected: true });
+  // A refused day of the value's month leaves focus where native put it and sends
+  // nothing: that cell is never grey.
+  const inMonth = runtime.cell(spoken("2026-11-12"));
+  runtime.blur(clicked);
+  runtime.focus(inMonth);
+  const quiet = runtime.batches.length;
+  runtime.press(inMonth);
+  expect(asked.at(-1)).toBe("2026-11-12");
+  expect(runtime.batches).toHaveLength(quiet);
+  expect(runtime.label(inMonth)).toBe(spoken("2026-11-12"));
+  // Accepted, the grey day pages in one batch and the clicked node is that day.
+  const accepting = realm();
+  const calls: string[] = [];
+  accepting.render("accepting", {
+    record: (iso: string) => calls.push(iso),
+    initial: "2026-11-30",
+  });
+  const day = accepting.cell(spoken("2026-12-05"));
+  accepting.focus(day);
+  const before = accepting.batches.length;
+  accepting.press(day);
+  expect(calls).toEqual(["2026-12-05"]);
+  expect(accepting.batches).toHaveLength(before + 1);
+  expect(title(accepting)).toBe("Dec 2026");
+  expect(accepting.label(day)).toBe(spoken("2026-12-05"));
+  expect(accepting.state(day)).toEqual({ selected: true });
+  expectClean(runtime);
+  expectClean(accepting);
+});
+
+test("a value the app sets while the grid holds focus takes the focused node, in the commit that shows it (CAL-GREY)", () => {
+  const runtime = realm();
+  runtime.render("calendar", { value: "2026-11-30" });
+  const focused = runtime.cell(spoken("2026-11-30"));
+  runtime.focus(focused);
+  // December's grid shows November 30 grey; the ring follows the value instead.
+  const before = runtime.batches.length;
+  runtime.render("calendar", { value: "2026-12-15" });
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(title(runtime)).toBe("Dec 2026");
+  expect(runtime.live(focused)).toBe(true);
+  expect(runtime.label(focused)).toBe(spoken("2026-12-15"));
+  expect(runtime.state(focused)).toEqual({ selected: true });
+  // And within the month.
+  runtime.render("calendar", { value: "2026-12-03" });
+  expect(runtime.label(focused)).toBe(spoken("2026-12-03"));
+  // A native arrow's pick is already on the focused node: no node moves.
+  const next = runtime.cell(spoken("2026-12-04"));
+  runtime.arrow(focused, "right", next);
+  runtime.render("calendar", { value: "2026-12-04" });
+  const moved = runtime.batches.at(-1);
+  expect(opsOf(moved, "insert")).toEqual([]);
+  expect(runtime.label(next)).toBe(spoken("2026-12-04"));
+  // With focus elsewhere the cells keep their keys.
+  runtime.blur(next);
+  const settled = runtime.batches.length;
+  runtime.render("calendar", { value: "2026-12-20" });
+  expect(runtime.batches).toHaveLength(settled + 1);
+  expect(opsOf(runtime.batches.at(-1), "insert")).toEqual([]);
+  expect(runtime.label(next)).toBe(spoken("2026-12-04"));
   expectClean(runtime);
 });
 

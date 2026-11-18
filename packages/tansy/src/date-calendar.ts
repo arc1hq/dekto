@@ -334,14 +334,29 @@ function Calendar(spec: CalendarSpec): ReactNode {
     ? DARK
     : LIGHT;
   const today = useToday();
-  // The month the header paged to, valid only while the value is still `days`:
-  // any new value, and any pick, shows the value's month again (R6). A stale one is
-  // dropped, so a value that returns to `days` later never revives it.
-  const [view, setView] = useState<{ days: number; month: number } | null>(
-    null,
-  );
-  if (view && view.days !== days) setView(null);
   const [swap, setSwap] = useState<Swap | null>(null);
+  /** The key of the cell that shows `date`: the swapped pair trades keys. */
+  const keyAt = (date: string) =>
+    date === swap?.date ? swap.key : date === swap?.key ? swap.date : date;
+  // The focused cell's key, whether its last key was Enter, and the arrow whose
+  // native press JS turns into a move from the value. Handlers write it; render
+  // reads only the key, after a new value.
+  const [focus] = useState(() => ({ key: "", enter: false, delta: 0 }));
+  // The value last rendered, and the month the header paged to while it was the
+  // value, or 0 (no real month: years start at 1). Any new value, and any pick,
+  // shows the value's month again (R6), so a value that returns to `days` later
+  // never revives a paged month. A new value the app sets while the grid holds
+  // focus takes the focused node, so the ring follows the value and never stays on
+  // a day its month shows grey (CAL-GREY). It rides the commit that shows the
+  // value; a pick's pending swap, below, overrides it. The render that finds a new
+  // value is redone before it commits, so its stale month is never shown.
+  const [view, setView] = useState({ days, month: 0 });
+  if (view.days !== days) {
+    setView({ days, month: 0 });
+    if (focus.key && keyAt(daysToISO(days)) !== focus.key)
+      setSwap({ key: focus.key, date: daysToISO(days) });
+  }
+  const paged = view.month;
   // A JS move's swap waits for its day to become the value: an app that rejects the
   // pick, or accepts it later, never strands the focused node on an absent day.
   const [pending, setPending] = useState<Swap | null>(null);
@@ -349,35 +364,37 @@ function Calendar(spec: CalendarSpec): ReactNode {
     setSwap(pending.key === pending.date ? null : pending);
     setPending(null);
   }
-  // Read only in handlers: the focused cell's key, whether its last key was Enter,
-  // and the arrow whose native press JS turns into a move from the value.
-  const [focus] = useState(() => ({ key: "", enter: false, delta: 0 }));
-  const pick = (next: number) => {
-    setView(null);
-    spec.pick(next);
-  };
   /**
-   * A day JS picks while native focus is on the cell keyed `key`: that node takes the
-   * day once the value is that day. A paged month stays until then, so an app that
-   * rejects the day never strands the focused node. A move the range refuses while
-   * paged shows the value's month with that node on the value (C4-6), never leaving
-   * focus on the paged grid's neighbour, which may be another month's grey day.
+   * A day JS picks, by click or key, while native focus is on the cell keyed `key`:
+   * that node takes the day once the value is that day, so an app that rejects the
+   * pick, or accepts it later, never strands the focused node on an absent day.
+   * When the pick leaves the value's month, or the grid is paged, the value's month
+   * shows at once with that node on the value: an app that refuses the day, or a
+   * range that refuses the move (C4-6), leaves the ring there and never on another
+   * month's grey day (CAL-GREY); an accepting app's new value wins in the same
+   * commit through the pending swap.
    */
   const move = (key: string, next: number) => {
     next = clamp(next, min, max);
-    const iso = daysToISO(next);
+    const iso = daysToISO(days);
     if (next !== days) {
-      setPending({ key, date: iso });
+      setPending({ key, date: daysToISO(next) });
       spec.pick(next);
-    } else if (view) {
-      setView(null);
+    }
+    if (paged || monthOf(next) - monthOf(days)) {
+      setView({ days, month: 0 });
       setSwap(key === iso ? null : { key, date: iso });
     }
   };
-  const shown = view && view.days === days ? view.month : monthOf(days);
+  const shown = paged || monthOf(days);
   const first = dayIn(shown, 1);
   const { year, month } = civilFromDays(first);
   const start = first - ((weekday(first) - locale.first_weekday + 8) % 7);
+  // The day that declares `selected`, where native's Tab and Shift+Tab enter the
+  // grid: the value in its own month; in a month paged away from it, the shown
+  // month's first day in range, never a grey day of an adjacent month (CAL-GREY).
+  const mark =
+    focusable && shown - monthOf(days) ? clamp(first, min, max) : days;
   // AppKit shows "Nov 2026"; spoken labels keep the full month name.
   const yearText = digits(locale, year);
   const title = `${locale.months_standalone_abbreviated[month - 1] ?? ""} ${yearText}`;
@@ -425,17 +442,17 @@ function Calendar(spec: CalendarSpec): ReactNode {
   for (let index = 0; index < 42; index++) {
     const day = start + index;
     const iso = daysToISO(day);
-    const key =
-      iso === swap?.date ? swap.key : iso === swap?.key ? swap.date : iso;
+    const key = keyAt(iso);
     const enabled = !disabled && day >= min && day <= max;
     const selected = day === days;
     const civil = civilFromDays(day);
     const props: HostProps = {
       accessibilityRole: "button",
       accessibilityLabel: longDate(locale, day),
-      accessibilityState: selected
-        ? { selected, disabled: !enabled }
-        : { disabled: !enabled },
+      accessibilityState:
+        day === mark
+          ? { selected: true, disabled: !enabled }
+          : { disabled: !enabled },
       focusable: enabled && focusable,
       focusStyle: styles.ring,
       style: [
@@ -472,7 +489,10 @@ function Calendar(spec: CalendarSpec): ReactNode {
         if (focus.delta) move(key, days + focus.delta);
         // Native presses the focused cell on Return; A11 gives Return no meaning.
         else if (focus.enter && focus.key === key) focus.enter = false;
-        else pick(day);
+        // While paged, or for another month's day, the pick is a move; a day of
+        // the value's month is a plain pick, which keeps an edge page's swap.
+        else if (paged || monthOf(day) - monthOf(days)) move(key, day);
+        else spec.pick(day);
         focus.delta = 0;
       };
       props.onFocus = () => {
@@ -501,9 +521,9 @@ function Calendar(spec: CalendarSpec): ReactNode {
         // does for a target past the grid's edge, where AppKit pages (A10), so JS
         // moves now.
         focus.delta =
-          view && inside && clamp(day + delta, min, max) !== day ? delta : 0;
-        if (delta && !focus.delta && (view || !inside))
-          move(key, (view ? days : day) + delta);
+          paged && inside && clamp(day + delta, min, max) !== day ? delta : 0;
+        if (delta && !focus.delta && (paged || !inside))
+          move(key, (paged ? days : day) + delta);
       };
     }
     cells.push(
