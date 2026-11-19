@@ -984,3 +984,23 @@ fn read_only_multiline_inputs_take_geometry_and_paragraph_moves() -> TestResult 
     assert_eq!(snapshot.take_damage(), None);
     Ok(())
 }
+
+#[test]
+fn multiline_bounds_accept_the_named_limit_and_reject_one_past_it() {
+    let limit = u64::from(MAX_MULTILINE_LINES);
+    let at_limit = Multiline::new(InputEnter::Newline, limit, Some(limit)).unwrap();
+    assert_eq!(at_limit.min_lines(), MAX_MULTILINE_LINES);
+    assert_eq!(at_limit.max_lines(), Some(MAX_MULTILINE_LINES));
+    assert!(Multiline::new(InputEnter::Submit, 1, Some(limit)).is_ok());
+    assert!(Multiline::new(InputEnter::Submit, limit, None).is_ok());
+    for (min_lines, max_lines) in [(limit + 1, None), (1, Some(limit + 1)), (0, None)] {
+        assert_eq!(
+            Multiline::new(InputEnter::Newline, min_lines, max_lines),
+            Err(MultilineError::Bounds)
+        );
+    }
+    assert_eq!(
+        MultilineError::Bounds.to_string(),
+        "multiline bounds must satisfy 1 <= min_lines <= max_lines <= 10000"
+    );
+}

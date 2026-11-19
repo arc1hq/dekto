@@ -15,7 +15,11 @@ pub enum InputEnter {
     Submit,
 }
 
-/// A multiline configuration with inclusive line bounds in 1..=10,000.
+/// Largest `min_lines` or `max_lines` a multiline input may declare, in visible lines;
+/// both bounds are inclusive and start at 1.
+pub const MAX_MULTILINE_LINES: u16 = 10_000;
+
+/// A multiline configuration with inclusive line bounds in `1..=MAX_MULTILINE_LINES`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -34,7 +38,7 @@ pub struct Multiline {
 /// Invalid multiline line bounds; rejected during decoding rather than application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MultilineError {
-    /// A bound is outside 1..=10,000 or the minimum exceeds the maximum.
+    /// A bound is outside `1..=MAX_MULTILINE_LINES` or the minimum exceeds the maximum.
     #[error("multiline bounds must satisfy 1 <= min_lines <= max_lines <= 10000")]
     Bounds,
 }
@@ -49,8 +53,9 @@ impl Multiline {
         min_lines: u64,
         max_lines: Option<u64>,
     ) -> Result<Self, MultilineError> {
-        if !(1..=10_000).contains(&min_lines)
-            || max_lines.is_some_and(|maximum| !(min_lines..=10_000).contains(&maximum))
+        let limit = u64::from(MAX_MULTILINE_LINES);
+        if !(1..=limit).contains(&min_lines)
+            || max_lines.is_some_and(|maximum| !(min_lines..=limit).contains(&maximum))
         {
             return Err(MultilineError::Bounds);
         }

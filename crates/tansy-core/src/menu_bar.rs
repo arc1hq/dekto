@@ -232,16 +232,41 @@ pub struct WindowDeclaration {
     pub edited: bool,
 }
 
+/// Largest UTF-8 byte length of a root's window title.
+pub const MAX_WINDOW_TITLE_BYTES: usize = 1024;
+
+/// Largest UTF-8 byte length of one menu, command or submenu label; labels are
+/// also non-empty.
+pub const MAX_MENU_LABEL_BYTES: usize = 256;
+
+/// Largest combined UTF-8 byte length of every label in one menu bar.
+pub const MAX_TOTAL_MENU_LABEL_BYTES: usize = 65_536;
+
+/// Largest number of top-level menus, standard and custom, in one menu bar.
+pub const MAX_MENUS: usize = 16;
+
+/// Largest number of item entries in one menu bar, counted over app items and every
+/// menu and submenu at every level.
+pub const MAX_MENU_ITEMS: usize = 1000;
+
+/// Deepest item nesting, in levels: app items and a menu's items are level 1, and a
+/// submenu's items are one level deeper than the submenu.
+pub const MAX_MENU_DEPTH: usize = 4;
+
+/// Largest number of custom command shortcuts in one menu bar.
+pub const MAX_MENU_SHORTCUTS: usize = 128;
+
 pub(crate) fn valid_title(title: &str) -> bool {
-    title.len() <= 1024 && !title.chars().any(char::is_control)
+    title.len() <= MAX_WINDOW_TITLE_BYTES && !title.chars().any(char::is_control)
 }
 
 fn label_bytes(label: &str, bytes: &mut usize) -> Result<(), MenuBarError> {
-    if label.is_empty() || label.len() > 256 || label.chars().any(char::is_control) {
+    if label.is_empty() || label.len() > MAX_MENU_LABEL_BYTES || label.chars().any(char::is_control)
+    {
         return Err(MenuBarError::Label);
     }
     *bytes += label.len();
-    if *bytes > 65_536 {
+    if *bytes > MAX_TOTAL_MENU_LABEL_BYTES {
         return Err(MenuBarError::LabelBudget);
     }
     Ok(())
@@ -291,7 +316,7 @@ impl MenuBar {
     /// # Errors
     /// Returns the first declaration constraint that fails.
     pub fn validate(&self) -> Result<(), MenuBarError> {
-        if self.menus.len() > 16 {
+        if self.menus.len() > MAX_MENUS {
             return Err(MenuBarError::Count);
         }
         let mut bytes = 0;
@@ -303,7 +328,7 @@ impl MenuBar {
             }
         }
         let mut count = 0usize;
-        let mut shortcut_count = 0;
+        let mut shortcut_count = 0usize;
         let mut tokens = HashSet::new();
         let mut shortcuts = HashSet::new();
         for key in ["q", "h", "m", "w", "z", "x", "c", "v", "a"] {
@@ -321,11 +346,11 @@ impl MenuBar {
             mods: vec![MenuModifier::Cmd, MenuModifier::Shift],
         });
         while let Some((items, depth)) = pending.pop() {
-            if depth > 4 {
+            if depth > MAX_MENU_DEPTH {
                 return Err(MenuBarError::Depth);
             }
             count += items.len();
-            if count > 1000 {
+            if count > MAX_MENU_ITEMS {
                 return Err(MenuBarError::Count);
             }
             for item in items {
@@ -342,7 +367,7 @@ impl MenuBar {
                         }
                         if let Some(shortcut) = shortcut {
                             shortcut_count += 1;
-                            if shortcut_count > 128 {
+                            if shortcut_count > MAX_MENU_SHORTCUTS {
                                 return Err(MenuBarError::ShortcutCount);
                             }
                             if !shortcut.is_valid() {

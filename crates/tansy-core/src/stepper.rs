@@ -359,7 +359,8 @@ impl StepperProps {
 
     pub(crate) fn validate_date_value(&self, id: NodeId, value: f64) -> Result<(), Reason> {
         if self.date.is_some()
-            && (value.fract() != 0.0 || !(-719_162.0..=2_932_896.0).contains(&value))
+            && (value.fract() != 0.0
+                || !(f64::from(crate::MIN_DAY)..=f64::from(crate::MAX_DAY)).contains(&value))
         {
             return Err(Reason::StepperRange { id });
         }

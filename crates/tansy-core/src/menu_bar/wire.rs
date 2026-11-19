@@ -1,7 +1,7 @@
 //! Serde mirror of the `menu_bar` wire shapes, compiled only with the `serde` feature: the
 //! Rust test DSL and the oracle the production decoder is diffed against. Streaming item
 //! decoding checks depth before reading nested entries.
-use super::{MenuItem, MenuRole, MenuSeparator, MenuShortcut};
+use super::{MAX_MENU_DEPTH, MAX_MENU_ITEMS, MenuItem, MenuRole, MenuSeparator, MenuShortcut};
 use crate::MenuItemToken;
 use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -54,7 +54,7 @@ impl<'de> Visitor<'de> for ItemSeed {
                     if items.is_some() {
                         return Err(M::Error::custom("duplicate field"));
                     }
-                    if self.0 >= 4 {
+                    if self.0 >= MAX_MENU_DEPTH {
                         return Err(M::Error::custom("menu depth"));
                     }
                     items = Some(map.next_value_seed(ItemsSeed(self.0 + 1))?);
@@ -103,7 +103,7 @@ impl<'de> Visitor<'de> for ItemsSeed {
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
         let mut items = Vec::new();
         while let Some(item) = sequence.next_element_seed(ItemSeed(self.0))? {
-            if items.len() == 1000 {
+            if items.len() == MAX_MENU_ITEMS {
                 return Err(A::Error::custom("menu count"));
             }
             items.push(item);

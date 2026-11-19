@@ -5,6 +5,9 @@ use super::{Node, NodeKind, NumericProps, ReportMark, Slot, Tree, Undo, common_p
 use crate::node_hash::{NodeMap, NodeSet};
 use crate::{FIRST_NODE_ID, Kind, NodeId, Props};
 
+#[cfg(test)]
+mod tests;
+
 /// Owned invalidations from one successful commit. IDs in each collection are unique;
 /// collection order is unspecified. `live` and `destroyed` are disjoint.
 ///
@@ -939,37 +942,11 @@ fn owns_latest_channel(kind: &NodeKind) -> bool {
     }
 }
 
+// `NodeChange::new` sets every flag to its empty value, so comparing against it covers
+// each field, including any added later; a hand-written list could silently miss one.
+// A 32-byte field-by-field compare: O(1), no allocation.
 fn has_changes(change: &NodeChange) -> bool {
-    change.created
-        || change.style
-        || change.layout_style
-        || change.hover_style
-        || change.focus_style
-        || change.pressed_style
-        || change.press
-        || change.focusable
-        || change.hidden
-        || change.scroll
-        || change.list
-        || change.list_rows
-        || change.input
-        || change.slider
-        || change.indicator
-        || change.image
-        || change.accessibility
-        || change.tooltip
-        || change.focus_group()
-        || change.drop_style()
-        || change.selected_style()
-        || change.split()
-        || change.selection()
-        || change.selection_reply().is_some()
-        || change.layer()
-        || change.input_reply.is_some()
-        || change.slider_reply.is_some()
-        || change.text
-        || change.parent
-        || change.children
+    *change != NodeChange::new(change.id)
 }
 
 /// Conditional slider request reply; each slider owes at most one per batch.

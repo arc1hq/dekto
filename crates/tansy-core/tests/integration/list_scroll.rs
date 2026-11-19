@@ -2,8 +2,8 @@
 use crate::support::{id, wire::batch};
 use serde_json::{Value, json};
 use tansy_core::{
-    ApplyError, Batch, IndexTarget, ListScroll, NodeChange, Op, PROTOCOL_VERSION, Reason,
-    ScrollError, ScrollOffset, ScrollTarget, Tree,
+    ApplyError, Batch, IndexTarget, ListScroll, MAX_SCROLL_OFFSET, NodeChange, Op,
+    PROTOCOL_VERSION, Reason, ScrollError, ScrollOffset, ScrollTarget, Tree,
 };
 
 fn list(node: u64, windowed: bool) -> Value {
@@ -316,4 +316,16 @@ fn raw_json_integer_spelling_and_precision_match_live_numbers() {
             decoded
         );
     }
+}
+
+#[test]
+fn scroll_offset_accepts_the_named_limit_and_rejects_the_next_value() {
+    assert_eq!(
+        ScrollOffset::new(MAX_SCROLL_OFFSET).map(ScrollOffset::get),
+        Ok(MAX_SCROLL_OFFSET)
+    );
+    assert_eq!(
+        ScrollOffset::new(MAX_SCROLL_OFFSET.next_up()),
+        Err(ScrollError::Offset)
+    );
 }

@@ -77,6 +77,10 @@ impl IndexTarget {
     }
 }
 
+/// Largest absolute main-axis offset a list scroll may request, in logical points
+/// (2^50); [`ScrollOffset::new`] rejects anything larger.
+pub const MAX_SCROLL_OFFSET: f64 = 1_125_899_906_842_624.0;
+
 /// Finite absolute main-axis offset in the logical content range.
 #[repr(C, packed(4))]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,9 +93,9 @@ impl ScrollOffset {
     /// Validates an absolute main-axis offset.
     ///
     /// # Errors
-    /// Rejects nonfinite, negative or greater-than-2^50 values.
+    /// Rejects nonfinite, negative or greater-than-[`MAX_SCROLL_OFFSET`] values.
     pub fn new(value: f64) -> Result<Self, ScrollError> {
-        if !value.is_finite() || !(0.0..=1_125_899_906_842_624.0).contains(&value) {
+        if !value.is_finite() || !(0.0..=MAX_SCROLL_OFFSET).contains(&value) {
             return Err(ScrollError::Offset);
         }
         Ok(Self(value))
