@@ -27,7 +27,7 @@ A non-writable, non-configurable property. Its own members are non-writable.
 | `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots, environment }`. Roots are already registered.                                                                                                                                                                                                                                       |
 | `acknowledge` | `(ack: Acknowledgement) => void`                                       | Call exactly once before the first commit, with the protocol version the JS side implements. Throws `Error` if the version differs from `startup.version` or if called twice. A version mismatch stops the session.                                                                                                                |
 | `commit`      | `(batch: Batch) => void`                                               | Decodes the batch synchronously and queues it for the main thread. Returns before it is applied. Throws `TypeError` (message names the path and reason) if decoding fails; throws `Error` if called before `acknowledge`, re-entrantly from inside a decode, or after the session has stopped. A decode failure stops the session. |
-| `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught and will not rethrow; the renderer passes every error React reports. The engine's out-of-memory values stop the session (see Heap exhaustion); any other value is ignored. Never throws.                                                                                                    |
+| `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught and will not rethrow; the renderer passes every error React reports. The engine's out-of-memory values stop the session and native logs them (see Heap exhaustion); any other value is ignored. Never throws.                                                                               |
 | `listen`      | `(handlers: { event(e: Event): void; fatal(e: Fatal): void }) => void` | Registers the receivers for native messages, replacing any previous registration. Events that arrive with no listener are dropped.                                                                                                                                                                                                 |
 
 `Fatal` is one of:
@@ -93,16 +93,152 @@ alert never overtakes an earlier commit (`docs/gpui/components/alert.md`, "Order
 The public facade is
 `Alert.alert` / `Alert.show` (`docs/gpui/components/alert.md`, "JS API").
 
-### Heap exhaustion
+### Clipboard, Linking and environment (protocol v31)
+
+The full `ServiceHost` additionally declares immutable members:
+
+```ts
+clipboard(request: {root: number; op: "get_string"}): Promise<string>;
+clipboard(request: {root: number; op: "set_string"; text: string}): Promise<undefined>;
+linking(request: {root: number; op: "open_url"; url: string}): Promise<undefined>;
+linking(request: {root: number; op: "can_open_url"; url: string}): Promise<boolean>;
+getEnvironment(): EnvironmentSnapshot;
+listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
+```
+
+`startup` is exactly `{version, roots, environment}` as specified in protocol.md.
+Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
+protocol acknowledgement remains the only compatibility handshake. Clipboard writes go
+to the platform clipboard, and macOS has a Linking adapter. Clipboard reads never reach the platform: denied by default, and `unavailable` even with a
+native read grant. On platforms without a Linking adapter, Linking requests reject
+`unavailable` on a later task.
+
+Clipboard and Linking each have one independent reliable slot, including decoding,
+submission, native execution and completion awaiting JS. Get/set share Clipboard's
+slot and open/query share Linking's; concurrent calls can reject busy even below rate
+limits. Alert retains its own slot. Admission checks running/acknowledged/reentrant
+state and slot availability before payload property reads. Ordinary malformed service
+calls restore availability and are recoverable, unlike commit decode failures. Heap
+exhaustion keeps the existing fatal policy. Native-generated tokens never wrap.
+
+Reserve reply storage and JS-thread Promise resolvers before nonblocking submission.
+A full main-thread FIFO rejects submission rather than blocking JS. Successfully
+submitted commands share commit/Alert ordering and never overtake an earlier commit.
+Launching an Alert sheet lets the FIFO continue; explicit Clipboard/Linking APIs may
+operate while the sheet is up. Slot release precedes Promise settlement so reactions
+can submit another request. No resolver or engine handle crosses threads.
+
+Results settle in later native tasks after the current task and its microtasks.
+Native turns rotate through Alert, Clipboard, Linking, environment and ordinary events,
+skipping sources with nothing pending. At most one source is delivered per native turn,
+followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
+clears resolvers/results without running JS. Close rejects window_closed while JS is
+still active; shutdown may discard that rejection. Shared native liveness revokes queued
+OS effects before execution. Ordinary node EventLog ordering remains unchanged;
+service results and environment samples have no tree revision fence and may overtake
+queued node input.
+
+The environment lane retains one latest snapshot independently of EventLog capacity,
+including samples between initial capture and JS attachment. Initial native capture
+precedes spawn/evaluation. Bounds/appearance publication is throttled to once per 100 ms
+with one trailing sample, never driven by paint or JS polling. Rust layout/scrolling
+continue immediately. Same-size movement sends nothing; scale-only or appearance-only
+changes publish. Stale/equal revisions are ignored; invalid values retain the last good
+snapshot. Native admission validates the sole root and all snapshot bounds before
+encoding: invalid startup data fails with the typed `StartupEnvironment` error and an
+invalid live sample with `Environment`. A native apply failure or window close cancels
+the observers and pending work. A JS-side stop (decode, version, heap or engine fatal)
+does not cancel them: the runner stops forwarding, dropping each later sample without a
+warning, because the stop itself is the reported failure. The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
+ordered node events never seal environment samples.
+
+getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
+round trip. Delivery replaces the cache even without a listener; listenEnvironment
+replaces one callback, owned by the facade module. Non-functions throw `TypeError`.
+The cache starts as `startup.environment`; each accepted delivery freezes the own-data
+snapshot and window before replacing the cache or invoking the listener. Throwing
+listeners use the ordinary task exception policy; the new cache remains available. Environment is eventually current,
+not ordered with presses or commits. The public dimensions facade must preserve its
+window-object identity across appearance-only changes. fontScale remains 1; screen
+geometry and JS appearance setters are unsupported. Hooks subscribe only callers;
+responsive subscriptions should sit outside stable memoized large List boundaries.
+
+Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
+themselves authority. Reads remain unavailable after H7's bounded-read gate failed,
+even when permission is enabled. Never call GPUI's unbounded/lossy clipboard reader.
+Writes are bounded plain-text best-effort submissions. URL success attests OS acceptance
+only. Unsupported backends reject unavailable. Native Edit Copy/Paste remains native,
+works while JS is blocked, and never routes through these Promise APIs.
+
+Error.code is an own enumerable data property with protocol.md's stable catalogue.
+Follow Alert's own-property construction and documented rquickjs message-setter caveat.
+Public async facades normalize ordinary synchronous admission throws into rejections;
+raw host calls can throw. OS submissions are synchronous system calls outside render,
+layout and paint; a JS Promise timeout cannot repair a hung OS call.
+
+The engine emits `Output::ClipboardRequest { command, reply }` and
+`Output::LinkRequest { command, reply }` synchronously through the existing output
+sink in admission order. Sinks must use nonblocking try-submission to the same native
+FIFO as commits and Alert, and call `reply.complete(Err(HostApiError::Submission))`
+when it refuses the command. The reliable reply endpoint is allocated/reserved before
+the sink runs; it contains owned transport state only, never JS functions. Native
+adapters may alternatively use `Handle::clipboard_result` / `Handle::linking_result`.
+Both surfaces validate request identity and operation kind before storing any result;
+invalid replies leave the pending request untouched. Clipboard results above 1 MiB
+are refused before storage. A full ordinary-event queue cannot prevent completion.
+In `tansy-js` each service keeps its one admitted request in a `ReplySlot`, and the
+`transport::Service` trait holds the two per-service rules. The first is who wakes JS:
+`Handle::alert_result` sends the alert wake, while the clipboard and linking slots wake
+JS themselves because their reply endpoints work without a `Handle`. The second is what
+a bad result does: alert turns a button index past the request's buttons into the
+JS-visible `invalid_button`, while clipboard and linking refuse a wrong-kind result
+(and clipboard one over 1 MiB) to the native caller with `HostApiReplyError` and keep
+the request pending.
+
+Engine admission throws synchronously with the documented own enumerable Error code.
+It checks acknowledgement, stop/reentrancy, family Busy, sole-root availability and
+token exhaustion before inspecting request fields. Exact own keys include symbols and
+nonenumerable fields. Captured intrinsics check proxy arrays and well-formed UTF-16;
+a string with more UTF-16 code units than its UTF-8 byte cap is `too_large` before any
+conversion (each unit needs at least one byte), so the bounded UTF-8 copy is at most
+three bytes per unit; the exact byte bound and lone surrogates are checked before the
+Rust-owned payload exists.
+Getters execute without holding session or slot borrows. Ordinary decode failure
+restores admission, while OOM follows the fatal heap policy. Tokens advance only for
+admitted requests and never wrap. There is no hidden queue of service requests.
+
+## Heap exhaustion
 
 When the engine heap reaches `Limits::memory_bytes`, the session stops with
 `StopReason::OutOfMemory { limit_bytes }` and no further JS runs. `fatal` is not
 called: running it would need the heap that just ran out. The last applied native
 tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted (out of memory)`.
 Without `--development`, the report also suggests that flag for development bundles.
-React's caught `null` is logged as `Tansy React error: out of memory (JS heap exhausted; engine threw null)`,
-rather than an unexplained `error null`. As above, a deliberate thrown `null` has the
-same interpretation.
+
+When `caught` receives one of the engine's out-of-memory values and that stops the
+session, native logs the failure itself, at error level, before any JS runs again:
+
+- `null` as `Tansy React error: out of memory (JS heap exhausted; engine threw null)`,
+  rather than an unexplained `error null`;
+- `InternalError: out of memory` as `Tansy React error ` followed by the error's name,
+  message and stack (no React component stack).
+
+The line is logged once: a later `caught` of the same failure logs nothing. A
+deliberate thrown `null` has the same interpretation.
+
+Once heap exhaustion has stopped the session, console output from JS is dropped. The
+stop raises the engine interrupt, which QuickJS polls once every 10,000 checks, so
+whether a line written after the stop reached native would otherwise depend on where
+that poll falls. Logging natively needs no JS allocation, so the line survives a heap
+that cannot allocate the console's arguments.
+
+When the session had already stopped for another reason (for example an apply failure,
+while the fatal handler runs), `caught` changes nothing and logs nothing, and the
+console keeps working; the renderer's own log line for the value is then the one that
+appears. When heap exhaustion was already detected earlier in the same entry (for
+example by a getter that ran out of memory while `commit` decoded), `caught` logs
+nothing and the renderer's line is dropped with all other console output; the runner's
+fatal line reports the stop.
 
 - QuickJS signals a refused allocation by throwing `InternalError: out of memory`, or
   `null` when it cannot even allocate that error. Native treats either value as heap
@@ -163,6 +299,8 @@ same interpretation.
   reserve of its own budget free, and the stop is reported as `OutOfMemory` instead of
   `Shutdown`. A bundle that stops while legitimately that close to its limit is also
   reported as exhausted.
+
+## Runtime rules and budgets
 
 - Empty batches are accepted and advance the revision.
 - Malformed acknowledgement throws without acknowledging; nested acknowledgement is rejected; duplicate acknowledgement throws without stopping the session. A version mismatch stops it.
@@ -267,120 +405,3 @@ production lookups also pay number-to-string conversion. The emitter probe uses
 10k three-node rows matching `scripts/benchmark.mjs`; the window probe reuses the
 windowed-list heap harness with 1M source rows and 100k rows of window churn.
 These tests report timing without timing assertions and require a release build.
-
-### Host interface 3 (protocol v31)
-
-The full `ServiceHost` additionally declares immutable members:
-
-```ts
-clipboard(request: {root: number; op: "get_string"}): Promise<string>;
-clipboard(request: {root: number; op: "set_string"; text: string}): Promise<undefined>;
-linking(request: {root: number; op: "open_url"; url: string}): Promise<undefined>;
-linking(request: {root: number; op: "can_open_url"; url: string}): Promise<boolean>;
-getEnvironment(): EnvironmentSnapshot;
-listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
-```
-
-`startup` is exactly `{version, roots, environment}` as specified in protocol.md.
-Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
-protocol acknowledgement remains the only compatibility handshake. H1a declares the
-contract. The environment cache, live delivery and public environment facades are
-implemented, including the independent Clipboard/Linking engine service slots, native
-clipboard writes, the macOS Linking adapter and the public `Clipboard`/`Linking` facades.
-Clipboard reads never reach the platform: denied by default, and `unavailable` even with a
-native read grant. On platforms without a Linking adapter, Linking requests reject
-`unavailable` on a later task.
-
-Clipboard and Linking each have one independent reliable slot, including decoding,
-submission, native execution and completion awaiting JS. Get/set share Clipboard's
-slot and open/query share Linking's; concurrent calls can reject busy even below rate
-limits. Alert retains its own slot. Admission checks running/acknowledged/reentrant
-state and slot availability before payload property reads. Ordinary malformed service
-calls restore availability and are recoverable, unlike commit decode failures. Heap
-exhaustion keeps the existing fatal policy. Native-generated tokens never wrap.
-
-Reserve reply storage and JS-thread Promise resolvers before nonblocking submission.
-A full main-thread FIFO rejects submission rather than blocking JS. Successfully
-submitted commands share commit/Alert ordering and never overtake an earlier commit.
-Launching an Alert sheet lets the FIFO continue; explicit Clipboard/Linking APIs may
-operate while the sheet is up. Slot release precedes Promise settlement so reactions
-can submit another request. No resolver or engine handle crosses threads.
-
-Results settle in later native tasks after the current task and its microtasks.
-Native turns rotate through Alert, Clipboard, Linking, environment and ordinary events,
-skipping sources with nothing pending. At most one source is delivered per native turn,
-followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
-clears resolvers/results without running JS. Close rejects window_closed while JS is
-still active; shutdown may discard that rejection. Shared native liveness revokes queued
-OS effects before execution. Ordinary node EventLog ordering remains unchanged;
-service results and environment samples have no tree revision fence and may overtake
-queued node input.
-
-The environment lane retains one latest snapshot independently of EventLog capacity,
-including samples between initial capture and JS attachment. Initial native capture
-precedes spawn/evaluation. Bounds/appearance publication is throttled to once per 100 ms
-with one trailing sample, never driven by paint or JS polling. Rust layout/scrolling
-continue immediately. Same-size movement sends nothing; scale-only or appearance-only
-changes publish. Stale/equal revisions are ignored; invalid values retain the last good
-snapshot. Native admission validates the sole root and all snapshot bounds before
-encoding: invalid startup data fails with the typed `StartupEnvironment` error and an
-invalid live sample with `Environment`. A native apply failure or window close cancels
-the observers and pending work. A JS-side stop (decode, version, heap or engine fatal)
-does not cancel them: the runner stops forwarding, dropping each later sample without a
-warning, because the stop itself is the reported failure. The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
-ordered node events never seal environment samples.
-
-getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
-round trip. Delivery replaces the cache even without a listener; listenEnvironment
-replaces one callback, owned by the facade module. Non-functions throw `TypeError`.
-The cache starts as `startup.environment`; each accepted delivery freezes the own-data
-snapshot and window before replacing the cache or invoking the listener. Throwing
-listeners use the ordinary task exception policy; the new cache remains available. Environment is eventually current,
-not ordered with presses or commits. The public dimensions facade must preserve its
-window-object identity across appearance-only changes. fontScale remains 1; screen
-geometry and JS appearance setters are unsupported. Hooks subscribe only callers;
-responsive subscriptions should sit outside stable memoized large List boundaries.
-
-Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
-themselves authority. Reads remain unavailable after H7's bounded-read gate failed,
-even when permission is enabled. Never call GPUI's unbounded/lossy clipboard reader.
-Writes are bounded plain-text best-effort submissions. URL success attests OS acceptance
-only. Unsupported backends reject unavailable. Native Edit Copy/Paste remains native,
-works while JS is blocked, and never routes through these Promise APIs.
-
-Error.code is an own enumerable data property with protocol.md's stable catalogue.
-Follow Alert's own-property construction and documented rquickjs message-setter caveat.
-Public async facades normalize ordinary synchronous admission throws into rejections;
-raw host calls can throw. OS submissions are synchronous system calls outside render,
-layout and paint; a JS Promise timeout cannot repair a hung OS call.
-
-The engine emits `Output::ClipboardRequest { command, reply }` and
-`Output::LinkRequest { command, reply }` synchronously through the existing output
-sink in admission order. Sinks must use nonblocking try-submission to the same native
-FIFO as commits and Alert, and call `reply.complete(Err(HostApiError::Submission))`
-when it refuses the command. The reliable reply endpoint is allocated/reserved before
-the sink runs; it contains owned transport state only, never JS functions. Native
-adapters may alternatively use `Handle::clipboard_result` / `Handle::linking_result`.
-Both surfaces validate request identity and operation kind before storing any result;
-invalid replies leave the pending request untouched. Clipboard results above 1 MiB
-are refused before storage. A full ordinary-event queue cannot prevent completion.
-In `tansy-js` each service keeps its one admitted request in a `ReplySlot`, and the
-`transport::Service` trait holds the two per-service rules. The first is who wakes JS:
-`Handle::alert_result` sends the alert wake, while the clipboard and linking slots wake
-JS themselves because their reply endpoints work without a `Handle`. The second is what
-a bad result does: alert turns a button index past the request's buttons into the
-JS-visible `invalid_button`, while clipboard and linking refuse a wrong-kind result
-(and clipboard one over 1 MiB) to the native caller with `HostApiReplyError` and keep
-the request pending.
-
-Engine admission throws synchronously with the documented own enumerable Error code.
-It checks acknowledgement, stop/reentrancy, family Busy, sole-root availability and
-token exhaustion before inspecting request fields. Exact own keys include symbols and
-nonenumerable fields. Captured intrinsics check proxy arrays and well-formed UTF-16;
-a string with more UTF-16 code units than its UTF-8 byte cap is `too_large` before any
-conversion (each unit needs at least one byte), so the bounded UTF-8 copy is at most
-three bytes per unit; the exact byte bound and lone surrogates are checked before the
-Rust-owned payload exists.
-Getters execute without holding session or slot borrows. Ordinary decode failure
-restores admission, while OOM follows the fatal heap policy. Tokens advance only for
-admitted requests and never wrap. There is no hidden queue of service requests.

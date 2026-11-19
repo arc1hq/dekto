@@ -23,6 +23,8 @@ records explain why it is that way.
 | [TIP-T3](TIP-T3.md)                     | The tooltip is drawn outside the paint op list                                |
 | [CARET-1](CARET-1.md)                   | The caret toggles at half opacity instead of ramping                          |
 | [CAL-ENTRY](CAL-ENTRY.md)               | Focus-group entry is a group-level position                                   |
+| [EMITTER-PROPS](EMITTER-PROPS.md)       | The op emitter maps every wire prop by hand, guarded by a per-prop test       |
+| [LIMIT-PINS](LIMIT-PINS.md)             | TypeScript limits and wire defaults are pinned to their Rust declarations     |
 
 ## Stage IDs cited in code
 

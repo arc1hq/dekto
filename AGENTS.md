@@ -63,7 +63,7 @@ The bar is strict. Work that does not meet it is sent back.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
   docs/code consistency, invariants 4 and 5 by name and a 2,000-line file-size ratchet.
   Its allowlist, `scripts/check-repo.allow.json`, may only shrink; only the manager raises
-  an entry.
+  an entry. It also reports test helpers copied between test files (report-only).
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. `cargo fmt`. Clippy
   with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
   `panic!` or indexing that can panic outside test code (see "Test code may panic"), and
@@ -85,7 +85,10 @@ The bar is strict. Work that does not meet it is sent back.
   `.unwrap()`, `.expect("why")` and plain indexing, never `unwrap_or_else(|| unreachable!(..))`
   or a per-test `#[allow]`. Still denied: production code, `cfg(feature = "test-support")`,
   `cfg(any(test, ..))` and `cfg(all(test, ..))` code, examples, benches, and helpers in a
-  `tests/*.rs` crate whose root lacks `#![cfg(test)]`.
+  `tests/*.rs` crate whose root lacks `#![cfg(test)]`. A test module that needs a feature
+  is declared with a bare `#[cfg(test)] mod name;` and carries the feature gate as its
+  file's inner attribute (`#![cfg(feature = "serde")]`), so clippy still treats it as test
+  code.
 - **Readability:** descriptive names (no `s`, `p`, `c`, `j`, `n` for anything that lives
   longer than three lines), named fields instead of positional tuples when a type has
   more than one field of the same type, distinct newtypes for distinct index spaces,
@@ -93,7 +96,10 @@ The bar is strict. Work that does not meet it is sent back.
   by hand to the same standard.
 - **TypeScript:** `strict` plus `noUncheckedIndexedAccess` and
   `exactOptionalPropertyTypes`. No `any`, no non-null `!`, no `@ts-ignore`. Lint and
-  format with the configured tool.
+  format with `biome check` (format, lints and assists such as import order); `pnpm fix`
+  applies them. The `tansy` entry exports components, hooks, host APIs and the types in
+  their public signatures, never the wire protocol or a limit; `public-api.test.ts` pins
+  the list ([docs/host-apis.md](docs/host-apis.md#what-the-tansy-entry-exports)).
 - **Lint suppressions** (`#[allow]`, `// biome-ignore` and the like) need a one-line
   reason next to them and must be as narrow as possible. Never weaken a workspace-level
   lint to make code pass.
@@ -106,9 +112,15 @@ The bar is strict. Work that does not meet it is sent back.
     (`packages/tansy/src/realm.test-helper.ts`).
   - TS test helpers are `*.test-helper.ts` files beside the code they serve; nothing the
     package entry reaches imports one.
-  - tansy-gpui test placement: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
+  - Test placement, in every crate: a test that needs a module's private items lives in
+    `<module>/tests.rs` or `<module>/<topic>_tests.rs`, and a production file holds no
+    inline test module over about 150 lines. Every `tests/*.rs` crate root starts with
+    `#![cfg(test)]`. Layout: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
     tansy-core has one integration test binary, `tests/integration/main.rs`; a new core
     integration test is a module there, not a new file in `tests/`.
+  - A TS limit or wire default that mirrors a Rust constant gets a row in
+    `packages/tansy/src/rust-constants.test.ts` in the same change, and the Rust side is a
+    named `pub const` ([LIMIT-PINS](docs/decisions/LIMIT-PINS.md)).
 - **Comments** explain why, not what. No commented-out code, no placeholder
   implementations, no speculative abstractions for features nobody asked for.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,

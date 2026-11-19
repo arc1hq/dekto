@@ -1073,9 +1073,9 @@ gallery's card 17 is a windowed 200-section example.
 Exactly one target is required. Index is an integer in `0..2^24` (exclusive upper
 bound). Only index accepts optional finite `view_position` in `0..=1` (default 0)
 and finite signed `view_offset` with magnitude at most 2^24 (default 0).
-Absolute offset is finite in `0..=2^50`; end must be exactly true. Negative zero
-equals zero. Unknown keys (including animated), null and undefined fail decode.
-The list axis selects the direction; native clamps to the real content end.
+Absolute offset is finite in `0..=2^50` (`MAX_SCROLL_OFFSET`); end must be exactly
+true. Negative zero equals zero. Unknown keys (including animated), null and undefined
+fail decode. The list axis selects the direction; native clamps to the real content end.
 Requests carry no text/image bytes and count toward the op cap. There is no
 animation.
 
@@ -2492,19 +2492,21 @@ menu; if it omits `window`, native appends standard Window last. An empty `menus
 array therefore preserves both standard menus. Explicit placements keep their order.
 A separator is exactly `{"separator":true}`; submenus have only `label` and `items`.
 
-There are at most 16 top-level menus and 1000 total items, including separators and
-submenus. Top-level menus (including the App menu) have depth 1; depth is at most 4.
-Labels have 1–256 UTF-8 bytes, no C0/C1 controls, and at most 65536 total bytes.
-Title has 0–1024 bytes and the same control rules. Strings reject lone surrogates.
+There are at most 16 top-level menus (`MAX_MENUS`) and 1000 total items
+(`MAX_MENU_ITEMS`), including separators and submenus. Top-level menus (including the
+App menu) have depth 1; depth is at most 4 (`MAX_MENU_DEPTH`). Labels have 1–256 UTF-8
+bytes (`MAX_MENU_LABEL_BYTES`), no C0/C1 controls, and at most 65536 total bytes
+(`MAX_TOTAL_MENU_LABEL_BYTES`). Title has 0–1024 bytes (`MAX_WINDOW_TITLE_BYTES`) and
+the same control rules. Strings reject lone surrogates.
 Decoders check depth before nested traversal; core validation walks iteratively.
 
 Shortcuts have exact `key` and `mods` fields. Keys are lowercase `a`–`z`, `0`–`9`,
 `-=[]\\;',./` and backtick, `f1`–`f20`, or `up down left right home end pageup
 pagedown escape space backspace delete`. Mods are a unique sorted subset
 in `cmd ctrl alt shift` order. Printable keys, including `space`, require cmd or ctrl.
-Bindings must be limited to 128 custom shortcuts across the whole declaration
-(including disabled commands), and unique across the declaration and the reserved
-native set: cmd-q, cmd-h, cmd-alt-h, cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c,
+Bindings must be limited to 128 custom shortcuts (`MAX_MENU_SHORTCUTS`) across the
+whole declaration (including disabled commands), and unique across the declaration and
+the reserved native set: cmd-q, cmd-h, cmd-alt-h, cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c,
 cmd-v, cmd-a.
 
 Typed op errors are `{"code":"menu_bar","root":ID,"reason":REASON}` where reason is
@@ -3050,7 +3052,7 @@ Timers and separators are renderer concerns; core contains neither.
 - `default_value`: string, default empty. Initializes the core node's owned `editing::EditState` once, with a caret at EOF and edit revision zero. Later patches are validated but ignored, including reset. The prop is never the live buffer. Remount to reinitialize.
 - `value`: string, optional. Present on create, it makes the input **controlled** (v13; see [Controlled TextInput](#controlled-textinput)) and initializes the edit state exactly as `default_value` would: that text, a caret at EOF, edit revision zero. It obeys the same string rules as `default_value` and is retained, like it, as historical declaration data that is never the live buffer.
 - `placeholder`: string, default empty; patchable. Initial text (`default_value` or `value`) and placeholder reject CR, U+2028 and U+2029, and also LF in single-line mode, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
-- `multiline` (v21): optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000; minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit. Controlled revisions, selections, events and byte budgets are the same in both modes.
+- `multiline` (v21): optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000 (`MAX_MULTILINE_LINES`); minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit. Controlled revisions, selections, events and byte budgets are the same in both modes.
 - `combobox` (v44): optional exact object `{list?: NodeId, button?: NodeId}`. Both IDs decode by range only; dangling and self links and `{}` are legal. Null, arrays, unknown keys and wrong types fail decode. Single-line only: a create with `multiline`, or any non-keep combobox patch on a multiline input, returns `input_mode`. Keep preserves it, reset removes it, set replaces it. A real change sets `NodeChange::input`; equal values set nothing. Rollback restores the declaration. Native behaviour of the links is in [combobox](gpui/components/combobox.md).
 - `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
 - `max_length_utf16`: optional integer in 0..=1,048,576, counted in UTF-16 code units (a surrogate pair is two). Like a browser `maxlength`, it bounds what is _added_: native insertions, initial text and `set_input_state` text. A patch that lowers it below the live text succeeds and keeps that text unchanged (no truncation, no error, no edit revision), because the user may have typed past the new limit before JS saw the edit; deletions are then always allowed, and an edit that inserts text is refused unless its result fits the limit. Reset removes the limit. An oversized limit, initial text over the limit at creation and request text over it return `input_text`.
@@ -3425,33 +3427,41 @@ Every `limit` resource (`Resource`):
 
 The other bounds are not `limit` resources. Each is specified in the section named:
 
-| Constant                                                                                                                       | Value                                      | Specified in                                         |
-| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ | ---------------------------------------------------- |
-| `MAX_ID`                                                                                                                       | 2^53−1                                     | [Identities and content](#identities-and-content)    |
-| `FIRST_NODE_ID`                                                                                                                | 65536                                      | [Identities and content](#identities-and-content)    |
-| `MAX_ACCESSIBILITY_TEXT_BYTES`                                                                                                 | 4096                                       | [Accessibility](#accessibility)                      |
-| `MAX_MAGNITUDE` (TS `MAX_LAYOUT_POINTS`)                                                                                       | 2^24                                       | [Style values](#style-values)                        |
-| `MAX_TRANSITION_DURATION_MS`                                                                                                   | 10000                                      | [Style values](#style-values)                        |
-| `MAX_LIST_COUNT`                                                                                                               | 2^24                                       | [Lists](#lists)                                      |
-| `MAX_LIST_RUNS`, `MAX_LIST_SPLICES`, `MAX_REQUEST_ROWS`                                                                        | 16, 256, 512                               | [Windowed lists](#windowed-lists)                    |
-| `MAX_SELECTION_RANGES`                                                                                                         | 4096 per snapshot or request               | [Selection](#selection)                              |
-| `MAX_TOTAL_SELECTION_RANGES`                                                                                                   | 262144 retained; fails as `list_selection` | [Selection](#selection)                              |
-| `MAX_OUTLINE_LEVEL`                                                                                                            | 4096                                       | [Outlines](#outlines)                                |
-| `MAX_SPLIT_THICKNESS`, `MIN_SPLIT_PRIORITY`, `MAX_SPLIT_PRIORITY`                                                              | 64, 1, 999                                 | [Split views](#split-views)                          |
-| `MAX_TABLE_COLUMN`                                                                                                             | 255                                        | [Tables](#tables)                                    |
-| `MAX_KEY_BYTES`                                                                                                                | 32                                         | [Focus and keyboard](#focus-and-keyboard)            |
-| `MAX_FOCUS_GROUP_COLUMNS`                                                                                                      | 1024                                       | [Focus groups](#focus-groups)                        |
-| `MAX_SLIDER_NUMBER`                                                                                                            | 2^53−1                                     | [Slider](#slider)                                    |
-| `MIN_DAY`, `MAX_DAY`                                                                                                           | -719162, 2932896                           | [Stepper](#stepper)                                  |
-| `MAX_EDIT_REVISION`                                                                                                            | 2^53−1                                     | [Events](#events)                                    |
-| `MAX_DROP_FILES`, `MAX_DROP_NAME_BYTES`, `MAX_DROP_PATH_BYTES`, `MAX_DROP_BYTES`, `MAX_DROP_HANDLES`                           | 256, 1024, 4096, 262144, 4096              | [File drops](#file-drops)                            |
-| `MAX_ALERT_TITLE_BYTES`, `MAX_ALERT_MESSAGE_BYTES`, `MAX_ALERT_LABEL_BYTES`, `MAX_ALERT_PAYLOAD_BYTES`, `MAX_ALERT_BUTTONS`    | 4096, 16384, 256, 21248, 3                 | [Alert](#alert)                                      |
-| `MAX_CLIPBOARD_BYTES`                                                                                                          | 1048576                                    | [Clipboard](#clipboard)                              |
-| `MAX_URL_BYTES`                                                                                                                | 8192                                       | [Linking](#linking)                                  |
-| `HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`, `HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`, `MAX_SESSION_URL_OPENS`            | 10, 2, 1, 1, 60                            | [Policy, rates and errors](#policy-rates-and-errors) |
-| `MAX_LOCALE_TAG_BYTES`, `MAX_LOCALE_PATTERN_BYTES`, `MAX_LOCALE_DIGIT_BYTES`, `MAX_LOCALE_NAME_BYTES`, `MAX_LOCALE_WIRE_BYTES` | 64, 64, 8, 128, 8192                       | [Environment](#environment)                          |
+| Constant                                                                                                                       | Value                                      | Specified in                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------- |
+| `MAX_ID`                                                                                                                       | 2^53−1                                     | [Identities and content](#identities-and-content)                       |
+| `FIRST_NODE_ID`                                                                                                                | 65536                                      | [Identities and content](#identities-and-content)                       |
+| `MAX_ACCESSIBILITY_TEXT_BYTES`                                                                                                 | 4096                                       | [Accessibility](#accessibility)                                         |
+| `MAX_MAGNITUDE` (TS `MAX_LAYOUT_POINTS`)                                                                                       | 2^24                                       | [Style values](#style-values)                                           |
+| `MAX_TRANSITION_DURATION_MS`                                                                                                   | 10000                                      | [Style values](#style-values)                                           |
+| `MAX_LIST_COUNT`                                                                                                               | 2^24                                       | [Lists](#lists)                                                         |
+| `MAX_SCROLL_OFFSET`                                                                                                            | 2^50                                       | [Scroll requests](#scroll-requests)                                     |
+| `MAX_LIST_RUNS`, `MAX_LIST_SPLICES`, `MAX_REQUEST_ROWS`                                                                        | 16, 256, 512                               | [Windowed lists](#windowed-lists)                                       |
+| `MAX_SELECTION_RANGES`                                                                                                         | 4096 per snapshot or request               | [Selection](#selection)                                                 |
+| `MAX_TOTAL_SELECTION_RANGES`                                                                                                   | 262144 retained; fails as `list_selection` | [Selection](#selection)                                                 |
+| `MAX_OUTLINE_LEVEL`                                                                                                            | 4096                                       | [Outlines](#outlines)                                                   |
+| `MAX_SPLIT_THICKNESS`, `MIN_SPLIT_PRIORITY`, `MAX_SPLIT_PRIORITY`                                                              | 64, 1, 999                                 | [Split views](#split-views)                                             |
+| `MAX_TABLE_COLUMN`                                                                                                             | 255                                        | [Tables](#tables)                                                       |
+| `MAX_KEY_BYTES`                                                                                                                | 32                                         | [Focus and keyboard](#focus-and-keyboard)                               |
+| `MAX_FOCUS_GROUP_COLUMNS`                                                                                                      | 1024                                       | [Focus groups](#focus-groups)                                           |
+| `MAX_WINDOW_TITLE_BYTES`, `MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`                                                 | 1024, 256, 65536                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
+| `MAX_MENUS`, `MAX_MENU_ITEMS`, `MAX_MENU_DEPTH`, `MAX_MENU_SHORTCUTS`                                                          | 16, 1000, 4, 128                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
+| `MAX_SLIDER_NUMBER`                                                                                                            | 2^53−1                                     | [Slider](#slider)                                                       |
+| `MIN_DAY`, `MAX_DAY`                                                                                                           | -719162, 2932896                           | [Stepper](#stepper)                                                     |
+| `MAX_MULTILINE_LINES`                                                                                                          | 10000                                      | [TextInput](#textinput)                                                 |
+| `MAX_EDIT_REVISION`                                                                                                            | 2^53−1                                     | [Events](#events)                                                       |
+| `MAX_DROP_FILES`, `MAX_DROP_NAME_BYTES`, `MAX_DROP_PATH_BYTES`, `MAX_DROP_BYTES`, `MAX_DROP_HANDLES`                           | 256, 1024, 4096, 262144, 4096              | [File drops](#file-drops)                                               |
+| `MAX_ALERT_TITLE_BYTES`, `MAX_ALERT_MESSAGE_BYTES`, `MAX_ALERT_LABEL_BYTES`, `MAX_ALERT_PAYLOAD_BYTES`, `MAX_ALERT_BUTTONS`    | 4096, 16384, 256, 21248, 3                 | [Alert](#alert)                                                         |
+| `MAX_CLIPBOARD_BYTES`                                                                                                          | 1048576                                    | [Clipboard](#clipboard)                                                 |
+| `MAX_URL_BYTES`                                                                                                                | 8192                                       | [Linking](#linking)                                                     |
+| `HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`, `HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`, `MAX_SESSION_URL_OPENS`            | 10, 2, 1, 1, 60                            | [Policy, rates and errors](#policy-rates-and-errors)                    |
+| `MAX_LOCALE_TAG_BYTES`, `MAX_LOCALE_PATTERN_BYTES`, `MAX_LOCALE_DIGIT_BYTES`, `MAX_LOCALE_NAME_BYTES`, `MAX_LOCALE_WIRE_BYTES` | 64, 64, 8, 128, 8192                       | [Environment](#environment)                                             |
 
-Menu declaration bounds are under [Menu bars and window declarations](#menu-bars-and-window-declarations).
+The names are `tansy_core::` constants. Where TypeScript mirrors a limit or wire
+default, `packages/tansy/src/rust-constants.test.ts` pins the TS constant (or the
+literal at a shipped comparison) to the Rust declaration, so a Rust limit that
+TypeScript mirrors is a named `pub const`, never an inline literal. The TS mirrors are
+package-internal: the `tansy` entry exports no limit.
 Event transport budgets (`Limits::message_capacity` and the latest-value budgets) are in
 [host.md](host.md).
 

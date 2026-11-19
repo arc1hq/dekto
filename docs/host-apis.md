@@ -4,6 +4,28 @@ Import these APIs from `tansy`. They describe the sole native startup window and
 require a protocol-v31 binary. Their familiar names do not imply full React Native
 compatibility. There is no browser `window` or `navigator`.
 
+## What the `tansy` entry exports
+
+The `tansy` entry (`packages/tansy/src/index.ts`) exports components, hooks, the host
+APIs below, and the types an app meets in their props, event payloads and hook results.
+Of the wire protocol it exports only the 20 types that appear in such a signature:
+`AccessibilityRole`, `AccessibilityState`, `AccessibilityValue`, `ChangeTextEvent`,
+`FocusGroup`, `ImageErrorCode`, `ImageErrorEvent`, `ImageLoadEvent`, `ImageSource`,
+`KeyEvent`, `KeyUpEvent`, `LayerAnimation`, `Locale`, `MenuRole`, `Modifiers`,
+`ResizeMode`, `TextRange`, `TextSelection`, `Titlebar` and `TransitionEasing`.
+
+Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
+internal and change with the protocol. There is no `tansy/protocol` subpath; package
+tests, gallery tests and scripts import them from `packages/tansy/src/protocol.ts` by
+relative path. `packages/tansy/src/public-api.test.ts` pins the exact export list, so
+adding or removing a public name edits that list in the same change.
+
+No limit is part of the app contract. Two that apps can reach: accessibility text
+(label, hint, tooltip, value text) is at most 4096 UTF-8 bytes and TextInput text at
+most 1 MiB. Neither is checked in JS; a longer value fails the commit's native decode,
+which stops the session. Most other prop limits throw a JS error at render, and
+services reject an oversized request with `too_large`.
+
 ## Appearance and window dimensions
 
 `Appearance.getColorScheme()` and `useColorScheme()` return `"light"`, `"dark"`,

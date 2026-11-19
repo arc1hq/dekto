@@ -305,8 +305,19 @@ crates/tansy-gpui/
     a11y_measurement.rs          retained::a11y::measurement: headless accessibility
                                  publication harness
     a11y_measurement_cache_tests.rs  its cache tests
-  tests/*.rs                     integration test binaries (test-support feature)
+  tests/*.rs                     integration test binaries (test-support feature); each
+                                 root starts with #![cfg(test)]
+  examples/render_timing/        the timing benchmark, a directory example with test = true
+    main.rs                      flag dispatch; lists every mode
+    <family>.rs                  one mode family each; its //! header names its gates
+    bench.rs                     statistics (quantiles, print_row), shared with tooltip_timing
+    frames.rs                    what one timed frame covers; scaled(full, test) sizes
+    tests.rs                     runs every mode's report_* function under cargo test
+    <family>/tests.rs            gate tests that need that module's private items
 ```
+
+The first three rules below hold in every crate of the workspace; `src/tests/`,
+`src/test_support/` and `TestWindow` are tansy-gpui's.
 
 - A test that needs a module's private items lives in `<module>/tests.rs` or
   `<module>/<topic>_tests.rs`, declared `#[cfg(test)] mod tests;` or
@@ -314,8 +325,8 @@ crates/tansy-gpui/
   included by the production module that owns them:
   `#[cfg(test)] #[path = "../tests/<topic>.rs"] mod <name>;`. Existing include names
   such as `sticky_paint` and `pointer_tests` stay as they are.
-- A production file holds no inline `#[cfg(test)] mod … { … }` over about 150 lines.
-  Move it to a file by the rule above.
+- A production file holds no inline test module (`#[cfg(test)]`, or a `cfg` that adds a
+  feature to `test`) over about 150 lines. Move it to a file by the rule above.
 - A file compiled only under `cfg(test)` has `test` in its name or lives under
   `src/tests/`.
 - Code compiled for the `test-support` feature (the headless session, benchmark
@@ -330,6 +341,20 @@ crates/tansy-gpui/
   `cfg(all(test, …))` as test code, so the harness files in `src/test_support/` and any
   helper fn outside a `#[test]` fn in the `cfg(all(test, feature = "test-support"))`
   includes keep the full workspace lints, as examples do.
+- A test module that needs a feature is still declared with a bare `#[cfg(test)] mod
+  name;`, and its file starts with the feature gate as an inner attribute
+  (`#![cfg(feature = "serde")]`), so clippy reads it as test code. Without the feature
+  it compiles out as before (`tansy-core` `protocol/map_only_tests.rs`, `table/tests.rs`).
+- An example's gate tests live inside the example's directory:
+  `examples/render_timing/tests.rs`, mounted from `main.rs` with
+  `#[cfg(test)] mod tests;`, and `examples/render_timing/<family>/tests.rs` for tests that
+  need a module's private items (`sticky/tests.rs`, `sticky_focus/tests.rs`). They need
+  the example's private benchmark code, which an integration test under `tests/` could
+  reach only by `#[path]`-including every module, and they run because the
+  `[[example]]` entry in `Cargo.toml` sets `test = true`.
+- The duplicate-test-helper report in `scripts/check-repo.mjs` (report-only) counts as
+  test files `tests.rs`, `<topic>_tests.rs`, anything under a `tests/` or
+  `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`.
 
 ### TestWindow
 
@@ -365,6 +390,30 @@ session (submission transport, menu bar, alert controller, linking) behind a pub
 API with no renderer types, and it compiles under the `test-support` feature for the
 examples, this crate's integration tests and `tansy-runner`'s tests. `TestWindow` is test-only and reads the
 surface's private state.
+
+### render_timing
+
+`examples/render_timing/` times frames of the retained renderer through
+`headless::Headless`. Each mode family has its own module (`existing`, `lists`, `a11y`,
+`text_input`, `list_measured`, `list_windowed`, `list_scroll`, `sticky`,
+`sticky_focus`, `placement`, `menus_pickers`, `steppers_dates`, `focus_groups`,
+`window`, `selection`, `drag`, `tables`), selected by one mode flag such as
+`--table-only`. `main.rs`'s header lists every flag; with none the example runs the
+default rows. Run it in release:
+`cargo run --release -p tansy-gpui --features test-support --example render_timing`.
+
+`tests.rs` runs every mode's `report_*` function under `cargo test`, so in `pnpm check`,
+at the sizes `frames::scaled(full, test)` gives the test build. The benchmark binary
+sees only the `full` values, so its rows, warm-ups and sample counts do not depend on
+the tests. Timings go to captured stdout and are never asserted; the gates (frame
+counts, restyles, request and answer counts, work budgets) fail the test.
+
+- `tests::list_scroll_only` is `#[ignore]`: the test profile's debug assertions read
+  the list's summary tree, which pushes its tree-visit count past the gate's bound. Run
+  it with `cargo test -p tansy-gpui --features test-support --example render_timing --config 'profile.test.debug-assertions=false' -- --ignored
+  list_scroll_only`.
+- `--platform-text` has no test: GPUI's macOS platform text system must start on the
+  main thread, and test threads are not the main thread.
 
 ## Ordered pin-upgrade checklist
 

@@ -149,7 +149,8 @@ after that. Accepted steps move a row to the other outline list, remove and dest
 reset and remove one, and remove the flag after resetting the last row. TypeScript only
 checks that every batch is wire-valid: final parents are tree state, so Rust is the only
 authority for these errors. Change flags, rollback and visit counts are covered by
-`crates/tansy-core/tests/integration/outline.rs` and `crates/tansy-core/src/tree.rs`.
+`crates/tansy-core/tests/integration/outline.rs` and
+`crates/tansy-core/src/tree/outline_validation_tests.rs`.
 
 `sheet.json` covers v37 sheet declarations: default-open and closed panels, equal
 patches and modal/sheet variant changes, strict create/patch decoding, View-only

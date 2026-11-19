@@ -1,0 +1,54 @@
+# LIMIT-PINS: TypeScript limits are pinned to their Rust declarations
+
+## Context
+
+TypeScript repeats many tansy-core limits and wire defaults: for render-time errors, for
+the dev-only validator in `protocol.schema.ts`, and for component defaults. A copy that
+drifts from Rust passes every TS test and fails only when native rejects a batch.
+
+## Decision
+
+`packages/tansy/src/rust-constants.test.ts` pins every TypeScript limit or wire default
+that mirrors a Rust constant. It reads the Rust declaration's source with
+`rust-constants.test-helper.ts`, which evaluates a small whitelisted literal grammar and
+never uses `eval`.
+
+- Every `MAX_*` export of `protocol.ts`, and `PROTOCOL_VERSION`, has a row; a
+  completeness test fails otherwise.
+- A module-private TS constant is read by name from the package's production `src/*.ts`
+  files and must be declared exactly once. Moving it between modules keeps the pin;
+  renaming it fails the row.
+- A default or bound that lives in a parameter default, a guard or a comparison (Slider
+  and Stepper ranges, split defaults, split priority bounds, focus-group columns) is
+  pinned by rendering through the real reconciler with the value read from Rust.
+- A shipped comparison that keeps a literal is pinned with
+  `readPackageLiteral(file, /site (capture)/)`. The pattern must match exactly once and
+  its capture must evaluate to a number, so a rewritten site fails. Pinned this way:
+  `menu-bar.ts` `useMenuBar` depth, item count and menu count; `list.ts`
+  `scrollToOffset` offset; `list-diff.ts` splice cap.
+- A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
+  declaration to read.
+
+## Why
+
+A shipped module that imports a limit pays for it. esbuild keeps an imported `const` as
+a hoisted variable and does not inline it across modules (an `enum` member is inlined).
+So a shipped comparison keeps a literal when the imported name would grow a measured
+bundle, and the pin keeps that literal equal to Rust.
+
+## Consequences
+
+- Adding a mirrored limit adds a row to `rust-constants.test.ts` in the same change.
+- Where a dev-only constant sits in a shipped module matters. esbuild merges adjacent
+  retained `const`s into one `var` statement; a tree-shaken declaration between two
+  retained ones splits it and costs every app bytes (4 B measured). `protocol.ts` keeps
+  the limits that only validation uses at the end of the file, after every constant a
+  bundle retains.
+- With esbuild 0.28.2 an unused `export const X = 2 ** 50` stayed in every bundle
+  (9 B), so `protocol.ts` writes `1_125_899_906_842_624`.
+- Editing a module that is in the bundle can change esbuild's minified-name assignment.
+  That has moved gzip by up to about 20 B either way with no change in raw size.
+- `crates/tansy-js/src/decode.rs` decodes the window title, menus, menu depth and menu
+  items with the tansy-core names. The two menu label limits
+  (`MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`) are still literals in its
+  `fn menu_label`, pinned by the tests in `tests::menu_limits`.
