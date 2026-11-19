@@ -85,8 +85,30 @@ export { Modal, type ModalProps } from "./modal.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";
-export type { Locale, Titlebar } from "./protocol.js";
-export * from "./protocol.js";
+// Only the wire types an app meets in a prop, event payload or hook result are public;
+// the rest of the protocol stays internal, so a change to it is not an app API change.
+export type {
+  AccessibilityRole,
+  AccessibilityState,
+  AccessibilityValue,
+  ChangeTextEvent,
+  FocusGroup,
+  ImageErrorCode,
+  ImageErrorEvent,
+  ImageLoadEvent,
+  ImageSource,
+  KeyEvent,
+  KeyUpEvent,
+  LayerAnimation,
+  Locale,
+  MenuRole,
+  Modifiers,
+  ResizeMode,
+  TextRange,
+  TextSelection,
+  Titlebar,
+  TransitionEasing,
+} from "./protocol.js";
 export {
   RadioGroup,
   type RadioGroupItemProps,
