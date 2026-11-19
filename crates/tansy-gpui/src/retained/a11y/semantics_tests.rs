@@ -2,7 +2,8 @@
 //! accessibility-hidden subtrees, checked through the consumer AccessKit runs.
 use super::tests::{create, id, tree, update};
 use super::*;
-use accesskit::{Toggled, TreeId};
+use crate::tests::support::published;
+use accesskit::Toggled;
 use tansy_core::{
     AccessibilityState, Batch, ImageProps, ImageRequest, ImageRequestId, ImageSource, Kind, Length,
     NonNegative, Op, Overflow, PROTOCOL_VERSION, Patch, PropsPatch, ResizeMode, Style,
@@ -67,15 +68,6 @@ pub(super) fn load(tree: &Tree, renderer: &Renderer) -> accesskit_consumer::Tree
         update(Snapshot::build(tree, renderer, Bounds::default(), 1.0)),
         true,
     )
-}
-
-pub(super) fn published(
-    consumer: &accesskit_consumer::Tree,
-    node: u64,
-) -> Option<accesskit_consumer::Node<'_>> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
 }
 
 pub(super) fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {

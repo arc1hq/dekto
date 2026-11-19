@@ -1,8 +1,9 @@
 //! Popover publication through the production surface: implicit roles, placed bounds,
 //! background omission and snapshot invalidation (MENU-S7).
+use super::support::published;
 use super::{fixtures::*, *};
 use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
-use gpui::accesskit::{self, Action, Role, TreeId};
+use gpui::accesskit::{self, Action, Role};
 use std::time::Duration;
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Checked, Edges,
@@ -172,15 +173,6 @@ fn consumer(
             .accessibility_update(&surface.tree, viewport, window.scale_factor())
     });
     accesskit_consumer::Tree::new(update, true)
-}
-
-fn published(
-    consumer: &accesskit_consumer::Tree,
-    node: u64,
-) -> Option<accesskit_consumer::Node<'_>> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
 }
 
 fn window(cx: &mut gpui::VisualTestContext) -> (f64, f64, f32) {

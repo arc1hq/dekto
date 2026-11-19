@@ -16,6 +16,8 @@
 //! Before `Tree::apply` stopped reserving arena room that its free slots cover, the
 //! first remount of the app alone also grew core's slot arena by about 2.4 MB, and the
 //! app-only cycle needed two cycles to settle.
+// Marks every item as test code for clippy; integration tests always build with cfg(test).
+#![cfg(test)]
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
 use std::alloc::System;
 use tansy_core::{Batch, NodeId, NodeRef, Op, PROTOCOL_VERSION};
@@ -52,8 +54,8 @@ const PERIOD: usize = 6;
 // deallocated totals; `bytes_reallocated` repeats it and must not be added again.
 fn live_bytes() -> i64 {
     let stats = ALLOCATOR.stats();
-    let allocated = i64::try_from(stats.bytes_allocated).unwrap_or(i64::MAX);
-    let freed = i64::try_from(stats.bytes_deallocated).unwrap_or(i64::MAX);
+    let allocated = i64::try_from(stats.bytes_allocated).expect("allocated bytes fit in i64");
+    let freed = i64::try_from(stats.bytes_deallocated).expect("freed bytes fit in i64");
     allocated - freed
 }
 
@@ -130,7 +132,7 @@ fn profiler_growth_bound(earlier: Sample, later: Sample) -> i64 {
         .filter(|&(&old, new)| new > old)
         .map(|(&old, new)| size_of::<u64>() * (2 * new - old))
         .sum();
-    i64::try_from(bytes).unwrap_or(i64::MAX)
+    i64::try_from(bytes).expect("profiler bytes fit in i64")
 }
 
 /// Heap growth from `earlier` to `later`, or `None` when the profiler grew in between

@@ -2,7 +2,7 @@
 #![allow(clippy::float_cmp)]
 use super::*;
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, id};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::{error::Error, rc::Rc};
 use tansy_core::{
@@ -13,10 +13,6 @@ use tansy_core::{
 type TestResult = Result<(), Box<dyn Error>>;
 const LIST: u64 = 65_536;
 const FIRST: u64 = 65_537;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap()
-}
 
 fn metadata(entries: &[(u32, bool)]) -> ListMetadata {
     ListMetadata::new(

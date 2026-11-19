@@ -465,6 +465,38 @@ describe("duplicate test helpers", () => {
     ]);
   });
 
+  it("counts `<topic>_tests.rs` files as test files", () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/a.rs": rustHelper("one"),
+      "crates/tansy-core/tests/b.rs": rustHelper("two"),
+      "crates/tansy-gpui/src/retained/list/sticky_tests.rs":
+        rustHelper("three"),
+      "crates/tansy-core/src/contests.rs": rustHelper("not a test file"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([
+      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/retained/list/sticky_tests.rs); move it into a shared test-support module",
+    ]);
+    // The good tree adds one test file; the look-alike is not counted.
+    expect(result.summary).toMatch(/^1 copied groups in 4 test files/);
+  });
+
+  it("counts files under `test_support/` as test files", () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/a.rs": rustHelper("one"),
+      "crates/tansy-core/tests/b.rs": rustHelper("two"),
+      "crates/tansy-gpui/src/test_support/headless.rs": rustHelper("three"),
+      "crates/tansy-gpui/src/my_test_support/shapes.rs":
+        rustHelper("not a test file"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([
+      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/test_support/headless.rs); move it into a shared test-support module",
+    ]);
+    // The good tree adds one test file; the look-alike is not counted.
+    expect(result.summary).toMatch(/^1 copied groups in 4 test files/);
+  });
+
   it("finds TypeScript functions across type annotations and template literals", () => {
     const helper =
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is TypeScript source holding a template literal

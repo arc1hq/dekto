@@ -49,7 +49,10 @@ const TANSY_LINE_CITATION =
 
 const SIZE_CHECKED = /\.(?:rs|ts|tsx)$/;
 const CODE_FILE = /\.(?:rs|ts|tsx|mts|cts|mjs|cjs|js|toml)$/;
-const TEST_FILE = /(?:^|\/)tests(?:\/|\.rs$)|\.test(?:-helper)?\.[cm]?[jt]sx?$/;
+// Rust test code lives in `tests.rs`, `<topic>_tests.rs` and `tests/` (docs/gpui/README.md
+// "Test layout"); `test_support/` holds the harnesses those tests share.
+const TEST_FILE =
+  /(?:^|\/)tests(?:\/|\.rs$)|_tests\.rs$|(?:^|\/)test_support\/|\.test(?:-helper)?\.[cm]?[jt]sx?$/;
 const SKIPPED_DIRS = new Set([".git", "node_modules", "dist", "target"]);
 
 /** Lines as an editor numbers them; equals `wc -l` for files that end in a newline. */

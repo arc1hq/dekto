@@ -1,6 +1,6 @@
 use super::*;
 use crate::application::Surface;
-use crate::tests::OpenActive;
+use crate::tests::{OpenActive, id};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::{error::Error, rc::Rc};
 use tansy_core::{
@@ -19,10 +19,6 @@ const PHASES: usize = 4;
 const FIRST_LIST: u64 = 70_000;
 const SECOND_LIST: u64 = 80_000;
 const NESTED_LIST: u64 = 75_000;
-
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).unwrap()
-}
 
 fn row(list: u64, index: u32) -> NodeId {
     id(list + 1 + u64::from(index))

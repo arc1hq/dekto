@@ -1,7 +1,8 @@
 //! Modal publication and delayed actions through the production surface.
+use super::support::published;
 use super::{fixtures::*, *};
 use crate::retained::a11y::{AccessibilityAction, SharedSnapshot};
-use gpui::accesskit::{self, Role, TreeId};
+use gpui::accesskit::{self, Role};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityText, Layer, ModalLayer, Patch, PropsPatch,
 };
@@ -44,15 +45,6 @@ fn consumer(
         )
     });
     accesskit_consumer::Tree::new(update, true)
-}
-
-fn published(
-    consumer: &accesskit_consumer::Tree,
-    node: u64,
-) -> Option<accesskit_consumer::Node<'_>> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
 }
 
 #[test]

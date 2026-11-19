@@ -6,6 +6,8 @@
 //! its root-only layout tree, and reserved its node arena, for the nodes a commit
 //! creates, a first mount grew those arrays by doubling: each growth that moved a block
 //! copied every node record made so far (Taffy's is about 1.3 KB).
+// Marks every item as test code for clippy; integration tests always build with cfg(test).
+#![cfg(test)]
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use std::alloc::System;
 use tansy_gpui::{

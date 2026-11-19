@@ -501,6 +501,16 @@ macro_rules! test_window_harness {
 
 pub(crate) use test_window_harness;
 
+/// The node AccessKit's consumer `consumer` publishes for Tansy node `node`, if any.
+pub(crate) fn published(
+    consumer: &accesskit_consumer::Tree,
+    node: u64,
+) -> Option<accesskit_consumer::Node<'_>> {
+    consumer
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(node), accesskit::TreeId::ROOT)
+}
+
 /// Converts device-pixel bounds from GPUI's scene to logical pixels at `scale`.
 pub(crate) fn logical(bounds: Bounds<ScaledPixels>, scale: f32) -> Bounds<Pixels> {
     Bounds::new(

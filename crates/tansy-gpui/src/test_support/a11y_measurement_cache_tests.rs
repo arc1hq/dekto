@@ -3,19 +3,12 @@ use crate::retained::a11y::{
     Snapshot,
     tests::{create, id},
 };
+use crate::tests::batch;
 use tansy_core::{
-    Accessibility, AccessibilityLive, Batch, Kind, Length, NonNegative, Op, Overflow,
-    PROTOCOL_VERSION, Props, Style,
+    Accessibility, AccessibilityLive, Batch, Kind, Length, NonNegative, Op, Overflow, Props, Style,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: PROTOCOL_VERSION,
-        ops,
-    }
-}
 
 fn check(harness: &mut Harness, builds: usize) {
     assert_eq!(harness.publish(true).builds, builds);

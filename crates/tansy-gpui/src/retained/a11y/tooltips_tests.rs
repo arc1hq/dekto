@@ -1,9 +1,10 @@
 //! Declared tooltips in the snapshot: the name of a node that has none, otherwise its
 //! description, checked through the consumer AccessKit runs. The macOS adapter reads
 //! the consumer's name as `AXTitle` and its description as `AXHelp`.
-use super::semantics_tests::{apply, image, load, node, paragraph, published, text, view, with};
+use super::semantics_tests::{apply, image, load, node, paragraph, text, view, with};
 use super::tests::{create, id, tree};
 use super::*;
+use crate::tests::support::published;
 use tansy_core::{Kind, Op, Patch, PropsPatch, TextInputProps};
 
 /// A declaration with `tooltip` and, where given, a role, label and hint.

@@ -1,4 +1,6 @@
 //! Usage failures never start a native application.
+// Marks every item as test code for clippy; integration tests always build with cfg(test).
+#![cfg(test)]
 #[test]
 fn usage_and_io_exit_codes() -> Result<(), Box<dyn std::error::Error>> {
     for arguments in [vec!["--help"], vec!["bundle", "--help"]] {
