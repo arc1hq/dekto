@@ -5,7 +5,9 @@ import * as protocol from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import {
   type ConstantValue,
+  packageLiteral,
   readPackageConstant,
+  readPackageLiteral,
   readRustConstant,
   readRustDefault,
   rustConstant,
@@ -103,6 +105,31 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_SELECTION_RANGES", () => protocol.MAX_SELECTION_RANGES, "list.rs"),
   pin("MAX_SPLIT_PANES", () => protocol.MAX_SPLIT_PANES, "split.rs"),
   pin("MAX_SPLIT_THICKNESS", () => protocol.MAX_SPLIT_THICKNESS, "split.rs"),
+  pin(
+    "MAX_MULTILINE_LINES",
+    () => protocol.MAX_MULTILINE_LINES,
+    "multiline.rs",
+  ),
+  pin("MAX_SCROLL_OFFSET", () => protocol.MAX_SCROLL_OFFSET, "scroll.rs"),
+  pin(
+    "MAX_WINDOW_TITLE_BYTES",
+    () => protocol.MAX_WINDOW_TITLE_BYTES,
+    "menu_bar.rs",
+  ),
+  pin(
+    "MAX_MENU_LABEL_BYTES",
+    () => protocol.MAX_MENU_LABEL_BYTES,
+    "menu_bar.rs",
+  ),
+  pin(
+    "MAX_TOTAL_MENU_LABEL_BYTES",
+    () => protocol.MAX_TOTAL_MENU_LABEL_BYTES,
+    "menu_bar.rs",
+  ),
+  pin("MAX_MENUS", () => protocol.MAX_MENUS, "menu_bar.rs"),
+  pin("MAX_MENU_ITEMS", () => protocol.MAX_MENU_ITEMS, "menu_bar.rs"),
+  pin("MAX_MENU_DEPTH", () => protocol.MAX_MENU_DEPTH, "menu_bar.rs"),
+  pin("MAX_MENU_SHORTCUTS", () => protocol.MAX_MENU_SHORTCUTS, "menu_bar.rs"),
 ];
 
 /**
@@ -150,6 +177,45 @@ const PACKAGE_PINS: readonly Pin[] = [
     () => readPackageConstant("HOLDING_PRIORITY"),
     "split.rs",
     "DEFAULT_SPLIT_PRIORITY",
+  ),
+  // Shipped modules compare against these limits as literals: importing the
+  // protocol.ts name instead grew the measured minified bundles (useMenuBar's
+  // three by 22 B, scrollToOffset's and the splice cap's by 10 B in a List app),
+  // so each comparison is pinned.
+  pin(
+    "menu-bar useMenuBar depth",
+    () => readPackageLiteral("menu-bar.ts", /if \(depth > ([^)]+)\)/),
+    "menu_bar.rs",
+    "MAX_MENU_DEPTH",
+  ),
+  pin(
+    "menu-bar useMenuBar item count",
+    () => readPackageLiteral("menu-bar.ts", /if \(\+\+count > ([^)]+)\)/),
+    "menu_bar.rs",
+    "MAX_MENU_ITEMS",
+  ),
+  pin(
+    "menu-bar useMenuBar menu count",
+    () =>
+      readPackageLiteral(
+        "menu-bar.ts",
+        /if \(\(spec\.menus\?\.length \?\? 0\) > ([^)]+)\)/,
+      ),
+    "menu_bar.rs",
+    "MAX_MENUS",
+  ),
+  pin(
+    "list scrollToOffset offset",
+    () => readPackageLiteral("list.ts", /offset > ([^)]+)\)/),
+    "scroll.rs",
+    "MAX_SCROLL_OFFSET",
+  ),
+  pin(
+    "list-diff splice count",
+    () =>
+      readPackageLiteral("list-diff.ts", /if \(splices\.length > ([^)]+)\)/),
+    "list.rs",
+    "MAX_LIST_SPLICES",
   ),
 ];
 
@@ -509,6 +575,31 @@ impl Default for Other {
     ["const X: u32 = 1 + #;", 'X in t: unsupported character "#"'],
   ])("%j fails: %s", (source, message) => {
     expect(() => rustConstant(source, "X", "t")).toThrow(message);
+  });
+
+  const site = /if \(depth > ([^)]+)\)/;
+
+  test("a literal site evaluates the expression its one match captures", () => {
+    expect(packageLiteral("if (depth > 2 ** 2) x();", site, "t")).toBe(4);
+    expect(() => packageLiteral("depth > 4", /depth > \d/, "t")).toThrow(
+      "/depth > \\d/ captures no expression",
+    );
+  });
+
+  test.each([
+    ["if (level > 4) x();", `expected one match of ${site} in t, found 0`],
+    [
+      "if (depth > 4) x(); if (depth > 4) y();",
+      `expected one match of ${site} in t, found 2`,
+    ],
+    [
+      "if (depth > MAX_MENU_DEPTH) x();",
+      `${site} in t: references \`MAX_MENU_DEPTH\`; only literal expressions are supported`,
+    ],
+    ['if (depth > "4") x();', `${site} in t: evaluates to a string`],
+    ["if (depth > 4 4) x();", `${site} in t: expected \`;\`, found number 4`],
+  ])("literal site %j fails: %s", (source, message) => {
+    expect(() => packageLiteral(source, site, "t")).toThrow(message);
   });
 
   test("a module-private TypeScript constant must be declared exactly once", () => {

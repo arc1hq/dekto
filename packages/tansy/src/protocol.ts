@@ -296,6 +296,8 @@ export interface Multiline {
   min_lines?: number;
   max_lines?: number;
 }
+/** Largest `min_lines` or `max_lines`, in visible lines; mirrors tansy-core. */
+export const MAX_MULTILINE_LINES = 10_000;
 /** Range-only links for a single-line editable combobox. */
 export interface Combobox {
   list?: number;
@@ -1068,3 +1070,24 @@ export interface Locale {
    */
   readonly weekdays_standalone_short: readonly string[];
 }
+
+// Limits no shipped module imports: the dev-only validator uses these names and
+// shipped comparisons keep pinned literals. They sit after every constant a bundle
+// retains because esbuild merges adjacent kept `const`s into one `var`, and a
+// dropped declaration between two of them splits it, costing every app bytes.
+/** Largest `scroll_list` offset, in logical points (2^50); mirrors tansy-core. */
+export const MAX_SCROLL_OFFSET = 1_125_899_906_842_624;
+/** Largest UTF-8 byte length of a window title; mirrors tansy-core. */
+export const MAX_WINDOW_TITLE_BYTES = 1024;
+/** Largest UTF-8 byte length of one non-empty menu label; mirrors tansy-core. */
+export const MAX_MENU_LABEL_BYTES = 256;
+/** Largest combined UTF-8 byte length of every label in one menu bar. */
+export const MAX_TOTAL_MENU_LABEL_BYTES = 65_536;
+/** Largest number of top-level menus, standard and custom, in one menu bar. */
+export const MAX_MENUS = 16;
+/** Largest number of items in one menu bar, counted over every level. */
+export const MAX_MENU_ITEMS = 1000;
+/** Deepest item nesting: app items and a menu's items are level 1. */
+export const MAX_MENU_DEPTH = 4;
+/** Largest number of command shortcuts in one menu bar. */
+export const MAX_MENU_SHORTCUTS = 128;

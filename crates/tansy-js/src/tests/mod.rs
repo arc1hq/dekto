@@ -189,6 +189,7 @@ mod list;
 mod log;
 mod log_fuzz;
 mod memory;
+mod menu_limits;
 mod outline_heap;
 mod regression;
 mod slider;

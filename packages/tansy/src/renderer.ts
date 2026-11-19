@@ -20,6 +20,7 @@ import { type RootPortal, RootPortalContext } from "./modal.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import {
   type ChangeTextEvent,
+  MAX_MULTILINE_LINES,
   type Multiline,
   PROTOCOL_VERSION,
 } from "./protocol.js";
@@ -216,18 +217,16 @@ export interface MultilineTextInputProps extends TextInputCommonProps {
  * `submitBehavior="newline"` off a single-line input.
  */
 export type TextInputProps = SingleLineTextInputProps | MultilineTextInputProps;
-/** The wire bound on both visible line counts. */
-const MAX_VISIBLE_LINES = 10_000;
 function visibleLines(
   name: "numberOfLines" | "maxNumberOfLines",
   count: number | undefined,
 ): number | undefined {
   if (
     count !== undefined &&
-    !(Number.isInteger(count) && count >= 1 && count <= MAX_VISIBLE_LINES)
+    !(Number.isInteger(count) && count >= 1 && count <= MAX_MULTILINE_LINES)
   )
     throw new TypeError(
-      `TextInput ${name} must be an integer from 1 to ${MAX_VISIBLE_LINES}`,
+      `TextInput ${name} must be an integer from 1 to ${MAX_MULTILINE_LINES}`,
     );
   return count;
 }

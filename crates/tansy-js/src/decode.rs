@@ -988,7 +988,7 @@ impl Decoder<'_> {
                 if title.is_null() {
                     None
                 } else {
-                    Some(text(title, 1024)?)
+                    Some(text(title, tansy_core::MAX_WINDOW_TITLE_BYTES)?)
                 }
             },
             edited: boolean(self.get(&object, &self.keys.edited)?)?,
@@ -996,7 +996,7 @@ impl Decoder<'_> {
     }
 
     fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        use tansy_core::{Menu, MenuBar, StandardMenu};
+        use tansy_core::{MAX_MENUS, Menu, MenuBar, StandardMenu};
 
         scan_list! { menu_bar { standard, label, items } }
 
@@ -1016,7 +1016,7 @@ impl Decoder<'_> {
             &mut count,
             &mut label_bytes,
         )?;
-        let (menus, length) = self.array(self.get(&menu, &self.keys.menus)?, 16)?;
+        let (menus, length) = self.array(self.get(&menu, &self.keys.menus)?, MAX_MENUS)?;
         let mut decoded = Vec::with_capacity(length);
         for index in 0..length {
             let value: Value<'_> = menus
@@ -1064,7 +1064,7 @@ impl Decoder<'_> {
         count: &mut usize,
         label_bytes: &mut usize,
     ) -> Result<Vec<tansy_core::MenuItem>, DecodeError> {
-        use tansy_core::{MenuBarError, MenuItem, MenuRole};
+        use tansy_core::{MAX_MENU_DEPTH, MAX_MENU_ITEMS, MenuBarError, MenuItem, MenuRole};
 
         scan_list! {
             menu_items {
@@ -1086,10 +1086,10 @@ impl Decoder<'_> {
             .union(menu_items::shortcut)
             .union(menu_items::checked)
             .union(menu_items::disabled);
-        if depth > 4 {
+        if depth > MAX_MENU_DEPTH {
             return Err(fail(Reason::Menu(MenuBarError::Depth)));
         }
-        let (array, length) = self.array(value, 1000usize.saturating_sub(*count))?;
+        let (array, length) = self.array(value, MAX_MENU_ITEMS.saturating_sub(*count))?;
         *count += length;
         let mut items = Vec::with_capacity(length);
         for index in 0..length {
@@ -4394,6 +4394,36 @@ impl Decoder<'_> {
     }
 }
 
+fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError> {
+    let label = text(value, 256usize.min(65_536usize.saturating_sub(*bytes)))?;
+    *bytes += label.len();
+    Ok(label)
+}
+
+fn number_of_lines(value: Value<'_>) -> Result<std::num::NonZeroU16, DecodeError> {
+    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
+    std::num::NonZeroU16::new(value).ok_or_else(|| fail(Reason::Integer))
+}
+
+fn ellipsize_mode(value: Value<'_>) -> Result<tansy_core::EllipsizeMode, DecodeError> {
+    use tansy_core::EllipsizeMode;
+    match text(value, 32)?.as_str() {
+        "tail" => Ok(EllipsizeMode::Tail),
+        "middle" => Ok(EllipsizeMode::Middle),
+        "head" => Ok(EllipsizeMode::Head),
+        "clip" => Ok(EllipsizeMode::Clip),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn true_only(value: Value<'_>) -> Result<bool, DecodeError> {
+    if boolean(value)? {
+        Ok(true)
+    } else {
+        Err(fail(Reason::UnknownVariant))
+    }
+}
+
 #[cfg(test)]
 mod scroll_tests {
     #[test]
@@ -4478,35 +4508,5 @@ mod menu_tests {
             }
             Ok(())
         })
-    }
-}
-
-fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError> {
-    let label = text(value, 256usize.min(65_536usize.saturating_sub(*bytes)))?;
-    *bytes += label.len();
-    Ok(label)
-}
-
-fn number_of_lines(value: Value<'_>) -> Result<std::num::NonZeroU16, DecodeError> {
-    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
-    std::num::NonZeroU16::new(value).ok_or_else(|| fail(Reason::Integer))
-}
-
-fn ellipsize_mode(value: Value<'_>) -> Result<tansy_core::EllipsizeMode, DecodeError> {
-    use tansy_core::EllipsizeMode;
-    match text(value, 32)?.as_str() {
-        "tail" => Ok(EllipsizeMode::Tail),
-        "middle" => Ok(EllipsizeMode::Middle),
-        "head" => Ok(EllipsizeMode::Head),
-        "clip" => Ok(EllipsizeMode::Clip),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn true_only(value: Value<'_>) -> Result<bool, DecodeError> {
-    if boolean(value)? {
-        Ok(true)
-    } else {
-        Err(fail(Reason::UnknownVariant))
     }
 }

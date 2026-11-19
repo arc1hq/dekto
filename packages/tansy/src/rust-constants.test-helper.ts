@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 /**
- * Reads constant declarations out of Rust (and private TypeScript) source so tests
- * can pin a TypeScript wire limit or default to the Rust value it mirrors. Dev-only:
- * nothing in the package entry reaches this file.
+ * Reads constant declarations out of Rust (and private TypeScript) source, and
+ * literals at named TypeScript sites, so tests can pin a TypeScript wire limit or
+ * default to the Rust value it mirrors. Dev-only: nothing in the package entry
+ * reaches this file.
  *
  * Expressions are evaluated by a small whitelisted grammar, never `eval`: integer
  * and float literals (`_` separators, `0x`/`0b`, type suffixes), `+ - * / % << >>`,
@@ -72,6 +73,52 @@ export function readPackageConstant(name: string): ConstantValue {
       `expected one TypeScript declaration of ${name} in packages/tansy/src, found ${hits.length}${hits.length ? `: ${hits.map(({ file }) => file).join(", ")}` : ""}`,
     );
   return evaluateAt(hit.source, hit.end, name, `src/${hit.file}`, "typescript");
+}
+
+/**
+ * The literal that the package's production file `file` (such as `menu-bar.ts`)
+ * writes at `site`, for a limit a shipped module keeps as a literal because an
+ * imported name would cost app bundles bytes. See `packageLiteral`.
+ */
+export function readPackageLiteral(file: string, site: RegExp): number {
+  const source = readFileSync(new URL(file, import.meta.url), "utf8");
+  return packageLiteral(source, site, `src/${file}`);
+}
+
+/**
+ * The value of the expression in `site`'s first capture group, where `site` matches
+ * `source` exactly once. The capture is evaluated by the TypeScript grammar and
+ * must be a number, so a site rewritten past its pattern, or to a name, fails by
+ * its pattern instead of passing unchecked.
+ */
+export function packageLiteral(
+  source: string,
+  site: RegExp,
+  origin: string,
+): number {
+  const hits = [
+    ...source.matchAll(new RegExp(site, `${site.flags.replace("g", "")}g`)),
+  ];
+  const [hit, ...rest] = hits;
+  if (hit === undefined || rest.length > 0)
+    throw new Error(
+      `expected one match of ${site} in ${origin}, found ${hits.length}`,
+    );
+  const expression = hit[1];
+  if (expression === undefined)
+    throw new Error(`${site} captures no expression`);
+  const parser = new Parser(
+    `${expression};`,
+    0,
+    String(site),
+    origin,
+    "typescript",
+  );
+  const value = parser.expression();
+  parser.expectOneOf([";"]);
+  if (value.kind !== "number")
+    throw parser.error(`evaluates to a ${value.kind}, not a number`);
+  return value.value;
 }
 
 /**

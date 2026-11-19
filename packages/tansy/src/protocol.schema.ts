@@ -15,14 +15,23 @@ import {
   MAX_LIST_METADATA_ENTRIES,
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
+  MAX_MENU_DEPTH,
+  MAX_MENU_ITEMS,
+  MAX_MENU_LABEL_BYTES,
+  MAX_MENU_SHORTCUTS,
+  MAX_MENUS,
+  MAX_MULTILINE_LINES,
   MAX_REQUEST_ROWS,
+  MAX_SCROLL_OFFSET,
   MAX_SELECTION_RANGES,
   MAX_SLIDER_NUMBER,
   MAX_SPLIT_PANES,
   MAX_SPLIT_THICKNESS,
   MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
+  MAX_TOTAL_MENU_LABEL_BYTES,
   MAX_TRANSITION_DURATION_MS,
+  MAX_WINDOW_TITLE_BYTES,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { MAX_LAYOUT_POINTS } from "./style.js";
@@ -474,8 +483,8 @@ const patch = <T extends z.ZodType>(value: T) =>
 export const multiline = z
   .strictObject({
     enter: z.enum(["newline", "submit"]).optional(),
-    min_lines: z.number().int().min(1).max(10_000).optional(),
-    max_lines: z.number().int().min(1).max(10_000).optional(),
+    min_lines: z.number().int().min(1).max(MAX_MULTILINE_LINES).optional(),
+    max_lines: z.number().int().min(1).max(MAX_MULTILINE_LINES).optional(),
   })
   .refine(
     (value) =>
@@ -755,17 +764,14 @@ const scrollList = z
       view_position: z.number().min(0).max(1).optional(),
       view_offset: z
         .number()
-        .min(-(2 ** 24))
-        .max(2 ** 24)
+        .min(-MAX_LAYOUT_POINTS)
+        .max(MAX_LAYOUT_POINTS)
         .optional(),
     }),
     z.strictObject({
       op: z.literal("scroll_list"),
       id,
-      offset: z
-        .number()
-        .min(0)
-        .max(2 ** 50),
+      offset: z.number().min(0).max(MAX_SCROLL_OFFSET),
     }),
     z.strictObject({ op: z.literal("scroll_list"), id, end: z.literal(true) }),
   ])
@@ -774,10 +780,10 @@ const scrollList = z
   );
 const menuLabel = z.string().refine(
   (value) =>
-    value.length <= 256 &&
+    value.length <= MAX_MENU_LABEL_BYTES &&
     wellFormed(value) &&
     new TextEncoder().encode(value).length >= 1 &&
-    new TextEncoder().encode(value).length <= 256 &&
+    new TextEncoder().encode(value).length <= MAX_MENU_LABEL_BYTES &&
     Array.from(value).every((character) => {
       const code = character.charCodeAt(0);
       return code > 31 && (code < 127 || code > 159);
@@ -785,9 +791,9 @@ const menuLabel = z.string().refine(
 );
 const windowTitle = z.string().refine(
   (value) =>
-    value.length <= 1024 &&
+    value.length <= MAX_WINDOW_TITLE_BYTES &&
     wellFormed(value) &&
-    new TextEncoder().encode(value).length <= 1024 &&
+    new TextEncoder().encode(value).length <= MAX_WINDOW_TITLE_BYTES &&
     Array.from(value).every((character) => {
       const code = character.charCodeAt(0);
       return code > 31 && (code < 127 || code > 159);
@@ -852,14 +858,14 @@ function menuItems(depth: number): z.ZodType<MenuItem[]> {
   const leaf = z.union([command, role, separator]);
   return z
     .array(
-      depth === 4
+      depth === MAX_MENU_DEPTH
         ? leaf
         : z.union([
             leaf,
             z.strictObject({ label: menuLabel, items: menuItems(depth + 1) }),
           ]),
     )
-    .max(1000) as z.ZodType<MenuItem[]>;
+    .max(MAX_MENU_ITEMS) as z.ZodType<MenuItem[]>;
 }
 const menuEntries = menuItems(1);
 const menuBarShape = z
@@ -872,7 +878,7 @@ const menuBarShape = z
           z.strictObject({ label: menuLabel, items: menuEntries }),
         ]),
       )
-      .max(16),
+      .max(MAX_MENUS),
   })
   .refine((menu) => {
     let count = 0;
@@ -905,7 +911,7 @@ const menuBarShape = z
       const entries = pending.pop();
       if (entries === undefined) throw new Error("pending length invariant");
       count += entries.length;
-      if (count > 1000) return false;
+      if (count > MAX_MENU_ITEMS) return false;
       for (const entry of entries) {
         if ("label" in entry) label(entry.label);
         if ("items" in entry) pending.push(entry.items);
@@ -913,7 +919,7 @@ const menuBarShape = z
           if (tokens.has(entry.item)) return false;
           tokens.add(entry.item);
           if (entry.shortcut) {
-            if (++shortcutCount > 128) return false;
+            if (++shortcutCount > MAX_MENU_SHORTCUTS) return false;
             const shortcut = `${entry.shortcut.key}:${entry.shortcut.mods.join(",")}`;
             if (shortcuts.has(shortcut)) return false;
             shortcuts.add(shortcut);
@@ -921,7 +927,7 @@ const menuBarShape = z
         }
       }
     }
-    return bytes <= 65536;
+    return bytes <= MAX_TOTAL_MENU_LABEL_BYTES;
   });
 
 // Reject broad/deep graphs before Zod allocates output or explores union branches.
@@ -932,7 +938,7 @@ function boundedMenuGraph(value: unknown): boolean {
     !("app_items" in value) ||
     !("menus" in value) ||
     !Array.isArray(value.menus) ||
-    value.menus.length > 16
+    value.menus.length > MAX_MENUS
   )
     return false;
   const pending: { items: unknown; depth: number }[] = [
@@ -947,9 +953,9 @@ function boundedMenuGraph(value: unknown): boolean {
     const current = pending.pop();
     if (current === undefined) throw new Error("pending length invariant");
     if (
-      current.depth > 4 ||
+      current.depth > MAX_MENU_DEPTH ||
       !Array.isArray(current.items) ||
-      current.items.length > 1000 - count
+      current.items.length > MAX_MENU_ITEMS - count
     )
       return false;
     count += current.items.length;
@@ -1131,25 +1137,13 @@ export const environmentSchema = exactHostObject({
   locale: localeSchema,
   titlebar: exactHostObject({
     style: z.enum(["standard", "transparent"]),
-    height: z
-      .number()
-      .min(0)
-      .max(2 ** 24),
-    leading: z
-      .number()
-      .min(0)
-      .max(2 ** 24),
+    height: z.number().min(0).max(MAX_LAYOUT_POINTS),
+    leading: z.number().min(0).max(MAX_LAYOUT_POINTS),
   }),
   color_scheme: z.enum(["light", "dark"]).nullable(),
   window: exactHostObject({
-    width: z
-      .number()
-      .min(0)
-      .max(2 ** 24),
-    height: z
-      .number()
-      .min(0)
-      .max(2 ** 24),
+    width: z.number().min(0).max(MAX_LAYOUT_POINTS),
+    height: z.number().min(0).max(MAX_LAYOUT_POINTS),
     scale: z.number().gt(0).max(16),
     font_scale: z.literal(1),
   }),
