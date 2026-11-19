@@ -13,28 +13,12 @@
 //! platform text. `--cost-only` reports 20k resting siblings and 1k real owner moves;
 //! add `--hover-style` for the equal-region control. Timings exclude GPU presentation
 //! and are never asserted.
+#[path = "render_timing/bench.rs"]
+mod bench;
+
+use bench::{Result, print_row};
 use std::time::{Duration, Instant};
 use tansy_gpui::{headless::Headless, shapes};
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-/// The median and 95th percentile of `samples`, in milliseconds.
-fn quantiles(samples: &mut [Duration]) -> Result<(f64, f64)> {
-    samples.sort_unstable();
-    let middle = samples.len() / 2;
-    let median = (samples
-        .get(middle - 1)
-        .ok_or("no lower median")?
-        .as_secs_f64()
-        + samples.get(middle).ok_or("no upper median")?.as_secs_f64())
-        * 500.0;
-    let p95 = samples
-        .get((samples.len() * 95).div_ceil(100) - 1)
-        .ok_or("no p95")?
-        .as_secs_f64()
-        * 1000.0;
-    Ok((median, p95))
-}
 
 /// Creates a 200 x 40 tooltip owner as the root's first child, before `before` if any.
 fn tooltip_owner(
@@ -109,8 +93,10 @@ fn tooltip_show_samples(native: &mut Headless, rounds: usize) -> Result<Vec<Dura
 /// Section 6 tooltip rows: a quiet frame with a shown tooltip over a 10k windowed
 /// List, the cold show of a 40-byte tooltip, the hostile 4,096-byte and 4,000-newline
 /// shows, and whether GPUI's `line_clamp` alone bounds hard lines.
-// One sequential benchmark script keeps setup outside the timed samples.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sequential benchmark script keeps setup outside the timed samples"
+)]
 fn report_tooltips() -> Result<()> {
     println!("tooltip,text,shape,metric,median_ms,p95_ms,samples");
     let mut native = Headless::new()?;
@@ -148,11 +134,11 @@ fn report_tooltips() -> Result<()> {
             }
         }
         let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
-        let (median, p95) = quantiles(&mut samples)?;
-        println!(
-            "tooltip,test,windowed_10000,{metric},{median:.6},{p95:.6},{}",
-            samples.len()
-        );
+        print_row(
+            format_args!("tooltip,test,windowed_10000,{metric}"),
+            6,
+            &mut samples,
+        )?;
     }
     let forty = "Bold (⌘B): makes the selection bold!!!";
     let hostile_bytes = "ab ".repeat(tansy_core::MAX_ACCESSIBILITY_TEXT_BYTES / 3);
@@ -173,12 +159,12 @@ fn report_tooltips() -> Result<()> {
                 .submit(tooltip_owner(&native, shapes::node(1)?, text, None)?)?;
             native.apply_next()?;
             let mut samples = tooltip_show_samples(&mut native, 40)?;
-            let (median, p95) = quantiles(&mut samples)?;
             let label = if platform { "platform" } else { "test" };
-            println!(
-                "tooltip,{label},{shape},timer_shape_draw,{median:.6},{p95:.6},{}",
-                samples.len()
-            );
+            print_row(
+                format_args!("tooltip,{label},{shape},timer_shape_draw"),
+                6,
+                &mut samples,
+            )?;
         }
         let mut native = if platform {
             Headless::with_platform_text()?
@@ -223,12 +209,12 @@ fn report_tooltips() -> Result<()> {
                     samples.push(elapsed);
                 }
             }
-            let (median, p95) = quantiles(&mut samples)?;
             let label = if platform { "platform" } else { "test" };
-            println!(
-                "tooltip,{label},{shape},shape_text_lines_{lines},{median:.6},{p95:.6},{}",
-                samples.len()
-            );
+            print_row(
+                format_args!("tooltip,{label},{shape},shape_text_lines_{lines}"),
+                6,
+                &mut samples,
+            )?;
         }
     }
     Ok(())
@@ -311,11 +297,11 @@ fn report_owner_costs(hover: bool) -> Result<()> {
     // Rest inside the topmost owner, without advancing the fake clock to show it.
     native.move_pointer((5.0, 5.0));
     let mut samples: Vec<_> = (0..220).map(|_| native.render_pass()).skip(20).collect();
-    let (median, p95) = quantiles(&mut samples)?;
-    println!(
-        "tooltip,test,siblings_20000_{label},quiet_resting,{median:.6},{p95:.6},{}",
-        samples.len()
-    );
+    print_row(
+        format_args!("tooltip,test,siblings_20000_{label},quiet_resting"),
+        6,
+        &mut samples,
+    )?;
     drop(native);
     let mut native = Headless::new()?;
     owner_cost_tree(&mut native, 1_000, hover, true)?;
@@ -332,10 +318,10 @@ fn report_owner_costs(hover: bool) -> Result<()> {
             samples.push(elapsed);
         }
     }
-    let (median, p95) = quantiles(&mut samples)?;
-    println!(
-        "tooltip,test,siblings_1000_{label},move_dispatch,{median:.6},{p95:.6},{}",
-        samples.len()
-    );
+    print_row(
+        format_args!("tooltip,test,siblings_1000_{label},move_dispatch"),
+        6,
+        &mut samples,
+    )?;
     Ok(())
 }

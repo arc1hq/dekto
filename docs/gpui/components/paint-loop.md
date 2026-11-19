@@ -64,7 +64,7 @@ allocation with no change to its source, as a spawned task once did
 release before and after at 16 units and comparing `drain`'s disassembly: frame size and
 stack reloads (`ldr`/`ldur` from `[sp]`), with `emit` matching too. If they moved, time
 the focus, held-Stepper, siblings and `views_1000` rows of
-`crates/tansy-gpui/examples/render_timing.rs` interleaved against the base. A rise with
+`crates/tansy-gpui/examples/render_timing/` interleaved against the base. A rise with
 no source change on the loop's path is codegen layout: find and move what regrouped the
 units rather than changing `drain`. Such a fix restores a draw, not a guarantee.
 

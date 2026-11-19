@@ -47,6 +47,8 @@ stats_alloc.workspace = true
 [[example]]
 name = "render_timing"
 required-features = ["test-support"]
+# `cargo test` runs every mode's deterministic gates at test sizes (render_timing/tests.rs).
+test = true
 
 [[example]]
 name = "tooltip_timing"
