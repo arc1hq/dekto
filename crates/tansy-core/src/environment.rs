@@ -3,6 +3,9 @@
 use crate::{Locale, LocaleError, MAX_ID, MAX_MAGNITUDE, NodeId};
 use std::sync::Arc;
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Effective sole-window appearance; unknown is represented by `None` on snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -60,7 +63,7 @@ pub struct Titlebar {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<SnapshotWire>")
+    serde(from = "crate::protocol::wire::MapOnly<wire::SnapshotWire>")
 )]
 pub struct EnvironmentSnapshot {
     /// Sole registered startup root.
@@ -75,55 +78,8 @@ pub struct EnvironmentSnapshot {
     pub titlebar: Titlebar,
     /// Locale data for date formatting. Shared, so cloning a snapshot never copies
     /// the names, and comparing two clones of one capture is a pointer comparison.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_locale"))]
+    #[cfg_attr(feature = "serde", serde(serialize_with = "wire::serialize_locale"))]
     pub locale: Arc<Locale>,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SnapshotWire {
-    root: NodeId,
-    revision: u64,
-    #[serde(deserialize_with = "required_color_scheme")]
-    color_scheme: Option<ColorScheme>,
-    #[serde(deserialize_with = "crate::protocol::map_only")]
-    window: WindowDimensions,
-    #[serde(deserialize_with = "crate::protocol::map_only")]
-    titlebar: Titlebar,
-    #[serde(deserialize_with = "crate::protocol::map_only")]
-    locale: Locale,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SnapshotWire>> for EnvironmentSnapshot {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SnapshotWire>) -> Self {
-        Self {
-            root: wire.root,
-            revision: wire.revision,
-            color_scheme: wire.color_scheme,
-            window: wire.window,
-            titlebar: wire.titlebar,
-            locale: Arc::new(wire.locale),
-        }
-    }
-}
-
-// The workspace serde has no `rc` feature; the shared value encodes as itself.
-#[cfg(feature = "serde")]
-fn serialize_locale<S: serde::Serializer>(
-    locale: &Arc<Locale>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serde::Serialize::serialize(&**locale, serializer)
-}
-
-// A missing field differs from an explicit null service value.
-#[cfg(feature = "serde")]
-fn required_color_scheme<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<ColorScheme>, D::Error> {
-    serde::Deserialize::deserialize(deserializer)
 }
 
 /// Invalid snapshot diagnostics never contain user text.

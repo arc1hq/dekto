@@ -4581,6 +4581,25 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.children
 }
 
+/// Conditional slider request reply; each slider owes at most one per batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SliderReply {
+    /// A current request changed the live state.
+    Ack,
+    /// A stale request needs the latest native state.
+    Resync,
+}
+
+fn charge_batch_metadata(op: &Op, entries: &mut usize) -> Result<(), Reason> {
+    *entries = entries.saturating_add(crate::protocol::submitted_metadata_entries(op));
+    limit(
+        Resource::BatchListMetadataEntries,
+        *entries,
+        crate::MAX_BATCH_LIST_METADATA_ENTRIES,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5408,25 +5427,6 @@ mod tests {
             size_of::<NodeChange>()
         );
     }
-}
-
-/// Conditional slider request reply; each slider owes at most one per batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SliderReply {
-    /// A current request changed the live state.
-    Ack,
-    /// A stale request needs the latest native state.
-    Resync,
-}
-
-fn charge_batch_metadata(op: &Op, entries: &mut usize) -> Result<(), Reason> {
-    *entries = entries.saturating_add(crate::protocol::submitted_metadata_entries(op));
-    limit(
-        Resource::BatchListMetadataEntries,
-        *entries,
-        crate::MAX_BATCH_LIST_METADATA_ENTRIES,
-    )?;
-    Ok(())
 }
 
 #[cfg(all(test, feature = "serde"))]

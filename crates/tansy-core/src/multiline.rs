@@ -1,5 +1,8 @@
 //! Checked multiline input declarations shared by both decoders.
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Native Enter-key behavior declared once by JS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -17,7 +20,10 @@ pub enum InputEnter {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<Wire>", into = "Wire")
+    serde(
+        try_from = "crate::protocol::wire::MapOnly<wire::Wire>",
+        into = "wire::Wire"
+    )
 )]
 pub struct Multiline {
     enter: InputEnter,
@@ -74,53 +80,5 @@ impl Multiline {
     #[must_use]
     pub const fn max_lines(self) -> Option<u16> {
         self.max_lines
-    }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wire {
-    #[serde(default)]
-    enter: InputEnter,
-    #[serde(default = "one")]
-    min_lines: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    max_lines: Option<u64>,
-}
-
-#[cfg(feature = "serde")]
-fn one() -> u64 {
-    1
-}
-
-#[cfg(feature = "serde")]
-fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
-    <u64 as serde::Deserialize>::deserialize(deserializer).map(Some)
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<Wire>> for Multiline {
-    type Error = MultilineError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<Wire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.enter, wire.min_lines, wire.max_lines)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<Multiline> for Wire {
-    fn from(value: Multiline) -> Self {
-        Self {
-            enter: value.enter,
-            min_lines: u64::from(value.min_lines),
-            max_lines: value.max_lines.map(u64::from),
-        }
     }
 }

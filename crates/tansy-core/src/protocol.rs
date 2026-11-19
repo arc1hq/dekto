@@ -1,6 +1,9 @@
 use crate::editing::{self, EditState, MAX_EDIT_REVISION, Utf16Offset};
 use crate::{MAX_TEXT_BYTES, NodeId, Overlay, ValueError};
 
+#[cfg(feature = "serde")]
+pub(crate) mod wire;
+
 /// Three-way property update; absence defaults to Keep.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -111,7 +114,10 @@ pub enum FocusGroupError {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MapOnly<focus_group::Wire>", into = "focus_group::Wire")
+    serde(
+        try_from = "wire::MapOnly<wire::focus_group::Wire>",
+        into = "wire::focus_group::Wire"
+    )
 )]
 pub struct FocusGroup {
     config: FocusGroupConfig,
@@ -306,63 +312,6 @@ impl Default for FocusGroup {
     }
 }
 
-#[cfg(feature = "serde")]
-mod focus_group {
-    use super::{FocusGroup, FocusGroupActivation, FocusGroupError, FocusGroupOrientation};
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(super) struct Wire {
-        #[serde(default)]
-        orientation: FocusGroupOrientation,
-        #[serde(default = "wrap_default")]
-        wrap: bool,
-        #[serde(default)]
-        activation: FocusGroupActivation,
-        // `present` makes an explicit null a decode error rather than absence.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "super::present"
-        )]
-        columns: Option<u16>,
-    }
-
-    const fn wrap_default() -> bool {
-        true
-    }
-
-    impl TryFrom<super::MapOnly<Wire>> for FocusGroup {
-        type Error = FocusGroupError;
-
-        fn try_from(super::MapOnly(wire): super::MapOnly<Wire>) -> Result<Self, Self::Error> {
-            let group = Self::new(wire.orientation, wire.wrap, wire.activation);
-            match wire.columns {
-                Some(columns) => group.with_columns(columns),
-                None => Ok(group),
-            }
-        }
-    }
-
-    impl From<FocusGroup> for Wire {
-        fn from(group: FocusGroup) -> Self {
-            Self {
-                orientation: group.orientation(),
-                wrap: group.wrap(),
-                activation: group.activation(),
-                columns: group.columns().map(std::num::NonZeroU16::get),
-            }
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_focus_group<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<FocusGroup>, D::Error> {
-    serde::Deserialize::deserialize(deserializer).map(Some)
-}
-
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
 /// The effective style is `style`, then `inactive_style` (v53) while the window is
@@ -434,7 +383,7 @@ pub struct Props {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_list"
+            deserialize_with = "wire::decode_list"
         )
     )]
     pub list: Option<Box<ListConfig>>,
@@ -446,7 +395,7 @@ pub struct Props {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "crate::accessibility::decode_declaration"
+            deserialize_with = "crate::accessibility::wire::decode_declaration"
         )
     )]
     pub accessibility: Option<Box<crate::Accessibility>>,
@@ -459,7 +408,7 @@ pub struct Props {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_focus_group"
+            deserialize_with = "wire::decode_focus_group"
         )
     )]
     pub focus_group: Option<FocusGroup>,
@@ -485,20 +434,6 @@ pub struct Drop {
     pub files: bool,
 }
 
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Drop {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            #[serde(deserialize_with = "decode_true")]
-            files: bool,
-        }
-        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
-        Ok(Self { files: wire.files })
-    }
-}
-
 /// Rare View and Text declarations, including line limits and selected-row overlays.
 /// Empty overlays have their usual canonical form.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -510,7 +445,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "std::ops::Not::not",
-            deserialize_with = "decode_true"
+            deserialize_with = "wire::decode_true"
         )
     )]
     pub window_drag: bool,
@@ -528,7 +463,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_layer"
+            deserialize_with = "wire::decode_layer"
         )
     )]
     pub layer: Option<Box<Layer>>,
@@ -538,7 +473,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_drop"
+            deserialize_with = "wire::decode_drop"
         )
     )]
     pub drop: Option<Drop>,
@@ -568,7 +503,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub split: Option<crate::Split>,
@@ -578,7 +513,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub split_pane: Option<crate::SplitPane>,
@@ -588,7 +523,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub outline_row: Option<crate::OutlineRow>,
@@ -598,7 +533,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub table: Option<crate::Table>,
@@ -608,7 +543,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub table_cell: Option<crate::TableCell>,
@@ -618,7 +553,7 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub chevron: Option<crate::Chevron>,
@@ -630,37 +565,10 @@ pub struct ViewDeclarations {
         serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
+            deserialize_with = "wire::present"
         )
     )]
     pub focus_entry: Option<u32>,
-}
-
-#[cfg(feature = "serde")]
-fn decode_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    if <bool as serde::Deserialize>::deserialize(deserializer)? {
-        Ok(true)
-    } else {
-        Err(serde::de::Error::custom("must be true"))
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_true_patch<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Patch<bool>, D::Error> {
-    let patch = <Patch<bool> as serde::Deserialize>::deserialize(deserializer)?;
-    if patch == Patch::Set(false) {
-        return Err(serde::de::Error::custom("must be true"));
-    }
-    Ok(patch)
-}
-
-#[cfg(feature = "serde")]
-fn decode_drop<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Drop>, D::Error> {
-    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 /// Rare replacement patches, including the View/Text selected-row overlay.
@@ -855,25 +763,6 @@ pub struct Combobox {
     pub button: Option<NodeId>,
 }
 
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Combobox {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            #[serde(default, deserialize_with = "present")]
-            list: Option<NodeId>,
-            #[serde(default, deserialize_with = "present")]
-            button: Option<NodeId>,
-        }
-        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
-        Ok(Self {
-            list: wire.list,
-            button: wire.button,
-        })
-    }
-}
-
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -916,7 +805,10 @@ impl TextInputPatch {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "MapOnly<props_patch::Wire>", into = "props_patch::Wire")
+    serde(
+        from = "wire::MapOnly<wire::props_patch::Wire>",
+        into = "wire::props_patch::Wire"
+    )
 )]
 pub struct PropsPatch {
     /// Shared numeric declarations, stored out of line.
@@ -969,7 +861,10 @@ pub struct PropsPatch {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "MapOnly<input_props::Wire>", into = "input_props::Wire")
+    serde(
+        from = "wire::MapOnly<wire::input_props::Wire>",
+        into = "wire::input_props::Wire"
+    )
 )]
 pub struct TextInputProps {
     /// Common style, visibility and focus properties; scroll and list are invalid.
@@ -1038,61 +933,13 @@ pub enum Kind {
     #[cfg_attr(
         feature = "serde",
         serde(
-            serialize_with = "text_props::serialize",
-            deserialize_with = "text_props::deserialize"
+            serialize_with = "wire::text_props::serialize",
+            deserialize_with = "wire::text_props::deserialize"
         )
     )]
     Text(Props),
     /// React text instance, containing no children.
     Raw(String),
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Kind {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Wire {
-            Slider(Box<crate::SliderProps>),
-            Stepper(Box<crate::StepperProps>),
-            ActivityIndicator(Box<ActivityIndicatorProps>),
-            Image(Box<ImageProps>),
-            View(Props),
-            TextInput(Box<TextInputProps>),
-            Text(#[serde(deserialize_with = "text_props::deserialize")] Props),
-            Raw(String),
-        }
-
-        let kind = match Wire::deserialize(deserializer)? {
-            Wire::Slider(props) => Self::Slider(props),
-            Wire::Stepper(props) => Self::Stepper(props),
-            Wire::ActivityIndicator(props) => Self::ActivityIndicator(props),
-            Wire::Image(props) => Self::Image(props),
-            Wire::View(props) => Self::View(props),
-            Wire::TextInput(props) => Self::TextInput(props),
-            Wire::Text(props) => Self::Text(props),
-            Wire::Raw(text) => Self::Raw(text),
-        };
-        let props = match &kind {
-            Self::View(props) | Self::Text(props) => props,
-            Self::Image(props) => &props.props,
-            Self::Slider(props) => &props.props,
-            Self::Stepper(props) => &props.props,
-            Self::ActivityIndicator(props) => &props.props,
-            Self::TextInput(_) | Self::Raw(_) => return Ok(kind),
-        };
-        if props
-            .accessibility
-            .as_ref()
-            .and_then(|declaration| declaration.role)
-            == Some(crate::AccessibilityRole::SearchBox)
-        {
-            return Err(serde::de::Error::custom(
-                "searchbox role requires TextInput",
-            ));
-        }
-        Ok(kind)
-    }
 }
 
 /// Sequential operation; structural moves require removal first.
@@ -1108,7 +955,7 @@ pub enum Op {
         /// Native root identity.
         root: NodeId,
         /// Whole declaration, boxed to preserve the operation record size.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "decode_menu"))]
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_menu"))]
         menu: Option<Box<crate::MenuBar>>,
     },
     /// Replace a native root's title and edited indicator.
@@ -1116,7 +963,10 @@ pub enum Op {
         /// Native root identity.
         root: NodeId,
         /// UTF-8 title without controls, or null to restore the launch title.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "decode_window_title"))]
+        #[cfg_attr(
+            feature = "serde",
+            serde(deserialize_with = "wire::decode_window_title")
+        )]
         title: Option<String>,
         /// Unsaved-work indicator; must be false when title is null.
         edited: bool,
@@ -1195,7 +1045,10 @@ pub enum Op {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MapOnly<InputStateWire>", into = "InputStateWire")
+    serde(
+        try_from = "wire::MapOnly<wire::InputStateWire>",
+        into = "wire::InputStateWire"
+    )
 )]
 pub struct InputStateRequest {
     id: NodeId,
@@ -1273,254 +1126,16 @@ impl InputStateRequest {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InputStateWire {
-    id: NodeId,
-    expected_revision: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    text: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    selection: Option<MapOnly<TextSelectionWire>>,
-}
-
-#[cfg(feature = "serde")]
-impl From<InputStateRequest> for InputStateWire {
-    fn from(request: InputStateRequest) -> Self {
-        Self {
-            id: request.id,
-            expected_revision: request.expected_revision,
-            text: request.text,
-            selection: request.selection.map(|selection| {
-                MapOnly(TextSelectionWire {
-                    anchor: selection.anchor.0,
-                    head: selection.head.0,
-                })
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<InputStateWire>> for InputStateRequest {
-    type Error = ValueError;
-
-    fn try_from(MapOnly(wire): MapOnly<InputStateWire>) -> Result<Self, Self::Error> {
-        Self::new(
-            wire.id,
-            wire.expected_revision,
-            wire.text,
-            wire.selection.map(|MapOnly(selection)| TextSelection {
-                anchor: Utf16Offset(selection.anchor),
-                head: Utf16Offset(selection.head),
-            }),
-        )
-    }
-}
-
-/// Decodes an optional field that, when present, must not be `null`.
-#[cfg(feature = "serde")]
-pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
 /// All host mutations of one React commit, applied atomically. A commit that mutates
 /// nothing sends no batch; an empty batch is legal and still advances the revision.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "MapOnly<BatchWire>"))]
+#[cfg_attr(feature = "serde", serde(from = "wire::MapOnly<wire::BatchWire>"))]
 pub struct Batch {
     /// Must equal `PROTOCOL_VERSION`.
     pub version: u32,
     /// Operations evaluated in order.
     pub ops: Vec<Op>,
-}
-
-/// Wire shape of `Text` props: `Props` without `scroll`.
-#[cfg(feature = "serde")]
-mod text_props {
-    use super::{Props, Scroll};
-    use crate::Overlay;
-
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    // Press, context-menu, focus and visibility flags are independent wire fields.
-    #[allow(clippy::struct_excessive_bools)]
-    struct TextProps {
-        #[serde(default)]
-        style: crate::StyleStorage,
-        #[serde(default)]
-        hover_style: Overlay,
-        #[serde(default)]
-        focus_style: Overlay,
-        #[serde(default)]
-        pressed_style: Overlay,
-        #[serde(default)]
-        selected_style: Overlay,
-        #[serde(default)]
-        inactive_style: Overlay,
-        #[serde(default)]
-        press: bool,
-        #[serde(default)]
-        context_menu: bool,
-        #[serde(default)]
-        selectable: bool,
-        #[serde(default, deserialize_with = "super::present")]
-        number_of_lines: Option<std::num::NonZeroU16>,
-        #[serde(default)]
-        ellipsize_mode: super::EllipsizeMode,
-        #[serde(default)]
-        focusable: bool,
-        #[serde(default)]
-        hidden: bool,
-        #[serde(default, deserialize_with = "crate::accessibility::decode_declaration")]
-        accessibility: Option<Box<crate::Accessibility>>,
-    }
-
-    #[derive(serde::Serialize)]
-    // Press, context-menu, focus and visibility flags are independent wire fields.
-    #[allow(clippy::struct_excessive_bools)]
-    struct TextPropsRef<'a> {
-        style: &'a crate::Style,
-        #[serde(skip_serializing_if = "empty")]
-        hover_style: &'a Overlay,
-        #[serde(skip_serializing_if = "empty")]
-        focus_style: &'a Overlay,
-        #[serde(skip_serializing_if = "empty")]
-        pressed_style: &'a Overlay,
-        #[serde(skip_serializing_if = "empty")]
-        selected_style: &'a Overlay,
-        #[serde(skip_serializing_if = "empty")]
-        inactive_style: &'a Overlay,
-        press: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        context_menu: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        selectable: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        number_of_lines: Option<std::num::NonZeroU16>,
-        #[serde(skip_serializing_if = "is_tail")]
-        ellipsize_mode: super::EllipsizeMode,
-        focusable: bool,
-        hidden: bool,
-        #[serde(skip_serializing_if = "undeclared")]
-        accessibility: &'a Option<Box<crate::Accessibility>>,
-    }
-
-    // Serde skip predicates receive a reference to the serialized field.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    fn is_tail(mode: &super::EllipsizeMode) -> bool {
-        *mode == super::EllipsizeMode::Tail
-    }
-
-    // serde passes a reference to the borrowed field.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    fn empty(overlay: &&Overlay) -> bool {
-        overlay.is_empty()
-    }
-
-    // serde passes a reference to the borrowed field.
-    #[allow(clippy::trivially_copy_pass_by_ref, clippy::ref_option)]
-    fn undeclared(declaration: &&Option<Box<crate::Accessibility>>) -> bool {
-        declaration.is_none()
-    }
-
-    pub(super) fn serialize<S: serde::Serializer>(
-        props: &Props,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        if props.scroll != Scroll::None
-            || props.list.is_some()
-            || props.layer.is_some()
-            || props.focus_group.is_some()
-            || props.window_drag
-            || props.drop.is_some()
-            || !props.drop_style.is_empty()
-            || props.outline_row.is_some()
-            || props.table.is_some()
-            || props.table_cell.is_some()
-            || props.chevron.is_some()
-            || props.focus_entry.is_some()
-        {
-            return Err(serde::ser::Error::custom(
-                "text has no scroll, list, layer or focus_group prop",
-            ));
-        }
-        serde::Serialize::serialize(
-            &TextPropsRef {
-                style: &props.style,
-                hover_style: &props.hover_style,
-                focus_style: &props.focus_style,
-                pressed_style: &props.pressed_style,
-                selected_style: &props.selected_style,
-                inactive_style: &props.inactive_style,
-                press: props.press,
-                context_menu: props.context_menu,
-                selectable: props.selectable,
-                number_of_lines: props.number_of_lines,
-                ellipsize_mode: props.ellipsize_mode,
-                focusable: props.focusable,
-                hidden: props.hidden,
-                accessibility: &props.accessibility,
-            },
-            serializer,
-        )
-    }
-
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Props, D::Error> {
-        let super::MapOnly(TextProps {
-            style,
-            hover_style,
-            focus_style,
-            pressed_style,
-            selected_style,
-            inactive_style,
-            press,
-            context_menu,
-            selectable,
-            number_of_lines,
-            ellipsize_mode,
-            focusable,
-            hidden,
-            accessibility,
-        }) = serde::Deserialize::deserialize(deserializer)?;
-        Ok(Props {
-            style,
-            hover_style,
-            focus_style,
-            pressed_style,
-            press,
-            context_menu,
-            selectable,
-            focusable,
-            hidden,
-            scroll: Scroll::None,
-            list: None,
-            accessibility,
-            view: super::ViewDeclarations {
-                number_of_lines,
-                ellipsize_mode,
-                selected_style,
-                inactive_style,
-                ..super::ViewDeclarations::default()
-            }
-            .into(),
-            focus_group: None,
-        })
-    }
 }
 
 /// Native startup data, supplied before executing app code.
@@ -1536,55 +1151,17 @@ pub struct Startup {
     pub environment: crate::EnvironmentSnapshot,
 }
 
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Startup {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            version: u32,
-            roots: Vec<NodeId>,
-            environment: crate::EnvironmentSnapshot,
-        }
-        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
-        if wire.version != crate::PROTOCOL_VERSION {
-            return Err(serde::de::Error::custom("unsupported startup version"));
-        }
-        wire.environment
-            .validate(&wire.roots)
-            .map_err(serde::de::Error::custom)?;
-        Ok(Self {
-            version: wire.version,
-            roots: wire.roots,
-            environment: wire.environment,
-        })
-    }
-}
-
 /// JS acknowledgement; native checks the version before accepting commits. Decodes
 /// from an object only.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "MapOnly<AcknowledgementWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "wire::MapOnly<wire::AcknowledgementWire>")
+)]
 pub struct Acknowledgement {
     /// Version understood by JS.
     pub version: u32,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AcknowledgementWire {
-    version: u32,
-}
-
-#[cfg(feature = "serde")]
-impl From<MapOnly<AcknowledgementWire>> for Acknowledgement {
-    fn from(MapOnly(wire): MapOnly<AcknowledgementWire>) -> Self {
-        Self {
-            version: wire.version,
-        }
-    }
 }
 
 /// Event classes mapped by JS to reconciler priorities.
@@ -1759,49 +1336,27 @@ impl DroppedFileHandle {
 /// One native file entry. Paths are absent unless the packager grants disclosure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "MapOnly<DroppedFileWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "wire::MapOnly<wire::DroppedFileWire>")
+)]
 pub struct DroppedFile {
     /// UTF-8 basename, never a path.
     pub name: String,
     /// Nonzero opaque session handle.
     pub handle: DroppedFileHandle,
     /// Granted absolute path, or explicit null.
-    #[cfg_attr(feature = "serde", serde(deserialize_with = "required_path"))]
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::required_path"))]
     pub path: Option<String>,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DroppedFileWire {
-    name: String,
-    handle: DroppedFileHandle,
-    #[serde(deserialize_with = "required_path")]
-    path: Option<String>,
-}
-
-#[cfg(feature = "serde")]
-impl From<MapOnly<DroppedFileWire>> for DroppedFile {
-    fn from(MapOnly(wire): MapOnly<DroppedFileWire>) -> Self {
-        Self {
-            name: wire.name,
-            handle: wire.handle,
-            path: wire.path,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn required_path<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    serde::Deserialize::deserialize(deserializer)
 }
 
 /// Bounded file-drop gesture; native construction must honor the same caps.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "MapOnly<DropFilesWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "wire::MapOnly<wire::DropFilesWire>")
+)]
 pub struct DropFiles {
     /// Horizontal window coordinate.
     pub x: crate::Finite,
@@ -1846,34 +1401,6 @@ impl DropFiles {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DropFilesWire {
-    x: crate::Finite,
-    y: crate::Finite,
-    files: Vec<DroppedFile>,
-    total: u32,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<DropFilesWire>> for DropFiles {
-    type Error = DragDropError;
-    fn try_from(MapOnly(wire): MapOnly<DropFilesWire>) -> Result<Self, Self::Error> {
-        let value = Self {
-            x: wire.x,
-            y: wire.y,
-            files: wire.files,
-            total: wire.total,
-        };
-        if value.is_valid() {
-            Ok(value)
-        } else {
-            Err(DragDropError::DropPayload)
-        }
-    }
-}
-
 /// Input that completed a native reorder gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1888,7 +1415,10 @@ pub enum ReorderInput {
 /// Reorder outcome; the tree itself stays unchanged until JS commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "MapOnly<ReorderWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "wire::MapOnly<wire::ReorderWire>")
+)]
 pub struct Reorder {
     /// Identity of the dragged row wrapper.
     pub row: NodeId,
@@ -1898,35 +1428,6 @@ pub struct Reorder {
     pub to: u32,
     /// Completed input path.
     pub input: ReorderInput,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReorderWire {
-    row: NodeId,
-    from: u32,
-    to: u32,
-    input: ReorderInput,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<ReorderWire>> for Reorder {
-    type Error = DragDropError;
-    fn try_from(MapOnly(wire): MapOnly<ReorderWire>) -> Result<Self, Self::Error> {
-        if wire.from == wire.to
-            || wire.from >= crate::MAX_LIST_COUNT
-            || wire.to >= crate::MAX_LIST_COUNT
-        {
-            return Err(DragDropError::ReorderIndices);
-        }
-        Ok(Self {
-            row: wire.row,
-            from: wire.from,
-            to: wire.to,
-            input: wire.input,
-        })
-    }
 }
 
 /// A point in window logical coordinates. Each coordinate is finite with magnitude at
@@ -2104,7 +1605,10 @@ pub struct TextRange {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MapOnly<TextChangeWire>", into = "TextChangeWire")
+    serde(
+        try_from = "wire::MapOnly<wire::TextChangeWire>",
+        into = "wire::TextChangeWire"
+    )
 )]
 pub struct TextChange {
     text: String,
@@ -2255,302 +1759,18 @@ fn is_scalar_boundary(text: &str, offset: Utf16Offset) -> bool {
     editing::utf16_boundary_to_utf8(text, offset).is_some()
 }
 
-/// Decodes `T` only from a map. Derived struct decoding also accepts a sequence, which
-/// the TypeScript schema rejects; both decoders must give the same outcome.
-#[cfg(feature = "serde")]
-pub(crate) struct MapOnly<T>(pub(crate) T);
-
-#[cfg(feature = "serde")]
-impl<T: serde::Serialize> serde::Serialize for MapOnly<T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for MapOnly<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct MapVisitor<T>(std::marker::PhantomData<T>);
-
-        impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for MapVisitor<T> {
-            type Value = T;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("an object")
-            }
-
-            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
-                T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-            }
-        }
-
-        deserializer
-            .deserialize_map(MapVisitor(std::marker::PhantomData))
-            .map(Self)
-    }
-}
-
-/// [`MapOnly`] as a `deserialize_with` function, for a field whose type derives its
-/// struct decoding.
-#[cfg(feature = "serde")]
-pub(crate) fn map_only<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    let MapOnly(value) = serde::Deserialize::deserialize(deserializer)?;
-    Ok(value)
-}
-
-/// [`map_only`] for the value of a keep/reset/set patch.
-#[cfg(feature = "serde")]
-pub(crate) fn map_only_patch<'de, D, T>(deserializer: D) -> Result<Patch<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    Ok(match serde::Deserialize::deserialize(deserializer)? {
-        Patch::Keep => Patch::Keep,
-        Patch::Reset => Patch::Reset,
-        Patch::Set(MapOnly(value)) => Patch::Set(value),
-    })
-}
-
-/// Decodes a field that must be present but may be `null`; a derived `Option` field
-/// would otherwise treat absence as `null`.
-#[cfg(feature = "serde")]
-pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    serde::Deserialize::deserialize(deserializer)
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TextSelectionWire {
-    anchor: usize,
-    head: usize,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TextRangeWire {
-    start: usize,
-    end: usize,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TextChangeWire {
-    text: String,
-    revision: u64,
-    selection: MapOnly<TextSelectionWire>,
-    #[serde(deserialize_with = "required_nullable")]
-    composing: Option<MapOnly<TextRangeWire>>,
-    sync: bool,
-}
-
-#[cfg(feature = "serde")]
-impl From<TextChange> for TextChangeWire {
-    fn from(change: TextChange) -> Self {
-        Self {
-            text: change.text,
-            revision: change.revision,
-            selection: MapOnly(TextSelectionWire {
-                anchor: change.selection.anchor.0,
-                head: change.selection.head.0,
-            }),
-            composing: change.composing.map(|range| {
-                MapOnly(TextRangeWire {
-                    start: range.start.0,
-                    end: range.end.0,
-                })
-            }),
-            sync: change.sync,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<TextChangeWire>> for TextChange {
-    type Error = ValueError;
-
-    fn try_from(MapOnly(wire): MapOnly<TextChangeWire>) -> Result<Self, Self::Error> {
-        let MapOnly(selection) = wire.selection;
-        Self::new(
-            wire.text,
-            wire.revision,
-            TextSelection {
-                anchor: Utf16Offset(selection.anchor),
-                head: Utf16Offset(selection.head),
-            },
-            wire.composing.map(|MapOnly(range)| TextRange {
-                start: Utf16Offset(range.start),
-                end: Utf16Offset(range.end),
-            }),
-        )
-        .map(|change| change.with_sync(wire.sync))
-    }
-}
-
 /// Owned native event. Priority is derived, never independently mutable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "EventWire", into = "EventWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "wire::EventWire", into = "wire::EventWire")
+)]
 pub struct Event {
     /// Live target at production time; JS discards stale events.
     pub node: NodeId,
     /// Activation kind, which determines the wire priority.
     pub kind: EventKind,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-struct EventWire {
-    node: NodeId,
-    #[serde(flatten)]
-    kind: EventKind,
-    priority: Priority,
-}
-
-#[cfg(feature = "serde")]
-impl From<Event> for EventWire {
-    fn from(error: Event) -> Self {
-        Self {
-            node: error.node,
-            priority: error.kind.priority(),
-            kind: error.kind,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<EventWire> for Event {
-    type Error = crate::ValueError;
-    fn try_from(error: EventWire) -> Result<Self, Self::Error> {
-        if error.priority != error.kind.priority() {
-            return Err(crate::ValueError::EventPriority);
-        }
-        Ok(Self {
-            node: error.node,
-            kind: error.kind,
-        })
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for EventKind {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Empty struct variants reject surplus payload fields, unlike serde unit variants.
-        #[derive(serde::Deserialize)]
-        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-        enum Input {
-            DropFiles(Box<DropFiles>),
-            Reorder(Reorder),
-            SelectionChange(Box<crate::SelectionChange>),
-            RowAction(crate::RowAction),
-            /// Ordered structural intent in a revisioned outline row space.
-            Disclosure(crate::Disclosure),
-            SplitChange(Box<crate::SplitChange>),
-            MenuSelect {
-                item: crate::MenuItemToken,
-            },
-            ListRange(crate::ListRange),
-            /// A committed image request began loading.
-            ImageLoadStart {
-                /// Request identity for stale-event rejection.
-                request: ImageRequestId,
-            },
-            /// Image metadata became ready (not a display acknowledgement).
-            ImageLoad {
-                /// Request identity.
-                request: ImageRequestId,
-                /// Validated pixel width.
-                width: ImageDimension,
-                /// Validated pixel height.
-                height: ImageDimension,
-            },
-            /// Image request failed without exposing source contents.
-            ImageError {
-                /// Request identity.
-                request: ImageRequestId,
-                /// Stable sanitized error code.
-                code: ImageErrorCode,
-            },
-
-            ValueChange(crate::ValueChange),
-            SlideStart {},
-            SlideEnd {},
-            Submit {},
-            RequestClose {},
-            Show {},
-            Dismiss {},
-            ContextMenu(WindowPoint),
-            Press {},
-            Focus {},
-            Blur {},
-            KeyDown {
-                key: crate::Key,
-                #[serde(deserialize_with = "map_only")]
-                modifiers: Modifiers,
-                repeat: bool,
-            },
-            KeyUp {
-                key: crate::Key,
-                #[serde(deserialize_with = "map_only")]
-                modifiers: Modifiers,
-            },
-            ChangeText(TextChange),
-        }
-        Ok(match Input::deserialize(deserializer)? {
-            Input::DropFiles(drop) => Self::DropFiles(drop),
-            Input::Reorder(reorder) => Self::Reorder(reorder),
-            Input::SelectionChange(change) => Self::SelectionChange(change),
-            Input::RowAction(action) => Self::RowAction(action),
-            Input::Disclosure(intent) => Self::Disclosure(intent),
-            Input::SplitChange(change) => Self::SplitChange(change),
-            Input::MenuSelect { item } => Self::MenuSelect { item },
-            Input::ListRange(range) => Self::ListRange(range),
-            Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
-            Input::ImageLoad {
-                request,
-                width,
-                height,
-            } => Self::ImageLoad {
-                request,
-                width,
-                height,
-            },
-            Input::ImageError { request, code } => Self::ImageError { request, code },
-            Input::ValueChange(change) => Self::ValueChange(change),
-            Input::SlideStart {} => Self::SlideStart,
-            Input::SlideEnd {} => Self::SlideEnd,
-            Input::Submit {} => Self::Submit,
-            Input::RequestClose {} => Self::RequestClose,
-            Input::Show {} => Self::Show,
-            Input::Dismiss {} => Self::Dismiss,
-            Input::ContextMenu(point) => Self::ContextMenu(point),
-            Input::Press {} => Self::Press,
-            Input::Focus {} => Self::Focus,
-            Input::Blur {} => Self::Blur,
-            Input::KeyDown {
-                key,
-                modifiers,
-                repeat,
-            } => Self::KeyDown {
-                key,
-                modifiers,
-                repeat,
-            },
-            Input::KeyUp { key, modifiers } => Self::KeyUp { key, modifiers },
-            Input::ChangeText(change) => Self::ChangeText(change),
-        })
-    }
 }
 
 /// Native animation of a modal layer's appearance and disappearance.
@@ -2591,7 +1811,7 @@ impl Default for ModalLayer {
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct SheetLayer {
     /// Whether the sheet is open; false means closing or closed. Defaults to true.
-    #[cfg_attr(feature = "serde", serde(default = "modal_open"))]
+    #[cfg_attr(feature = "serde", serde(default = "wire::modal_open"))]
     pub open: bool,
 }
 
@@ -2626,7 +1846,7 @@ pub struct PopoverLayer {
     #[cfg_attr(feature = "serde", serde(default))]
     pub align: PopoverAlign,
     /// Nonnegative gap in points, at most 2^24.
-    #[cfg_attr(feature = "serde", serde(default = "popover_offset"))]
+    #[cfg_attr(feature = "serde", serde(default = "wire::popover_offset"))]
     pub offset: crate::NonNegative,
     /// Match the anchor width on top/bottom placements, default false.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -2642,11 +1862,6 @@ pub struct PopoverLayer {
         serde(default, skip_serializing_if = "PopoverInitialFocus::is_first")
     )]
     pub initial_focus: PopoverInitialFocus,
-}
-
-#[cfg(feature = "serde")]
-fn popover_offset() -> crate::NonNegative {
-    crate::NonNegative::ZERO
 }
 
 /// Preferred side of an anchor.
@@ -2707,20 +1922,14 @@ pub enum PopoverInitialFocus {
     Checked,
 }
 
-#[cfg(feature = "serde")]
-impl PopoverInitialFocus {
-    // serde passes skipped fields by reference.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    fn is_first(&self) -> bool {
-        *self == Self::First
-    }
-}
-
 /// View-only overlay declaration. On the wire it is an object with exactly one key
 /// naming the variant; modal, sheet and popover shapes remain independent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "LayerWire", into = "LayerWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "wire::LayerWire", into = "wire::LayerWire")
+)]
 pub enum Layer {
     /// Modal dialog layer.
     Modal(ModalLayer),
@@ -2728,68 +1937,6 @@ pub enum Layer {
     Sheet(SheetLayer),
     /// Content-sized anchored overlay; anchor existence is resolved by native rendering.
     Popover(PopoverLayer),
-}
-
-// Externally tagged, so null, an empty object, an unknown key and two keys all fail.
-// The inner object goes through `MapOnly` because derived struct decoding would also
-// accept a sequence, which the TypeScript schema and the live decoder reject.
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum LayerWire {
-    Modal(MapOnly<ModalLayerWire>),
-    Sheet(MapOnly<SheetLayer>),
-    Popover(MapOnly<PopoverLayer>),
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModalLayerWire {
-    #[serde(default)]
-    animation: LayerAnimation,
-    #[serde(default = "modal_open")]
-    open: bool,
-}
-
-#[cfg(feature = "serde")]
-const fn modal_open() -> bool {
-    true
-}
-
-#[cfg(feature = "serde")]
-impl From<LayerWire> for Layer {
-    fn from(wire: LayerWire) -> Self {
-        match wire {
-            LayerWire::Sheet(MapOnly(sheet)) => Self::Sheet(sheet),
-            LayerWire::Popover(MapOnly(popover)) => Self::Popover(popover),
-            LayerWire::Modal(MapOnly(modal)) => Self::Modal(ModalLayer {
-                animation: modal.animation,
-                open: modal.open,
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<Layer> for LayerWire {
-    fn from(layer: Layer) -> Self {
-        match layer {
-            Layer::Sheet(sheet) => Self::Sheet(MapOnly(sheet)),
-            Layer::Popover(popover) => Self::Popover(MapOnly(popover)),
-            Layer::Modal(modal) => Self::Modal(MapOnly(ModalLayerWire {
-                animation: modal.animation,
-                open: modal.open,
-            })),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_layer<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<Layer>>, D::Error> {
-    serde::Deserialize::deserialize(deserializer).map(|layer| Some(Box::new(layer)))
 }
 
 /// Main axis of a native fixed or measured list.
@@ -2828,7 +1975,7 @@ impl ListExtent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "MapOnly<ListWire>", into = "ListWire")
+    serde(from = "wire::MapOnly<wire::ListWire>", into = "wire::ListWire")
 )]
 pub struct ListConfig {
     /// Sparse immutable row classifications, empty when absent.
@@ -2847,634 +1994,6 @@ pub struct ListConfig {
     pub extent: ListExtent,
     /// Window extension on either side; absent means one viewport length.
     pub overscan: Option<crate::Overscan>,
-}
-
-// Separate strict variants preserve the flat wire shape and reject both/neither,
-// including explicit nulls, without allowing invalid public Rust configurations.
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-enum ListWire {
-    Fixed(FixedListWire),
-    Estimated(EstimatedListWire),
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FixedListWire {
-    #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
-    row_metadata: crate::ListMetadata,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_windowed"
-    )]
-    windowed: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_true"
-    )]
-    outline: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_true"
-    )]
-    reorder: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    selection: Option<crate::SelectionConfig>,
-    axis: ListAxis,
-    item_extent: crate::ItemExtent,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "decode_overscan"
-    )]
-    overscan: Option<crate::Overscan>,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EstimatedListWire {
-    #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
-    row_metadata: crate::ListMetadata,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_windowed"
-    )]
-    windowed: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_true"
-    )]
-    outline: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "decode_true"
-    )]
-    reorder: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    selection: Option<crate::SelectionConfig>,
-    axis: ListAxis,
-    estimated_item_extent: crate::EstimatedItemExtent,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "decode_overscan"
-    )]
-    overscan: Option<crate::Overscan>,
-}
-
-#[cfg(feature = "serde")]
-impl From<MapOnly<ListWire>> for ListConfig {
-    fn from(MapOnly(value): MapOnly<ListWire>) -> Self {
-        match value {
-            ListWire::Fixed(value) => Self {
-                row_metadata: value.row_metadata,
-                axis: value.axis,
-                extent: ListExtent::Fixed(value.item_extent),
-                overscan: value.overscan,
-                windowed: value.windowed,
-                outline: value.outline,
-                reorder: value.reorder,
-                selection: value.selection,
-            },
-            ListWire::Estimated(value) => Self {
-                row_metadata: value.row_metadata,
-                axis: value.axis,
-                extent: ListExtent::Estimated(value.estimated_item_extent),
-                overscan: value.overscan,
-                windowed: value.windowed,
-                outline: value.outline,
-                reorder: value.reorder,
-                selection: value.selection,
-            },
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<ListConfig> for ListWire {
-    fn from(value: ListConfig) -> Self {
-        match value.extent {
-            ListExtent::Fixed(item_extent) => Self::Fixed(FixedListWire {
-                row_metadata: value.row_metadata,
-                axis: value.axis,
-                item_extent,
-                overscan: value.overscan,
-                windowed: value.windowed,
-                outline: value.outline,
-                reorder: value.reorder,
-                selection: value.selection,
-            }),
-            ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
-                row_metadata: value.row_metadata,
-                axis: value.axis,
-                estimated_item_extent,
-                overscan: value.overscan,
-                windowed: value.windowed,
-                outline: value.outline,
-                reorder: value.reorder,
-                selection: value.selection,
-            }),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_list<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<ListConfig>>, D::Error> {
-    serde::Deserialize::deserialize(deserializer).map(Some)
-}
-
-#[cfg(feature = "serde")]
-fn decode_overscan<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<crate::Overscan>, D::Error> {
-    serde::Deserialize::deserialize(deserializer).map(Some)
-}
-
-#[cfg(feature = "serde")]
-mod props_patch {
-    use super::{
-        Combobox, FocusGroup, Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch,
-    };
-    use crate::Overlay;
-
-    /// The flat wire record. Field order matches the order before the input fields
-    /// moved out of line, so serialized patches are unchanged.
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(super) struct Wire {
-        #[serde(default)]
-        min: Patch<crate::slider::SliderNumber>,
-        #[serde(default)]
-        date: Patch<Box<crate::DateMode>>,
-        #[serde(default)]
-        wraps: Patch<bool>,
-        #[serde(default)]
-        autorepeat: Patch<bool>,
-        #[serde(default)]
-        max: Patch<crate::slider::SliderNumber>,
-        #[serde(default)]
-        step: Patch<crate::slider::StepNumber>,
-        #[serde(default)]
-        disabled: Patch<bool>,
-        #[serde(default)]
-        value_change: Patch<bool>,
-        #[serde(default)]
-        slide: Patch<bool>,
-        #[serde(default)]
-        track_color: Patch<crate::Color>,
-        #[serde(default)]
-        fill_color: Patch<crate::Color>,
-        #[serde(default)]
-        thumb_color: Patch<crate::Color>,
-
-        #[serde(default)]
-        animating: Patch<bool>,
-        #[serde(default, deserialize_with = "super::map_only_patch")]
-        source: super::Patch<super::ImageRequest>,
-        #[serde(default)]
-        resize_mode: super::Patch<super::ResizeMode>,
-        #[serde(default)]
-        load_start: super::Patch<bool>,
-        #[serde(default)]
-        load: super::Patch<bool>,
-        #[serde(default)]
-        error: super::Patch<bool>,
-
-        #[serde(default)]
-        default_value: Patch<crate::slider::DefaultValue>,
-        #[serde(default)]
-        placeholder: Patch<String>,
-        #[serde(default)]
-        editable: Patch<bool>,
-        #[serde(default)]
-        max_length_utf16: Patch<usize>,
-        #[serde(default)]
-        value: Patch<crate::slider::DefaultValue>,
-        #[serde(default)]
-        change_text: Patch<bool>,
-        #[serde(default)]
-        submit: Patch<bool>,
-        #[serde(default)]
-        multiline: Patch<crate::Multiline>,
-        #[serde(default)]
-        combobox: Patch<Box<Combobox>>,
-        #[serde(default)]
-        style: Patch<crate::StyleStorage>,
-        #[serde(default)]
-        hover_style: Patch<Overlay>,
-        #[serde(default)]
-        focus_style: Patch<Overlay>,
-        #[serde(default)]
-        pressed_style: Patch<Overlay>,
-        #[serde(default)]
-        press: Patch<bool>,
-        #[serde(default)]
-        context_menu: Patch<bool>,
-        #[serde(default)]
-        selectable: Patch<bool>,
-        #[serde(default)]
-        number_of_lines: Patch<std::num::NonZeroU16>,
-        #[serde(default)]
-        ellipsize_mode: Patch<super::EllipsizeMode>,
-        #[serde(default)]
-        focusable: Patch<bool>,
-        #[serde(default)]
-        hidden: Patch<bool>,
-        #[serde(default)]
-        scroll: Patch<Scroll>,
-        #[serde(default)]
-        list: Patch<Box<ListConfig>>,
-        #[serde(default)]
-        accessibility: Patch<crate::Accessibility>,
-        #[serde(default)]
-        layer: Patch<Layer>,
-        #[serde(default)]
-        focus_group: Patch<FocusGroup>,
-        #[serde(default)]
-        drop: Patch<super::Drop>,
-        #[serde(default, deserialize_with = "super::decode_true_patch")]
-        window_drag: Patch<bool>,
-        #[serde(default)]
-        drop_style: Patch<Overlay>,
-        #[serde(default)]
-        selected_style: Patch<Overlay>,
-        #[serde(default)]
-        inactive_style: Patch<Overlay>,
-        #[serde(default)]
-        split: Patch<crate::Split>,
-        #[serde(default)]
-        split_pane: Patch<crate::SplitPane>,
-        #[serde(default)]
-        outline_row: Patch<crate::OutlineRow>,
-        #[serde(default)]
-        table: Patch<crate::Table>,
-        #[serde(default)]
-        table_cell: Patch<crate::TableCell>,
-        #[serde(default)]
-        chevron: Patch<crate::Chevron>,
-        #[serde(default)]
-        focus_entry: Patch<u32>,
-    }
-
-    impl From<super::MapOnly<Wire>> for PropsPatch {
-        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
-            let image = super::ImagePatch {
-                source: wire.source,
-                resize_mode: wire.resize_mode,
-                load_start: wire.load_start,
-                load: wire.load,
-                error: wire.error,
-            };
-            let stepper = crate::StepperPatch {
-                date: wire.date,
-                wraps: wire.wraps,
-                autorepeat: wire.autorepeat,
-            };
-            let mut slider = crate::SliderPatch {
-                stepper: (!stepper.is_keep()).then(|| Box::new(stepper)),
-                min: wire.min.map_number(),
-                max: wire.max.map_number(),
-                step: wire.step.map_number(),
-                disabled: wire.disabled,
-                value_change: wire.value_change,
-                slide: wire.slide,
-                track_color: wire.track_color,
-                fill_color: wire.fill_color,
-                thumb_color: wire.thumb_color,
-                ..crate::SliderPatch::default()
-            };
-            let default_value = match wire.default_value {
-                Patch::Keep => Patch::Keep,
-                Patch::Reset => Patch::Reset,
-                Patch::Set(crate::slider::DefaultValue::Text(text)) => Patch::Set(text),
-                Patch::Set(crate::slider::DefaultValue::Number(number)) => {
-                    slider.default_value = Patch::Set(number.0);
-                    Patch::Keep
-                }
-            };
-            let value = match wire.value {
-                Patch::Keep => Patch::Keep,
-                Patch::Reset => Patch::Reset,
-                Patch::Set(crate::slider::DefaultValue::Text(text)) => Patch::Set(text),
-                Patch::Set(crate::slider::DefaultValue::Number(number)) => {
-                    slider.value = Patch::Set(number.0);
-                    Patch::Keep
-                }
-            };
-            let input = TextInputPatch {
-                default_value,
-                placeholder: wire.placeholder,
-                editable: wire.editable,
-                max_length_utf16: wire.max_length_utf16,
-                value,
-                change_text: wire.change_text,
-                submit: wire.submit,
-                multiline: wire.multiline,
-                combobox: wire.combobox,
-            };
-            Self {
-                slider: (!slider.is_keep()).then(|| Box::new(slider)),
-                animating: wire.animating,
-                // Patches without input fields, nearly all of them, allocate nothing.
-                input: (!input.is_keep()).then(|| Box::new(input)),
-                image: (!image.is_keep()).then(|| Box::new(image)),
-                style: wire.style,
-                hover_style: wire.hover_style,
-                focus_style: wire.focus_style,
-                pressed_style: wire.pressed_style,
-                press: wire.press,
-                context_menu: wire.context_menu,
-                selectable: wire.selectable,
-                focusable: wire.focusable,
-                hidden: wire.hidden,
-                scroll: wire.scroll,
-                list: match wire.list {
-                    Patch::Keep => None,
-                    Patch::Reset => Some(Box::new(Patch::Reset)),
-                    Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
-                },
-                accessibility: (wire.accessibility != Patch::Keep)
-                    .then(|| Box::new(wire.accessibility)),
-                // Explicit keep normalises to absence, as `list` does.
-                view: super::ViewPatch {
-                    focus_group: wire.focus_group,
-                    layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
-                    drop: wire.drop,
-                    window_drag: wire.window_drag,
-                    drop_style: wire.drop_style,
-                    selected_style: wire.selected_style,
-                    inactive_style: wire.inactive_style,
-                    number_of_lines: wire.number_of_lines,
-                    ellipsize_mode: wire.ellipsize_mode,
-                    split: wire.split,
-                    split_pane: wire.split_pane,
-                    outline_row: wire.outline_row,
-                    table: wire.table,
-                    table_cell: wire.table_cell,
-                    chevron: wire.chevron,
-                    focus_entry: wire.focus_entry,
-                }
-                .into(),
-            }
-        }
-    }
-
-    impl From<PropsPatch> for Wire {
-        fn from(patch: PropsPatch) -> Self {
-            let mut slider = patch.slider.map(|slider| *slider).unwrap_or_default();
-            let stepper = slider
-                .stepper
-                .take()
-                .map(|stepper| *stepper)
-                .unwrap_or_default();
-            let image = patch.image.map(|image| *image).unwrap_or_default();
-            let input = patch.input.map(|input| *input).unwrap_or_default();
-            Self {
-                date: stepper.date,
-                wraps: stepper.wraps,
-                autorepeat: stepper.autorepeat,
-                min: slider.min.into_number(),
-                max: slider.max.into_number(),
-                step: slider.step.into_number(),
-                disabled: slider.disabled,
-                value_change: slider.value_change,
-                slide: slider.slide,
-                track_color: slider.track_color,
-                fill_color: slider.fill_color,
-                thumb_color: slider.thumb_color,
-                animating: patch.animating,
-                source: image.source,
-                resize_mode: image.resize_mode,
-                load_start: image.load_start,
-                load: image.load,
-                error: image.error,
-                default_value: match slider.default_value {
-                    Patch::Set(value) => Patch::Set(crate::slider::DefaultValue::Number(
-                        crate::slider::SliderNumber(value),
-                    )),
-                    Patch::Reset => Patch::Reset,
-                    Patch::Keep => match input.default_value {
-                        Patch::Keep => Patch::Keep,
-                        Patch::Reset => Patch::Reset,
-                        Patch::Set(text) => Patch::Set(crate::slider::DefaultValue::Text(text)),
-                    },
-                },
-                placeholder: input.placeholder,
-                editable: input.editable,
-                max_length_utf16: input.max_length_utf16,
-                value: match slider.value {
-                    Patch::Reset => Patch::Reset,
-                    Patch::Set(value) => Patch::Set(crate::slider::DefaultValue::Number(
-                        crate::slider::SliderNumber(value),
-                    )),
-                    Patch::Keep => match input.value {
-                        Patch::Keep => Patch::Keep,
-                        Patch::Reset => Patch::Reset,
-                        Patch::Set(text) => Patch::Set(crate::slider::DefaultValue::Text(text)),
-                    },
-                },
-                change_text: input.change_text,
-                submit: input.submit,
-                multiline: input.multiline,
-                combobox: input.combobox,
-                style: patch.style,
-                hover_style: patch.hover_style,
-                focus_style: patch.focus_style,
-                pressed_style: patch.pressed_style,
-                press: patch.press,
-                context_menu: patch.context_menu,
-                selectable: patch.selectable,
-                focusable: patch.focusable,
-                hidden: patch.hidden,
-                scroll: patch.scroll,
-                list: match patch.list.map(|update| *update).unwrap_or_default() {
-                    Patch::Keep => Patch::Keep,
-                    Patch::Reset => Patch::Reset,
-                    Patch::Set(config) => Patch::Set(Box::new(config)),
-                },
-                accessibility: patch
-                    .accessibility
-                    .map(|accessibility| *accessibility)
-                    .unwrap_or_default(),
-                focus_group: patch.view.focus_group.clone(),
-                layer: patch
-                    .view
-                    .layer
-                    .clone()
-                    .map(|layer| *layer)
-                    .unwrap_or_default(),
-                drop: patch.view.drop.clone(),
-                window_drag: patch.view.window_drag.clone(),
-                drop_style: patch.view.drop_style.clone(),
-                selected_style: patch.view.selected_style.clone(),
-                inactive_style: patch.view.inactive_style.clone(),
-                number_of_lines: patch.view.number_of_lines.clone(),
-                ellipsize_mode: patch.view.ellipsize_mode.clone(),
-                split: patch.view.split.clone(),
-                split_pane: patch.view.split_pane.clone(),
-                outline_row: patch.view.outline_row.clone(),
-                table: patch.view.table.clone(),
-                table_cell: patch.view.table_cell.clone(),
-                chevron: patch.view.chevron.clone(),
-                focus_entry: patch.view.focus_entry.clone(),
-            }
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-mod input_props {
-    use super::{Combobox, Props, TextInputProps};
-    use crate::Overlay;
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    // Subscription, visibility and editability flags are independent wire fields.
-    #[allow(clippy::struct_excessive_bools)]
-    pub(super) struct Wire {
-        #[serde(default)]
-        style: crate::StyleStorage,
-        #[serde(default)]
-        hover_style: Overlay,
-        #[serde(default)]
-        focus_style: Overlay,
-        #[serde(default)]
-        pressed_style: Overlay,
-        #[serde(default, skip_serializing_if = "Overlay::is_empty")]
-        inactive_style: Overlay,
-        #[serde(default)]
-        press: bool,
-        #[serde(default = "enabled")]
-        focusable: bool,
-        #[serde(default)]
-        hidden: bool,
-        #[serde(default)]
-        default_value: String,
-        #[serde(default)]
-        placeholder: String,
-        #[serde(default = "enabled")]
-        editable: bool,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        max_length_utf16: Option<usize>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        value: Option<String>,
-        #[serde(default)]
-        change_text: bool,
-        #[serde(default)]
-        submit: bool,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        multiline: Option<crate::Multiline>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        combobox: Option<Box<Combobox>>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "crate::accessibility::decode_declaration"
-        )]
-        accessibility: Option<Box<crate::Accessibility>>,
-    }
-
-    fn enabled() -> bool {
-        true
-    }
-
-    fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
-        deserializer: D,
-    ) -> Result<Option<T>, D::Error> {
-        T::deserialize(deserializer).map(Some)
-    }
-
-    impl From<super::MapOnly<Wire>> for TextInputProps {
-        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
-            Self {
-                props: Props {
-                    style: wire.style,
-                    hover_style: wire.hover_style,
-                    focus_style: wire.focus_style,
-                    pressed_style: wire.pressed_style,
-                    press: wire.press,
-                    focusable: wire.focusable,
-                    hidden: wire.hidden,
-                    accessibility: wire.accessibility,
-                    view: super::ViewDeclarations {
-                        inactive_style: wire.inactive_style,
-                        ..super::ViewDeclarations::default()
-                    }
-                    .into(),
-                    ..Props::default()
-                },
-                default_value: wire.default_value,
-                placeholder: wire.placeholder,
-                editable: wire.editable,
-                max_length_utf16: wire.max_length_utf16,
-                value: wire.value,
-                change_text: wire.change_text,
-                submit: wire.submit,
-                multiline: wire.multiline,
-                combobox: wire.combobox,
-            }
-        }
-    }
-
-    impl From<TextInputProps> for Wire {
-        fn from(input: TextInputProps) -> Self {
-            Self {
-                style: input.props.style,
-                hover_style: input.props.hover_style,
-                focus_style: input.props.focus_style,
-                inactive_style: input.props.view.inactive_style.clone(),
-                pressed_style: input.props.pressed_style,
-                press: input.props.press,
-                focusable: input.props.focusable,
-                hidden: input.props.hidden,
-                default_value: input.default_value,
-                placeholder: input.placeholder,
-                editable: input.editable,
-                max_length_utf16: input.max_length_utf16,
-                value: input.value,
-                change_text: input.change_text,
-                submit: input.submit,
-                multiline: input.multiline,
-                combobox: input.combobox,
-                accessibility: input.props.accessibility,
-            }
-        }
-    }
 }
 
 /// Maximum source path length; mirrors the bounded asset loader.
@@ -3498,11 +2017,17 @@ pub enum ImageSource {
     /// Opaque session-scoped native dropped-file handle; never a path.
     Dropped(DroppedFileHandle),
     /// Relative path under the bundle asset root.
-    Bundle(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_path"))] String),
+    Bundle(
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_image_path"))] String,
+    ),
     /// Relative path under the optional native file grant.
-    File(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_path"))] String),
+    File(
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_image_path"))] String,
+    ),
     /// Bounded data URI; content validation belongs to the later loader stage.
-    Data(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_data"))] String),
+    Data(
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_image_data"))] String,
+    ),
 }
 
 impl ImageSource {
@@ -3558,7 +2083,10 @@ pub enum ResizeMode {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "MapOnly<image_props::Wire>", into = "image_props::Wire")
+    serde(
+        from = "wire::MapOnly<wire::image_props::Wire>",
+        into = "wire::image_props::Wire"
+    )
 )]
 pub struct ImageProps {
     /// Common style, input and visibility properties; padding is rejected.
@@ -3596,101 +2124,6 @@ impl ImagePatch {
     #[must_use]
     pub fn is_keep(&self) -> bool {
         *self == Self::default()
-    }
-}
-
-#[cfg(feature = "serde")]
-mod image_props {
-    use super::{ImageProps, ImageRequest, Props, ResizeMode};
-
-    use crate::Overlay;
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    // Independent native event interests and common state flags.
-    #[allow(clippy::struct_excessive_bools)]
-    pub(super) struct Wire {
-        #[serde(deserialize_with = "super::map_only")]
-        source: ImageRequest,
-        #[serde(default)]
-        resize_mode: ResizeMode,
-        #[serde(default)]
-        load_start: bool,
-        #[serde(default)]
-        load: bool,
-        #[serde(default)]
-        error: bool,
-        #[serde(default)]
-        style: crate::StyleStorage,
-        #[serde(default)]
-        hover_style: Overlay,
-        #[serde(default)]
-        pressed_style: Overlay,
-        #[serde(default)]
-        focus_style: Overlay,
-        #[serde(default, skip_serializing_if = "Overlay::is_empty")]
-        inactive_style: Overlay,
-        #[serde(default)]
-        press: bool,
-        #[serde(default)]
-        focusable: bool,
-        #[serde(default)]
-        hidden: bool,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "crate::accessibility::decode_declaration"
-        )]
-        accessibility: Option<Box<crate::Accessibility>>,
-    }
-
-    impl From<super::MapOnly<Wire>> for ImageProps {
-        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
-            Self {
-                source: std::sync::Arc::new(wire.source),
-                resize_mode: wire.resize_mode,
-                load_start: wire.load_start,
-                load: wire.load,
-                error: wire.error,
-                props: Props {
-                    style: wire.style,
-                    hover_style: wire.hover_style,
-                    pressed_style: wire.pressed_style,
-                    focus_style: wire.focus_style,
-                    press: wire.press,
-                    focusable: wire.focusable,
-                    hidden: wire.hidden,
-                    accessibility: wire.accessibility,
-                    view: super::ViewDeclarations {
-                        inactive_style: wire.inactive_style,
-                        ..super::ViewDeclarations::default()
-                    }
-                    .into(),
-                    ..Props::default()
-                },
-            }
-        }
-    }
-
-    impl From<ImageProps> for Wire {
-        fn from(image: ImageProps) -> Self {
-            Self {
-                source: std::sync::Arc::unwrap_or_clone(image.source),
-                resize_mode: image.resize_mode,
-                load_start: image.load_start,
-                load: image.load,
-                error: image.error,
-                style: image.props.style,
-                hover_style: image.props.hover_style,
-                pressed_style: image.props.pressed_style,
-                inactive_style: image.props.view.inactive_style.clone(),
-                focus_style: image.props.focus_style,
-                press: image.props.press,
-                focusable: image.props.focusable,
-                hidden: image.props.hidden,
-                accessibility: image.props.accessibility,
-            }
-        }
     }
 }
 
@@ -3734,40 +2167,6 @@ impl From<ImageDimension> for u32 {
     fn from(value: ImageDimension) -> Self {
         value.0
     }
-}
-
-#[cfg(feature = "serde")]
-fn decode_image_path<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
-    decode_image_string::<D, MAX_IMAGE_PATH_BYTES>(deserializer)
-}
-
-#[cfg(feature = "serde")]
-fn decode_image_data<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
-    decode_image_string::<D, MAX_IMAGE_DATA_BYTES>(deserializer)
-}
-
-#[cfg(feature = "serde")]
-fn decode_image_string<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(
-    deserializer: D,
-) -> Result<String, D::Error> {
-    struct Bounded<const CAP: usize>;
-    impl<const CAP: usize> serde::de::Visitor<'_> for Bounded<CAP> {
-        type Value = String;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a bounded image source string")
-        }
-        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<String, E> {
-            if value.len() > CAP {
-                return Err(E::custom("image source exceeds byte limit"));
-            }
-            Ok(value.to_owned())
-        }
-    }
-    deserializer.deserialize_str(Bounded::<LIMIT>)
 }
 
 /// Safe-integer identity of an image request, separate from the tree node space.
@@ -3817,8 +2216,8 @@ impl From<ImageRequestId> for u64 {
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "MapOnly<indicator_props::Wire>",
-        into = "indicator_props::Wire"
+        from = "wire::MapOnly<wire::indicator_props::Wire>",
+        into = "wire::indicator_props::Wire"
     )
 )]
 pub struct ActivityIndicatorProps {
@@ -3854,88 +2253,15 @@ impl Default for ActivityIndicatorProps {
     }
 }
 
-#[cfg(feature = "serde")]
-mod indicator_props {
-    use super::{ActivityIndicatorProps, Props};
-
-    use crate::Overlay;
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    // Independent animation, visibility and interaction flags.
-    #[allow(clippy::struct_excessive_bools)]
-    pub(super) struct Wire {
-        #[serde(default = "super::indicator_default_true")]
-        animating: bool,
-        #[serde(default)]
-        style: crate::StyleStorage,
-        #[serde(default)]
-        hover_style: Overlay,
-        #[serde(default)]
-        pressed_style: Overlay,
-        #[serde(default)]
-        focus_style: Overlay,
-        #[serde(default)]
-        press: bool,
-        #[serde(default)]
-        focusable: bool,
-        #[serde(default)]
-        hidden: bool,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "crate::accessibility::decode_declaration"
-        )]
-        accessibility: Option<Box<crate::Accessibility>>,
-    }
-
-    impl From<super::MapOnly<Wire>> for ActivityIndicatorProps {
-        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
-            Self {
-                animating: wire.animating,
-                props: Props {
-                    style: wire.style,
-                    hover_style: wire.hover_style,
-                    pressed_style: wire.pressed_style,
-                    focus_style: wire.focus_style,
-                    press: wire.press,
-                    focusable: wire.focusable,
-                    hidden: wire.hidden,
-                    accessibility: wire.accessibility,
-                    ..Props::default()
-                },
-            }
-        }
-    }
-
-    impl From<ActivityIndicatorProps> for Wire {
-        fn from(indicator: ActivityIndicatorProps) -> Self {
-            Self {
-                animating: indicator.animating,
-                style: indicator.props.style,
-                hover_style: indicator.props.hover_style,
-                pressed_style: indicator.props.pressed_style,
-                focus_style: indicator.props.focus_style,
-                press: indicator.props.press,
-                focusable: indicator.props.focusable,
-                hidden: indicator.props.hidden,
-                accessibility: indicator.props.accessibility,
-            }
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn indicator_default_true() -> bool {
-    true
-}
-
 /// Validated conditional slider request; numeric bounds hold before application.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MapOnly<SliderValueWire>", into = "SliderValueWire")
+    serde(
+        try_from = "wire::MapOnly<wire::SliderValueWire>",
+        into = "wire::SliderValueWire"
+    )
 )]
 pub struct SliderValueRequest {
     pub(crate) id: NodeId,
@@ -3964,40 +2290,15 @@ impl SliderValueRequest {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SliderValueWire {
-    id: NodeId,
-    expected_revision: u64,
-    value: f64,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<SliderValueWire>> for SliderValueRequest {
-    type Error = crate::ValueError;
-    fn try_from(MapOnly(wire): MapOnly<SliderValueWire>) -> Result<Self, Self::Error> {
-        Self::new(wire.id, wire.expected_revision, wire.value)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<SliderValueRequest> for SliderValueWire {
-    fn from(request: SliderValueRequest) -> Self {
-        Self {
-            id: request.id,
-            expected_revision: request.expected_revision,
-            value: request.value,
-        }
-    }
-}
-
 /// Validated conditional stepper request; numeric bounds hold before application.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MapOnly<StepperValueWire>", into = "StepperValueWire")
+    serde(
+        try_from = "wire::MapOnly<wire::StepperValueWire>",
+        into = "wire::StepperValueWire"
+    )
 )]
 pub struct StepperValueRequest {
     pub(crate) id: NodeId,
@@ -4026,62 +2327,6 @@ impl StepperValueRequest {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StepperValueWire {
-    id: NodeId,
-    expected_revision: u64,
-    value: f64,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<MapOnly<StepperValueWire>> for StepperValueRequest {
-    type Error = crate::ValueError;
-    fn try_from(MapOnly(wire): MapOnly<StepperValueWire>) -> Result<Self, Self::Error> {
-        Self::new(wire.id, wire.expected_revision, wire.value)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<StepperValueRequest> for StepperValueWire {
-    fn from(request: StepperValueRequest) -> Self {
-        Self {
-            id: request.id,
-            expected_revision: request.expected_revision,
-            value: request.value,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_windowed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    if <bool as serde::Deserialize>::deserialize(deserializer)? {
-        Ok(true)
-    } else {
-        Err(serde::de::Error::custom("windowed must be true or absent"))
-    }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BatchWire {
-    version: u32,
-    #[serde(deserialize_with = "decode_batch_ops")]
-    ops: Vec<Op>,
-}
-
-#[cfg(feature = "serde")]
-impl From<MapOnly<BatchWire>> for Batch {
-    fn from(MapOnly(wire): MapOnly<BatchWire>) -> Self {
-        Self {
-            version: wire.version,
-            ops: wire.ops,
-        }
-    }
-}
-
 pub(crate) fn submitted_metadata_entries(op: &Op) -> usize {
     let config = match op {
         Op::Create {
@@ -4095,52 +2340,6 @@ pub(crate) fn submitted_metadata_entries(op: &Op) -> usize {
         _ => None,
     };
     config.map_or(0, |config| config.row_metadata.entries().len())
-}
-
-#[cfg(feature = "serde")]
-fn decode_batch_ops<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Op>, D::Error> {
-    struct Visitor;
-    impl<'de> serde::de::Visitor<'de> for Visitor {
-        type Value = Vec<Op>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("operations within the submitted metadata budget")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut ops = Vec::new();
-            let mut entries = 0usize;
-            // Internally tagged enums also decode a sequence led by the tag.
-            while let Some(MapOnly(op)) = sequence.next_element::<MapOnly<Op>>()? {
-                entries = entries.saturating_add(submitted_metadata_entries(&op));
-                if entries > crate::MAX_BATCH_LIST_METADATA_ENTRIES {
-                    return Err(serde::de::Error::custom(crate::ValueError::ListMetadata));
-                }
-                ops.push(op);
-            }
-            Ok(ops)
-        }
-    }
-    deserializer.deserialize_seq(Visitor)
-}
-
-#[cfg(feature = "serde")]
-fn decode_menu<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<Box<crate::MenuBar>>, D::Error> {
-    let menu: Option<MapOnly<Box<crate::MenuBar>>> = serde::Deserialize::deserialize(decoder)?;
-    Ok(menu.map(|MapOnly(menu)| menu))
-}
-
-// Keep title required: serde otherwise treats a missing Option field as null.
-#[cfg(feature = "serde")]
-fn decode_window_title<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    serde::Deserialize::deserialize(deserializer)
 }
 
 #[cfg(all(test, feature = "serde"))]

@@ -8,6 +8,9 @@ pub use url_policy::*;
 
 use crate::NodeId;
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Maximum explicit clipboard text bytes (UTF-8).
 pub const MAX_CLIPBOARD_BYTES: usize = 1_048_576;
 
@@ -80,8 +83,8 @@ impl std::fmt::Debug for ClipboardOperation {
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "crate::protocol::MapOnly<ClipboardWire>",
-        into = "ClipboardWire"
+        from = "crate::protocol::wire::MapOnly<wire::ClipboardWire>",
+        into = "wire::ClipboardWire"
     )
 )]
 pub struct ClipboardRequest {
@@ -106,7 +109,10 @@ pub enum LinkOperation {
 /// `Debug` shows the URL's byte length only, never its contents.
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "crate::protocol::MapOnly<LinkWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::wire::MapOnly<wire::LinkWire>")
+)]
 pub struct LinkRequest {
     /// Explicit sole-window owner.
     pub root: NodeId,
@@ -399,63 +405,6 @@ impl LinkResult {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum ClipboardWire {
-    GetString { root: NodeId },
-    SetString { root: NodeId, text: String },
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LinkWire {
-    root: NodeId,
-    op: LinkOperation,
-    url: String,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<LinkWire>> for LinkRequest {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<LinkWire>) -> Self {
-        Self {
-            root: wire.root,
-            op: wire.op,
-            url: wire.url,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<ClipboardWire>> for ClipboardRequest {
-    fn from(crate::protocol::MapOnly(value): crate::protocol::MapOnly<ClipboardWire>) -> Self {
-        match value {
-            ClipboardWire::GetString { root } => Self {
-                root,
-                operation: ClipboardOperation::GetString,
-            },
-            ClipboardWire::SetString { root, text } => Self {
-                root,
-                operation: ClipboardOperation::SetString { text },
-            },
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<ClipboardRequest> for ClipboardWire {
-    fn from(value: ClipboardRequest) -> Self {
-        match value.operation {
-            ClipboardOperation::GetString => Self::GetString { root: value.root },
-            ClipboardOperation::SetString { text } => Self::SetString {
-                root: value.root,
-                text,
-            },
-        }
-    }
-}
-
 impl ClipboardRequest {
     /// Validates owner and byte bounds before native dispatch.
     ///
@@ -479,6 +428,39 @@ impl LinkRequest {
         validate_host_root(self.root, roots)?;
         validate_url(&self.url)
     }
+}
+
+/// Clipboard and can-open admission rate per second, independently bucketed.
+pub const HOST_API_QUERY_RATE: u32 = 10;
+
+/// Maximum burst for each clipboard/query bucket.
+pub const HOST_API_QUERY_BURST: u32 = 2;
+
+/// URL-open admissions per second.
+pub const HOST_API_OPEN_RATE: u32 = 1;
+
+/// Maximum initial URL-open burst.
+pub const HOST_API_OPEN_BURST: u32 = 1;
+
+/// Accepted opens in a session; checked again before OS submission.
+pub const MAX_SESSION_URL_OPENS: u32 = 60;
+
+/// Owned native clipboard command; its identity never enters the JS payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardCommand {
+    /// Native session routing identity.
+    pub id: ClipboardRequestId,
+    /// Validated exact request.
+    pub request: ClipboardRequest,
+}
+
+/// Owned native linking command; its identity never enters the JS payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkCommand {
+    /// Native session routing identity.
+    pub id: LinkRequestId,
+    /// Validated exact request.
+    pub request: LinkRequest,
 }
 
 #[cfg(test)]
@@ -611,37 +593,4 @@ mod tests {
             assert!(serde_json::from_value::<crate::Startup>(invalid).is_err());
         }
     }
-}
-
-/// Clipboard and can-open admission rate per second, independently bucketed.
-pub const HOST_API_QUERY_RATE: u32 = 10;
-
-/// Maximum burst for each clipboard/query bucket.
-pub const HOST_API_QUERY_BURST: u32 = 2;
-
-/// URL-open admissions per second.
-pub const HOST_API_OPEN_RATE: u32 = 1;
-
-/// Maximum initial URL-open burst.
-pub const HOST_API_OPEN_BURST: u32 = 1;
-
-/// Accepted opens in a session; checked again before OS submission.
-pub const MAX_SESSION_URL_OPENS: u32 = 60;
-
-/// Owned native clipboard command; its identity never enters the JS payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClipboardCommand {
-    /// Native session routing identity.
-    pub id: ClipboardRequestId,
-    /// Validated exact request.
-    pub request: ClipboardRequest,
-}
-
-/// Owned native linking command; its identity never enters the JS payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkCommand {
-    /// Native session routing identity.
-    pub id: LinkRequestId,
-    /// Validated exact request.
-    pub request: LinkRequest,
 }

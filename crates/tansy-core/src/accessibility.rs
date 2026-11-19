@@ -1,5 +1,8 @@
 use crate::ValueError;
 
+#[cfg(feature = "serde")]
+pub(crate) mod wire;
+
 /// Maximum UTF-8 bytes of one accessibility label, hint, tooltip or value text.
 pub const MAX_ACCESSIBILITY_TEXT_BYTES: usize = 4096;
 
@@ -233,8 +236,8 @@ pub enum Checked {
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "crate::protocol::MapOnly<wire::State>",
-        into = "crate::protocol::MapOnly<wire::State>"
+        from = "crate::protocol::wire::MapOnly<wire::State>",
+        into = "crate::protocol::wire::MapOnly<wire::State>"
     )
 )]
 pub struct AccessibilityState {
@@ -269,8 +272,8 @@ impl AccessibilityState {
 #[cfg_attr(
     feature = "serde",
     serde(
-        try_from = "crate::protocol::MapOnly<wire::Accessibility>",
-        into = "crate::protocol::MapOnly<wire::Accessibility>"
+        try_from = "crate::protocol::wire::MapOnly<wire::Accessibility>",
+        into = "crate::protocol::wire::MapOnly<wire::Accessibility>"
     )
 )]
 pub struct Accessibility {
@@ -331,287 +334,4 @@ pub(crate) fn canonical(declaration: Option<Box<Accessibility>>) -> Option<Box<A
 /// Text bytes a retained declaration charges to the tree's text budget.
 pub(crate) fn declaration_bytes(declaration: Option<&Accessibility>) -> usize {
     declaration.map_or(0, Accessibility::text_bytes)
-}
-
-/// Decodes a present `accessibility` field into its canonical form. `null` fails,
-/// because `Accessibility` only decodes from an object.
-#[cfg(feature = "serde")]
-pub(crate) fn decode_declaration<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<Accessibility>>, D::Error> {
-    let declaration: Accessibility = serde::Deserialize::deserialize(deserializer)?;
-    Ok(canonical(Some(Box::new(declaration))))
-}
-
-#[cfg(feature = "serde")]
-mod wire {
-    use super::{
-        AccessibilityRole, AccessibilityText, AccessibilityValue, Checked,
-        MAX_ACCESSIBILITY_TEXT_BYTES,
-    };
-    use crate::protocol::MapOnly;
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(crate) struct Accessibility {
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        role: Option<AccessibilityRole>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        live: Option<super::AccessibilityLive>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            serialize_with = "serialize_text",
-            deserialize_with = "deserialize_text"
-        )]
-        label: Option<AccessibilityText>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            serialize_with = "serialize_text",
-            deserialize_with = "deserialize_text"
-        )]
-        hint: Option<AccessibilityText>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            serialize_with = "serialize_text",
-            deserialize_with = "deserialize_text"
-        )]
-        tooltip: Option<AccessibilityText>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        value: Option<MapOnly<Value>>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        hidden: bool,
-        #[serde(default, skip_serializing_if = "super::AccessibilityState::is_empty")]
-        state: super::AccessibilityState,
-    }
-
-    /// An absent `text` is allowed so later keys can stand alone; with no other key the
-    /// object is empty and equals an absent value.
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(crate) struct Value {
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            serialize_with = "serialize_text",
-            deserialize_with = "deserialize_text"
-        )]
-        text: Option<AccessibilityText>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        now: Option<f64>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        min: Option<f64>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        max: Option<f64>,
-    }
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(crate) struct State {
-        #[serde(default, skip_serializing_if = "is_false")]
-        disabled: bool,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        selected: Option<bool>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            serialize_with = "serialize_checked",
-            deserialize_with = "deserialize_checked"
-        )]
-        checked: Option<Checked>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
-        expanded: Option<bool>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        busy: bool,
-    }
-
-    // serde passes skipped fields by reference.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    fn is_false(value: &bool) -> bool {
-        !*value
-    }
-
-    /// A present field; unlike a plain `Option` field, `null` fails.
-    fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
-        deserializer: D,
-    ) -> Result<Option<T>, D::Error> {
-        T::deserialize(deserializer).map(Some)
-    }
-
-    // serde passes the field by reference.
-    #[allow(clippy::ref_option)]
-    fn serialize_text<S: serde::Serializer>(
-        text: &Option<AccessibilityText>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(text.as_ref().map_or("", AccessibilityText::as_str))
-    }
-
-    /// Checks the length before copying, then maps the empty string to absent.
-    fn deserialize_text<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<AccessibilityText>, D::Error> {
-        struct Bounded;
-
-        impl serde::de::Visitor<'_> for Bounded {
-            type Value = Option<AccessibilityText>;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a string of at most 4096 UTF-8 bytes")
-            }
-
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                if value.len() > MAX_ACCESSIBILITY_TEXT_BYTES {
-                    return Err(E::custom("accessibility text exceeds 4096 bytes"));
-                }
-                AccessibilityText::new(value.to_owned()).map_err(E::custom)
-            }
-        }
-
-        deserializer.deserialize_str(Bounded)
-    }
-
-    // serde passes the field by reference.
-    #[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)]
-    fn serialize_checked<S: serde::Serializer>(
-        checked: &Option<Checked>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match checked {
-            Some(Checked::Mixed) => serializer.serialize_str("mixed"),
-            Some(Checked::True) => serializer.serialize_bool(true),
-            Some(Checked::False) | None => serializer.serialize_bool(false),
-        }
-    }
-
-    fn deserialize_checked<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Checked>, D::Error> {
-        struct CheckedVisitor;
-
-        impl serde::de::Visitor<'_> for CheckedVisitor {
-            type Value = Option<Checked>;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("true, false or \"mixed\"")
-            }
-
-            fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
-                Ok(Some(if value { Checked::True } else { Checked::False }))
-            }
-
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                if value == "mixed" {
-                    Ok(Some(Checked::Mixed))
-                } else {
-                    Err(E::invalid_value(serde::de::Unexpected::Str(value), &self))
-                }
-            }
-        }
-
-        deserializer.deserialize_any(CheckedVisitor)
-    }
-
-    impl TryFrom<MapOnly<Accessibility>> for super::Accessibility {
-        type Error = super::AccessibilityValueError;
-
-        fn try_from(MapOnly(wire): MapOnly<Accessibility>) -> Result<Self, Self::Error> {
-            Ok(Self {
-                role: wire.role,
-                live: wire.live,
-                label: wire.label,
-                hint: wire.hint,
-                tooltip: wire.tooltip,
-                value: wire
-                    .value
-                    .map(|MapOnly(value)| {
-                        AccessibilityValue::new(value.text, value.now, value.min, value.max)
-                    })
-                    .transpose()?
-                    .flatten(),
-                hidden: wire.hidden,
-                state: wire.state,
-            })
-        }
-    }
-
-    impl From<super::Accessibility> for MapOnly<Accessibility> {
-        fn from(declaration: super::Accessibility) -> Self {
-            MapOnly(Accessibility {
-                role: declaration.role,
-                live: declaration.live,
-                label: declaration.label,
-                hint: declaration.hint,
-                tooltip: declaration.tooltip,
-                value: declaration.value.map(|value| {
-                    MapOnly(Value {
-                        now: value.now(),
-                        min: value.min(),
-                        max: value.max(),
-                        text: value.text,
-                    })
-                }),
-                hidden: declaration.hidden,
-                state: declaration.state,
-            })
-        }
-    }
-
-    impl From<MapOnly<State>> for super::AccessibilityState {
-        fn from(MapOnly(wire): MapOnly<State>) -> Self {
-            Self {
-                disabled: wire.disabled,
-                selected: wire.selected,
-                checked: wire.checked,
-                expanded: wire.expanded,
-                busy: wire.busy,
-            }
-        }
-    }
-
-    impl From<super::AccessibilityState> for MapOnly<State> {
-        fn from(state: super::AccessibilityState) -> Self {
-            MapOnly(State {
-                disabled: state.disabled,
-                selected: state.selected,
-                checked: state.checked,
-                expanded: state.expanded,
-                busy: state.busy,
-            })
-        }
-    }
 }

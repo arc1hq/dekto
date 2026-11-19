@@ -6,6 +6,9 @@
 //! body). Body cells declare `table_cell` and stay inert unless they sit in a body row.
 use crate::{Direction, ListAxis, ListConfig, ListExtent, MAX_SPLIT_PANES, Props, ValueError};
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Largest `table_cell.column`: one below the most panes a header split may have.
 pub const MAX_TABLE_COLUMN: u32 = 255;
 
@@ -16,27 +19,13 @@ const _: () = assert!(MAX_TABLE_COLUMN == u8::MAX as u32);
 /// View-only table container declaration. `{}` is the all-default table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "crate::protocol::MapOnly<TableWire>"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::wire::MapOnly<wire::TableWire>")
+)]
 pub struct Table {
     /// Whether native paints alternating row backgrounds under the body; default false.
     pub alternating: bool,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TableWire {
-    #[serde(default)]
-    alternating: bool,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<TableWire>> for Table {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<TableWire>) -> Self {
-        Self {
-            alternating: wire.alternating,
-        }
-    }
 }
 
 /// View-only body cell declaration: the header pane ordinal this cell is laid out
@@ -45,7 +34,7 @@ impl From<crate::protocol::MapOnly<TableWire>> for Table {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<TableCellWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::TableCellWire>")
 )]
 pub struct TableCell {
     column: u8,
@@ -70,24 +59,6 @@ impl TableCell {
     #[must_use]
     pub const fn column(self) -> u8 {
         self.column
-    }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TableCellWire {
-    column: u32,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<TableCellWire>> for TableCell {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<TableCellWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.column)
     }
 }
 

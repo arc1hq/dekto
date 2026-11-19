@@ -1,5 +1,8 @@
 use crate::{MAX_ID, NodeId, Reason, ValueError};
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Maximum logical rows, independent of mounted node storage.
 pub const MAX_LIST_COUNT: u32 = 1 << 24;
 
@@ -39,7 +42,10 @@ pub struct ListSplice {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<RowsWire>", into = "RowsWire")
+    serde(
+        try_from = "crate::protocol::wire::MapOnly<wire::RowsWire>",
+        into = "wire::RowsWire"
+    )
 )]
 pub struct ListRowsRequest {
     pub(crate) id: NodeId,
@@ -181,109 +187,6 @@ impl ListRowsState {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RowsWire {
-    id: NodeId,
-    revision: u64,
-    count: u32,
-    #[serde(deserialize_with = "decode_runs")]
-    mounted: Box<[ListRun]>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "decode_splices"
-    )]
-    splices: Option<Box<[ListSplice]>>,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<RowsWire>> for ListRowsRequest {
-    type Error = ValueError;
-    fn try_from(
-        crate::protocol::MapOnly(value): crate::protocol::MapOnly<RowsWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(
-            value.id,
-            value.revision,
-            value.count,
-            value.mounted,
-            value.splices.unwrap_or_default(),
-        )
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<ListRowsRequest> for RowsWire {
-    fn from(value: ListRowsRequest) -> Self {
-        Self {
-            id: value.id,
-            revision: value.revision,
-            count: value.count,
-            mounted: value.mounted,
-            splices: if value.splices.is_empty() {
-                None
-            } else {
-                Some(value.splices)
-            },
-        }
-    }
-}
-
-/// Decodes at most `CAP` entries, each from an object (see `MapOnly`).
-#[cfg(feature = "serde")]
-fn bounded<'de, D, T, const CAP: usize>(deserializer: D) -> Result<Box<[T]>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    struct Visitor<T, const CAP: usize>(std::marker::PhantomData<T>);
-    impl<'de, T: serde::Deserialize<'de>, const CAP: usize> serde::de::Visitor<'de>
-        for Visitor<T, CAP>
-    {
-        type Value = Box<[T]>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("bounded list array of objects")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Self::Value, A::Error> {
-            if sequence.size_hint().is_some_and(|length| length > CAP) {
-                return Err(serde::de::Error::custom("list array cap"));
-            }
-            let mut values = Vec::new();
-            while let Some(crate::protocol::MapOnly(value)) = sequence.next_element()? {
-                if values.len() == CAP {
-                    return Err(serde::de::Error::custom("list array cap"));
-                }
-                values.push(value);
-            }
-            Ok(values.into_boxed_slice())
-        }
-    }
-    deserializer.deserialize_seq(Visitor::<T, CAP>(std::marker::PhantomData))
-}
-
-#[cfg(feature = "serde")]
-fn decode_runs<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Box<[ListRun]>, D::Error> {
-    bounded::<D, ListRun, MAX_LIST_RUNS>(deserializer)
-}
-
-#[cfg(feature = "serde")]
-fn decode_splices<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<[ListSplice]>>, D::Error> {
-    let values = bounded::<D, ListSplice, MAX_LIST_SPLICES>(deserializer)?;
-    if values.is_empty() {
-        return Err(serde::de::Error::custom("splices must be nonempty"));
-    }
-    Ok(Some(values))
-}
-
 /// Maximum rows in one native range request, excluding the optional focus pin.
 pub const MAX_REQUEST_ROWS: u32 = 512;
 
@@ -292,7 +195,7 @@ pub const MAX_REQUEST_ROWS: u32 = 512;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<RangeWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::RangeWire>")
 )]
 pub struct ListRange {
     revision: u64,
@@ -374,98 +277,6 @@ impl ListRange {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RangeWire {
-    revision: u64,
-    start: u32,
-    end: u32,
-    #[serde(deserialize_with = "deserialize_focus")]
-    focus: Option<u32>,
-    #[serde(deserialize_with = "deserialize_focus")]
-    drag: Option<u32>,
-}
-
-// deserialize_with makes null legal while requiring the field to be present.
-#[cfg(feature = "serde")]
-fn deserialize_focus<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<u32>, D::Error> {
-    serde::Deserialize::deserialize(deserializer)
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<RangeWire>> for ListRange {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<RangeWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.revision, wire.start, wire.end, wire.focus)?.with_drag(wire.drag)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exhausted_revisions_and_bounded_splice_passes() {
-        let id = NodeId::new(crate::FIRST_NODE_ID).unwrap();
-        let mut state = ListRowsState {
-            revision: MAX_ID,
-            ..ListRowsState::default()
-        };
-        let echo = ListRowsRequest::new(id, MAX_ID, 0, Box::default(), Box::default()).unwrap();
-        state.update(&echo).unwrap();
-        let request = ListRowsRequest::new(
-            id,
-            MAX_ID,
-            1,
-            Box::default(),
-            Box::new([ListSplice {
-                at: 0,
-                remove: 0,
-                insert: 1,
-            }]),
-        )
-        .unwrap();
-        let before = state.clone();
-        assert_eq!(state.update(&request), Err(Reason::ListRows { id }));
-        assert_eq!(state, before);
-        for count in [256, MAX_LIST_COUNT] {
-            let mut state = ListRowsState {
-                count,
-                children: 100_000,
-                ..ListRowsState::default()
-            };
-            let splices = (0..MAX_LIST_SPLICES)
-                .map(|_| ListSplice {
-                    at: 0,
-                    remove: 1,
-                    insert: 0,
-                })
-                .collect();
-            let request = ListRowsRequest::new(
-                id,
-                1,
-                count - u32::try_from(MAX_LIST_SPLICES).unwrap(),
-                Box::default(),
-                splices,
-            )
-            .unwrap();
-            state.update(&request).unwrap();
-            assert_eq!(
-                state.count,
-                count - u32::try_from(MAX_LIST_SPLICES).unwrap()
-            );
-            assert!(state.mounted.is_empty());
-            assert_eq!(state.children, 100_000);
-        }
-    }
-}
-
 /// Maximum sparse metadata entries in one list declaration.
 pub const MAX_LIST_METADATA_ENTRIES: usize = 65_536;
 
@@ -494,8 +305,8 @@ pub enum ListRowKind {
 #[cfg_attr(
     feature = "serde",
     serde(
-        try_from = "crate::protocol::MapOnly<MetadataEntryWire>",
-        into = "MetadataEntryWire"
+        try_from = "crate::protocol::wire::MapOnly<wire::MetadataEntryWire>",
+        into = "wire::MetadataEntryWire"
     )
 )]
 pub struct ListRowMetadata {
@@ -576,183 +387,6 @@ impl ListMetadata {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MetadataEntryWire {
-    index: u32,
-    kind: ListRowKind,
-    #[serde(
-        default,
-        skip_serializing_if = "std::ops::Not::not",
-        deserialize_with = "metadata_sticky"
-    )]
-    sticky: bool,
-}
-
-#[cfg(feature = "serde")]
-fn metadata_sticky<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    if <bool as serde::Deserialize>::deserialize(deserializer)? {
-        Ok(true)
-    } else {
-        Err(serde::de::Error::custom("sticky must be true"))
-    }
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<MetadataEntryWire>> for ListRowMetadata {
-    type Error = ValueError;
-    fn try_from(
-        crate::protocol::MapOnly(value): crate::protocol::MapOnly<MetadataEntryWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(value.index, value.kind, value.sticky)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<ListRowMetadata> for MetadataEntryWire {
-    fn from(value: ListRowMetadata) -> Self {
-        Self {
-            index: value.index,
-            kind: value.kind,
-            sticky: value.sticky,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for ListMetadata {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(self.entries(), serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for ListMetadata {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entries = bounded::<D, ListRowMetadata, MAX_LIST_METADATA_ENTRIES>(deserializer)?;
-        Self::new(&entries).map_err(serde::de::Error::custom)
-    }
-}
-
-#[cfg(all(test, feature = "serde"))]
-// Tests deliberately unwrap valid setup and assert rejection results.
-#[allow(clippy::unwrap_used)]
-mod metadata_tests {
-    use super::*;
-    use crate::{Batch, ListConfig, Op, PROTOCOL_VERSION, Patch, PropsPatch, Tree};
-    use serde_json::json;
-
-    #[test]
-    fn compact_validated_shared_metadata() {
-        assert!(size_of::<ListRowMetadata>() <= 16);
-        let entry = ListRowMetadata::new(0, ListRowKind::Header, true).unwrap();
-        let table = ListMetadata::new(&[entry]).unwrap();
-        let shared = table.clone();
-        assert!(std::sync::Arc::ptr_eq(&table.0, &shared.0));
-        assert!(ListMetadata::new(&[entry, entry]).is_err());
-        assert!(ListMetadata::new(&vec![entry; MAX_LIST_METADATA_ENTRIES + 1]).is_err());
-        let oversized = (0..=MAX_LIST_METADATA_ENTRIES)
-            .map(|index| json!({"index": index, "kind": "header"}))
-            .collect::<Vec<_>>();
-        assert!(serde_json::from_value::<ListMetadata>(json!(oversized)).is_err());
-        println!("ListRowMetadata={}", size_of::<ListRowMetadata>());
-        assert!(ListRowMetadata::new(MAX_LIST_COUNT, ListRowKind::Header, false).is_err());
-        assert!(ListRowMetadata::new(0, ListRowKind::Item, false).is_err());
-        assert!(ListRowMetadata::new(0, ListRowKind::Decoration, true).is_err());
-        let config: ListConfig =
-            serde_json::from_value(json!({"axis":"vertical","item_extent":20,"row_metadata":[]}))
-                .unwrap();
-        assert!(
-            serde_json::to_value(config)
-                .unwrap()
-                .get("row_metadata")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn replacement_reset_and_rollback_restore_shared_table() {
-        let mut tree = Tree::new();
-        let original: Batch = serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":0,"kind":"header"}]}}}}]})).unwrap();
-        let mut original = original;
-        original.ops.extend([
-            Op::Create {
-                id: NodeId::new(65537).unwrap(),
-                kind: crate::Kind::View(crate::Props::default()),
-            },
-            Op::Create {
-                id: NodeId::new(65538).unwrap(),
-                kind: crate::Kind::View(crate::Props::default()),
-            },
-            Op::Append {
-                parent: NodeId::new(65536).unwrap(),
-                child: NodeId::new(65537).unwrap(),
-            },
-            Op::Append {
-                parent: NodeId::new(65536).unwrap(),
-                child: NodeId::new(65538).unwrap(),
-            },
-        ]);
-        tree.apply(original).unwrap();
-        let before = tree.clone();
-        let replacement = json!({"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":1,"kind":"item","sticky":true}]}}}});
-        let failing = serde_json::from_value(
-            json!({"version":PROTOCOL_VERSION,"ops":[replacement,{"op":"destroy","id":70000}]}),
-        )
-        .unwrap();
-        assert!(tree.apply(failing).is_err());
-        assert_eq!(tree, before);
-        tree.apply(
-            serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[replacement]}))
-                .unwrap(),
-        )
-        .unwrap();
-        assert_ne!(tree, before);
-        tree.apply(serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20}}}}]})).unwrap()).unwrap();
-        let config = ListConfig {
-            outline: false,
-            axis: crate::ListAxis::Vertical,
-            reorder: false,
-            selection: None,
-            windowed: false,
-            extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0).unwrap()),
-            overscan: None,
-            row_metadata: ListMetadata::new(
-                &(0..65_536)
-                    .map(|index| ListRowMetadata::new(index, ListRowKind::Header, false).unwrap())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap(),
-        };
-        let batch = Batch {
-            version: PROTOCOL_VERSION,
-            ops: (0..5)
-                .map(|_| Op::Patch {
-                    id: NodeId::new(65536).unwrap(),
-                    props: PropsPatch {
-                        list: Some(Box::new(Patch::Set(config.clone()))),
-                        ..PropsPatch::default()
-                    },
-                })
-                .collect(),
-        };
-        assert!(serde_json::from_value::<Batch>(serde_json::to_value(&batch).unwrap()).is_err());
-        let before = tree.clone();
-        let error = tree.apply(batch).unwrap_err();
-        assert!(matches!(
-            error,
-            crate::ApplyError::Batch {
-                reason: Reason::Limit {
-                    resource: crate::Resource::BatchListMetadataEntries,
-                    ..
-                }
-            }
-        ));
-        assert_eq!(tree, before);
-    }
-}
-
 /// Maximum canonical ranges in one selection snapshot or request.
 pub const MAX_SELECTION_RANGES: usize = 4096;
 
@@ -784,7 +418,7 @@ pub enum SelectionHighlight {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<SelectionConfigWire>")
+    serde(from = "crate::protocol::wire::MapOnly<wire::SelectionConfigWire>")
 )]
 pub struct SelectionConfig {
     /// Selection cardinality.
@@ -795,63 +429,18 @@ pub struct SelectionConfig {
     pub highlight: SelectionHighlight,
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionConfigWire {
-    mode: SelectionMode,
-    #[serde(default = "selection_allows_empty")]
-    allow_empty: bool,
-    #[serde(default)]
-    highlight: SelectionHighlight,
-}
-
-#[cfg(feature = "serde")]
-const fn selection_allows_empty() -> bool {
-    true
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SelectionConfigWire>> for SelectionConfig {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionConfigWire>) -> Self {
-        Self {
-            mode: wire.mode,
-            allow_empty: wire.allow_empty,
-            highlight: wire.highlight,
-        }
-    }
-}
-
 /// One nonempty half-open range of logical row indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<SelectionRangeWire>")
+    serde(from = "crate::protocol::wire::MapOnly<wire::SelectionRangeWire>")
 )]
 pub struct SelectionRange {
     /// First row index.
     pub start: u32,
     /// Number of rows.
     pub count: u32,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionRangeWire {
-    start: u32,
-    count: u32,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SelectionRangeWire>> for SelectionRange {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionRangeWire>) -> Self {
-        Self {
-            start: wire.start,
-            count: wire.count,
-        }
-    }
 }
 
 /// Checks the bounded canonical range representation without expanding row indices.
@@ -1069,7 +658,7 @@ impl ListSelection {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<SelectionRequestWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::SelectionRequestWire>")
 )]
 pub struct ListSelectionRequest {
     /// Target selectable list.
@@ -1117,80 +706,12 @@ impl ListSelectionRequest {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionRequestWire {
-    id: NodeId,
-    expected_revision: u64,
-    #[serde(deserialize_with = "decode_selection_ranges")]
-    ranges: Box<[SelectionRange]>,
-    #[serde(default, deserialize_with = "crate::protocol::present")]
-    anchor: Option<u32>,
-    #[serde(default, deserialize_with = "crate::protocol::present")]
-    cursor: Option<u32>,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<SelectionRequestWire>> for ListSelectionRequest {
-    type Error = ValueError;
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionRequestWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(
-            wire.id,
-            wire.expected_revision,
-            wire.ranges,
-            wire.anchor,
-            wire.cursor,
-        )
-    }
-}
-
-#[cfg(feature = "serde")]
-fn decode_selection_ranges<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Box<[SelectionRange]>, D::Error> {
-    struct Visitor;
-    impl<'de> serde::de::Visitor<'de> for Visitor {
-        type Value = Box<[SelectionRange]>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("canonical bounded selection ranges")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Self::Value, A::Error> {
-            if sequence
-                .size_hint()
-                .is_some_and(|length| length > MAX_SELECTION_RANGES)
-            {
-                return Err(serde::de::Error::custom("selection range cap"));
-            }
-            let mut ranges = Vec::new();
-            let mut previous_end = None;
-            while let Some(range) = sequence.next_element::<SelectionRange>()? {
-                if ranges.len() == MAX_SELECTION_RANGES
-                    || range.count == 0
-                    || previous_end.is_some_and(|end| u64::from(range.start) <= end)
-                {
-                    return Err(serde::de::Error::custom("noncanonical selection ranges"));
-                }
-                previous_end = Some(u64::from(range.start) + u64::from(range.count));
-                ranges.push(range);
-            }
-            Ok(ranges.into_boxed_slice())
-        }
-    }
-    deserializer.deserialize_seq(Visitor)
-}
-
 /// Latest native selection snapshot in an explicitly revisioned row space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<SelectionChangeWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::SelectionChangeWire>")
 )]
 pub struct SelectionChange {
     /// Native selection revision.
@@ -1216,54 +737,12 @@ impl SelectionChange {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionChangeWire {
-    revision: u64,
-    rows_revision: u64,
-    #[serde(deserialize_with = "decode_selection_ranges")]
-    ranges: Box<[SelectionRange]>,
-    #[serde(deserialize_with = "crate::protocol::required_nullable")]
-    anchor: Option<u32>,
-    #[serde(deserialize_with = "crate::protocol::required_nullable")]
-    cursor: Option<u32>,
-    sync: bool,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<SelectionChangeWire>> for SelectionChange {
-    type Error = ValueError;
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionChangeWire>,
-    ) -> Result<Self, Self::Error> {
-        if wire.rows_revision > MAX_ID {
-            return Err(ValueError::ListSelection);
-        }
-        let request = ListSelectionRequest::new(
-            NodeId::new(0)?,
-            wire.revision,
-            wire.ranges,
-            wire.anchor,
-            wire.cursor,
-        )?;
-        Ok(Self {
-            revision: request.expected_revision,
-            rows_revision: wire.rows_revision,
-            ranges: request.ranges,
-            anchor: request.anchor,
-            cursor: request.cursor,
-            sync: wire.sync,
-        })
-    }
-}
-
 /// Ordered primary double-click on a mounted selectable item row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<RowActionWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::RowActionWire>")
 )]
 pub struct RowAction {
     /// Mounted wrapper identity.
@@ -1272,27 +751,376 @@ pub struct RowAction {
     pub index: u32,
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RowActionWire {
-    row: NodeId,
-    index: u32,
+#[cfg(test)]
+mod retained_selection_tests {
+    use super::*;
+
+    #[test]
+    fn overflow_bridges_rightmost_insertions_first() -> Result<(), ValueError> {
+        let id = NodeId::new(65536)?;
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        let request = ListSelectionRequest::new(
+            id,
+            0,
+            Box::new([SelectionRange {
+                start: 0,
+                count: 10,
+            }]),
+            None,
+            None,
+        )?;
+        assert!(selection.replace(&request).is_ok());
+        assert!(
+            selection
+                .remap(
+                    id,
+                    &[
+                        ListSplice {
+                            at: 2,
+                            remove: 0,
+                            insert: 1
+                        },
+                        ListSplice {
+                            at: 5,
+                            remove: 0,
+                            insert: 1
+                        },
+                    ],
+                    2
+                )
+                .is_ok()
+        );
+        assert_eq!(
+            selection.ranges(),
+            &[
+                SelectionRange { start: 0, count: 2 },
+                SelectionRange { start: 3, count: 9 },
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_after_selection_reuses_ranges_without_visiting_them() -> Result<(), ValueError> {
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.ranges = (0..4096)
+            .map(|index| SelectionRange {
+                start: index * 2,
+                count: 1,
+            })
+            .collect();
+        let previous = selection.clone();
+        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
+        assert!(
+            selection
+                .remap(
+                    NodeId::new(65536)?,
+                    &[ListSplice {
+                        at: 100_000,
+                        remove: 0,
+                        insert: 1
+                    }],
+                    MAX_SELECTION_RANGES,
+                )
+                .is_ok()
+        );
+        assert_eq!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get), 0);
+        assert!(std::sync::Arc::ptr_eq(&selection.ranges, &previous.ranges));
+        Ok(())
+    }
+
+    #[test]
+    fn remap_visits_ranges_and_splices_without_expanding_rows() -> Result<(), ValueError> {
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.ranges = (0..4096)
+            .map(|index| SelectionRange {
+                start: index * 20,
+                count: 10,
+            })
+            .collect();
+        let splices: Vec<_> = (0..256)
+            .map(|index| ListSplice {
+                at: index * 21 + 10,
+                remove: 0,
+                insert: 1,
+            })
+            .collect();
+        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
+        assert!(
+            selection
+                .remap(NodeId::new(65536)?, &splices, MAX_SELECTION_RANGES)
+                .is_ok()
+        );
+        assert!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get) <= 4096 + 256);
+        assert_eq!(selection.ranges().len(), 4096);
+        Ok(())
+    }
+
+    #[test]
+    fn exhausted_selection_revision_refuses_real_change_but_accepts_echo() -> Result<(), ValueError>
+    {
+        let id = NodeId::new(65536)?;
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.revision = MAX_ID;
+        let echo = ListSelectionRequest::new(id, MAX_ID, Box::default(), None, None)?;
+        assert_eq!(selection.replace(&echo), Ok(false));
+        let request = ListSelectionRequest::new(
+            id,
+            MAX_ID,
+            Box::new([SelectionRange { start: 1, count: 1 }]),
+            None,
+            None,
+        )?;
+        let before = selection.clone();
+        assert_eq!(
+            selection.replace(&request),
+            Err(Reason::ListSelection { id })
+        );
+        assert_eq!(selection, before);
+        Ok(())
+    }
+
+    #[test]
+    fn interval_remap_matches_row_model_for_all_small_single_edits() -> Result<(), ValueError> {
+        let id = NodeId::new(65536)?;
+        for bits in 0_u32..256 {
+            for at in 0..=8 {
+                for remove in 0..=8 - at {
+                    for insert in 0..=2 {
+                        let mut selection = ListSelection::new(SelectionMode::Multiple);
+                        let mut ranges = Vec::<SelectionRange>::new();
+                        let mut rows = Vec::new();
+                        for index in 0..8 {
+                            let selected = bits & (1 << index) != 0;
+                            rows.push(selected);
+                            if selected {
+                                if let Some(previous) = ranges
+                                    .last_mut()
+                                    .filter(|range| range.start + range.count == index)
+                                {
+                                    previous.count += 1;
+                                } else {
+                                    ranges.push(SelectionRange {
+                                        start: index,
+                                        count: 1,
+                                    });
+                                }
+                            }
+                        }
+                        selection.ranges = ranges.into();
+                        selection.anchor = Some(3);
+                        selection.cursor = Some(6);
+                        let splice = ListSplice { at, remove, insert };
+                        assert!(selection.remap(id, &[splice], MAX_SELECTION_RANGES).is_ok());
+                        rows.splice(
+                            at as usize..(at + remove) as usize,
+                            std::iter::repeat_n(false, insert as usize),
+                        );
+                        for (index, expected) in rows.into_iter().enumerate() {
+                            assert_eq!(
+                                selection.contains(
+                                    u32::try_from(index).map_err(|_| ValueError::ListSelection)?
+                                ),
+                                expected,
+                                "bits={bits} splice={splice:?}"
+                            );
+                        }
+                        assert!(selection_ranges_valid(selection.ranges()));
+                        assert_eq!(selection.revision(), 0);
+                        let endpoint = |index| {
+                            if index < at {
+                                Some(index)
+                            } else if index < at + remove {
+                                None
+                            } else {
+                                Some(index - remove + insert)
+                            }
+                        };
+                        assert_eq!(selection.anchor(), endpoint(3));
+                        assert_eq!(selection.cursor(), endpoint(6));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<RowActionWire>> for RowAction {
-    type Error = ValueError;
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<RowActionWire>,
-    ) -> Result<Self, Self::Error> {
-        if wire.index >= MAX_LIST_COUNT {
-            return Err(ValueError::ListSelection);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_revisions_and_bounded_splice_passes() {
+        let id = NodeId::new(crate::FIRST_NODE_ID).unwrap();
+        let mut state = ListRowsState {
+            revision: MAX_ID,
+            ..ListRowsState::default()
+        };
+        let echo = ListRowsRequest::new(id, MAX_ID, 0, Box::default(), Box::default()).unwrap();
+        state.update(&echo).unwrap();
+        let request = ListRowsRequest::new(
+            id,
+            MAX_ID,
+            1,
+            Box::default(),
+            Box::new([ListSplice {
+                at: 0,
+                remove: 0,
+                insert: 1,
+            }]),
+        )
+        .unwrap();
+        let before = state.clone();
+        assert_eq!(state.update(&request), Err(Reason::ListRows { id }));
+        assert_eq!(state, before);
+        for count in [256, MAX_LIST_COUNT] {
+            let mut state = ListRowsState {
+                count,
+                children: 100_000,
+                ..ListRowsState::default()
+            };
+            let splices = (0..MAX_LIST_SPLICES)
+                .map(|_| ListSplice {
+                    at: 0,
+                    remove: 1,
+                    insert: 0,
+                })
+                .collect();
+            let request = ListRowsRequest::new(
+                id,
+                1,
+                count - u32::try_from(MAX_LIST_SPLICES).unwrap(),
+                Box::default(),
+                splices,
+            )
+            .unwrap();
+            state.update(&request).unwrap();
+            assert_eq!(
+                state.count,
+                count - u32::try_from(MAX_LIST_SPLICES).unwrap()
+            );
+            assert!(state.mounted.is_empty());
+            assert_eq!(state.children, 100_000);
         }
-        Ok(Self {
-            row: wire.row,
-            index: wire.index,
-        })
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+// Tests deliberately unwrap valid setup and assert rejection results.
+#[allow(clippy::unwrap_used)]
+mod metadata_tests {
+    use super::*;
+    use crate::{Batch, ListConfig, Op, PROTOCOL_VERSION, Patch, PropsPatch, Tree};
+    use serde_json::json;
+
+    #[test]
+    fn compact_validated_shared_metadata() {
+        assert!(size_of::<ListRowMetadata>() <= 16);
+        let entry = ListRowMetadata::new(0, ListRowKind::Header, true).unwrap();
+        let table = ListMetadata::new(&[entry]).unwrap();
+        let shared = table.clone();
+        assert!(std::sync::Arc::ptr_eq(&table.0, &shared.0));
+        assert!(ListMetadata::new(&[entry, entry]).is_err());
+        assert!(ListMetadata::new(&vec![entry; MAX_LIST_METADATA_ENTRIES + 1]).is_err());
+        let oversized = (0..=MAX_LIST_METADATA_ENTRIES)
+            .map(|index| json!({"index": index, "kind": "header"}))
+            .collect::<Vec<_>>();
+        assert!(serde_json::from_value::<ListMetadata>(json!(oversized)).is_err());
+        println!("ListRowMetadata={}", size_of::<ListRowMetadata>());
+        assert!(ListRowMetadata::new(MAX_LIST_COUNT, ListRowKind::Header, false).is_err());
+        assert!(ListRowMetadata::new(0, ListRowKind::Item, false).is_err());
+        assert!(ListRowMetadata::new(0, ListRowKind::Decoration, true).is_err());
+        let config: ListConfig =
+            serde_json::from_value(json!({"axis":"vertical","item_extent":20,"row_metadata":[]}))
+                .unwrap();
+        assert!(
+            serde_json::to_value(config)
+                .unwrap()
+                .get("row_metadata")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn replacement_reset_and_rollback_restore_shared_table() {
+        let mut tree = Tree::new();
+        let original: Batch = serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":0,"kind":"header"}]}}}}]})).unwrap();
+        let mut original = original;
+        original.ops.extend([
+            Op::Create {
+                id: NodeId::new(65537).unwrap(),
+                kind: crate::Kind::View(crate::Props::default()),
+            },
+            Op::Create {
+                id: NodeId::new(65538).unwrap(),
+                kind: crate::Kind::View(crate::Props::default()),
+            },
+            Op::Append {
+                parent: NodeId::new(65536).unwrap(),
+                child: NodeId::new(65537).unwrap(),
+            },
+            Op::Append {
+                parent: NodeId::new(65536).unwrap(),
+                child: NodeId::new(65538).unwrap(),
+            },
+        ]);
+        tree.apply(original).unwrap();
+        let before = tree.clone();
+        let replacement = json!({"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":1,"kind":"item","sticky":true}]}}}});
+        let failing = serde_json::from_value(
+            json!({"version":PROTOCOL_VERSION,"ops":[replacement,{"op":"destroy","id":70000}]}),
+        )
+        .unwrap();
+        assert!(tree.apply(failing).is_err());
+        assert_eq!(tree, before);
+        tree.apply(
+            serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[replacement]}))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_ne!(tree, before);
+        tree.apply(serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20}}}}]})).unwrap()).unwrap();
+        let config = ListConfig {
+            outline: false,
+            axis: crate::ListAxis::Vertical,
+            reorder: false,
+            selection: None,
+            windowed: false,
+            extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0).unwrap()),
+            overscan: None,
+            row_metadata: ListMetadata::new(
+                &(0..65_536)
+                    .map(|index| ListRowMetadata::new(index, ListRowKind::Header, false).unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        };
+        let batch = Batch {
+            version: PROTOCOL_VERSION,
+            ops: (0..5)
+                .map(|_| Op::Patch {
+                    id: NodeId::new(65536).unwrap(),
+                    props: PropsPatch {
+                        list: Some(Box::new(Patch::Set(config.clone()))),
+                        ..PropsPatch::default()
+                    },
+                })
+                .collect(),
+        };
+        assert!(serde_json::from_value::<Batch>(serde_json::to_value(&batch).unwrap()).is_err());
+        let before = tree.clone();
+        let error = tree.apply(batch).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::ApplyError::Batch {
+                reason: Reason::Limit {
+                    resource: crate::Resource::BatchListMetadataEntries,
+                    ..
+                }
+            }
+        ));
+        assert_eq!(tree, before);
     }
 }
 
@@ -1495,200 +1323,5 @@ mod selection_wire_tests {
         assert_eq!(size_of::<crate::EventKind>(), 80);
         assert_eq!(size_of::<crate::NodeChange>(), 32);
         assert_eq!(size_of::<crate::SelectionRange>(), 8);
-    }
-}
-
-#[cfg(test)]
-mod retained_selection_tests {
-    use super::*;
-
-    #[test]
-    fn overflow_bridges_rightmost_insertions_first() -> Result<(), ValueError> {
-        let id = NodeId::new(65536)?;
-        let mut selection = ListSelection::new(SelectionMode::Multiple);
-        let request = ListSelectionRequest::new(
-            id,
-            0,
-            Box::new([SelectionRange {
-                start: 0,
-                count: 10,
-            }]),
-            None,
-            None,
-        )?;
-        assert!(selection.replace(&request).is_ok());
-        assert!(
-            selection
-                .remap(
-                    id,
-                    &[
-                        ListSplice {
-                            at: 2,
-                            remove: 0,
-                            insert: 1
-                        },
-                        ListSplice {
-                            at: 5,
-                            remove: 0,
-                            insert: 1
-                        },
-                    ],
-                    2
-                )
-                .is_ok()
-        );
-        assert_eq!(
-            selection.ranges(),
-            &[
-                SelectionRange { start: 0, count: 2 },
-                SelectionRange { start: 3, count: 9 },
-            ]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn append_after_selection_reuses_ranges_without_visiting_them() -> Result<(), ValueError> {
-        let mut selection = ListSelection::new(SelectionMode::Multiple);
-        selection.ranges = (0..4096)
-            .map(|index| SelectionRange {
-                start: index * 2,
-                count: 1,
-            })
-            .collect();
-        let previous = selection.clone();
-        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
-        assert!(
-            selection
-                .remap(
-                    NodeId::new(65536)?,
-                    &[ListSplice {
-                        at: 100_000,
-                        remove: 0,
-                        insert: 1
-                    }],
-                    MAX_SELECTION_RANGES,
-                )
-                .is_ok()
-        );
-        assert_eq!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get), 0);
-        assert!(std::sync::Arc::ptr_eq(&selection.ranges, &previous.ranges));
-        Ok(())
-    }
-
-    #[test]
-    fn remap_visits_ranges_and_splices_without_expanding_rows() -> Result<(), ValueError> {
-        let mut selection = ListSelection::new(SelectionMode::Multiple);
-        selection.ranges = (0..4096)
-            .map(|index| SelectionRange {
-                start: index * 20,
-                count: 10,
-            })
-            .collect();
-        let splices: Vec<_> = (0..256)
-            .map(|index| ListSplice {
-                at: index * 21 + 10,
-                remove: 0,
-                insert: 1,
-            })
-            .collect();
-        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
-        assert!(
-            selection
-                .remap(NodeId::new(65536)?, &splices, MAX_SELECTION_RANGES)
-                .is_ok()
-        );
-        assert!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get) <= 4096 + 256);
-        assert_eq!(selection.ranges().len(), 4096);
-        Ok(())
-    }
-
-    #[test]
-    fn exhausted_selection_revision_refuses_real_change_but_accepts_echo() -> Result<(), ValueError>
-    {
-        let id = NodeId::new(65536)?;
-        let mut selection = ListSelection::new(SelectionMode::Multiple);
-        selection.revision = MAX_ID;
-        let echo = ListSelectionRequest::new(id, MAX_ID, Box::default(), None, None)?;
-        assert_eq!(selection.replace(&echo), Ok(false));
-        let request = ListSelectionRequest::new(
-            id,
-            MAX_ID,
-            Box::new([SelectionRange { start: 1, count: 1 }]),
-            None,
-            None,
-        )?;
-        let before = selection.clone();
-        assert_eq!(
-            selection.replace(&request),
-            Err(Reason::ListSelection { id })
-        );
-        assert_eq!(selection, before);
-        Ok(())
-    }
-
-    #[test]
-    fn interval_remap_matches_row_model_for_all_small_single_edits() -> Result<(), ValueError> {
-        let id = NodeId::new(65536)?;
-        for bits in 0_u32..256 {
-            for at in 0..=8 {
-                for remove in 0..=8 - at {
-                    for insert in 0..=2 {
-                        let mut selection = ListSelection::new(SelectionMode::Multiple);
-                        let mut ranges = Vec::<SelectionRange>::new();
-                        let mut rows = Vec::new();
-                        for index in 0..8 {
-                            let selected = bits & (1 << index) != 0;
-                            rows.push(selected);
-                            if selected {
-                                if let Some(previous) = ranges
-                                    .last_mut()
-                                    .filter(|range| range.start + range.count == index)
-                                {
-                                    previous.count += 1;
-                                } else {
-                                    ranges.push(SelectionRange {
-                                        start: index,
-                                        count: 1,
-                                    });
-                                }
-                            }
-                        }
-                        selection.ranges = ranges.into();
-                        selection.anchor = Some(3);
-                        selection.cursor = Some(6);
-                        let splice = ListSplice { at, remove, insert };
-                        assert!(selection.remap(id, &[splice], MAX_SELECTION_RANGES).is_ok());
-                        rows.splice(
-                            at as usize..(at + remove) as usize,
-                            std::iter::repeat_n(false, insert as usize),
-                        );
-                        for (index, expected) in rows.into_iter().enumerate() {
-                            assert_eq!(
-                                selection.contains(
-                                    u32::try_from(index).map_err(|_| ValueError::ListSelection)?
-                                ),
-                                expected,
-                                "bits={bits} splice={splice:?}"
-                            );
-                        }
-                        assert!(selection_ranges_valid(selection.ranges()));
-                        assert_eq!(selection.revision(), 0);
-                        let endpoint = |index| {
-                            if index < at {
-                                Some(index)
-                            } else if index < at + remove {
-                                None
-                            } else {
-                                Some(index - remove + insert)
-                            }
-                        };
-                        assert_eq!(selection.anchor(), endpoint(3));
-                        assert_eq!(selection.cursor(), endpoint(6));
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }

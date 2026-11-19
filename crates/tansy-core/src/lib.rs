@@ -1,93 +1,94 @@
 //! Owned engine-independent protocol, validated values and transactional retained tree.
-mod accessibility;
-
-mod alert;
-
-mod environment;
-
-mod host_api;
-
-mod locale;
-
-pub use environment::*;
-
-pub use locale::*;
-
-pub use host_api::*;
-
-mod menu_bar;
-
-pub use menu_bar::*;
-
-mod node_hash;
-
-pub use node_hash::{NodeIdHasher, NodeIdState, NodeMap, NodeSet};
-
-pub use alert::*;
+pub mod civil;
 
 pub mod editing;
-
-mod error;
-
-mod protocol;
-
-mod style;
 
 /// Native slider declarations and live state.
 pub mod slider;
 
-pub mod civil;
-
 /// Arrows-only numeric leaf declarations.
 pub mod stepper;
 
+mod accessibility;
+
+mod alert;
+
+mod chevron;
+
+mod environment;
+
+mod error;
+
+mod host_api;
+
+mod list;
+
+mod locale;
+
+mod menu_bar;
+
+mod multiline;
+
+mod node_hash;
+
+mod outline;
+
+mod protocol;
+
 mod scroll;
 
-pub use scroll::*;
+mod split;
+
+mod style;
+
+mod table;
 
 mod tree;
 
 mod values;
 
-mod list;
+pub use accessibility::*;
 
-mod multiline;
-
-mod outline;
-
-pub use outline::*;
-
-mod chevron;
+pub use alert::*;
 
 pub use chevron::*;
 
-mod split;
+pub use civil::*;
 
-pub use split::*;
-
-mod table;
-
-pub use table::{MAX_TABLE_COLUMN, Table, TableCell};
-
-pub use multiline::*;
-
-pub use list::*;
-
-pub use accessibility::*;
+pub use environment::*;
 
 pub use error::*;
 
+pub use host_api::*;
+
+pub use list::*;
+
+pub use locale::*;
+
+pub use menu_bar::*;
+
+pub use multiline::*;
+
+pub use node_hash::{NodeIdHasher, NodeIdState, NodeMap, NodeSet};
+
+pub use outline::*;
+
 pub use protocol::*;
 
-pub use style::*;
-
-pub use civil::*;
+pub use scroll::*;
 
 pub use slider::{SliderPatch, SliderProps, SliderState, ValueChange};
+
+pub use split::*;
+
 pub use stepper::{
     DateMode, StepperAdjust, StepperAdjustError, StepperDirection, StepperPatch, StepperProps,
     StepperState,
 };
+
+pub use style::*;
+
+pub use table::{MAX_TABLE_COLUMN, Table, TableCell};
 
 pub use tree::*;
 

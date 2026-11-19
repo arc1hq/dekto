@@ -1,5 +1,8 @@
 use crate::{Finite, NonNegative, Opacity, TransitionDuration};
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Native transition curves; these are not CSS cubic-bezier curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -258,8 +261,8 @@ macro_rules! style {
             where
                 D: serde::Deserializer<'de>,
             {
-                non_null(deserializer).map_err(|source| {
-                    serde::de::Error::custom(FieldDiagnostic {
+                wire::non_null(deserializer).map_err(|source| {
+                    serde::de::Error::custom(wire::FieldDiagnostic {
                         field: stringify!($name),
                         source,
                     })
@@ -433,7 +436,7 @@ impl Style {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<Style>", into = "Style")
+    serde(from = "crate::protocol::wire::MapOnly<Style>", into = "Style")
 )]
 pub struct Overlay(Option<Box<Style>>);
 
@@ -472,13 +475,6 @@ impl Overlay {
     }
 }
 
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<Style>> for Overlay {
-    fn from(crate::protocol::MapOnly(style): crate::protocol::MapOnly<Style>) -> Self {
-        Self::new(style)
-    }
-}
-
 impl From<Style> for Overlay {
     fn from(style: Style) -> Self {
         Self::new(style)
@@ -491,37 +487,13 @@ impl From<Overlay> for Style {
     }
 }
 
-#[cfg(feature = "serde")]
-fn non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
-// serde's error trait accepts Display rather than a structured path. Keep field
-// and source separate until that final formatting boundary.
-#[cfg(feature = "serde")]
-struct FieldDiagnostic<Error> {
-    field: &'static str,
-    source: Error,
-}
-
-#[cfg(feature = "serde")]
-impl<Error: std::fmt::Display> std::fmt::Display for FieldDiagnostic<Error> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}: {}", self.field, self.source)
-    }
-}
-
 /// Out-of-line style with shared defaults and copy-on-write mutation.
 /// Cloning preserves value semantics: later writes cannot change another owner.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<Style>", into = "Style")
+    serde(from = "crate::protocol::wire::MapOnly<Style>", into = "Style")
 )]
 pub struct StyleStorage(std::sync::Arc<Style>);
 
@@ -540,13 +512,6 @@ impl From<Style> for StyleStorage {
         } else {
             Self(std::sync::Arc::new(style))
         }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<Style>> for StyleStorage {
-    fn from(crate::protocol::MapOnly(style): crate::protocol::MapOnly<Style>) -> Self {
-        style.into()
     }
 }
 

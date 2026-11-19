@@ -3,6 +3,9 @@
 
 use crate::{Color, Direction, NodeId, NonNegative, ValueError};
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Native pane geometry, independent of declarations and the tree revision.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PaneState {
@@ -185,7 +188,10 @@ pub enum DividerDrag {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<SplitWire>", into = "SplitWire")
+    serde(
+        from = "crate::protocol::wire::MapOnly<wire::SplitWire>",
+        into = "wire::SplitWire"
+    )
 )]
 pub struct Split {
     /// Main axis of the panes; a row split has vertical dividers.
@@ -216,67 +222,6 @@ impl Default for Split {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SplitWire {
-    #[serde(default = "default_direction")]
-    direction: Direction,
-    #[serde(default = "default_thickness")]
-    thickness: SplitThickness,
-    #[serde(default = "default_divider_color")]
-    divider_color: Color,
-    #[serde(default)]
-    split_change: bool,
-    #[serde(default)]
-    drag: DividerDrag,
-    #[serde(default = "zero")]
-    divider_inset: NonNegative,
-}
-
-#[cfg(feature = "serde")]
-const fn default_direction() -> Direction {
-    Direction::Row
-}
-
-#[cfg(feature = "serde")]
-const fn default_thickness() -> SplitThickness {
-    SplitThickness::DEFAULT
-}
-
-#[cfg(feature = "serde")]
-const fn default_divider_color() -> Color {
-    DEFAULT_DIVIDER_COLOR
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SplitWire>> for Split {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SplitWire>) -> Self {
-        Self {
-            direction: wire.direction,
-            thickness: wire.thickness,
-            divider_color: wire.divider_color,
-            split_change: wire.split_change,
-            drag: wire.drag,
-            divider_inset: wire.divider_inset,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<Split> for SplitWire {
-    fn from(split: Split) -> Self {
-        Self {
-            direction: split.direction,
-            thickness: split.thickness,
-            divider_color: split.divider_color,
-            split_change: split.split_change,
-            drag: split.drag,
-            divider_inset: split.divider_inset,
-        }
-    }
-}
-
 /// View-only `split_pane` declaration of one pane, inert unless the node's parent
 /// declares `split`. Decoding accepts `max < min`; `Tree::apply` rejects such a
 /// declaration with `split_range`, because the range is a cross-field rule.
@@ -285,8 +230,8 @@ impl From<Split> for SplitWire {
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "crate::protocol::MapOnly<SplitPaneWire>",
-        into = "SplitPaneWire"
+        from = "crate::protocol::wire::MapOnly<wire::SplitPaneWire>",
+        into = "wire::SplitPaneWire"
     )
 )]
 pub struct SplitPane {
@@ -325,70 +270,6 @@ impl Default for SplitPane {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SplitPaneWire {
-    #[serde(default = "zero")]
-    min: NonNegative,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::protocol::present"
-    )]
-    max: Option<NonNegative>,
-    #[serde(default = "default_priority")]
-    priority: SplitPriority,
-    #[serde(default)]
-    collapsible: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::protocol::present"
-    )]
-    default_size: Option<NonNegative>,
-    #[serde(default)]
-    default_collapsed: bool,
-}
-
-#[cfg(feature = "serde")]
-const fn zero() -> NonNegative {
-    NonNegative::ZERO
-}
-
-#[cfg(feature = "serde")]
-const fn default_priority() -> SplitPriority {
-    SplitPriority::DEFAULT
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SplitPaneWire>> for SplitPane {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SplitPaneWire>) -> Self {
-        Self {
-            min: wire.min,
-            max: wire.max,
-            priority: wire.priority,
-            collapsible: wire.collapsible,
-            default_size: wire.default_size,
-            default_collapsed: wire.default_collapsed,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<SplitPane> for SplitPaneWire {
-    fn from(pane: SplitPane) -> Self {
-        Self {
-            min: pane.min,
-            max: pane.max,
-            priority: pane.priority,
-            collapsible: pane.collapsible,
-            default_size: pane.default_size,
-            default_collapsed: pane.default_collapsed,
-        }
-    }
-}
-
 /// A validated `set_split_pane` command: at least one of `size` and `collapsed` is
 /// present. Target rules (existence, a `split_pane` View, one request per pane per
 /// batch) are checked by `Tree::apply`.
@@ -397,8 +278,8 @@ impl From<SplitPane> for SplitPaneWire {
 #[cfg_attr(
     feature = "serde",
     serde(
-        try_from = "crate::protocol::MapOnly<SplitPaneRequestWire>",
-        into = "SplitPaneRequestWire"
+        try_from = "crate::protocol::wire::MapOnly<wire::SplitPaneRequestWire>",
+        into = "wire::SplitPaneRequestWire"
     )
 )]
 pub struct SplitPaneRequest {
@@ -446,55 +327,14 @@ impl SplitPaneRequest {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SplitPaneRequestWire {
-    id: NodeId,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::protocol::present"
-    )]
-    size: Option<NonNegative>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::protocol::present"
-    )]
-    collapsed: Option<bool>,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<SplitPaneRequestWire>> for SplitPaneRequest {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SplitPaneRequestWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.id, wire.size, wire.collapsed)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<SplitPaneRequest> for SplitPaneRequestWire {
-    fn from(request: SplitPaneRequest) -> Self {
-        Self {
-            id: request.id,
-            size: request.size,
-            collapsed: request.collapsed,
-        }
-    }
-}
-
 /// One pane of a `split_change` snapshot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "crate::protocol::MapOnly<SplitPaneSnapshotWire>",
-        into = "SplitPaneSnapshotWire"
+        from = "crate::protocol::wire::MapOnly<wire::SplitPaneSnapshotWire>",
+        into = "wire::SplitPaneSnapshotWire"
     )
 )]
 pub struct SplitPaneSnapshot {
@@ -509,39 +349,6 @@ pub struct SplitPaneSnapshot {
 // `NonNegative` is finite, so equality is reflexive.
 impl Eq for SplitPaneSnapshot {}
 
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SplitPaneSnapshotWire {
-    node: NodeId,
-    size: NonNegative,
-    collapsed: bool,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<SplitPaneSnapshotWire>> for SplitPaneSnapshot {
-    fn from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SplitPaneSnapshotWire>,
-    ) -> Self {
-        Self {
-            node: wire.node,
-            size: wire.size,
-            collapsed: wire.collapsed,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<SplitPaneSnapshot> for SplitPaneSnapshotWire {
-    fn from(pane: SplitPaneSnapshot) -> Self {
-        Self {
-            node: pane.node,
-            size: pane.size,
-            collapsed: pane.collapsed,
-        }
-    }
-}
-
 /// Latest snapshot of every pane of one split View, in child order. Construction
 /// guarantees `1..=MAX_SPLIT_PANES` panes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,8 +356,8 @@ impl From<SplitPaneSnapshot> for SplitPaneSnapshotWire {
 #[cfg_attr(
     feature = "serde",
     serde(
-        try_from = "crate::protocol::MapOnly<SplitChangeWire>",
-        into = "SplitChangeWire"
+        try_from = "crate::protocol::wire::MapOnly<wire::SplitChangeWire>",
+        into = "wire::SplitChangeWire"
     )
 )]
 pub struct SplitChange {
@@ -588,69 +395,6 @@ impl SplitChange {
     pub fn payload_bytes(&self) -> usize {
         self.panes.len() * size_of::<SplitPaneSnapshot>()
     }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SplitChangeWire {
-    #[serde(deserialize_with = "decode_panes")]
-    panes: Box<[SplitPaneSnapshot]>,
-    active: bool,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<SplitChangeWire>> for SplitChange {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SplitChangeWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.panes, wire.active)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<SplitChange> for SplitChangeWire {
-    fn from(change: SplitChange) -> Self {
-        Self {
-            panes: change.panes,
-            active: change.active,
-        }
-    }
-}
-
-/// Decodes at most `MAX_SPLIT_PANES + 1` entries, so an oversized array fails without
-/// buffering it; `SplitChange::new` reports the count error.
-#[cfg(feature = "serde")]
-fn decode_panes<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Box<[SplitPaneSnapshot]>, D::Error> {
-    struct Visitor;
-
-    impl<'de> serde::de::Visitor<'de> for Visitor {
-        type Value = Box<[SplitPaneSnapshot]>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("at most 256 split panes")
-        }
-
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut panes = Vec::new();
-            while let Some(pane) = sequence.next_element::<SplitPaneSnapshot>()? {
-                if panes.len() == MAX_SPLIT_PANES {
-                    return Err(serde::de::Error::custom("split pane cap"));
-                }
-                panes.push(pane);
-            }
-            Ok(panes.into_boxed_slice())
-        }
-    }
-
-    deserializer.deserialize_seq(Visitor)
 }
 
 #[cfg(all(test, feature = "serde"))]

@@ -1,5 +1,7 @@
-//! Streaming item decoding checks depth before reading nested entries.
-use super::{MenuItem, MenuRole, MenuShortcut};
+//! Serde mirror of the `menu_bar` wire shapes, compiled only with the `serde` feature: the
+//! Rust test DSL and the oracle the production decoder is diffed against. Streaming item
+//! decoding checks depth before reading nested entries.
+use super::{MenuItem, MenuRole, MenuSeparator, MenuShortcut};
 use crate::MenuItemToken;
 use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -43,7 +45,7 @@ impl<'de> Visitor<'de> for ItemSeed {
             match key.as_str() {
                 "item" => field!(item, MenuItemToken),
                 "label" => field!(label, String),
-                "shortcut" => field!(shortcut, crate::protocol::MapOnly<MenuShortcut>),
+                "shortcut" => field!(shortcut, crate::protocol::wire::MapOnly<MenuShortcut>),
                 "checked" => field!(checked, bool),
                 "disabled" => field!(disabled, bool),
                 "role" => field!(role, MenuRole),
@@ -65,7 +67,7 @@ impl<'de> Visitor<'de> for ItemSeed {
             (Some(item), Some(label), None, None, None) => Ok(MenuItem::Command {
                 item,
                 label,
-                shortcut: shortcut.map(|crate::protocol::MapOnly(shortcut)| shortcut),
+                shortcut: shortcut.map(|crate::protocol::wire::MapOnly(shortcut)| shortcut),
                 checked: checked.unwrap_or(false),
                 disabled: disabled.unwrap_or(false),
             }),
@@ -155,5 +157,11 @@ impl<'de> Deserialize<'de> for super::Menu {
             }
         }
         decoder.deserialize_map(MenuVisitor)
+    }
+}
+
+impl serde::Serialize for MenuSeparator {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
     }
 }

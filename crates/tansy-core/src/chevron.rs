@@ -3,6 +3,9 @@
 //! layout needs no font. It replaces text glyphs that depended on font fallback.
 use crate::Color;
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Which mark a `chevron` View draws; `Down` when the wire omits it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -22,40 +25,14 @@ pub enum ChevronDirection {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "crate::protocol::MapOnly<ChevronWire>", into = "ChevronWire")
+    serde(
+        from = "crate::protocol::wire::MapOnly<wire::ChevronWire>",
+        into = "wire::ChevronWire"
+    )
 )]
 pub struct Chevron {
     /// The mark drawn.
     pub direction: ChevronDirection,
     /// The mark's ink, multiplied by the View's inherited opacity.
     pub color: Color,
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChevronWire {
-    #[serde(default)]
-    direction: ChevronDirection,
-    color: Color,
-}
-
-#[cfg(feature = "serde")]
-impl From<crate::protocol::MapOnly<ChevronWire>> for Chevron {
-    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<ChevronWire>) -> Self {
-        Self {
-            direction: wire.direction,
-            color: wire.color,
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<Chevron> for ChevronWire {
-    fn from(chevron: Chevron) -> Self {
-        Self {
-            direction: chevron.direction,
-            color: chevron.color,
-        }
-    }
 }

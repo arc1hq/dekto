@@ -2,6 +2,9 @@
 use crate::NodeId;
 use std::collections::HashSet;
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// A session-unique menu handler token, distinct from node identities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -147,13 +150,6 @@ pub struct MenuShortcut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuSeparator;
 
-#[cfg(feature = "serde")]
-impl serde::Serialize for MenuSeparator {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bool(true)
-    }
-}
-
 /// An entry in a native menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -219,7 +215,7 @@ pub enum Menu {
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct MenuBar {
     /// Entries inserted after About in the application menu.
-    #[cfg_attr(feature = "serde", serde(deserialize_with = "decode::items"))]
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::items"))]
     pub app_items: Vec<MenuItem>,
     /// At most sixteen top-level menu declarations.
     pub menus: Vec<Menu>,
@@ -403,6 +399,3 @@ impl RootDeclarations {
         }
     }
 }
-
-#[cfg(feature = "serde")]
-mod decode;

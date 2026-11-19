@@ -2,6 +2,9 @@
 //! the tree checks for outline lists.
 use crate::{MAX_ID, MAX_LIST_COUNT, ValueError};
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Maximum logical outline depth, independent of host-tree depth.
 pub const MAX_OUTLINE_LEVEL: u32 = 4096;
 
@@ -10,7 +13,7 @@ pub const MAX_OUTLINE_LEVEL: u32 = 4096;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<OutlineRowWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::OutlineRowWire>")
 )]
 pub struct OutlineRow {
     level: u32,
@@ -53,26 +56,6 @@ impl OutlineRow {
     }
 }
 
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OutlineRowWire {
-    level: u32,
-    expandable: bool,
-    expanded: bool,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<OutlineRowWire>> for OutlineRow {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<OutlineRowWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(wire.level, wire.expandable, wire.expanded)
-    }
-}
-
 /// Structural navigation or an idempotent desired expansion state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -112,7 +95,7 @@ pub enum DisclosureInput {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "crate::protocol::MapOnly<DisclosureWire>")
+    serde(try_from = "crate::protocol::wire::MapOnly<wire::DisclosureWire>")
 )]
 pub struct Disclosure {
     rows_revision: u64,
@@ -159,34 +142,6 @@ impl Disclosure {
     #[must_use]
     pub const fn index(self) -> u32 {
         self.index
-    }
-}
-
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DisclosureWire {
-    rows_revision: u64,
-    index: u32,
-    action: DisclosureAction,
-    recursive: bool,
-    input: DisclosureInput,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<crate::protocol::MapOnly<DisclosureWire>> for Disclosure {
-    type Error = ValueError;
-
-    fn try_from(
-        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<DisclosureWire>,
-    ) -> Result<Self, Self::Error> {
-        Self::new(
-            wire.rows_revision,
-            wire.index,
-            wire.action,
-            wire.recursive,
-            wire.input,
-        )
     }
 }
 
