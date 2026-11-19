@@ -1,3 +1,7 @@
+// These tests decode the serde wire format. The feature gate is an inner attribute so the
+// `mod` line stays a bare `#[cfg(test)]`, which is what clippy treats as test code.
+#![cfg(feature = "serde")]
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -11,8 +15,7 @@ fn apply(tree: &mut Tree, ops: Vec<Value>) -> Result<ChangeSet, ApplyError> {
     let mut object = serde_json::Map::new();
     object.insert("version".into(), json!(PROTOCOL_VERSION));
     object.insert("ops".into(), Value::Array(ops));
-    let batch = serde_json::from_value(Value::Object(object))
-        .unwrap_or_else(|error| unreachable!("valid test batch: {error}"));
+    let batch = serde_json::from_value(Value::Object(object)).expect("valid test batch");
     tree.apply(batch)
 }
 
@@ -153,7 +156,7 @@ fn outline_validation_is_linear_in_touched_rows_and_flag_removed_lists() {
         apply(&mut tree, ops.clone()).err(),
         Some(ApplyError::Batch {
             reason: Reason::OutlineRow {
-                id: NodeId::new(LIST + 1).unwrap_or_else(|_| unreachable!())
+                id: NodeId::new(LIST + 1).unwrap()
             }
         })
     );

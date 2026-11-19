@@ -1,3 +1,7 @@
+// These tests decode the serde wire format. The feature gate is an inner attribute so the
+// `mod` line stays a bare `#[cfg(test)]`, which is what clippy treats as test code.
+#![cfg(feature = "serde")]
+
 use crate::{Batch, Event, NodeId, PROTOCOL_VERSION, Tree};
 use serde_json::{Value, json};
 

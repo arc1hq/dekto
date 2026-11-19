@@ -1,5 +1,7 @@
-// Fixture decoding and application are assertions in this focused counter test.
-#![allow(clippy::unwrap_used)]
+// These tests decode the serde wire format. The feature gate is an inner attribute so the
+// `mod` line stays a bare `#[cfg(test)]`, which is what clippy treats as test code.
+#![cfg(feature = "serde")]
+
 use super::*;
 use serde_json::json;
 

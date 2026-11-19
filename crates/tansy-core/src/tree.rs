@@ -17,13 +17,13 @@ mod props;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, feature = "serde"))]
+#[cfg(test)]
 mod metadata_validation_tests;
 
-#[cfg(all(test, feature = "serde"))]
+#[cfg(test)]
 mod split_validation_tests;
 
-#[cfg(all(test, feature = "serde"))]
+#[cfg(test)]
 mod outline_validation_tests;
 
 #[cfg(test)]

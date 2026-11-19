@@ -1,3 +1,7 @@
+// These tests decode the serde wire format. The feature gate is an inner attribute so the
+// `mod` line stays a bare `#[cfg(test)]`, which is what clippy treats as test code.
+#![cfg(feature = "serde")]
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -9,8 +13,7 @@ fn apply(tree: &mut Tree, ops: Value) -> Result<ChangeSet, ApplyError> {
     let mut object = serde_json::Map::new();
     object.insert("version".into(), json!(PROTOCOL_VERSION));
     object.insert("ops".into(), ops);
-    let batch = serde_json::from_value(Value::Object(object))
-        .unwrap_or_else(|error| unreachable!("valid test batch: {error}"));
+    let batch = serde_json::from_value(Value::Object(object)).expect("valid test batch");
     tree.apply(batch)
 }
 
