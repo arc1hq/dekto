@@ -46,8 +46,6 @@ export type {
   EnvironmentErrorCode,
   EnvironmentSubscription,
 } from "./environment.js";
-export { useTitlebar } from "./titlebar.js";
-export { getLocale, useLocale } from "./locale.js";
 export type {
   ContextMenuRequestEvent,
   DroppedFile,
@@ -65,6 +63,7 @@ export {
   type SectionListHandle,
 } from "./list.js";
 export type { ListSelection } from "./list-selection.js";
+export { getLocale, useLocale } from "./locale.js";
 export {
   Menu,
   type MenuAlign,
@@ -171,6 +170,7 @@ export {
   type TableTextProps,
 } from "./table.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";
+export { useTitlebar } from "./titlebar.js";
 export {
   Toolbar,
   ToolbarItem,

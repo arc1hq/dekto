@@ -1,5 +1,5 @@
 import { createElement, useState } from "react";
-import { List, Pressable, Text, View, render } from "./src/index.ts";
+import { List, Pressable, render, Text, View } from "./src/index.ts";
 
 const rows = Array.from({ length: globalThis.rowCount }, (_, index) => index);
 function App() {

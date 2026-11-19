@@ -9,8 +9,8 @@ import {
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import type { Section } from "./section-list.js";
 import { startupEnvironment } from "./realm.test-helper.js";
+import type { Section } from "./section-list.js";
 
 const compiled = await build({
   stdin: {

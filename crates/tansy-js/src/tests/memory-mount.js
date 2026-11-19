@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { Text, View, render } from "./src/index.ts";
+import { render, Text, View } from "./src/index.ts";
 
 // The first render mounts globalThis.rowCount rows, more than the heap holds.
 render(

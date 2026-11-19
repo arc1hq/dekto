@@ -1,10 +1,10 @@
 import type { Batch } from "./protocol.js";
 import {
   batchSchema,
-  startupSchema,
-  environmentSchema,
   clipboardRequestSchema,
+  environmentSchema,
   linkingRequestSchema,
+  startupSchema,
 } from "./protocol.schema.js";
 /** Checks decoded plain data, including canonical list-selection ranges and split declarations, against the Batch schema. `max < min` in a `split_pane` is an apply check, not a shape one. Version agreement is an apply/startup check. */
 export function isBatch(value: unknown): value is Batch {

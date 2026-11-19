@@ -5,9 +5,9 @@ import type { SupportedHostConfig } from "./host-config-types.js";
 import {
   type createEmitter,
   focusEntryOf,
+  normalizeFocusGroup,
   validateDragDropAndContextMenu,
   validateTextLines,
-  normalizeFocusGroup,
 } from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
@@ -19,6 +19,7 @@ import {
   type RawNode,
   type RootNode,
 } from "./shadow-tree.js";
+
 /**
  * The internal layer host types and the public component that portals each to a root.
  * "Popover" predates the public Popover and is Menu's; Popover renders "PopoverLayer".

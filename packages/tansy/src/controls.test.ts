@@ -5,8 +5,8 @@ import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { ServiceHost } from "./host.js";
 import type {
   Batch,
-  Event,
   EnvironmentSnapshot,
+  Event,
   MenuItem,
 } from "./protocol.js";
 import {

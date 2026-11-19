@@ -4,44 +4,44 @@ import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
+import { enUSLocale } from "./locale.test-helper.js";
 import {
   type Batch,
-  PROTOCOL_VERSION,
   MAX_KEY_BYTES,
+  MAX_LIST_COUNT,
+  MAX_REQUEST_ROWS,
   MAX_SPLIT_PANES,
   MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
-  MAX_LIST_COUNT,
-  MAX_REQUEST_ROWS,
+  PROTOCOL_VERSION,
 } from "./protocol.js";
 import {
   accessibilityRole,
   acknowledgementSchema,
   applyErrorSchema,
   batchSchema,
+  chevron as chevronSchema,
+  clipboardRequestSchema,
+  environmentSchema,
   eventSchema,
-  layer,
   fontWeight,
+  layer,
   propsPatch,
   props as propsSchema,
   reasonSchema,
-  table as tableSchema,
-  chevron as chevronSchema,
-  tableCell as tableCellSchema,
   startupSchema,
-  environmentSchema,
-  clipboardRequestSchema,
+  tableCell as tableCellSchema,
+  table as tableSchema,
   urlSchema,
 } from "./protocol.schema.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 import {
   isBatch,
-  isStartup,
-  isEnvironmentSnapshot,
   isClipboardRequest,
+  isEnvironmentSnapshot,
   isLinkRequest,
+  isStartup,
 } from "./validate.js";
-import { enUSLocale } from "./locale.test-helper.js";
-import { startupEnvironment } from "./realm.test-helper.js";
 import {
   type LocalePatternKind,
   localePatternError,

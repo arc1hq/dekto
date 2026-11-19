@@ -2,9 +2,9 @@ import type {
   Acknowledgement,
   ApplyError,
   Batch,
+  EnvironmentSnapshot,
   Event,
   Startup,
-  EnvironmentSnapshot,
 } from "./protocol.js";
 
 /** Exact data request for the native alert service; callbacks stay in JS. */

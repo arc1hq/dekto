@@ -7,9 +7,9 @@ import { createEmitter } from "./op-emitter.js";
 import type { Batch } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema, reasonSchema } from "./protocol.schema.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 import { link, makeElement, makeRaw, type RootNode } from "./shadow-tree.js";
 import { normalizeStyle, StyleSheet } from "./style.js";
-import { startupEnvironment } from "./realm.test-helper.js";
 
 function harness() {
   const batches: Batch[] = [];

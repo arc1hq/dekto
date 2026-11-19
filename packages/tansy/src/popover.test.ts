@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import type { Host } from "./host.js";
-import { type Batch, PROTOCOL_VERSION, type Props } from "./protocol.js";
-import { createEmitter } from "./op-emitter.js";
 import { createHostConfig } from "./host-config.js";
+import { createEmitter } from "./op-emitter.js";
+import { type Batch, PROTOCOL_VERSION, type Props } from "./protocol.js";
 import {
   compile,
   createRealm,

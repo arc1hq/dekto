@@ -4,6 +4,7 @@ import {
 } from "./accessibility.js";
 import type { Host } from "./host.js";
 import {
+  type Chevron,
   type Combobox,
   type FocusGroup,
   type Kind,
@@ -15,7 +16,6 @@ import {
   type Props,
   type PropsPatch,
   type SetInputStateOp,
-  type Chevron,
   type Split,
   type SplitPane,
   type Table,
@@ -36,7 +36,9 @@ import type {
 } from "./shadow-tree.js";
 import {
   type ChildNode,
+  clampStepper,
   type ElementNode,
+  inactiveOverlay,
   initialNative,
   link,
   nativeId,
@@ -44,9 +46,7 @@ import {
   type RawNode,
   type SliderNode,
   type StepperNode,
-  clampStepper,
   selectedOverlay,
-  inactiveOverlay,
   snapSlider,
   type TextInputNode,
   unlink,

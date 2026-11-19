@@ -3,20 +3,20 @@ import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import type { ColorSchemeName } from "./appearance.js";
-import type { ScaledSize } from "./dimensions.js";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import type { ScaledSize } from "./dimensions.js";
 import type { Host, ServiceHost } from "./host.js";
+import { enUSLocale } from "./locale.test-helper.js";
 import {
   type Batch,
   type EnvironmentSnapshot,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 const compiled = await build({
   stdin: {

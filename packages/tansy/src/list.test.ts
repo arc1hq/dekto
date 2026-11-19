@@ -3,10 +3,10 @@ import { Children, isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
 import {
   governingStickyRow,
-  List as PublicList,
   type ListProps,
-  renderIndexedList,
   listWindowRuns,
+  List as PublicList,
+  renderIndexedList,
   requestedListWindow,
   stickyBoundaries,
 } from "./list.js";

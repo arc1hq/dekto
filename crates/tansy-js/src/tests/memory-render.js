@@ -1,5 +1,5 @@
 import { createElement, useState } from "react";
-import { Pressable, Text, View, render } from "./src/index.ts";
+import { Pressable, render, Text, View } from "./src/index.ts";
 
 // Pressing the button renders the shape named by globalThis.shape.
 const rows = (count) =>

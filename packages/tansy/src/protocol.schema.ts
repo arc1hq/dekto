@@ -1,37 +1,36 @@
-import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
 import { z } from "zod";
-import {
-  isLocaleText,
-  localePatternError,
-  localeWireBytes,
-} from "./validate-locale.js";
+import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
 /** Every wire change requires a matching native version. */
 import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
   MAX_BATCH_LIST_METADATA_ENTRIES,
-  MAX_IMAGE_DATA_BYTES,
+  MAX_DROP_BYTES,
   MAX_DROP_FILES,
   MAX_DROP_NAME_BYTES,
   MAX_DROP_PATH_BYTES,
-  MAX_DROP_BYTES,
+  MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
   MAX_LIST_COUNT,
   MAX_LIST_METADATA_ENTRIES,
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
+  MAX_REQUEST_ROWS,
   MAX_SELECTION_RANGES,
+  MAX_SLIDER_NUMBER,
   MAX_SPLIT_PANES,
   MAX_SPLIT_THICKNESS,
   MAX_TABLE_COLUMN,
-  MAX_REQUEST_ROWS,
-  MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
   MAX_TRANSITION_DURATION_MS,
   PROTOCOL_VERSION,
 } from "./protocol.js";
-
 import { MAX_LAYOUT_POINTS } from "./style.js";
+import {
+  isLocaleText,
+  localePatternError,
+  localeWireBytes,
+} from "./validate-locale.js";
 
 export { PROTOCOL_VERSION };
 export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

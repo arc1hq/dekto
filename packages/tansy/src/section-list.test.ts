@@ -1,10 +1,10 @@
-import { expect, test } from "vitest";
 import { isValidElement, type ReactNode } from "react";
+import { expect, test } from "vitest";
 import {
+  type ListProps,
   IndexedList as PublicIndexedList,
   List as PublicList,
   renderIndexedList,
-  type ListProps,
 } from "./list.js";
 import { diffRows } from "./list-diff.js";
 import type { Batch, Op } from "./protocol.js";

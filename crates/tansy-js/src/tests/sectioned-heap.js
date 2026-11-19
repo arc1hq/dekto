@@ -1,7 +1,7 @@
 // The data baseline retains the identical section objects and item arrays. No
 // flattened array is retained by the app in either mode.
 import { createElement as h, useState } from "react";
-import { Pressable, SectionList, Text, View, render } from "./src/index.ts";
+import { Pressable, render, SectionList, Text, View } from "./src/index.ts";
 
 const { count, sections, mode, measured } = globalThis.sectionedHeap;
 

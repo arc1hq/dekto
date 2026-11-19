@@ -11,8 +11,8 @@ import {
   type SelectionIntent,
 } from "./list.js";
 import {
-  type OutlineItem,
   OutlineIndex,
+  type OutlineItem,
   type OutlineRow,
   OutlineSource,
 } from "./outline-source.js";

@@ -6,7 +6,7 @@
 // from a layout effect that runs after all of it. The test sets
 // `globalThis.windowedHeap` first.
 import { createElement as h, useLayoutEffect, useState } from "react";
-import { List, Pressable, Text, View, render } from "./src/index.ts";
+import { List, Pressable, render, Text, View } from "./src/index.ts";
 
 const { count, mode } = globalThis.windowedHeap;
 

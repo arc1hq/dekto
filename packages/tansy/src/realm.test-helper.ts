@@ -2,6 +2,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build, type Plugin } from "esbuild";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Fatal, ServiceHost } from "./host.js";
+import { enUSLocale } from "./locale.test-helper.js";
 import {
   type Batch,
   type EnvironmentSnapshot,
@@ -9,7 +10,6 @@ import {
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import { enUSLocale } from "./locale.test-helper.js";
 
 /**
  * One fake native host and VM realm for tests that run a real Tansy bundle. Dev-only:

@@ -3,6 +3,7 @@ import type { Host } from "./host.js";
 import { createEmitter } from "./op-emitter.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema, styleSchema } from "./protocol.schema.js";
+import { startupEnvironment } from "./realm.test-helper.js";
 import { link, makeElement, type RootNode } from "./shadow-tree.js";
 import {
   normalizeOverlay,
@@ -11,7 +12,6 @@ import {
   type ViewStyle,
 } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
-import { startupEnvironment } from "./realm.test-helper.js";
 
 function harness() {
   const batches: Batch[] = [];
