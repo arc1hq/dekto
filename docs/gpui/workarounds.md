@@ -108,7 +108,7 @@ nodes use physical window coordinates and no transforms (`retained::a11y::physic
 
 A callback phase or order change, or a GPUI transform or reparenting change, could
 corrupt hierarchy, focus or bounds. Upgrade check: the consumer update tests in
-`retained::a11y::tests` and the semantic property test `retained::a11y::semantics::random`,
+`retained::a11y::tests` and the semantic property test `retained::a11y::semantics_tests::random`,
 plus VoiceOver navigation of nested views, clipped content and virtual lists. Upstream
 ask: a nested synthetic-subtree builder with an explicit coordinate space and an
 active-descendant contract.

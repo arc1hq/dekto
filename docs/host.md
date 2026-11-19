@@ -364,6 +364,14 @@ adapters may alternatively use `Handle::clipboard_result` / `Handle::linking_res
 Both surfaces validate request identity and operation kind before storing any result;
 invalid replies leave the pending request untouched. Clipboard results above 1 MiB
 are refused before storage. A full ordinary-event queue cannot prevent completion.
+In `tansy-js` each service keeps its one admitted request in a `ReplySlot`, and the
+`transport::Service` trait holds the two per-service rules. The first is who wakes JS:
+`Handle::alert_result` sends the alert wake, while the clipboard and linking slots wake
+JS themselves because their reply endpoints work without a `Handle`. The second is what
+a bad result does: alert turns a button index past the request's buttons into the
+JS-visible `invalid_button`, while clipboard and linking refuse a wrong-kind result
+(and clipboard one over 1 MiB) to the native caller with `HostApiReplyError` and keep
+the request pending.
 
 Engine admission throws synchronously with the documented own enumerable Error code.
 It checks acknowledgement, stop/reentrancy, family Busy, sole-root availability and

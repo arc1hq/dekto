@@ -2,7 +2,8 @@
 
 The shared native focus mechanism, in `retained/focus.rs` (`Renderer::group_entry`,
 `Renderer::group_key`, `Renderer::grid_destination`, `Renderer::pointer_focus`),
-`retained/a11y/actions.rs` (`accessibility_click`) and `retained/a11y/semantics.rs`.
+`retained/a11y/actions.rs` (`accessibility_click`) and the accessibility snapshot in
+`retained/a11y.rs`, whose semantics tests are in `retained/a11y/semantics_tests.rs`.
 A component's own focus look and keys stay in its doc, for example
 [date picker](date-picker.md) and [stepper](stepper.md).
 
@@ -125,7 +126,7 @@ horizontal and other roles read unknown. The adapter reads neither `position_in_
 `size_of_set` nor the `radio_group` relation, and Tansy publishes none of them.
 
 Radio and tab items must declare their accessible labels: the consumer does not derive
-them from contents. `retained::a11y::semantics` test
+them from contents. `retained::a11y::semantics_tests` test
 `focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer` covers both
 role pairs, all three orientations, checked or selected state and child order.
 

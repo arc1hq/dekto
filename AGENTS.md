@@ -45,9 +45,9 @@ packages/tansy        npm package: components, React reconciler host config
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
-docs/gpui/            GPUI pin, API inventory, workarounds and per-component specs
+docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records named after the stage IDs code comments cite
-scripts/              bundler, benchmark and repository checks run by `pnpm check`
+scripts/              bundler, benchmark, and the repository checks `pnpm check` runs
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
@@ -66,10 +66,13 @@ The bar is strict. Work that does not meet it is sent back.
   an entry.
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. `cargo fmt`. Clippy
   with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
-  `panic!`, `todo!`, `unimplemented!` or indexing that can panic outside tests. Errors are
+  `panic!` or indexing that can panic outside test code (see "Test code may panic"), and
+  no `todo!` or `unimplemented!` anywhere. Errors are
   typed enums (`thiserror`), not strings. `unsafe` is forbidden unless a crate needs it,
   and then every block carries a `// SAFETY:` comment that proves the claim. Every public
-  item has a doc comment that says what it guarantees.
+  item has a doc comment that says what it guarantees. tansy-core's `serde` feature is
+  test-only (dev-dependencies and the integration test's `required-features`); a serde
+  shim goes in `<module>/wire.rs`, never in the production file.
 - **Panics versus invariants:** the no-panic rule is about input. Nothing a JS bundle,
   a file or the network can send may panic. Internal invariants are different: do not
   "handle" a broken invariant by silently skipping work (`if let Some(..)` with no
@@ -77,6 +80,12 @@ The bar is strict. Work that does not meet it is sent back.
   Put storage behind a small private type whose methods uphold the invariant, allow
   indexing there with a narrow `#[allow]` and a comment that states the invariant, and
   add `debug_assert!` where a check is cheap.
+- **Test code may panic.** The root `clippy.toml` allows `unwrap`, `expect`, `panic!` and
+  indexing inside `#[test]` fns and under a bare `#[cfg(test)]` item only. In tests write
+  `.unwrap()`, `.expect("why")` and plain indexing, never `unwrap_or_else(|| unreachable!(..))`
+  or a per-test `#[allow]`. Still denied: production code, `cfg(feature = "test-support")`,
+  `cfg(any(test, ..))` and `cfg(all(test, ..))` code, examples, benches, and helpers in a
+  `tests/*.rs` crate whose root lacks `#![cfg(test)]`.
 - **Readability:** descriptive names (no `s`, `p`, `c`, `j`, `n` for anything that lives
   longer than three lines), named fields instead of positional tuples when a type has
   more than one field of the same type, distinct newtypes for distinct index spaces,
@@ -91,6 +100,15 @@ The bar is strict. Work that does not meet it is sent back.
 - **Tests:** every behaviour you add has a test that fails without it. Test invariants
   and error paths, not only the happy path. Tests must be deterministic: no sleeps as
   synchronisation, no reliance on wall-clock timing.
+  - Reuse the shared harnesses instead of copying helpers: `TestWindow`
+    (`crates/tansy-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
+    session, `crates/tansy-core/tests/integration/support.rs`, and `createRealm`
+    (`packages/tansy/src/realm.test-helper.ts`).
+  - TS test helpers are `*.test-helper.ts` files beside the code they serve; nothing the
+    package entry reaches imports one.
+  - tansy-gpui test placement: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
+    tansy-core has one integration test binary, `tests/integration/main.rs`; a new core
+    integration test is a module there, not a new file in `tests/`.
 - **Comments** explain why, not what. No commented-out code, no placeholder
   implementations, no speculative abstractions for features nobody asked for.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,
@@ -98,7 +116,12 @@ The bar is strict. Work that does not meet it is sent back.
   up in every app's JS bundle, is downloaded over the air and is parsed by an
   interpreter at cold start, so its runtime dependencies are React and the reconciler
   only. Validation libraries, test helpers and tooling are dev-only and must not be
-  reachable from the package entry point.
+  reachable from the package entry point. Every bundle-size ceiling is in
+  `packages/tansy/src/bundle-budgets.json`: the measured gzip bytes plus max(5 %, 128 B),
+  rounded up to 10 B; outgrowing one means editing that file in the same change. Shared
+  code is priced by the `minimalApp` budget, a component by the gzip delta it adds, and
+  "unused leaves nothing" by the esbuild metafile. Measure with
+  `packages/tansy/src/bundle.test-helper.ts`.
 - **Complexity:** no operation on the tree may be quadratic in the number of children
   of one parent. Lists with tens of thousands of siblings are a normal workload.
 - Keep changes inside the scope you were given. If you find a problem elsewhere, report

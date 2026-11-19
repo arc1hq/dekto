@@ -7,8 +7,9 @@ it). The recursive div renderer in `tansy_gpui::tests::legacy` is a test oracle 
 
 This directory is the reference for that crate:
 
-- this file: the pin and citation convention, the API inventory, the ordered pin-upgrade
-  checklist and the verification limits. Read it before a GPUI pin upgrade.
+- this file: the pin and citation convention, the API inventory, the crate's test layout,
+  the ordered pin-upgrade checklist and the verification limits. Read it before a GPUI
+  pin upgrade.
 - [workarounds.md](workarounds.md): the numbered GPUI workarounds and private behaviour
   Tansy depends on. Code and docs cite them as "§N"; the numbers are stable.
 - [components/](components/): one file per component or topic, stating current
@@ -289,6 +290,82 @@ for every behavioural dependency.
 | `LineWrapper` (crates/gpui/src/text_system/line_wrapper.rs:30); `IndentAdjustment` (crates/gpui/src/text_system/line_wrapper.rs:19); `LineFragment` (crates/gpui/src/text_system/line_wrapper.rs:685)                                                                               | `tansy_gpui::retained::input_lines`, `retained::input`                                                                           | [text-input](components/text-input.md), [workarounds §15–16](workarounds.md) |
 | `Orientation` (accesskit-0.24.1/src/lib.rs:417, through `gpui::accesskit`)                                                                                                                                                                                                          | `tansy_gpui::retained::a11y::dividers`, `retained::a11y::semantics`                                                              | [split](components/split.md)                                                 |
 
+## Test layout
+
+```
+crates/tansy-gpui/
+  src/tests.rs, src/tests/       tests that drive a production Surface in GPUI's test window
+  src/tests/support.rs           TestWindow, the window harness those tests share
+  src/<module>/tests.rs          unit tests of <module> that need its private items
+  src/<module>/<topic>_tests.rs  a second test topic of the same module
+  src/test_support/              compiled for the test-support feature and for tests
+    headless.rs                  crate::headless: a whole app session (see below)
+    shapes.rs                    crate::shapes: deterministic benchmark trees
+    shapes_tests.rs              its tests
+    a11y_measurement.rs          retained::a11y::measurement: headless accessibility
+                                 publication harness
+    a11y_measurement_cache_tests.rs  its cache tests
+  tests/*.rs                     integration test binaries (test-support feature)
+```
+
+- A test that needs a module's private items lives in `<module>/tests.rs` or
+  `<module>/<topic>_tests.rs`, declared `#[cfg(test)] mod tests;` or
+  `#[cfg(test)] mod <topic>_tests;`. A test under `src/tests/` that needs them is
+  included by the production module that owns them:
+  `#[cfg(test)] #[path = "../tests/<topic>.rs"] mod <name>;`. Existing include names
+  such as `sticky_paint` and `pointer_tests` stay as they are.
+- A production file holds no inline `#[cfg(test)] mod … { … }` over about 150 lines.
+  Move it to a file by the rule above.
+- A file compiled only under `cfg(test)` has `test` in its name or lives under
+  `src/tests/`.
+- Code compiled for the `test-support` feature (the headless session, benchmark
+  shapes, the accessibility measurement harness) lives in `src/test_support/`. Each
+  file is mounted at its public module path with `#[path]`, so it keeps the private
+  access it needs and no production item widens its visibility for it. Inside a
+  `#[path]`-mounted file a plain `mod x;` resolves in that file's own directory, so its
+  children name their file with an explicit `#[path = "<file>_tests.rs"]`.
+- The root `clippy.toml` allows `unwrap`, `expect`, `panic!` and indexing only inside
+  `#[test]` fns and under a bare `#[cfg(test)]` item, so the `*_tests.rs` files beside
+  the harnesses get them. Clippy does not read `cfg(any(test, …))` or
+  `cfg(all(test, …))` as test code, so the harness files in `src/test_support/` and any
+  helper fn outside a `#[test]` fn in the `cfg(all(test, feature = "test-support"))`
+  includes keep the full workspace lints, as examples do.
+
+### TestWindow
+
+`TestWindow` (`src/tests/support.rs`) opens a production `Surface` in GPUI's test
+window, applies batches through the production apply path, sends platform input and
+reads what the retained renderer drew. It provides:
+
+- openers: `open` and `new` (active), `open_scaled`, `open_inactive`, `open_sized`,
+  `from_parts`;
+- `commit`, `read` and `update`; after `parking()`, `commit` and `update` also run the
+  executor until parked;
+- probes for painted bounds, fills, paths, accessibility, counters, hover, press and
+  focus;
+- the clock: `wake`, `advance`, `step`;
+- redraws: `redraw` refreshes and settles the executor, `draw` refreshes and draws at
+  once without settling;
+- pointer, key and wheel input.
+
+`TestWindow::events` records every event the surface posts.
+
+A test file keeps only its domain probes. It either uses `TestWindow` directly or
+defines a small harness struct with a field `base: TestWindow` and
+`test_window_harness!(Name)`, which derefs it to `TestWindow`. A harness method with
+the name of a shared one shadows it, and its doc says how it differs.
+
+Settling decides what a test observes. A helper that adds `run_until_parked`, a draw
+or a clock tick says so in its name and doc. Do not swap one helper for another
+without checking the test's timing. Files mounted with `#[path]` under a production
+module import `crate::tests::id` and `crate::tests::support::…` explicitly.
+
+`headless::Headless` is the other harness and stays separate. It runs a whole app
+session (submission transport, menu bar, alert controller, linking) behind a public
+API with no renderer types, and it compiles under the `test-support` feature for the
+examples, this crate's integration tests and `tansy-runner`'s tests. `TestWindow` is test-only and reads the
+surface's private state.
+
 ## Ordered pin-upgrade checklist
 
 1. Record the old revision and current test baseline. Update both workspace pins and
@@ -311,15 +388,15 @@ for every behavioural dependency.
 5. For diagnosis, narrow with `cargo test -p tansy-gpui --all-features <filter>` using
    the same isolated target dir, then repeat the full check after fixes. Coverage map:
 
-   | Test files under crates/tansy-gpui                                                     | Reliance                                                                                                                                     |
-   | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-   | src/tests/composition.rs, typing.rs, input.rs                                          | Session gate/reset seam, UTF-16 queries, stale candidate bounds, grapheme carets, selection/mark paint                                       |
-   | src/tests/accessibility.rs; src/retained/a11y.rs and a11y/{actions,semantics,lists}.rs | Synthetic IDs/hierarchy, focus host, action eligibility/delivery, clipping and list semantics; consumer validation                           |
-   | src/tests/images.rs, image_loading.rs; src/retained/image.rs                           | BGRA validation, atlas admission/reuse/culling, opacity/radius/order, stale requests and latched paint failures; **no retirement assertion** |
-   | src/tests/{differential,oracle,styles,bounds,paragraphs,rendering}.rs                  | Div parity, scene order, snapping, wrapping, alignment, underline probes                                                                     |
-   | src/tests/{focus,hover,scroll,list,incremental,hidden,depth}.rs                        | Native interaction, one-frame notifications, culling/virtualization, invalidation and retained geometry                                      |
-   | src/tests/windowed_{measured,focus,accessibility,hostile}.rs                           | Windowed lists: remembered extents, budgets, pending Tab traversal, logical and placeholder accessibility                                    |
-   | src/tests/{transport,lifecycle}.rs; tests/{memory,mount_storage}.rs                    | Foreground lease/channel teardown, quit hooks, retained caches and storage bounds                                                            |
+   | Test files under crates/tansy-gpui                                                                                         | Reliance                                                                                                                                     |
+   | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+   | src/tests/composition.rs, typing.rs, input.rs                                                                              | Session gate/reset seam, UTF-16 queries, stale candidate bounds, grapheme carets, selection/mark paint                                       |
+   | src/tests/accessibility.rs; src/retained/a11y/{tests,frame_tests,semantics_tests}.rs and a11y/{actions,lists}/tests.rs     | Synthetic IDs/hierarchy, focus host, action eligibility/delivery, clipping and list semantics; consumer validation                           |
+   | src/tests/images.rs, image_loading.rs; src/image_loading/cache_tests.rs; src/retained/image.rs and image/geometry_tests.rs | BGRA validation, atlas admission/reuse/culling, opacity/radius/order, stale requests and latched paint failures; **no retirement assertion** |
+   | src/tests/{differential,oracle,styles,bounds,paragraphs,rendering}.rs                                                      | Div parity, scene order, snapping, wrapping, alignment, underline probes                                                                     |
+   | src/tests/{focus,hover,scroll,list,incremental,hidden,depth}.rs                                                            | Native interaction, one-frame notifications, culling/virtualization, invalidation and retained geometry                                      |
+   | src/tests/windowed_{measured,focus,accessibility,hostile}.rs                                                               | Windowed lists: remembered extents, budgets, pending Tab traversal, logical and placeholder accessibility                                    |
+   | src/tests/{transport,lifecycle}.rs; tests/{memory,mount_storage}.rs                                                        | Foreground lease/channel teardown, quit hooks, retained caches and storage bounds                                                            |
 
    These files are the coverage entry points; the exact assertions and limits are
    cited in the corresponding workaround.
