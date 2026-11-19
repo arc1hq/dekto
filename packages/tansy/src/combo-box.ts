@@ -8,10 +8,12 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { IndexedList, type PopupList } from "./list.js";
 import { arrayRowSource } from "./list-diff.js";
 import type { ListSelection } from "./list-selection.js";
 import { anchorProps, usePopoverLayer } from "./menu.js";
+import { splitPlacement } from "./placement.js";
 import type { TextSelection } from "./protocol.js";
 import {
   Pressable,
@@ -21,7 +23,7 @@ import {
   TextInput,
   View,
 } from "./renderer.js";
-import type { AnchorToken, HostProps } from "./shadow-tree.js";
+import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
 
 /** An editable text field with an optional list of suggestions in a native popup. */
@@ -104,26 +106,6 @@ interface Intent {
 
 const NONE: readonly string[] = [];
 
-const newToken = (): AnchorToken => ({ target: null });
-
-// Keys that place the ComboBox among its siblings; they go on the outer box, so the
-// anchor inside it, not the parent, decides the popup's width.
-const PLACEMENT =
-  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|position|inset|top|right|bottom|left|margin\w*)$/;
-
-/** Splits `style` into the outer box's placement keys and the field's own keys. */
-function split(
-  style: StyleInput<ViewStyle>,
-  outer: Record<string, unknown>,
-  field: Record<string, unknown>,
-): void {
-  if (Array.isArray(style))
-    for (const entry of style) split(entry, outer, field);
-  else if (style)
-    for (const key of Object.keys(style))
-      (PLACEMENT.test(key) ? outer : field)[key] = Reflect.get(style, key);
-}
-
 // Measured on NSComboBox (CB-0, CUA-2, CUA-3, CUA-4): the popup's fill, text, border
 // and 5 pt row inset, the field's bezel and chevron button. The highlight is the
 // native selection fill (system accent).
@@ -149,11 +131,14 @@ const styles = StyleSheet.create({
     borderRadius: 6.375,
     borderWidth: 1,
     // AppKit's bezel line (CUA-3); Dark is the date field's bezel pair.
-    borderColor: "#f3f3f3",
+    borderColor: AppKitColor.BEZEL_LINE_LIGHT,
     backgroundColor: "#ffffff",
     paddingLeft: 6,
   },
-  darkField: { borderColor: "#282828", backgroundColor: "#1e1e1e" },
+  darkField: {
+    borderColor: "#282828",
+    backgroundColor: AppKitColor.BACKGROUND_DARK,
+  },
   overflow: { marginRight: -3, marginVertical: -2 },
   input: {
     flex: 1,
@@ -255,9 +240,9 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
   const [showing, setShowing] = useState(false);
   const [match, setMatch] = useState<PopupList | null>(null);
   const [tokens] = useState(() => ({
-    field: newToken(),
-    list: newToken(),
-    button: newToken(),
+    field: newAnchorToken(),
+    list: newAnchorToken(),
+    button: newAnchorToken(),
   }));
   // The field's selection as JS last saw or requested it, for completion's
   // insertion test; native creates the field with a caret at the end.
@@ -461,7 +446,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
 
   const outer: Record<string, unknown> = {};
   const own: Record<string, unknown> = {};
-  split(style, outer, own);
+  splitPlacement(style, outer, own);
   return createElement(
     View,
     { style: outer, ...(hidden === undefined ? {} : { hidden }) },

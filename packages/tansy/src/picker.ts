@@ -10,6 +10,8 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
+import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
 import type { Chevron } from "./protocol.js";
 import {
@@ -68,24 +70,6 @@ function PickerItem(_props: PickerItemProps): ReactNode {
   throw new TypeError("Picker.Item must be rendered inside a Picker");
 }
 
-function validateValue(value: unknown): void {
-  if (
-    typeof value !== "string" &&
-    !(typeof value === "number" && Number.isFinite(value))
-  )
-    throw new TypeError("Picker value must be a string or finite number");
-}
-
-// React's Children visitor silently ignores functions and symbols. Picker rejects
-// those too, including inside nested arrays, rather than silently losing choices.
-function checkChildTypes(child: unknown): void {
-  if (Array.isArray(child)) {
-    for (const nested of child) checkChildTypes(nested);
-  } else if (typeof child === "function" || typeof child === "symbol") {
-    throw new TypeError("Picker children must be Picker.Item elements");
-  }
-}
-
 /** A Picker's validated items, kept for as long as its `children` reference. */
 interface ParsedItems {
   items: PickerItemProps[];
@@ -121,7 +105,7 @@ function addItem(parsed: ParsedItems, child: unknown): void {
   const item = child.props;
   if (typeof item.label !== "string")
     throw new TypeError("Picker.Item label must be a string");
-  validateValue(item.value);
+  validateItemValue(item.value, "Picker");
   if (indexOf(parsed, item.value) !== undefined)
     throw new TypeError("Picker.Item values must be unique");
   const key = String(item.value);
@@ -164,7 +148,7 @@ function addDirect(parsed: ParsedItems, child: unknown): boolean {
 }
 
 function parseItems(children: ReactNode): ParsedItems {
-  checkChildTypes(children);
+  checkChildTypes(children, "Picker children must be Picker.Item elements");
   const direct = emptyItems();
   if (addDirect(direct, children)) return direct;
   // Starts over, so every item before the exotic child is checked by React's
@@ -208,7 +192,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 5,
     borderWidth: 1,
-    borderColor: "#c6c6c8",
+    borderColor: AppKitColor.SEPARATOR_LIGHT,
     backgroundColor: "#ffffff",
     cursor: "pointer",
     minWidth: 100,
@@ -216,15 +200,18 @@ const styles = StyleSheet.create({
   // NSPopUpButton's Dark face, measured offscreen (PICKER-DARK): white at 20/255 with
   // no stroke, 47 on the 30 window as CUA-5 saw on screen. The 1 pt border stays for
   // the focus ring and the Light geometry, in NSColor.separatorColor (white at 25/255).
-  darkTrigger: { backgroundColor: "#ffffff14", borderColor: "#ffffff19" },
+  darkTrigger: {
+    backgroundColor: "#ffffff14",
+    borderColor: AppKitColor.SEPARATOR_DARK,
+  },
   // NSColor.controlAccentColor is the same in both appearances.
-  focus: { borderColor: "#007aff" },
+  focus: { borderColor: AppKitColor.ACCENT },
   disabled: { opacity: 0.5, cursor: "default" },
   // The Light face keeps the black that was the Text default before v51. Dark takes
   // NSColor.labelColor (white at 216/255: 223 on the 47 face, AppKit's ink) as an
   // explicit colour, so the face, text and chevron flip in one batch.
   value: { color: "#000000" },
-  darkValue: { color: "#ffffffd8" },
+  darkValue: { color: AppKitColor.LABEL_DARK },
   // NSColor.secondaryLabelColor: black at 127/255 is #808080 on white; white at
   // 140/255 in Dark.
   placeholder: { color: "#808080" },
@@ -251,7 +238,8 @@ export function Picker(props: PickerProps): ReactNode {
     consumedSpace: false,
     suppressPress: false,
   });
-  if (props.selectedValue !== undefined) validateValue(props.selectedValue);
+  if (props.selectedValue !== undefined)
+    validateItemValue(props.selectedValue, "Picker");
   // A render that throws caches nothing, so bad children throw on every render.
   const parsed = useMemo(() => parseItems(props.children), [props.children]);
   const { items } = parsed;

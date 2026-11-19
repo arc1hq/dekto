@@ -1,4 +1,5 @@
 import { createElement, type ReactNode, useState } from "react";
+import { AppKitColor } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
   type StyleInput,
@@ -78,7 +79,7 @@ export function DisclosureGroup(props: DisclosureGroupProps): ReactNode {
   if (props.accessibilityLabel !== undefined)
     header.accessibilityLabel = props.accessibilityLabel;
   if (!disabled) {
-    header.focusStyle = { borderColor: "#007AFF" };
+    header.focusStyle = { borderColor: AppKitColor.ACCENT };
     header.onPress = () => {
       if (props.expanded === undefined) setLocalExpanded(!expanded);
       props.onExpandedChange?.(!expanded);

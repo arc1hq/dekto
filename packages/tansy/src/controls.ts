@@ -1,5 +1,6 @@
 import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { AppKitColor } from "./appkit-palette.js";
 import type { FocusProps } from "./focus-props.js";
 import type { AccessibilityRole } from "./protocol.js";
 import {
@@ -56,7 +57,6 @@ export interface SwitchProps extends ToggleProps {
   thumbColor?: string;
 }
 
-const ACCENT = "#007AFF";
 const TRACK_OFF = "#c9ccd1";
 const THUMB = "#ffffff";
 
@@ -143,7 +143,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     throw new TypeError(
       `Checkbox value must be true, false or "mixed": ${String(value)}`,
     );
-  const color = props.color ?? ACCENT;
+  const color = props.color ?? AppKitColor.ACCENT;
   const filled = value !== false;
   // The mark is decoration: the checked state is declared on the row.
   const mark =
@@ -185,7 +185,7 @@ export function Switch(props: SwitchProps): ReactNode {
   const { value } = props;
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
-  const on = props.trackColor?.true ?? ACCENT;
+  const on = props.trackColor?.true ?? AppKitColor.ACCENT;
   const off = props.trackColor?.false ?? TRACK_OFF;
   const thumb = createElement(View, {
     style: [
@@ -540,7 +540,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
       progressStyles.fill,
       {
         width: `${fraction * 100}%`,
-        backgroundColor: color ?? ACCENT,
+        backgroundColor: color ?? AppKitColor.ACCENT,
       },
     ],
   });
@@ -618,7 +618,7 @@ export function Button(props: ButtonProps): ReactNode {
   if (props.disabled !== undefined && typeof props.disabled !== "boolean")
     throw new TypeError("Button disabled must be boolean");
   const disabled = props.disabled === true;
-  const color = props.color ?? ACCENT;
+  const color = props.color ?? AppKitColor.ACCENT;
   const button: PressableProps = {
     accessibilityRole: "button",
     accessibilityLabel: props.accessibilityLabel ?? props.title,
@@ -634,7 +634,7 @@ export function Button(props: ButtonProps): ReactNode {
     if (props.onPress !== undefined) button.onPress = props.onPress;
     button.hoverStyle = { backgroundColor: buttonShade(color, 0.9) };
     button.pressedStyle = { backgroundColor: buttonShade(color, 0.8) };
-    button.focusStyle = { borderColor: "#99caff" };
+    button.focusStyle = { borderColor: AppKitColor.FOCUS_RING };
   }
   if (props["aria-label"] !== undefined)
     button["aria-label"] = props["aria-label"];

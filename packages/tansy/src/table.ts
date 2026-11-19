@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { List, type ListHandle, type ListSelectionProps } from "./list.js";
 import { MAX_SPLIT_PANES, type Table as TableDeclaration } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
@@ -169,8 +170,8 @@ const TABLE_COLORS = {
     pressed: "#ffffff14",
     title: "#ffffff",
     indicator: "#9e9e9e",
-    background: "#1e1e1e",
-    ink: "#ffffffd8",
+    background: AppKitColor.BACKGROUND_DARK,
+    ink: AppKitColor.LABEL_DARK,
   },
 } as const;
 

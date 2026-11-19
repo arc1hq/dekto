@@ -5,9 +5,10 @@ import {
   useContext,
 } from "react";
 import { useColorScheme } from "./appearance.js";
-import { useTitlebar } from "./titlebar.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { Image, type ImageProps, Pressable, Text, View } from "./renderer.js";
 import type { StyleInput, ViewStyle } from "./style.js";
+import { useTitlebar } from "./titlebar.js";
 
 /** A toolbar declaration, placed as the first child of the root column. */
 export interface ToolbarProps {
@@ -116,7 +117,9 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
       pressedStyle: disabled
         ? undefined
         : { backgroundColor: dark ? "#555558" : "#c6c6c8" },
-      focusStyle: disabled ? undefined : { borderColor: "#99caff" },
+      focusStyle: disabled
+        ? undefined
+        : { borderColor: AppKitColor.FOCUS_RING },
       style: {
         flexDirection: "row",
         alignItems: "center",

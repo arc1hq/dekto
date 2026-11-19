@@ -80,6 +80,9 @@ export interface AnchorToken {
   target: ElementNode | null;
 }
 
+/** Internal: a fresh token that names no element until one carrying it is created. */
+export const newAnchorToken = (): AnchorToken => ({ target: null });
+
 /** Combobox links as JS components write them: each a node ID or a token. */
 export interface HostCombobox {
   list?: Combobox["list"] | AnchorToken;

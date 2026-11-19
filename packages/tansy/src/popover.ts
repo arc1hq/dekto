@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import {
   type MenuPlacement,
   type MenuPoint,
@@ -54,7 +55,7 @@ export interface PopoverProps extends PopoverOptions {
 // colour (v51), near-white in Dark, so the panel keeps its text readable.
 const box = {
   borderWidth: 1,
-  borderColor: "#c6c6c8",
+  borderColor: AppKitColor.SEPARATOR_LIGHT,
   borderRadius: 8,
   padding: 12,
 } as const;

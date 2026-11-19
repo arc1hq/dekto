@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
   type StyleInput,
@@ -66,7 +67,7 @@ const styles = StyleSheet.create({
     top: 3,
     bottom: 3,
     width: 1,
-    backgroundColor: "#c6c6c8",
+    backgroundColor: AppKitColor.SEPARATOR_LIGHT,
   },
 });
 
@@ -118,7 +119,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
     throw new TypeError(
       "SegmentedControl selectionFollowsFocus must be a boolean",
     );
-  const tint = props.tintColor ?? "#007AFF";
+  const tint = props.tintColor ?? AppKitColor.ACCENT;
   return createElement(
     View,
     {

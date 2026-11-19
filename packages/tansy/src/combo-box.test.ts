@@ -1405,7 +1405,8 @@ test("ComboBox stays within its gzip budget and leaves nothing when unused", asy
     added,
     `gzip level 9 parts=${without.gzip} with=${full.gzip}`,
   );
-  expect(without.bytesFrom("combo-box.ts")).toBe(0);
+  // SearchField shares the placement splitter; neither is among the parts.
+  expect(without.bytesFrom("combo-box.ts", "placement.ts")).toBe(0);
   await expectUnused(
     full,
     ["combo-box.ts"],

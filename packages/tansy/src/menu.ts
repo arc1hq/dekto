@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { RootPortalContext } from "./modal.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
@@ -18,7 +19,11 @@ import {
   View,
   type ViewProps,
 } from "./renderer.js";
-import type { AnchorToken, HostProps } from "./shadow-tree.js";
+import {
+  type AnchorToken,
+  type HostProps,
+  newAnchorToken,
+} from "./shadow-tree.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -155,11 +160,9 @@ function isPoint(anchor: unknown): anchor is MenuPoint {
   return typeof anchor === "object" && anchor !== null && "x" in anchor;
 }
 
-const newToken = (): AnchorToken => ({ target: null });
-
 /** Internal: a token that lives as long as the calling component. */
 export function useAnchorToken(): AnchorToken {
-  return useState(newToken)[0];
+  return useState(newAnchorToken)[0];
 }
 
 /**
@@ -272,8 +275,6 @@ const MenuContext = createContext<{
   highlight: ViewStyle;
 } | null>(null);
 
-const BORDER = "#c6c6c8";
-
 // Dark values (PICKER-DARK, offscreen AppKit probe; docs/gpui/components/menu.md,
 // "Appearance"): the panel is NSVisualEffectView's `.menu` material as AppKit
 // draws it offscreen behind a window (66; the real vibrant panel was not measured),
@@ -281,18 +282,19 @@ const BORDER = "#c6c6c8";
 // marks NSColor.labelColor (white at 216/255) and the highlight
 // NSColor.selectedContentBackgroundColor (0,89,209). The ink is explicit, not the
 // native unset label ink, so a flip repaints the panel and its text in the same batch.
-const DARK_SEPARATOR = "#ffffff19";
-
 const styles = StyleSheet.create({
   menu: {
     backgroundColor: "#ffffff",
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: AppKitColor.SEPARATOR_LIGHT,
     borderRadius: 6,
     padding: 4,
     minWidth: 160,
   },
-  darkMenu: { backgroundColor: "#424242", borderColor: DARK_SEPARATOR },
+  darkMenu: {
+    backgroundColor: "#424242",
+    borderColor: AppKitColor.SEPARATOR_DARK,
+  },
   item: {
     flexDirection: "row",
     alignItems: "center",
@@ -307,11 +309,15 @@ const styles = StyleSheet.create({
   darkHighlight: { backgroundColor: "#0059d1" },
   // The Light panel keeps the black that was the Text default before v51.
   ink: { color: "#000000" },
-  darkInk: { color: "#ffffffd8" },
+  darkInk: { color: AppKitColor.LABEL_DARK },
   disabled: { opacity: 0.4 },
   mark: { width: 20, alignItems: "center" },
-  separator: { height: 1, marginVertical: 4, backgroundColor: BORDER },
-  darkSeparator: { backgroundColor: DARK_SEPARATOR },
+  separator: {
+    height: 1,
+    marginVertical: 4,
+    backgroundColor: AppKitColor.SEPARATOR_LIGHT,
+  },
+  darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
 });
 
 /**

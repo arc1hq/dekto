@@ -1,5 +1,7 @@
 import { createElement, type ReactNode, useRef, useState } from "react";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
+import { splitPlacement } from "./placement.js";
 import {
   Pressable,
   type SingleLineTextInputProps,
@@ -31,23 +33,6 @@ export interface SearchFieldProps
   style?: StyleInput<ViewStyle>;
   /** TextInput style, after the borderless defaults. */
   inputStyle?: SingleLineTextInputProps["style"];
-}
-
-// Keys that place the field among its siblings; they go on the frame (as ComboBox's).
-const PLACEMENT =
-  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|position|inset|top|right|bottom|left|margin\w*)$/;
-
-/** Splits `style` into the frame's placement keys and the bezel's own keys. */
-function split(
-  style: StyleInput<ViewStyle>,
-  frame: Record<string, unknown>,
-  bezel: Record<string, unknown>,
-): void {
-  if (Array.isArray(style))
-    for (const entry of style) split(entry, frame, bezel);
-  else if (style)
-    for (const key of Object.keys(style))
-      (PLACEMENT.test(key) ? frame : bezel)[key] = Reflect.get(style, key);
 }
 
 /**
@@ -92,7 +77,7 @@ export function SearchField(props: SearchFieldProps): ReactNode {
   };
   const frame: Record<string, unknown> = {};
   const bezel: Record<string, unknown> = {};
-  split(style, frame, bezel);
+  splitPlacement(style, frame, bezel);
   // NSSearchField (JSP-1 offscreen probe, regular size, both appearances): a 24 pt
   // frame whose bezel draws 1 pt outside it on every side, 26 pt tall. From the
   // drawn left edge its magnifier ink starts at 8.5 and its text pen at 25; its
@@ -116,8 +101,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
             // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
             borderRadius: 6.375,
             borderWidth: 1,
-            borderColor: dark ? "#313131" : "#f3f3f3",
-            backgroundColor: dark ? "#1e1e1e" : "#ffffff",
+            borderColor: dark ? "#313131" : AppKitColor.BEZEL_LINE_LIGHT,
+            backgroundColor: dark ? AppKitColor.BACKGROUND_DARK : "#ffffff",
             paddingLeft: 6.75,
             paddingRight: 4,
           },

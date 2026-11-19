@@ -34,4 +34,17 @@ test("the minimal { View, render } app stays within its total gzip budget", asyn
     minimal.gzip,
     `gzip of ${minimal.code.length} bytes`,
   );
+  // Helpers that several components share stay out of an app that uses none of them.
+  expect(minimal.bytesFrom("placement.ts", "compound-children.ts")).toBe(0);
+});
+
+test("the AppKit palette inlines at every use and puts no bytes in the package build", async () => {
+  // A use esbuild cannot inline (the enum read as a value) would emit the enum object,
+  // which every app built with that component would pay for.
+  const full = await measure("export * from './index.ts'");
+  expect(
+    full.inputs.some((path) => path.endsWith("/tansy/src/appkit-palette.ts")),
+  ).toBe(true);
+  expect(full.bytesFrom("appkit-palette.ts")).toBe(0);
+  expect(full.code).toContain('"#99caff"');
 });

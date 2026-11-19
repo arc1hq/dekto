@@ -7,6 +7,8 @@ import {
   useMemo,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { AppKitColor } from "./appkit-palette.js";
+import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { toggle } from "./controls.js";
 import { Text, View } from "./renderer.js";
 import {
@@ -46,24 +48,11 @@ function RadioGroupItem(_props: RadioGroupItemProps): ReactNode {
   throw new TypeError("RadioGroup.Item must be rendered inside a RadioGroup");
 }
 
-function validateValue(value: unknown): void {
-  if (
-    typeof value !== "string" &&
-    !(typeof value === "number" && Number.isFinite(value))
-  )
-    throw new TypeError("RadioGroup value must be a string or finite number");
-}
-
-// React's visitor ignores functions and symbols, even in nested arrays.
-function checkChildTypes(child: unknown): void {
-  if (Array.isArray(child)) {
-    for (const nested of child) checkChildTypes(nested);
-  } else if (typeof child === "function" || typeof child === "symbol")
-    throw new TypeError("RadioGroup children must be RadioGroup.Item elements");
-}
-
 function parseItems(children: ReactNode): RadioGroupItemProps[] {
-  checkChildTypes(children);
+  checkChildTypes(
+    children,
+    "RadioGroup children must be RadioGroup.Item elements",
+  );
   const items: RadioGroupItemProps[] = [];
   // String keys avoid QuickJS's pathological integer Map hashing. Prefixes keep
   // numeric and string values distinct while preserving SameValueZero for -0.
@@ -82,7 +71,7 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
       const item = child.props;
       if (typeof item.label !== "string")
         throw new TypeError("RadioGroup.Item label must be a string");
-      validateValue(item.value);
+      validateItemValue(item.value, "RadioGroup");
       if (item.enabled !== undefined && typeof item.enabled !== "boolean")
         throw new TypeError("RadioGroup.Item enabled must be a boolean");
       if (
@@ -121,7 +110,7 @@ const styles = StyleSheet.create({
 
 /** Uses native Pressable activation and focus; selection always comes from value. */
 export function RadioGroup(props: RadioGroupProps): ReactNode {
-  if (props.value !== undefined) validateValue(props.value);
+  if (props.value !== undefined) validateItemValue(props.value, "RadioGroup");
   if (props.enabled !== undefined && typeof props.enabled !== "boolean")
     throw new TypeError("RadioGroup enabled must be a boolean");
   const orientation =
@@ -131,7 +120,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
       "RadioGroup orientation must be horizontal or vertical",
     );
   const items = useMemo(() => parseItems(props.children), [props.children]);
-  const color = props.color ?? "#007AFF";
+  const color = props.color ?? AppKitColor.ACCENT;
   return createElement(
     View,
     {

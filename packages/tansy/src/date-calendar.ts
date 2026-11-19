@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import {
   civilFromDays,
   daysFromCivil,
@@ -20,7 +21,7 @@ import { createEnvironmentStore } from "./environment.js";
 import { useLocale } from "./locale.js";
 import { RootPortalContext } from "./modal.js";
 import type { KeyEvent, Locale } from "./protocol.js";
-import type { AnchorToken, HostProps } from "./shadow-tree.js";
+import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
 
 /** Options of the inline month calendar. */
@@ -223,7 +224,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     textAlign: "end",
   },
-  ring: { borderColor: "#99caff" },
+  ring: { borderColor: AppKitColor.FOCUS_RING },
   dimmed: { opacity: 0.5 },
 });
 
@@ -669,8 +670,6 @@ export interface CalendarFieldSpec {
   onChange: ((value: string) => void) | undefined;
 }
 
-const newToken = (): AnchorToken => ({ target: null });
-
 /**
  * Internal: DatePicker's field with `calendarOverlay`. Native holds a controlled
  * Stepper so a day click can request its value; an uncontrolled picker keeps the
@@ -691,7 +690,7 @@ export function CalendarField(spec: CalendarFieldSpec): ReactNode {
   const controlled = stepper.value !== undefined;
   const [local, setLocal] = useState(spec.days);
   const [popup, setPopup] = useState({ open: false, serial: 0 });
-  const [token] = useState(newToken);
+  const [token] = useState(newAnchorToken);
   const portal = useContext(RootPortalContext);
   if (!portal)
     throw new Error(

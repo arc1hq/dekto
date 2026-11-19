@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import type { LayerAnimation } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import { StyleSheet } from "./style.js";
@@ -59,7 +60,7 @@ export interface ModalProps {
 // readable with no app colour.
 const layerStyles = StyleSheet.create({
   light: { backgroundColor: "#ffffff" },
-  dark: { backgroundColor: "#1e1e1e" },
+  dark: { backgroundColor: AppKitColor.BACKGROUND_DARK },
 });
 
 /**
