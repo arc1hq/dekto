@@ -1,14 +1,39 @@
 # Tansy
 
-Tansy is a pre-alpha framework for native desktop apps written in React and TypeScript.
-The Rust runner evaluates a classic JS bundle on its own thread and renders the retained tree in a GPUI window.
-The counter demonstrates React state updates from native clicks; the stall example deliberately blocks JS while the native window continues drawing.
-Bundles are local files today; over-the-air delivery is not implemented.
+Native desktop apps in React and TypeScript, drawn on the GPU by
+[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Pre-alpha.
 
-Install Node 24, pnpm 10 and rustup, then run `pnpm install` and `pnpm check`.
-Run `pnpm counter` or `pnpm stall` to build both bundles and launch the selected example with the release runner.
-The runner also accepts `--title`, `--width`, `--height` and `--timings` after the bundle path.
-Unix requires a 4 MiB main-thread stack (the default macOS and Linux limits pass); the runner checks the process soft stack limit with `getrlimit(RLIMIT_STACK)` before opening a window. This checks the process budget, not the remaining stack or a custom embedding thread’s stack.
-Windows builds reserve 8 MiB at link time.
-See [the protocol](docs/protocol.md), [host contract](docs/host.md) and
-[host APIs for app developers](docs/host-apis.md).
+React runs in QuickJS on its own thread. Each commit becomes one batch of ops that a
+Rust-owned node tree applies atomically. GPUI draws that tree, and hover, scrolling,
+animation and list virtualisation run in Rust without calling JS on each frame. UI and app
+logic ship as a JS bundle, built for over-the-air updates (not implemented yet: bundles
+are local files today).
+
+## Run
+
+Requires Node 24, pnpm 10 and rustup.
+
+```sh
+pnpm install
+pnpm gallery   # also: pnpm counter, pnpm stall
+pnpm check     # formatting, lints, type checks and all tests
+```
+
+The runner takes `--title`, `--width`, `--height` and `--timings` after the bundle path.
+
+## Layout
+
+| Path                  | Role                                                       |
+| --------------------- | ---------------------------------------------------------- |
+| `crates/tansy-core`   | Node tree, op protocol, atomic apply                       |
+| `crates/tansy-gpui`   | The only crate that depends on GPUI                        |
+| `crates/tansy-js`     | The only crate that depends on QuickJS; owns the JS thread |
+| `crates/tansy-runner` | The binary that wires them together                        |
+| `packages/tansy`      | React reconciler and components                            |
+
+Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
+[host APIs](docs/host-apis.md).
+
+## License
+
+[Apache-2.0](LICENSE)
