@@ -316,8 +316,8 @@ crates/tansy-gpui/
     <family>/tests.rs            gate tests that need that module's private items
 ```
 
-The first three rules below hold in every crate of the workspace; `src/tests/`,
-`src/test_support/` and `TestWindow` are tansy-gpui's.
+The first three rules below hold in every crate of the workspace; the window tests in
+`src/tests/`, `src/test_support/` and `TestWindow` are tansy-gpui's.
 
 - A test that needs a module's private items lives in `<module>/tests.rs` or
   `<module>/<topic>_tests.rs`, declared `#[cfg(test)] mod tests;` or

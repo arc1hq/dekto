@@ -23,7 +23,7 @@ adding or removing a public name edits that list in the same change.
 No limit is part of the app contract. Two that apps can reach: accessibility text
 (label, hint, tooltip, value text) is at most 4096 UTF-8 bytes and TextInput text at
 most 1 MiB. Neither is checked in JS; a longer value fails the commit's native decode,
-which stops the session. Most other prop limits throw a JS error at render, and
+which stops the session. Many other prop limits throw a JS error at render, and
 services reject an oversized request with `too_large`.
 
 ## Appearance and window dimensions
