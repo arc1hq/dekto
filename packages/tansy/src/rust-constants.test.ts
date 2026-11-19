@@ -1,0 +1,519 @@
+import { describe, expect, test } from "vitest";
+import { FIRST_DAY, LAST_DAY } from "./date-iso.js";
+import type { Batch } from "./protocol.js";
+import * as protocol from "./protocol.js";
+import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  type ConstantValue,
+  readPackageConstant,
+  readRustConstant,
+  readRustDefault,
+  rustConstant,
+  rustDefaultField,
+  typescriptConstant,
+} from "./rust-constants.test-helper.js";
+import { clampStepper, snapSlider } from "./shadow-tree.js";
+import { MAX_LAYOUT_POINTS } from "./style.js";
+
+// Every TypeScript wire limit and wire default that mirrors a Rust constant, pinned
+// to the Rust declaration. The Rust side is read from source, so a changed, renamed
+// or removed Rust constant fails here by name. The JS accent colour is pinned by
+// controls.test.ts ("the JS accent equals the native Slider default fill colour").
+
+const CORE = "crates/tansy-core/src";
+
+/** One TypeScript value and the Rust declaration it mirrors. */
+interface Pin {
+  readonly typescript: string;
+  /** Read inside the test, so a renamed TypeScript constant fails its own row. */
+  readonly value: () => ConstantValue;
+  readonly rust: { readonly file: string; readonly name: string };
+}
+
+const pin = (
+  typescript: string,
+  value: () => ConstantValue,
+  file: string,
+  name: string = typescript,
+): Pin => ({ typescript, value, rust: { file: `${CORE}/${file}`, name } });
+
+/** `protocol.ts` exports, keyed by export name; every `MAX_*` export must appear. */
+const PROTOCOL_PINS: readonly Pin[] = [
+  pin("PROTOCOL_VERSION", () => protocol.PROTOCOL_VERSION, "lib.rs"),
+  pin("MAX_SLIDER_NUMBER", () => protocol.MAX_SLIDER_NUMBER, "slider.rs"),
+  pin(
+    "MAX_TRANSITION_DURATION_MS",
+    () => protocol.MAX_TRANSITION_DURATION_MS,
+    "values.rs",
+  ),
+  pin(
+    "MAX_ACCESSIBILITY_TEXT_BYTES",
+    () => protocol.MAX_ACCESSIBILITY_TEXT_BYTES,
+    "accessibility.rs",
+  ),
+  pin(
+    "MAX_LIST_METADATA_ENTRIES",
+    () => protocol.MAX_LIST_METADATA_ENTRIES,
+    "list.rs",
+  ),
+  pin(
+    "MAX_BATCH_LIST_METADATA_ENTRIES",
+    () => protocol.MAX_BATCH_LIST_METADATA_ENTRIES,
+    "list.rs",
+  ),
+  pin(
+    "MAX_TOTAL_LIST_METADATA_ENTRIES",
+    () => protocol.MAX_TOTAL_LIST_METADATA_ENTRIES,
+    "list.rs",
+  ),
+  pin(
+    "MAX_IMAGE_PATH_BYTES",
+    () => protocol.MAX_IMAGE_PATH_BYTES,
+    "protocol.rs",
+  ),
+  pin(
+    "MAX_IMAGE_DATA_BYTES",
+    () => protocol.MAX_IMAGE_DATA_BYTES,
+    "protocol.rs",
+  ),
+  pin(
+    "MAX_BATCH_IMAGE_BYTES",
+    () => protocol.MAX_BATCH_IMAGE_BYTES,
+    "protocol.rs",
+  ),
+  pin(
+    "MAX_TOTAL_IMAGE_BYTES",
+    () => protocol.MAX_TOTAL_IMAGE_BYTES,
+    "protocol.rs",
+  ),
+  pin("MAX_REQUEST_ROWS", () => protocol.MAX_REQUEST_ROWS, "list.rs"),
+  pin("MAX_DROP_FILES", () => protocol.MAX_DROP_FILES, "protocol.rs"),
+  pin("MAX_DROP_NAME_BYTES", () => protocol.MAX_DROP_NAME_BYTES, "protocol.rs"),
+  pin("MAX_DROP_PATH_BYTES", () => protocol.MAX_DROP_PATH_BYTES, "protocol.rs"),
+  pin("MAX_DROP_BYTES", () => protocol.MAX_DROP_BYTES, "protocol.rs"),
+  pin("MAX_DROP_HANDLES", () => protocol.MAX_DROP_HANDLES, "protocol.rs"),
+  pin("MAX_TABLE_COLUMN", () => protocol.MAX_TABLE_COLUMN, "table.rs"),
+  pin("MAX_KEY_BYTES", () => protocol.MAX_KEY_BYTES, "lib.rs"),
+  pin("MAX_TEXT_BYTES", () => protocol.MAX_TEXT_BYTES, "tree.rs"),
+  pin("MAX_LIST_COUNT", () => protocol.MAX_LIST_COUNT, "list.rs"),
+  pin("MAX_LIST_RUNS", () => protocol.MAX_LIST_RUNS, "list.rs"),
+  pin("MAX_LIST_SPLICES", () => protocol.MAX_LIST_SPLICES, "list.rs"),
+  pin("MAX_CLIPBOARD_BYTES", () => protocol.MAX_CLIPBOARD_BYTES, "host_api.rs"),
+  pin("MAX_URL_BYTES", () => protocol.MAX_URL_BYTES, "host_api.rs"),
+  pin("MAX_SELECTION_RANGES", () => protocol.MAX_SELECTION_RANGES, "list.rs"),
+  pin("MAX_SPLIT_PANES", () => protocol.MAX_SPLIT_PANES, "split.rs"),
+  pin("MAX_SPLIT_THICKNESS", () => protocol.MAX_SPLIT_THICKNESS, "split.rs"),
+];
+
+/**
+ * Other modules' constants. Exported ones are imported; module-private ones are
+ * read from source by name (see `readPackageConstant`), so a move between modules
+ * keeps the pin and a rename fails it.
+ */
+const PACKAGE_PINS: readonly Pin[] = [
+  pin("date-iso FIRST_DAY", () => FIRST_DAY, "civil.rs", "MIN_DAY"),
+  pin("date-iso LAST_DAY", () => LAST_DAY, "civil.rs", "MAX_DAY"),
+  pin(
+    "style MAX_LAYOUT_POINTS",
+    () => MAX_LAYOUT_POINTS,
+    "values.rs",
+    "MAX_MAGNITUDE",
+  ),
+  // Popover anchor points and offsets decode as `Finite`/`NonNegative`.
+  pin(
+    "menu MAX_POINTS",
+    () => readPackageConstant("MAX_POINTS"),
+    "values.rs",
+    "MAX_MAGNITUDE",
+  ),
+  // Picker truncates its accessibility value to the wire's accessibility text cap.
+  pin(
+    "picker MAX_VALUE_BYTES",
+    () => readPackageConstant("MAX_VALUE_BYTES"),
+    "accessibility.rs",
+    "MAX_ACCESSIBILITY_TEXT_BYTES",
+  ),
+  pin(
+    "outline-source MAX_ITEMS",
+    () => readPackageConstant("MAX_ITEMS"),
+    "list.rs",
+    "MAX_LIST_COUNT",
+  ),
+  pin(
+    "outline-source MAX_DEPTH",
+    () => readPackageConstant("MAX_DEPTH"),
+    "outline.rs",
+    "MAX_OUTLINE_LEVEL",
+  ),
+  pin(
+    "table HOLDING_PRIORITY",
+    () => readPackageConstant("HOLDING_PRIORITY"),
+    "split.rs",
+    "DEFAULT_SPLIT_PRIORITY",
+  ),
+];
+
+describe("TypeScript wire limits equal the Rust constants they mirror", () => {
+  test("every protocol.ts MAX_* export has a pin, and every pin names an export", () => {
+    const exported = Object.keys(protocol).filter(
+      (name) => name.startsWith("MAX_") || name === "PROTOCOL_VERSION",
+    );
+    const pinned = PROTOCOL_PINS.map(({ typescript }) => typescript);
+    expect([...pinned].sort()).toEqual([...exported].sort());
+    expect(new Set(pinned).size).toBe(pinned.length);
+  });
+
+  // A loop rather than test.each: `$label` interpolation truncates long names.
+  for (const { typescript, value, rust } of [...PROTOCOL_PINS, ...PACKAGE_PINS])
+    test(`${typescript} = ${rust.name} (${rust.file})`, () => {
+      expect(value()).toEqual(readRustConstant(rust.file, rust.name));
+    });
+});
+
+// Defaults and bounds that live in parameters, guards or comparisons rather than in
+// named constants are pinned through what the code does with the Rust value.
+const source = `import React from 'react';
+import {createRoot, Slider, SplitView, Stepper, Text} from './src/index.ts';
+const root = createRoot(0);
+const h = React.createElement;
+globalThis.api = {
+  slider() { root.render(h(Slider)) },
+  stepper() { root.render(h(Stepper)) },
+  split(props, pane) {
+    root.render(h(SplitView, props, h(SplitView.Pane, {id: 'a', ...pane}, h(Text, null, 'a'))));
+  },
+  declared(split) { root.render(h('View', {split})) },
+  declaredPane(splitPane) {
+    root.render(h('View', {split: {}}, h('View', {splitPane, splitPaneHandle: {id: 'a', collapsed: false, binding: null}})));
+  },
+  focusGroup(focusGroup) { root.render(h('View', {focusGroup})) },
+};`;
+
+const script = await compile(source);
+
+type Props = Record<string, unknown>;
+
+interface Api {
+  slider(): void;
+  stepper(): void;
+  split(props: Props, pane: Props): void;
+  declared(split: Props): void;
+  declaredPane(splitPane: Props): void;
+  focusGroup(focusGroup: Props): void;
+}
+
+function realm() {
+  const realm = createRealm(script, {
+    caught: "errors",
+    environmentService: true,
+    settle: true,
+  });
+  const api = realm.globals.api as Api;
+  return {
+    batches: realm.batches,
+    errors: realm.errors,
+    run(call: (api: Api) => void) {
+      call(api);
+      realm.drain();
+    },
+  };
+}
+
+/** The payloads of the nodes a batch creates with kind `kind`. */
+function createdKinds(batch: Batch | undefined, kind: string): Props[] {
+  return (batch?.ops ?? []).flatMap((op) => {
+    const payload =
+      op.op === "create" ? (op.kind as Record<string, unknown>)[kind] : null;
+    return typeof payload === "object" && payload !== null
+      ? [payload as Props]
+      : [];
+  });
+}
+
+/** The one payload under `kind` that declares `field`, or the one `kind` node. */
+function created(batch: Batch | undefined, kind: string, field?: string) {
+  const matches = createdKinds(batch, kind).filter(
+    (props) => field === undefined || field in props,
+  );
+  expect(matches).toHaveLength(1);
+  const [match] = matches;
+  if (match === undefined) throw new Error(`no created ${kind}`);
+  return field === undefined ? match : (match[field] as Props);
+}
+
+const rustNumber = (name: string, file = "split.rs") => {
+  const value = readRustConstant(`${CORE}/${file}`, name);
+  if (typeof value !== "number") throw new Error(`${name} is not a number`);
+  return value;
+};
+
+/** The Rust split divider default as `[r, g, b, a]`, and the colour one alpha step off. */
+function rustDividerColor() {
+  const color = readRustConstant(`${CORE}/split.rs`, "DEFAULT_DIVIDER_COLOR");
+  if (typeof color === "number") throw new Error("expected a Color literal");
+  const { r, g, b, a } = color;
+  if (r === undefined || g === undefined || b === undefined || a === undefined)
+    throw new Error("Color literal lacks a channel");
+  return { channels: [r, g, b, a], shifted: [r, g, b, a + 1] };
+}
+
+const hex = (channels: readonly number[]) =>
+  `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+
+describe("TypeScript wire defaults equal the Rust defaults they mirror", () => {
+  for (const { component, type, file } of [
+    { component: "slider", type: "SliderProps", file: "slider.rs" },
+    { component: "stepper", type: "StepperProps", file: "stepper.rs" },
+  ] as const)
+    test(`a ${component} without props sends Rust's ${type}::default() range`, () => {
+      const runtime = realm();
+      runtime.run((api) => api[component]());
+      expect(runtime.errors).toEqual([]);
+      const declared = created(runtime.batches[0], component);
+      for (const field of ["min", "max", "step"])
+        expect({ field, value: declared[field] }).toEqual({
+          field,
+          value: readRustDefault(`${CORE}/${file}`, type, field),
+        });
+    });
+
+  test("the shadow tree reads an absent slider or stepper range as Rust's default", () => {
+    const slider = (field: string) =>
+      readRustDefault(`${CORE}/slider.rs`, "SliderProps", field);
+    const stepper = (field: string) =>
+      readRustDefault(`${CORE}/stepper.rs`, "StepperProps", field);
+    // Out-of-range requests clamp to the default bounds; with the default step a
+    // slider value between them is kept as is (step 0 is continuous).
+    expect(slider("step")).toBe(0);
+    const inside = (slider("min") + slider("max")) / 3;
+    expect([
+      snapSlider({}, -1e9),
+      snapSlider({}, 1e9),
+      snapSlider({}, inside),
+    ]).toEqual([slider("min"), slider("max"), inside]);
+    expect([clampStepper({}, -1e9), clampStepper({}, 1e9)]).toEqual([
+      stepper("min"),
+      stepper("max"),
+    ]);
+  });
+
+  test("a SplitView in the light scheme omits Rust's split defaults", () => {
+    const { channels, shifted } = rustDividerColor();
+    const thickness = rustNumber("SplitThickness::DEFAULT");
+    const splits = [
+      {},
+      { dividerColor: hex(channels), dividerThickness: thickness },
+      { dividerColor: hex(shifted), dividerThickness: thickness + 1 },
+    ].map((props) => {
+      const runtime = realm();
+      runtime.run((api) => api.split(props, {}));
+      expect(runtime.errors).toEqual([]);
+      return created(runtime.batches[0], "view", "split");
+    });
+    expect(splits).toEqual([
+      {},
+      {},
+      { divider_color: shifted, thickness: thickness + 1 },
+    ]);
+  });
+
+  test("an absent split field compares equal to its Rust default", () => {
+    const { channels, shifted } = rustDividerColor();
+    const thickness = rustNumber("SplitThickness::DEFAULT");
+    for (const [same, different] of [
+      [{ divider_color: channels }, { divider_color: shifted }],
+      [{ thickness }, { thickness: thickness + 1 }],
+    ]) {
+      const runtime = realm();
+      runtime.run((api) => api.declared({}));
+      runtime.run((api) => api.declared({ ...same }));
+      expect(runtime.batches).toHaveLength(1);
+      runtime.run((api) => api.declared({ ...different }));
+      expect(runtime.batches).toHaveLength(2);
+    }
+  });
+
+  test("an absent split_pane priority compares equal to Rust's DEFAULT_SPLIT_PRIORITY", () => {
+    const priority = rustNumber("DEFAULT_SPLIT_PRIORITY");
+    const runtime = realm();
+    runtime.run((api) => api.declaredPane({}));
+    runtime.run((api) => api.declaredPane({ priority }));
+    expect(runtime.errors).toEqual([]);
+    expect(runtime.batches).toHaveLength(1);
+    runtime.run((api) => api.declaredPane({ priority: priority + 1 }));
+    expect(runtime.batches).toHaveLength(2);
+  });
+
+  test("a pane at Rust's DEFAULT_SPLIT_PRIORITY omits priority; the bounds are Rust's", () => {
+    const minimum = rustNumber("MIN_SPLIT_PRIORITY");
+    const maximum = rustNumber("MAX_SPLIT_PRIORITY");
+    const priorities = [
+      rustNumber("DEFAULT_SPLIT_PRIORITY"),
+      minimum,
+      maximum,
+    ].map((holdingPriority) => {
+      const runtime = realm();
+      runtime.run((api) => api.split({}, { holdingPriority }));
+      expect(runtime.errors).toEqual([]);
+      return created(runtime.batches[0], "view", "split_pane").priority;
+    });
+    expect(priorities).toEqual([undefined, minimum, maximum]);
+    for (const holdingPriority of [minimum - 1, maximum + 1]) {
+      const runtime = realm();
+      runtime.run((api) => api.split({}, { holdingPriority }));
+      expect(runtime.batches).toHaveLength(0);
+      expect(runtime.errors.flat().join(" ")).toContain(
+        "SplitView holdingPriority must be an integer",
+      );
+    }
+  });
+
+  test("focusGroup columns accepts Rust's MAX_FOCUS_GROUP_COLUMNS and no more", () => {
+    const maximum = rustNumber("MAX_FOCUS_GROUP_COLUMNS", "protocol.rs");
+    const accepted = realm();
+    accepted.run((api) => api.focusGroup({ columns: maximum }));
+    expect(accepted.errors).toEqual([]);
+    expect(created(accepted.batches[0], "view", "focus_group").columns).toBe(
+      maximum,
+    );
+    const rejected = realm();
+    rejected.run((api) => api.focusGroup({ columns: maximum + 1 }));
+    expect(rejected.batches).toHaveLength(0);
+    expect(rejected.errors.flat().join(" ")).toContain(
+      "Invalid focusGroup declaration",
+    );
+  });
+});
+
+describe("the constant reader evaluates a whitelisted grammar and fails by name", () => {
+  test.each([
+    ["1 << 24", 16_777_216],
+    ["256 * 1024", 262_144],
+    ["1_048_576", 1_048_576],
+    ["u32::MAX", 4_294_967_295],
+    ["i32::MIN", -2_147_483_648],
+    ["9_007_199_254_740_991.0", Number.MAX_SAFE_INTEGER],
+    ["64.0_f64", 64],
+    ["-719_162", -719_162],
+    ["0x10 + 0b11", 19],
+    ["7 / 2", 3],
+    ["7.0 / 2.0", 3.5],
+    ["(1 + 2) * 3 - 4 % 3", 8],
+    ["1 << 4 + 1", 32],
+    ["10 >> 1", 5],
+    ["(8 * 1024 * 1024usize).div_ceil(3) * 4", 11_184_812],
+    ['"data:image/jpeg;base64,".len() + 1', 24],
+    ['"é".len()', 2],
+    ["255 as u32 as f64", 255],
+    ["/* why */ 4096 // cap\n", 4096],
+  ])("%j = %d", (expression, expected) => {
+    expect(
+      rustConstant(`pub const X: usize =\n    ${expression};\n`, "X", "test"),
+    ).toBe(expected);
+  });
+
+  test("struct literals evaluate to their numeric fields", () => {
+    const source = `impl SliderProps {
+    /// Doc.
+    pub const DEFAULT_FILL_COLOR: crate::Color = crate::Color {
+        r: 0,
+        g: 122,
+        b: 255,
+        a: 255,
+    };
+}`;
+    expect(rustConstant(source, "DEFAULT_FILL_COLOR", "test")).toEqual({
+      r: 0,
+      g: 122,
+      b: 255,
+      a: 255,
+    });
+  });
+
+  test("impl Default fields evaluate; the impl and the field must be unique", () => {
+    const source = `impl Default for StepperProps {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 59.0,
+            step: 1.0,
+        }
+    }
+}
+
+impl Default for Other {
+    fn default() -> Self {
+        Self { max: 9.0 }
+    }
+}`;
+    expect(rustDefaultField(source, "StepperProps", "max", "t")).toBe(59);
+    expect(() =>
+      rustDefaultField(source, "StepperProps", "wraps", "t"),
+    ).toThrow(
+      "expected one `wraps:` in `impl Default for StepperProps` in t, found 0",
+    );
+    expect(() => rustDefaultField(source, "Missing", "max", "t")).toThrow(
+      "expected one `impl Default for Missing` in t, found 0",
+    );
+  });
+
+  test("TypeScript declarations allow `**` and `.length`, not Rust forms", () => {
+    expect(typescriptConstant("const X = 2 ** 24;", "X", "t")).toBe(16_777_216);
+    expect(typescriptConstant("export const X = 7 / 2;", "X", "t")).toBe(3.5);
+    expect(
+      typescriptConstant('const X: number = "data:".length + 1;', "X", "t"),
+    ).toBe(6);
+    expect(() => typescriptConstant("const X = 4usize;", "X", "t")).toThrow(
+      "X in t: type suffix in 4usize",
+    );
+    expect(() => rustConstant("const X: u32 = 2 ** 4;", "X", "t")).toThrow(
+      "X in t: unexpected `*`",
+    );
+  });
+
+  test.each([
+    ["const Y: usize = 1;", "expected one Rust declaration of X in t, found 0"],
+    [
+      "const X: usize = 1;\nconst X: usize = 2;",
+      "expected one Rust declaration of X in t, found 2",
+    ],
+    [
+      "/// const X: usize = 1;",
+      "expected one Rust declaration of X in t, found 0",
+    ],
+    [
+      "const X: usize = 2 * MAX_NODES;",
+      "X in t: references `MAX_NODES`; only literal expressions are supported",
+    ],
+    [
+      "const X: usize = Duration::from_millis(100);",
+      "X in t: references `Duration::from_millis`; only literal expressions are supported",
+    ],
+    ["const X: u64 = u64::MAX;", "X in t: u64::MAX is not a safe integer"],
+    [
+      "const X: u64 = 9_007_199_254_740_992;",
+      "X in t: literal 9_007_199_254_740_992 is outside exact arithmetic",
+    ],
+    [
+      "const X: u64 = 1 << 53;",
+      "X in t: 9007199254740992 is outside exact arithmetic",
+    ],
+    ["const X: u32 = 1 / 0;", "X in t: division by zero"],
+    ["const X: u32 = 1 + 2 3;", "X in t: expected `;`, found number 3"],
+    ["const X: u32 = 300 as u8;", "X in t: `as u8` would change 300"],
+    ["const X: u8 = -1 as u8;", "X in t: `as u8` would change -1"],
+    ["const X: u32 = 1.5 << 2;", "X in t: `<<` on a float"],
+    ['const X: &str = "a";', "X in t: evaluates to a string"],
+    ['const X: &str = "\\n".len();', "X in t: escapes in string literals"],
+    ["const X: u32 = 1", "X in t: unexpected end of source"],
+    ["const X: u32 = 1 + #;", 'X in t: unsupported character "#"'],
+  ])("%j fails: %s", (source, message) => {
+    expect(() => rustConstant(source, "X", "t")).toThrow(message);
+  });
+
+  test("a module-private TypeScript constant must be declared exactly once", () => {
+    expect(() => readPackageConstant("NO_SUCH_CONSTANT")).toThrow(
+      "expected one TypeScript declaration of NO_SUCH_CONSTANT in packages/tansy/src, found 0",
+    );
+  });
+});
