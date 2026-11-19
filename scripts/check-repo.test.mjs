@@ -1,0 +1,600 @@
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  checkAgentsLayout,
+  checkCrateBoundaries,
+  checkDuplicateHelpers,
+  checkFileSizes,
+  checkHeadingStageIds,
+  checkLineCitations,
+  checkLinks,
+  checkProtocolVersion,
+  checkStageIdsResolve,
+  countStageTags,
+  DUPLICATES_FAIL,
+  FILE_SIZE_LIMIT,
+  lexRust,
+  lineCount,
+  runChecks,
+  slug,
+} from "./check-repo.mjs";
+
+// IDs that resolve nowhere, assembled at run time so this file never cites them
+// itself: check-repo searches every code file for stage IDs.
+const UNKNOWN = ["ZZ", "9"].join("-");
+const OTHER = ["QQ", "1"].join("-");
+const GONE = ["NO", "SUCH"].join("-");
+
+// The smallest tree every check accepts; each test changes one file of it.
+const GOOD = {
+  "AGENTS.md": [
+    "# Rules",
+    "",
+    "## Layout",
+    "",
+    "```",
+    "crates/tansy-core     core",
+    "crates/tansy-gpui     the only crate that names gpui",
+    "crates/tansy-js       the only crate that names rquickjs",
+    "docs/decisions/       decision records",
+    "docs/protocol.md      the contract",
+    "```",
+    "",
+  ].join("\n"),
+  "crates/tansy-core/Cargo.toml":
+    '[package]\nname = "tansy-core"\n\n[dependencies]\nserde.workspace = true\n',
+  "crates/tansy-core/src/lib.rs":
+    "//! The core (CUA-4).\npub const PROTOCOL_VERSION: u32 = 3;\n",
+  "crates/tansy-core/tests/tree.rs": "#[test]\nfn builds() {}\n",
+  "crates/tansy-gpui/Cargo.toml":
+    '[package]\nname = "tansy-gpui"\n\n[dependencies]\ngpui.workspace = true\n',
+  "crates/tansy-gpui/src/lib.rs": "use gpui::Window;\n",
+  "crates/tansy-js/Cargo.toml":
+    '[package]\nname = "tansy-js"\n\n[dependencies]\nrquickjs.workspace = true\n',
+  "crates/tansy-js/src/lib.rs": "use rquickjs::Runtime;\n",
+  "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
+  "docs/protocol.md": [
+    "# Tansy protocol version 3",
+    "",
+    "See [Versions](#versions) and [the ADR](decisions/CUA-4.md#context).",
+    "",
+    "## Versions",
+    "",
+    "| version | adds |",
+    "| ------- | ---- |",
+    "| 2       | a    |",
+    "| 3       | b    |",
+    "",
+  ].join("\n"),
+};
+
+const ALLOW = {
+  fileSize: {},
+  duplicates: [],
+  notStageIds: ["UTF-8"],
+  layoutPending: [],
+};
+
+function repoOf(files) {
+  return {
+    paths: Object.keys(files).sort(),
+    read(path) {
+      const text = files[path];
+      if (text === undefined) throw new Error(`test repo has no ${path}`);
+      return text;
+    },
+  };
+}
+
+function withFiles(changes) {
+  return repoOf({ ...GOOD, ...changes });
+}
+
+function lines(count) {
+  return "x\n".repeat(count);
+}
+
+describe("the good tree", () => {
+  it("passes every check", () => {
+    for (const result of runChecks(repoOf(GOOD), ALLOW)) {
+      expect(result.errors, result.name).toEqual([]);
+    }
+  });
+
+  it("fails every check that has nothing to examine", () => {
+    const empty = repoOf({});
+    const failing = runChecks(empty, ALLOW)
+      .filter((result) => result.errors.length > 0)
+      .map((result) => result.name);
+    expect(failing).toEqual([
+      "protocol version",
+      "line citations",
+      "links",
+      "stage IDs resolve",
+      "AGENTS.md layout",
+      "crate boundaries",
+      "file sizes",
+      "duplicate test helpers",
+    ]);
+  });
+});
+
+describe("protocol version", () => {
+  it("fails when the title names another version", () => {
+    const doc = GOOD["docs/protocol.md"].replace("version 3", "version 2");
+    expect(
+      checkProtocolVersion(withFiles({ "docs/protocol.md": doc })).errors,
+    ).toEqual([
+      'docs/protocol.md:1: the title must be "# Tansy protocol version 3" (PROTOCOL_VERSION in crates/tansy-core/src/lib.rs)',
+    ]);
+  });
+
+  it("fails when the version table lacks the current row", () => {
+    const doc = GOOD["docs/protocol.md"].replace("| 3       | b    |\n", "");
+    expect(
+      checkProtocolVersion(withFiles({ "docs/protocol.md": doc })).errors,
+    ).toEqual([
+      "docs/protocol.md:9: the version table ends at 2; add the row for PROTOCOL_VERSION 3",
+    ]);
+  });
+
+  it("fails when a table row is skipped", () => {
+    const doc = GOOD["docs/protocol.md"].replace("| 2 ", "| 1 ");
+    expect(
+      checkProtocolVersion(withFiles({ "docs/protocol.md": doc })).errors,
+    ).toEqual([
+      "docs/protocol.md:10: version table row 3 follows 1; rows must count up by one",
+    ]);
+  });
+
+  it("fails when the constant or the table cannot be found", () => {
+    const noConstant = withFiles({
+      "crates/tansy-core/src/lib.rs": "//! The core (CUA-4).\n",
+    });
+    expect(checkProtocolVersion(noConstant).errors[0]).toMatch(
+      /^crates\/tansy-core\/src\/lib\.rs: no `pub const PROTOCOL_VERSION/,
+    );
+    const noTable = withFiles({
+      "docs/protocol.md": "# Tansy protocol version 3\n",
+    });
+    expect(checkProtocolVersion(noTable).errors).toEqual([
+      'docs/protocol.md: no "## Versions" table with one "| N | ..." row per version',
+    ]);
+  });
+});
+
+describe("line citations", () => {
+  it("fails on a Tansy file cited by line, with or without crates/", () => {
+    const repo = withFiles({
+      "docs/notes.md":
+        "See crates/tansy-gpui/src/retained/paint.rs:120.\nAnd `tansy-core/src/tree.rs:9`.\n",
+    });
+    expect(checkLineCitations(repo).errors).toEqual([
+      "docs/notes.md:1: crates/tansy-gpui/src/retained/paint.rs:120 cites Tansy code by line number; cite the symbol (`crate::module::Item`) instead",
+      "docs/notes.md:2: tansy-core/src/tree.rs:9 cites Tansy code by line number; cite the symbol (`crate::module::Item`) instead",
+    ]);
+  });
+
+  it("allows pinned Zed and registry citations and Tansy files without a line", () => {
+    const repo = withFiles({
+      "docs/notes.md":
+        "crates/gpui/src/window.rs:4461, accesskit-0.24.1/src/lib.rs:10, crates/tansy-core/src/tree.rs\n",
+    });
+    expect(checkLineCitations(repo).errors).toEqual([]);
+  });
+
+  it("fails on TypeScript sources cited by line", () => {
+    const repo = withFiles({
+      "README.md": "packages/tansy/src/op-emitter.ts:300\n",
+    });
+    expect(checkLineCitations(repo).errors).toHaveLength(1);
+  });
+});
+
+describe("heading stage IDs", () => {
+  it("fails on a stage ID in a heading", () => {
+    const repo = withFiles({
+      "docs/notes.md": "# Notes\n\n## Toolbar (TB-0)\n",
+    });
+    expect(checkHeadingStageIds(repo, ALLOW).errors).toEqual([
+      "docs/notes.md:3: heading names stage ID TB-0; describe the topic and move the ID into the text (or an ADR in docs/decisions/)",
+    ]);
+  });
+
+  it("allows an ADR title naming its own ID, look-alikes and fenced lines", () => {
+    const repo = withFiles({
+      "docs/notes.md": "## UTF-8 offsets\n\n```\n# TB-0 in a fence\n```\n",
+    });
+    expect(checkHeadingStageIds(repo, ALLOW).errors).toEqual([]);
+  });
+
+  it("fails on an ADR's own ID below its title or another ID in its title", () => {
+    const repo = withFiles({
+      "docs/decisions/CUA-4.md": "# CUA-4: after TB-0\n\n## CUA-4 again\n",
+    });
+    expect(
+      checkHeadingStageIds(repo, ALLOW).errors.map((error) =>
+        error.split(":", 2).join(":"),
+      ),
+    ).toEqual(["docs/decisions/CUA-4.md:1", "docs/decisions/CUA-4.md:3"]);
+  });
+});
+
+describe("links", () => {
+  it("fails on a missing file", () => {
+    const repo = withFiles({ "docs/notes.md": "[gone](gone.md)\n" });
+    expect(checkLinks(repo).errors).toEqual([
+      "docs/notes.md:1: link gone.md points at docs/gone.md, which does not exist",
+    ]);
+  });
+
+  it("fails on a missing anchor", () => {
+    const repo = withFiles({
+      "docs/notes.md": "[x](protocol.md#nowhere)\n",
+    });
+    expect(checkLinks(repo).errors).toEqual([
+      "docs/notes.md:1: link protocol.md#nowhere: docs/protocol.md has no heading with anchor #nowhere",
+    ]);
+  });
+
+  it("fails on an anchor into a non-Markdown file and on a link out of the repo", () => {
+    const repo = withFiles({
+      "docs/notes.md":
+        "[a](../crates/tansy-core/src/lib.rs#L2) [b](../../outside.md)\n",
+    });
+    expect(checkLinks(repo).errors).toEqual([
+      "docs/notes.md:1: link ../crates/tansy-core/src/lib.rs#L2 has an anchor into a non-Markdown file; cite a symbol instead",
+      "docs/notes.md:1: link ../../outside.md points at ../outside.md, which does not exist",
+    ]);
+  });
+
+  it("follows GitHub slugs, duplicate suffixes, directories and reference links", () => {
+    const repo = withFiles({
+      "docs/notes.md": [
+        "## The `selected_style` merge",
+        "## Repeat",
+        "## Repeat",
+        "[a](#the-selected_style-merge) [b](#repeat-1) [c](decisions/) [d](https://example.com/x#y)",
+        "[ref]: protocol.md#versions",
+        "```",
+        "[ignored](nowhere.md)",
+        "```",
+        "",
+      ].join("\n"),
+    });
+    expect(checkLinks(repo).errors).toEqual([]);
+  });
+
+  it("matches GitHub's heading slug rules", () => {
+    expect(slug("`Select` on a selected cell: v49!")).toBe(
+      "select-on-a-selected-cell-v49",
+    );
+  });
+});
+
+describe("stage IDs resolve", () => {
+  it("fails on an ID cited in code and explained nowhere under docs/", () => {
+    const repo = withFiles({
+      "crates/tansy-core/src/tree.rs": `fn a() {}\n// See ${UNKNOWN}.\n`,
+    });
+    expect(checkStageIdsResolve(repo, ALLOW).errors).toEqual([
+      `crates/tansy-core/src/tree.rs:2: stage ID ${UNKNOWN} is cited in code but explained nowhere under docs/; add it to its component doc or the glossary in docs/decisions/README.md, or drop the citation`,
+    ]);
+  });
+
+  it("searches TOML comments and string literals too", () => {
+    const repo = withFiles({
+      "Cargo.toml": `[workspace]\nmembers = ["a"] # ${OTHER} note\n`,
+      "packages/tansy/src/a.test.ts": `import { test } from "vitest";\n\ntest("bezel (${UNKNOWN})", () => {});\n`,
+    });
+    expect(
+      checkStageIdsResolve(repo, ALLOW).errors.map(
+        (error) => error.split(": ", 1)[0],
+      ),
+    ).toEqual(["Cargo.toml:2", "packages/tansy/src/a.test.ts:3"]);
+  });
+
+  it("notes look-alike entries that no longer occur", () => {
+    const allow = { ...ALLOW, notStageIds: ["UTF-8", GONE] };
+    const result = checkStageIdsResolve(repoOf(GOOD), allow);
+    expect(result.errors).toEqual([]);
+    expect(result.notices).toEqual([
+      "scripts/check-repo.allow.json: notStageIds entry UTF-8 no longer occurs in code; remove it",
+      `scripts/check-repo.allow.json: notStageIds entry ${GONE} no longer occurs in code; remove it`,
+    ]);
+  });
+});
+
+describe("AGENTS.md layout", () => {
+  it("fails on a crate or docs entry the layout does not name", () => {
+    const repo = withFiles({
+      "crates/tansy-list/Cargo.toml": "[package]\n",
+      "docs/host.md": "# Host\n",
+    });
+    expect(checkAgentsLayout(repo, ALLOW).errors).toEqual([
+      "AGENTS.md: the Layout block must name crates/tansy-list; add a line for it",
+      "AGENTS.md: the Layout block must name docs/host.md; add a line for it",
+    ]);
+  });
+
+  it("only notes pending entries, and notes stale ones", () => {
+    const repo = withFiles({ "crates/tansy-list/Cargo.toml": "[package]\n" });
+    const result = checkAgentsLayout(repo, {
+      ...ALLOW,
+      layoutPending: ["crates/tansy-list", "docs/decisions/"],
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.notices).toEqual([
+      "AGENTS.md: Layout does not name crates/tansy-list yet (pending in scripts/check-repo.allow.json)",
+      "scripts/check-repo.allow.json: layoutPending entry docs/decisions is now in AGENTS.md; remove it",
+    ]);
+  });
+
+  it("fails when the Layout block is gone", () => {
+    const repo = withFiles({ "AGENTS.md": "# Rules\n" });
+    expect(checkAgentsLayout(repo, ALLOW).errors).toEqual([
+      'AGENTS.md: no "## Layout" heading followed by a fenced block',
+    ]);
+  });
+});
+
+describe("crate boundaries", () => {
+  it("fails when another manifest names gpui, even renamed or as a feature", () => {
+    const repo = withFiles({
+      "crates/tansy-core/Cargo.toml":
+        '[dependencies]\nui = { package = "gpui", version = "1" }\n\n[features]\nx = ["gpui_platform/test-support"]\n',
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([
+      "crates/tansy-core/Cargo.toml:2: gpui names GPUI outside crates/tansy-gpui (AGENTS.md invariant 4); route it through crates/tansy-gpui",
+      "crates/tansy-core/Cargo.toml:5: gpui_platform names GPUI outside crates/tansy-gpui (AGENTS.md invariant 4); route it through crates/tansy-gpui",
+    ]);
+  });
+
+  it("fails on rquickjs paths outside tansy-js and gpui paths outside tansy-gpui", () => {
+    const repo = withFiles({
+      "crates/tansy-gpui/src/js.rs": "fn f(_: rquickjs::Value) {}\n",
+      "crates/tansy-runner/Cargo.toml": '[dependencies]\nrquickjs = "0.14"\n',
+      "crates/tansy-runner/src/main.rs":
+        "extern crate gpui;\nfn main() { gpui::run(); }\n",
+    });
+    expect(
+      checkCrateBoundaries(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" names ")),
+      ),
+    ).toEqual([
+      "crates/tansy-gpui/src/js.rs:1: rquickjs::",
+      "crates/tansy-runner/Cargo.toml:2: rquickjs",
+      "crates/tansy-runner/src/main.rs:1: extern crate gpui",
+      "crates/tansy-runner/src/main.rs:2: gpui::",
+    ]);
+  });
+
+  it("allows tansy-gpui by name, tansy_gpui paths and manifest comments", () => {
+    const repo = withFiles({
+      "crates/tansy-runner/Cargo.toml":
+        '[dependencies]\ntansy-gpui = { path = "../tansy-gpui" } # wraps gpui\n',
+      "crates/tansy-runner/src/main.rs": "fn main() { tansy_gpui::run(); }\n",
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([]);
+  });
+});
+
+describe("file sizes", () => {
+  const limit = FILE_SIZE_LIMIT;
+
+  it("fails on an unlisted file over the limit and allows one at it", () => {
+    const repo = withFiles({
+      "crates/tansy-core/src/big.rs": lines(limit + 1),
+      "packages/tansy/src/edge.ts": lines(limit),
+    });
+    expect(checkFileSizes(repo, ALLOW).errors).toEqual([
+      `crates/tansy-core/src/big.rs: ${limit + 1} lines, over the ${limit}-line limit; split it (the allowlist in scripts/check-repo.allow.json is only for files that were already over)`,
+    ]);
+  });
+
+  it("fails when a listed file grows", () => {
+    const repo = withFiles({
+      "examples/gallery/src/index.tsx": lines(limit + 10),
+    });
+    const allow = {
+      ...ALLOW,
+      fileSize: { "examples/gallery/src/index.tsx": limit + 9 },
+    };
+    expect(checkFileSizes(repo, allow).errors).toEqual([
+      `examples/gallery/src/index.tsx: grew from ${limit + 9} to ${limit + 10} lines; listed files may only shrink, so move code out until it is at most ${limit + 9}`,
+    ]);
+  });
+
+  it("only notes a listed file that shrank, fell under the limit or went away", () => {
+    const repo = withFiles({
+      "crates/tansy-core/src/a.rs": lines(limit + 5),
+      "crates/tansy-core/src/b.rs": lines(10),
+    });
+    const allow = {
+      ...ALLOW,
+      fileSize: {
+        "crates/tansy-core/src/a.rs": limit + 8,
+        "crates/tansy-core/src/b.rs": limit + 8,
+        "crates/tansy-core/src/c.rs": limit + 8,
+      },
+    };
+    const result = checkFileSizes(repo, allow);
+    expect(result.errors).toEqual([]);
+    expect(result.notices).toEqual([
+      `crates/tansy-core/src/a.rs: shrank to ${limit + 5} lines; lower its entry in scripts/check-repo.allow.json from ${limit + 8}`,
+      "crates/tansy-core/src/b.rs: 10 lines, under the limit now; remove it from scripts/check-repo.allow.json",
+      "crates/tansy-core/src/c.rs: listed in scripts/check-repo.allow.json but gone; remove it",
+    ]);
+  });
+
+  it("counts lines the way wc -l does", () => {
+    expect([
+      lineCount(""),
+      lineCount("a"),
+      lineCount("a\n"),
+      lineCount("a\nb"),
+    ]).toEqual([0, 1, 1, 2]);
+  });
+});
+
+describe("duplicate test helpers", () => {
+  const rustHelper = (comment) =>
+    `// ${comment}\nfn id(raw: u32) -> NodeId {\n    // "}" in a comment\n    NodeId::new(raw, "{")\n}\n`;
+
+  it(`reports a helper copied into three test files${DUPLICATES_FAIL ? "" : " (report-only)"}`, () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/a.rs": rustHelper("one"),
+      "crates/tansy-core/tests/b.rs": rustHelper("two"),
+      "crates/tansy-gpui/src/tests/c.rs": `${rustHelper("three").replace("    NodeId", "NodeId")}`,
+      "crates/tansy-core/src/not_a_test.rs": rustHelper("four"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    const reported = DUPLICATES_FAIL ? result.errors : result.notices;
+    expect(reported).toEqual([
+      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/tests/c.rs); move it into a shared test-support module",
+    ]);
+  });
+
+  it("finds TypeScript functions across type annotations and template literals", () => {
+    const helper =
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is TypeScript source holding a template literal
+      "function realm(options: { a: number }): Promise<{ b: string }> {\n  return `${options.a}}`;\n}\n";
+    const repo = withFiles({
+      "packages/tansy/src/a.test.ts": helper,
+      "packages/tansy/src/b.test.ts": `// copy\n${helper}`,
+      "examples/gallery/src/c.test.tsx": helper.replace("  return", "return"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toHaveLength(1);
+    expect(result.summary).toMatch(
+      /^1 copied groups in 4 test files.*: realm×3$/,
+    );
+  });
+
+  it("does not report two copies, different bodies or allowlisted names", () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/a.rs": rustHelper("one"),
+      "crates/tansy-core/tests/b.rs": rustHelper("two"),
+      "crates/tansy-core/tests/c.rs": rustHelper("three").replace('"{"', '"["'),
+      "packages/tansy/src/a.test.ts": "function batch() { return 1; }\n",
+      "packages/tansy/src/b.test.ts": "function batch() { return 1; }\n",
+      "packages/tansy/src/c.test.ts": "function batch() { return 1; }\n",
+    });
+    const result = checkDuplicateHelpers(repo, {
+      ...ALLOW,
+      duplicates: ["batch"],
+    });
+    expect([...result.errors, ...result.notices]).toEqual([]);
+  });
+});
+
+describe("stage tags in comments", () => {
+  it("does not count IDs inside strings, raw strings, templates or regexes", () => {
+    const repo = withFiles({
+      "crates/tansy-core/src/tree.rs": `const A: &str = "// ${UNKNOWN}";\nconst B: &str = r#"/* ${UNKNOWN} */"#;\nfn c<'a>(x: &'a u8) -> char { '"' }\n// ${OTHER}\n`,
+      "packages/tansy/src/a.ts": `const a = \`x \${'}'} // ${UNKNOWN} \${\`/* ${UNKNOWN} */\`}\`;\nconst b = /\\/\\/ ${UNKNOWN}/;\n`,
+    });
+    expect(countStageTags(repo, ALLOW).summary).toBe(
+      "2 (report-only): crates/tansy-core 2",
+    );
+  });
+
+  it("counts IDs in comments by crate or package and never fails", () => {
+    const repo = withFiles({
+      "crates/tansy-gpui/src/a.rs":
+        '// CUA-4 and CUA-4, UTF-8 too\nconst A: &str = "CUA-4";\n',
+      "packages/tansy/src/a.ts": "// CUA-4\n",
+    });
+    const result = countStageTags(repo, ALLOW);
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toBe(
+      "4 (report-only): crates/tansy-gpui 2, crates/tansy-core 1, packages/tansy 1",
+    );
+  });
+});
+
+describe("lexRust", () => {
+  it("separates lifetimes, char literals, nested comments and raw strings", () => {
+    const text = "fn a<'b>() { 'c'; '\\''; /* x /* y */ z */ br##\"q\"#\"## }";
+    const kinds = lexRust(text)
+      .filter((span) => span.kind !== "code")
+      .map((span) => [span.kind, text.slice(span.start, span.end)]);
+    expect(kinds).toEqual([
+      ["literal", "'c'"],
+      ["literal", "'\\''"],
+      ["comment", "/* x /* y */ z */"],
+      ["literal", 'br##"q"#"##'],
+    ]);
+  });
+});
+
+describe("the command line", () => {
+  const script = fileURLToPath(new URL("./check-repo.mjs", import.meta.url));
+  const roots = [];
+
+  // A temporary directory is not a git checkout, so these runs also cover the
+  // filesystem walk that replaces `git ls-files`.
+  function tree(files) {
+    const root = mkdtempSync(join(tmpdir(), "check-repo-"));
+    roots.push(root);
+    const all = {
+      ...files,
+      "scripts/check-repo.allow.json": JSON.stringify(ALLOW),
+    };
+    for (const [path, text] of Object.entries(all)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    return root;
+  }
+
+  function run(entry, args) {
+    return spawnSync(process.execPath, [entry, ...args], { encoding: "utf8" });
+  }
+
+  afterEach(() => {
+    for (const root of roots.splice(0)) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("exits 0 on a good tree and 1 with an error line on a bad one", () => {
+    const good = run(script, ["--root", tree(GOOD)]);
+    expect(good.status).toBe(0);
+    expect(good.stdout).toMatch(/^check-repo: passed in \d+ ms$/m);
+    const bad = run(script, [
+      "--root",
+      tree({ ...GOOD, "AGENTS.md": `${GOOD["AGENTS.md"]}[gone](gone.md)\n` }),
+    ]);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(
+      /^error: AGENTS\.md:\d+: link gone\.md points at gone\.md, which does not exist$/m,
+    );
+    expect(bad.stdout).toMatch(/^check-repo: 1 failures in \d+ ms$/m);
+  });
+
+  it("exits 2 on an unknown argument", () => {
+    const result = run(script, ["--fix"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("check-repo: unknown argument --fix");
+  });
+
+  it("runs when started through a symlinked path", () => {
+    const root = tree(GOOD);
+    const link = join(root, "linked-scripts");
+    symlinkSync(dirname(script), link);
+    const result = run(join(link, "check-repo.mjs"), ["--root", root]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/^check-repo: passed/m);
+  });
+});

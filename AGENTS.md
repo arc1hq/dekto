@@ -40,9 +40,14 @@ crates/tansy-core     node arena, style and prop schema, op protocol, events
 crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
 crates/tansy-runner   the binary that wires the crates together
+crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 packages/tansy        npm package: components, React reconciler host config
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
+docs/host-apis.md     the host APIs apps import from `tansy`
+docs/gpui/            GPUI pin, API inventory, workarounds and per-component specs
+docs/decisions/       decision records named after the stage IDs code comments cite
+scripts/              bundler, benchmark and repository checks run by `pnpm check`
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
@@ -55,6 +60,10 @@ The bar is strict. Work that does not meet it is sent back.
 - `pnpm check` at the repo root must pass before you report. It runs formatting, lints,
   type checks and every test for both languages. Paste its real final output in your
   report. Never report a check you did not run.
+- `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
+  docs/code consistency, invariants 4 and 5 by name and a 2,000-line file-size ratchet.
+  Its allowlist, `scripts/check-repo.allow.json`, may only shrink; only the manager raises
+  an entry.
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. `cargo fmt`. Clippy
   with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
   `panic!`, `todo!`, `unimplemented!` or indexing that can panic outside tests. Errors are

@@ -1,0 +1,1174 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+// Repository rules that no compiler or linter enforces: docs agree with the code,
+// the two engine crates stay the only ones naming their engine (AGENTS.md
+// invariants 4 and 5), large files may only shrink, and copied test helpers stay
+// visible. Every check is a pure function over a `Repo`, so the tests can feed it
+// small in-memory trees.
+
+/**
+ * @typedef {{ paths: string[], read: (path: string) => string }} Repo
+ * @typedef {{
+ *   fileSize: Record<string, number>,
+ *   duplicates: string[],
+ *   notStageIds: string[],
+ *   layoutPending: string[],
+ * }} Allowlist
+ * @typedef {{ name: string, errors: string[], notices: string[], summary: string }} CheckResult
+ */
+
+/** Source files over this many lines fail unless the allowlist carries them. */
+export const FILE_SIZE_LIMIT = 2000;
+
+/** A helper copied into this many test files is reported as a duplicate. */
+export const DUPLICATE_FILE_COUNT = 3;
+
+// Report-only until the test-harness units have removed the copies the check
+// finds today; flipping this makes every unlisted duplicate group a failure.
+export const DUPLICATES_FAIL = false;
+
+const PROTOCOL_CONSTANT_FILE = "crates/tansy-core/src/lib.rs";
+const PROTOCOL_DOC = "docs/protocol.md";
+const AGENTS_FILE = "AGENTS.md";
+
+// A stage ID is an upper-case word followed by one or more hyphenated upper-case
+// or numeric parts, the last of which may end in one lower-case letter. The
+// allowlist names the look-alikes (encodings, date formats).
+// Unicode classes rather than letter ranges keep this source from matching itself.
+const STAGE_ID =
+  /(?<![\p{L}\p{N}_-])(\p{Lu}[\p{Lu}\p{N}]*(?:-[\p{Lu}\p{N}]+\p{Ll}?)+)(?![\p{L}\p{N}_-])/gu;
+
+// Line numbers into Tansy's own sources rot on every edit; the pinned Zed checkout
+// and registry crates never change, so citations into them stay allowed.
+const TANSY_LINE_CITATION =
+  /(?<![\w./-])((?:crates\/)?tansy-[\w-]+\/[\w./-]*\.(?:rs|toml)|(?:packages|examples)\/[\w-]+\/[\w./-]*\.(?:ts|tsx|mts|mjs|js)|scripts\/[\w./-]*\.(?:mjs|mts|js|ts)):(\d+)/g;
+
+const SIZE_CHECKED = /\.(?:rs|ts|tsx)$/;
+const CODE_FILE = /\.(?:rs|ts|tsx|mts|cts|mjs|cjs|js|toml)$/;
+const TEST_FILE = /(?:^|\/)tests(?:\/|\.rs$)|\.test(?:-helper)?\.[cm]?[jt]sx?$/;
+const SKIPPED_DIRS = new Set([".git", "node_modules", "dist", "target"]);
+
+/** Lines as an editor numbers them; equals `wc -l` for files that end in a newline. */
+export function lineCount(text) {
+  if (text.length === 0) return 0;
+  let count = 0;
+  for (
+    let index = text.indexOf("\n");
+    index !== -1;
+    index = text.indexOf("\n", index + 1)
+  )
+    count++;
+  return text.endsWith("\n") ? count : count + 1;
+}
+
+function lineAt(text, offset) {
+  let line = 1;
+  for (
+    let index = text.indexOf("\n");
+    index !== -1 && index < offset;
+    index = text.indexOf("\n", index + 1)
+  ) {
+    line++;
+  }
+  return line;
+}
+
+function isSkipped(path) {
+  return path.split("/").some((segment) => SKIPPED_DIRS.has(segment));
+}
+
+function markdownFiles(repo) {
+  return repo.paths.filter((path) => path.endsWith(".md") && !isSkipped(path));
+}
+
+function codeFiles(repo) {
+  return repo.paths.filter(
+    (path) =>
+      CODE_FILE.test(path) && !isSkipped(path) && !path.startsWith("fixtures/"),
+  );
+}
+
+/** Markdown lines outside fenced code blocks, numbered from 1. */
+function proseLines(text) {
+  const lines = [];
+  let fenced = false;
+  text.split("\n").forEach((line, index) => {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      return;
+    }
+    if (!fenced) lines.push({ number: index + 1, text: line });
+  });
+  return lines;
+}
+
+function headings(text) {
+  const found = [];
+  for (const line of proseLines(text)) {
+    const match = /^(#{1,6})\s+(.*?)\s*$/.exec(line.text);
+    if (match?.[2] !== undefined) {
+      found.push({
+        number: line.number,
+        level: match[1]?.length ?? 0,
+        text: match[2],
+      });
+    }
+  }
+  return found;
+}
+
+/** GitHub's heading anchor: lower case, punctuation dropped, spaces to hyphens. */
+export function slug(heading) {
+  return heading
+    .toLowerCase()
+    .replaceAll("`", "")
+    .replace(/[^\p{L}\p{N} _-]/gu, "")
+    .replaceAll(" ", "-");
+}
+
+function anchorsOf(text) {
+  const anchors = new Set();
+  const seen = new Map();
+  for (const heading of headings(text)) {
+    const base = slug(heading.text);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    anchors.add(count === 0 ? base : `${base}-${count}`);
+  }
+  return anchors;
+}
+
+function stageIds(text) {
+  return [...text.matchAll(STAGE_ID)].map((match) => ({
+    id: match[1] ?? "",
+    index: match.index,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Lexers: comments and code spans, so braces and IDs inside strings and comments
+// are told apart from code.
+
+/**
+ * Splits Rust source into code, comment and literal spans. Handles nested block
+ * comments, raw strings and char literals versus lifetimes.
+ * @returns {{ kind: "code" | "comment" | "literal", start: number, end: number }[]}
+ */
+export function lexRust(text) {
+  const spans = [];
+  let codeStart = 0;
+  let index = 0;
+  const flush = (start) => {
+    if (start > codeStart)
+      spans.push({ kind: "code", start: codeStart, end: start });
+  };
+  const emit = (kind, start, end) => {
+    flush(start);
+    spans.push({ kind, start, end });
+    codeStart = end;
+    index = end;
+  };
+  while (index < text.length) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (char === "/" && next === "/") {
+      const end = text.indexOf("\n", index);
+      emit("comment", index, end === -1 ? text.length : end);
+    } else if (char === "/" && next === "*") {
+      let depth = 0;
+      let cursor = index;
+      while (cursor < text.length) {
+        if (text.startsWith("/*", cursor)) {
+          depth++;
+          cursor += 2;
+        } else if (text.startsWith("*/", cursor)) {
+          depth--;
+          cursor += 2;
+          if (depth === 0) break;
+        } else {
+          cursor++;
+        }
+      }
+      emit("comment", index, cursor);
+    } else if (
+      (char === "r" || char === "b" || char === "c") &&
+      !/\w/.test(text[index - 1] ?? "")
+    ) {
+      const quote = rawStringQuote(text, index);
+      if (quote === -1) {
+        index++;
+      } else {
+        const close = `"${"#".repeat(quote - index - (text[index] === "r" ? 1 : 2))}`;
+        const end = text.indexOf(close, quote + 1);
+        emit("literal", index, end === -1 ? text.length : end + close.length);
+      }
+    } else if (char === '"') {
+      let cursor = index + 1;
+      while (cursor < text.length && text[cursor] !== '"')
+        cursor += text[cursor] === "\\" ? 2 : 1;
+      emit("literal", index, Math.min(cursor + 1, text.length));
+    } else if (char === "'") {
+      const literal =
+        /^'(?:\\(?:u\{[0-9a-fA-F_]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/u.exec(
+          text.slice(index, index + 12),
+        );
+      if (literal) emit("literal", index, index + literal[0].length);
+      else index++;
+    } else {
+      index++;
+    }
+  }
+  flush(text.length);
+  return spans;
+}
+
+/** The offset of a raw string's opening quote when `r"`, `r#"`, `br"` or `cr"` starts at `index`, else -1. */
+function rawStringQuote(text, index) {
+  let cursor = index;
+  if (text[cursor] === "b" || text[cursor] === "c") cursor++;
+  if (text[cursor] !== "r") return -1;
+  cursor++;
+  while (text[cursor] === "#") cursor++;
+  return text[cursor] === '"' ? cursor : -1;
+}
+
+// A slash after one of these tokens is division; anywhere else it starts a
+// regular expression literal.
+const DIVISION_FOLLOWS = new Set([
+  ts.SyntaxKind.Identifier,
+  ts.SyntaxKind.NumericLiteral,
+  ts.SyntaxKind.BigIntLiteral,
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.RegularExpressionLiteral,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateTail,
+  ts.SyntaxKind.CloseParenToken,
+  ts.SyntaxKind.CloseBracketToken,
+  ts.SyntaxKind.CloseBraceToken,
+  ts.SyntaxKind.ThisKeyword,
+  ts.SyntaxKind.SuperKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.PlusPlusToken,
+  ts.SyntaxKind.MinusMinusToken,
+]);
+
+/**
+ * Tokenises TypeScript or JavaScript with the compiler's scanner, rescanning
+ * template continuations and regular expressions the way the parser would.
+ * JSX text is not rescanned, so an apostrophe in JSX text can hide the rest of
+ * its line; that only costs recall in .tsx files.
+ * @returns {{ tokens: { kind: number, text: string }[], comments: { start: number, text: string }[] }}
+ */
+export function lexTypeScript(text, path) {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    path.endsWith("x") ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard,
+    text,
+  );
+  const tokens = [];
+  const comments = [];
+  const templateDepths = [];
+  let braceDepth = 0;
+  let previous = ts.SyntaxKind.Unknown;
+  for (
+    let kind = scanner.scan();
+    kind !== ts.SyntaxKind.EndOfFileToken;
+    kind = scanner.scan()
+  ) {
+    if (
+      kind === ts.SyntaxKind.SingleLineCommentTrivia ||
+      kind === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      comments.push({
+        start: scanner.getTokenStart(),
+        text: scanner.getTokenText(),
+      });
+      continue;
+    }
+    if (
+      kind === ts.SyntaxKind.WhitespaceTrivia ||
+      kind === ts.SyntaxKind.NewLineTrivia ||
+      kind === ts.SyntaxKind.ShebangTrivia ||
+      kind === ts.SyntaxKind.ConflictMarkerTrivia
+    ) {
+      continue;
+    }
+    let token = kind;
+    if (
+      (token === ts.SyntaxKind.SlashToken ||
+        token === ts.SyntaxKind.SlashEqualsToken) &&
+      !DIVISION_FOLLOWS.has(previous)
+    ) {
+      token = scanner.reScanSlashToken();
+    } else if (token === ts.SyntaxKind.OpenBraceToken) {
+      braceDepth++;
+    } else if (token === ts.SyntaxKind.TemplateHead) {
+      templateDepths.push(braceDepth);
+    } else if (token === ts.SyntaxKind.CloseBraceToken) {
+      if (templateDepths.at(-1) === braceDepth) {
+        token = scanner.reScanTemplateToken(false);
+        if (token === ts.SyntaxKind.TemplateTail) templateDepths.pop();
+      } else {
+        braceDepth--;
+      }
+    }
+    tokens.push({ kind: token, text: scanner.getTokenText() });
+    previous = token;
+  }
+  return { tokens, comments };
+}
+
+const commentCache = new WeakMap();
+
+/** Comment text of a code file in `repo`, with the offset each comment starts at. */
+function commentsIn(repo, path) {
+  let byPath = commentCache.get(repo);
+  if (!byPath) {
+    byPath = new Map();
+    commentCache.set(repo, byPath);
+  }
+  let comments = byPath.get(path);
+  if (!comments) {
+    comments = commentsOf(path, repo.read(path));
+    byPath.set(path, comments);
+  }
+  return comments;
+}
+
+function commentsOf(path, text) {
+  if (path.endsWith(".rs")) {
+    return lexRust(text)
+      .filter((span) => span.kind === "comment")
+      .map((span) => ({
+        start: span.start,
+        text: text.slice(span.start, span.end),
+      }));
+  }
+  if (path.endsWith(".toml")) {
+    const comments = [];
+    let offset = 0;
+    for (const line of text.split("\n")) {
+      const hash = tomlCommentStart(line);
+      if (hash !== -1)
+        comments.push({ start: offset + hash, text: line.slice(hash) });
+      offset += line.length + 1;
+    }
+    return comments;
+  }
+  return lexTypeScript(text, path).comments;
+}
+
+function tomlCommentStart(line) {
+  let quote = "";
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index];
+    if (quote !== "") {
+      if (char === "\\" && quote === '"') index++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "#") {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function stripTomlComments(text) {
+  return text
+    .split("\n")
+    .map((line) => {
+      const hash = tomlCommentStart(line);
+      return hash === -1 ? line : line.slice(0, hash);
+    })
+    .join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// E3: docs agree with the code.
+
+/** protocol.md's title and version table name `PROTOCOL_VERSION`. */
+export function checkProtocolVersion(repo) {
+  const result = {
+    name: "protocol version",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  if (
+    !repo.paths.includes(PROTOCOL_CONSTANT_FILE) ||
+    !repo.paths.includes(PROTOCOL_DOC)
+  ) {
+    result.errors.push(
+      `${PROTOCOL_DOC}: ${PROTOCOL_CONSTANT_FILE} and ${PROTOCOL_DOC} must both exist`,
+    );
+    return result;
+  }
+  const constant = /pub const PROTOCOL_VERSION: u32 = (\d+);/.exec(
+    repo.read(PROTOCOL_CONSTANT_FILE),
+  );
+  if (!constant?.[1]) {
+    result.errors.push(
+      `${PROTOCOL_CONSTANT_FILE}: no \`pub const PROTOCOL_VERSION: u32 = N;\`; update scripts/check-repo.mjs if it moved`,
+    );
+    return result;
+  }
+  const version = Number(constant[1]);
+  const doc = repo.read(PROTOCOL_DOC);
+  const title = /^# Tansy protocol version (\d+)\s*$/.exec(
+    doc.split("\n", 1)[0] ?? "",
+  );
+  if (Number(title?.[1]) !== version) {
+    result.errors.push(
+      `${PROTOCOL_DOC}:1: the title must be "# Tansy protocol version ${version}" (PROTOCOL_VERSION in ${PROTOCOL_CONSTANT_FILE})`,
+    );
+  }
+  const rows = [];
+  let inVersions = false;
+  for (const line of proseLines(doc)) {
+    const heading = /^(#{1,6})\s+(.*?)\s*$/.exec(line.text);
+    if (heading) inVersions = heading[1] === "##" && heading[2] === "Versions";
+    else if (inVersions) {
+      const row = /^\|\s*(\d+)\s*\|/.exec(line.text);
+      if (row) rows.push({ version: Number(row[1]), number: line.number });
+    }
+  }
+  if (rows.length === 0) {
+    result.errors.push(
+      `${PROTOCOL_DOC}: no "## Versions" table with one "| N | ..." row per version`,
+    );
+    return result;
+  }
+  rows.forEach((row, index) => {
+    const before = rows[index - 1];
+    if (before && row.version !== before.version + 1) {
+      result.errors.push(
+        `${PROTOCOL_DOC}:${row.number}: version table row ${row.version} follows ${before.version}; rows must count up by one`,
+      );
+    }
+  });
+  const last = rows.at(-1);
+  if (last && last.version !== version) {
+    result.errors.push(
+      `${PROTOCOL_DOC}:${last.number}: the version table ends at ${last.version}; add the row for PROTOCOL_VERSION ${version}`,
+    );
+  }
+  result.summary = `PROTOCOL_VERSION ${version}; title and ${rows.length} table rows checked`;
+  return result;
+}
+
+/** No Markdown file cites a Tansy source file by line number. */
+export function checkLineCitations(repo) {
+  const result = {
+    name: "line citations",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const files = markdownFiles(repo);
+  for (const path of files) {
+    for (const line of repo
+      .read(path)
+      .split("\n")
+      .map((text, index) => ({ text, number: index + 1 }))) {
+      for (const match of line.text.matchAll(TANSY_LINE_CITATION)) {
+        result.errors.push(
+          `${path}:${line.number}: ${match[0]} cites Tansy code by line number; cite the symbol (\`crate::module::Item\`) instead`,
+        );
+      }
+    }
+  }
+  if (files.length === 0)
+    result.errors.push("no Markdown files found; is --root the repository?");
+  result.summary = `${files.length} Markdown files`;
+  return result;
+}
+
+/** No Markdown heading carries a stage ID; an ADR's title may name its own ID. */
+export function checkHeadingStageIds(repo, allow) {
+  const result = {
+    name: "heading stage IDs",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const lookalikes = new Set(allow.notStageIds);
+  let count = 0;
+  for (const path of markdownFiles(repo)) {
+    const adr = /^docs\/decisions\/([^/]+)\.md$/.exec(path)?.[1];
+    for (const heading of headings(repo.read(path))) {
+      count++;
+      for (const { id } of stageIds(heading.text)) {
+        if (lookalikes.has(id)) continue;
+        if (adr === id && heading.level === 1) continue;
+        result.errors.push(
+          `${path}:${heading.number}: heading names stage ID ${id}; describe the topic and move the ID into the text (or an ADR in docs/decisions/)`,
+        );
+      }
+    }
+  }
+  result.summary = `${count} headings`;
+  return result;
+}
+
+const LINK = /\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+const REFERENCE_DEFINITION = /^\s{0,3}\[[^\]]+\]:\s*(\S+)/;
+
+/** Every relative link and `#anchor` in Markdown resolves. */
+export function checkLinks(repo) {
+  const result = { name: "links", errors: [], notices: [], summary: "" };
+  const files = new Set(repo.paths);
+  const dirs = new Set();
+  for (const path of repo.paths) {
+    for (
+      let slash = path.indexOf("/");
+      slash !== -1;
+      slash = path.indexOf("/", slash + 1)
+    ) {
+      dirs.add(path.slice(0, slash));
+    }
+  }
+  const anchorCache = new Map();
+  let links = 0;
+  let anchors = 0;
+  const sources = markdownFiles(repo);
+  for (const path of sources) {
+    for (const line of proseLines(repo.read(path))) {
+      const targets = [...line.text.matchAll(LINK)].map(
+        (match) => match[1] ?? "",
+      );
+      const reference = REFERENCE_DEFINITION.exec(line.text)?.[1];
+      if (reference !== undefined) targets.push(reference);
+      for (const target of targets) {
+        if (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(target)) continue;
+        links++;
+        const hash = target.indexOf("#");
+        const where = `${path}:${line.number}`;
+        let file;
+        try {
+          file = decodeURIComponent(
+            hash === -1 ? target : target.slice(0, hash),
+          );
+        } catch {
+          result.errors.push(
+            `${where}: link ${target} is not valid percent-encoding`,
+          );
+          continue;
+        }
+        const anchor = hash === -1 ? "" : target.slice(hash + 1);
+        const resolved =
+          file === ""
+            ? path
+            : posix.normalize(posix.join(posix.dirname(path), file));
+        if (
+          resolved.startsWith("..") ||
+          (!files.has(resolved) && !dirs.has(resolved.replace(/\/$/, "")))
+        ) {
+          result.errors.push(
+            `${where}: link ${target} points at ${resolved}, which does not exist`,
+          );
+          continue;
+        }
+        if (anchor === "") continue;
+        anchors++;
+        if (!resolved.endsWith(".md")) {
+          result.errors.push(
+            `${where}: link ${target} has an anchor into a non-Markdown file; cite a symbol instead`,
+          );
+          continue;
+        }
+        let known = anchorCache.get(resolved);
+        if (!known) {
+          known = anchorsOf(repo.read(resolved));
+          anchorCache.set(resolved, known);
+        }
+        if (!known.has(anchor)) {
+          result.errors.push(
+            `${where}: link ${target}: ${resolved} has no heading with anchor #${anchor}`,
+          );
+        }
+      }
+    }
+  }
+  if (links === 0)
+    result.errors.push(
+      "no relative Markdown links found; is --root the repository?",
+    );
+  result.summary = `${links} links (${anchors} with anchors) in ${sources.length} files`;
+  return result;
+}
+
+/**
+ * Every stage ID cited in code is explained somewhere under docs/. Whole files are
+ * searched, not only comments: test names and log strings cite stage IDs too.
+ */
+export function checkStageIdsResolve(repo, allow) {
+  const result = {
+    name: "stage IDs resolve",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const lookalikes = new Set(allow.notStageIds);
+  const documented = new Set();
+  for (const path of markdownFiles(repo).filter((path) =>
+    path.startsWith("docs/"),
+  )) {
+    for (const { id } of stageIds(repo.read(path))) documented.add(id);
+  }
+  const firstSeen = new Map();
+  const seenLookalikes = new Set();
+  for (const path of codeFiles(repo)) {
+    const text = repo.read(path);
+    for (const { id, index } of stageIds(text)) {
+      if (lookalikes.has(id)) {
+        seenLookalikes.add(id);
+        continue;
+      }
+      if (!firstSeen.has(id))
+        firstSeen.set(id, `${path}:${lineAt(text, index)}`);
+    }
+  }
+  for (const [id, where] of firstSeen) {
+    if (!documented.has(id)) {
+      result.errors.push(
+        `${where}: stage ID ${id} is cited in code but explained nowhere under docs/; add it to its component doc or the glossary in docs/decisions/README.md, or drop the citation`,
+      );
+    }
+  }
+  for (const id of allow.notStageIds) {
+    if (!seenLookalikes.has(id)) {
+      result.notices.push(
+        `scripts/check-repo.allow.json: notStageIds entry ${id} no longer occurs in code; remove it`,
+      );
+    }
+  }
+  if (firstSeen.size === 0)
+    result.errors.push(
+      "no stage IDs found in code comments; is --root the repository?",
+    );
+  result.summary = `${firstSeen.size} stage IDs cited in code`;
+  return result;
+}
+
+/** AGENTS.md "Layout" names every `crates/*` dir and every top-level `docs/` entry. */
+export function checkAgentsLayout(repo, allow) {
+  const result = {
+    name: "AGENTS.md layout",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  if (!repo.paths.includes(AGENTS_FILE)) {
+    result.errors.push(`${AGENTS_FILE}: missing`);
+    return result;
+  }
+  const text = repo.read(AGENTS_FILE);
+  const block = /^## Layout\s*\n+```[^\n]*\n([\s\S]*?)\n```/m.exec(text)?.[1];
+  if (block === undefined) {
+    result.errors.push(
+      `${AGENTS_FILE}: no "## Layout" heading followed by a fenced block`,
+    );
+    return result;
+  }
+  const listed = new Set(
+    block
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/)[0]?.replace(/\/$/, "") ?? "")
+      .filter((entry) => entry !== ""),
+  );
+  const required = new Set();
+  for (const path of repo.paths) {
+    const parts = path.split("/");
+    if (parts.length >= 3 && parts[0] === "crates")
+      required.add(`crates/${parts[1]}`);
+    if (parts.length >= 2 && parts[0] === "docs")
+      required.add(`docs/${parts[1]}`);
+  }
+  const pending = new Set(
+    allow.layoutPending.map((entry) => entry.replace(/\/$/, "")),
+  );
+  for (const entry of [...required].sort()) {
+    if (listed.has(entry)) {
+      if (pending.has(entry)) {
+        result.notices.push(
+          `scripts/check-repo.allow.json: layoutPending entry ${entry} is now in ${AGENTS_FILE}; remove it`,
+        );
+      }
+    } else if (pending.has(entry)) {
+      result.notices.push(
+        `${AGENTS_FILE}: Layout does not name ${entry} yet (pending in scripts/check-repo.allow.json)`,
+      );
+    } else {
+      result.errors.push(
+        `${AGENTS_FILE}: the Layout block must name ${entry}; add a line for it`,
+      );
+    }
+  }
+  if (required.size === 0)
+    result.errors.push(
+      "no crates/ or docs/ entries found; is --root the repository?",
+    );
+  result.summary = `${required.size} crate and docs entries`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// E4: only tansy-gpui names GPUI and only tansy-js names rquickjs.
+
+// Manifests match the bare crate name, so a rename (`package = "gpui"`) or a feature
+// forward (`gpui/test-support`) is caught too; `tansy-gpui` is not a match.
+const ENGINES = [
+  {
+    crate: "tansy-gpui",
+    what: "GPUI",
+    name: "gpui(?:_[a-z0-9_]+)?",
+    invariant: 4,
+  },
+  {
+    crate: "tansy-js",
+    what: "the JS engine",
+    name: "rquickjs(?:_[a-z0-9_]+)?",
+    invariant: 5,
+  },
+].map((engine) => ({
+  ...engine,
+  inManifest: new RegExp(`(?<![\\w-])${engine.name}(?![\\w-])`, "g"),
+  inSource: new RegExp(
+    `(?<!\\w)${engine.name}::|\\b(?:use|extern\\s+crate)\\s+${engine.name}\\b`,
+    "g",
+  ),
+}));
+
+export function checkCrateBoundaries(repo) {
+  const result = {
+    name: "crate boundaries",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  let manifests = 0;
+  let sources = 0;
+  for (const path of repo.paths) {
+    const crate = /^crates\/([^/]+)\//.exec(path)?.[1];
+    if (crate === undefined || isSkipped(path)) continue;
+    const isManifest = path === `crates/${crate}/Cargo.toml`;
+    if (!isManifest && !path.endsWith(".rs")) continue;
+    if (isManifest) manifests++;
+    else sources++;
+    const text = repo.read(path);
+    const searched = isManifest ? stripTomlComments(text) : text;
+    for (const engine of ENGINES) {
+      if (engine.crate === crate) continue;
+      for (const match of searched.matchAll(
+        isManifest ? engine.inManifest : engine.inSource,
+      )) {
+        result.errors.push(
+          `${path}:${lineAt(searched, match.index)}: ${match[0].trim()} names ${engine.what} outside crates/${engine.crate} (AGENTS.md invariant ${engine.invariant}); route it through crates/${engine.crate}`,
+        );
+      }
+    }
+  }
+  if (manifests === 0)
+    result.errors.push(
+      "no crates/*/Cargo.toml found; is --root the repository?",
+    );
+  result.summary = `${manifests} manifests, ${sources} Rust files`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// E5: file-size ratchet.
+
+export function checkFileSizes(repo, allow) {
+  const result = { name: "file sizes", errors: [], notices: [], summary: "" };
+  const listed = new Map(Object.entries(allow.fileSize));
+  const seen = new Set();
+  let checked = 0;
+  for (const path of repo.paths) {
+    if (!SIZE_CHECKED.test(path) || isSkipped(path)) continue;
+    checked++;
+    const lines = lineCount(repo.read(path));
+    const limit = listed.get(path);
+    if (limit === undefined) {
+      if (lines > FILE_SIZE_LIMIT) {
+        result.errors.push(
+          `${path}: ${lines} lines, over the ${FILE_SIZE_LIMIT}-line limit; split it (the allowlist in scripts/check-repo.allow.json is only for files that were already over)`,
+        );
+      }
+      continue;
+    }
+    seen.add(path);
+    if (lines > limit) {
+      result.errors.push(
+        `${path}: grew from ${limit} to ${lines} lines; listed files may only shrink, so move code out until it is at most ${limit}`,
+      );
+    } else if (lines <= FILE_SIZE_LIMIT) {
+      result.notices.push(
+        `${path}: ${lines} lines, under the limit now; remove it from scripts/check-repo.allow.json`,
+      );
+    } else if (lines < limit) {
+      result.notices.push(
+        `${path}: shrank to ${lines} lines; lower its entry in scripts/check-repo.allow.json from ${limit}`,
+      );
+    }
+  }
+  for (const path of listed.keys()) {
+    if (!seen.has(path))
+      result.notices.push(
+        `${path}: listed in scripts/check-repo.allow.json but gone; remove it`,
+      );
+  }
+  if (checked === 0)
+    result.errors.push(
+      "no .rs/.ts/.tsx files found; is --root the repository?",
+    );
+  result.summary = `${checked} files, ${listed.size} allowlisted`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// E7′: the same helper copied into several test files.
+
+function rustFunctions(text) {
+  const spans = lexRust(text);
+  const masked = [];
+  const clean = [];
+  for (const span of spans) {
+    const slice = text.slice(span.start, span.end);
+    const blank = slice.replace(/[^\n]/g, " ");
+    masked.push(span.kind === "code" ? slice : blank);
+    clean.push(span.kind === "comment" ? blank : slice);
+  }
+  const code = masked.join("");
+  const cleaned = clean.join("");
+  const found = [];
+  for (const match of code.matchAll(/(?<!\w)fn\s+([A-Za-z_]\w*)/g)) {
+    let depth = 0;
+    let open = -1;
+    for (
+      let index = match.index + match[0].length;
+      index < code.length;
+      index++
+    ) {
+      const char = code[index];
+      if (char === "(" || char === "[") depth++;
+      else if (char === ")" || char === "]") depth--;
+      else if (depth === 0 && char === ";") break;
+      else if (depth === 0 && char === "{") {
+        open = index;
+        break;
+      }
+    }
+    if (open === -1) continue;
+    let braces = 0;
+    let close = open;
+    for (; close < code.length; close++) {
+      if (code[close] === "{") braces++;
+      else if (code[close] === "}" && --braces === 0) break;
+    }
+    const body = cleaned
+      .slice(open, close + 1)
+      .replace(/\s+/g, " ")
+      .replace(/ ?([^\w\s"']) ?/g, "$1");
+    found.push({ name: match[1] ?? "", body });
+  }
+  return found;
+}
+
+const TYPE_POSITION = new Set([
+  ts.SyntaxKind.ColonToken,
+  ts.SyntaxKind.BarToken,
+  ts.SyntaxKind.AmpersandToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.CommaToken,
+  ts.SyntaxKind.OpenParenToken,
+  ts.SyntaxKind.EqualsGreaterThanToken,
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.ExtendsKeyword,
+  ts.SyntaxKind.QuestionToken,
+]);
+
+function typeScriptFunctions(text, path) {
+  const { tokens } = lexTypeScript(text, path);
+  const found = [];
+  for (let index = 0; index < tokens.length; index++) {
+    if (tokens[index]?.kind !== ts.SyntaxKind.FunctionKeyword) continue;
+    let cursor = index + 1;
+    if (tokens[cursor]?.kind === ts.SyntaxKind.AsteriskToken) cursor++;
+    const name = tokens[cursor];
+    if (name?.kind !== ts.SyntaxKind.Identifier) continue;
+    let depth = 0;
+    let open = -1;
+    for (cursor++; cursor < tokens.length; cursor++) {
+      const kind = tokens[cursor]?.kind;
+      if (
+        kind === ts.SyntaxKind.OpenBraceToken &&
+        depth === 0 &&
+        !TYPE_POSITION.has(tokens[cursor - 1]?.kind ?? 0)
+      ) {
+        open = cursor;
+        break;
+      }
+      if (
+        kind === ts.SyntaxKind.OpenParenToken ||
+        kind === ts.SyntaxKind.OpenBracketToken ||
+        kind === ts.SyntaxKind.OpenBraceToken ||
+        kind === ts.SyntaxKind.LessThanToken
+      ) {
+        depth++;
+      } else if (
+        kind === ts.SyntaxKind.CloseParenToken ||
+        kind === ts.SyntaxKind.CloseBracketToken ||
+        kind === ts.SyntaxKind.CloseBraceToken ||
+        kind === ts.SyntaxKind.GreaterThanToken
+      ) {
+        depth--;
+      } else if (depth === 0 && kind === ts.SyntaxKind.SemicolonToken) {
+        break;
+      }
+    }
+    if (open === -1) continue;
+    let braces = 0;
+    let close = open;
+    for (; close < tokens.length; close++) {
+      const kind = tokens[close]?.kind;
+      if (kind === ts.SyntaxKind.OpenBraceToken) braces++;
+      else if (kind === ts.SyntaxKind.CloseBraceToken && --braces === 0) break;
+    }
+    const body = tokens
+      .slice(open, close + 1)
+      .map((token) => token.text)
+      .join(" ");
+    found.push({ name: name.text, body });
+  }
+  return found;
+}
+
+export function checkDuplicateHelpers(repo, allow) {
+  const result = {
+    name: "duplicate test helpers",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const allowed = new Set(allow.duplicates);
+  const groups = new Map();
+  const files = repo.paths.filter(
+    (path) =>
+      TEST_FILE.test(path) && SIZE_CHECKED.test(path) && !isSkipped(path),
+  );
+  for (const path of files) {
+    const text = repo.read(path);
+    const functions = path.endsWith(".rs")
+      ? rustFunctions(text)
+      : typeScriptFunctions(text, path);
+    for (const { name, body } of functions) {
+      const key = `${name}\u0000${body}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = { name, files: new Set() };
+        groups.set(key, group);
+      }
+      group.files.add(path);
+    }
+  }
+  const copied = [...groups.values()]
+    .filter((group) => group.files.size >= DUPLICATE_FILE_COUNT)
+    .sort(
+      (left, right) =>
+        right.files.size - left.files.size ||
+        left.name.localeCompare(right.name),
+    );
+  const reported = copied.filter((group) => !allowed.has(group.name));
+  for (const group of reported) {
+    const files = [...group.files].sort();
+    const shown = files.length > 4 ? [...files.slice(0, 3), "…"] : files;
+    const message = `${files[0]}: fn ${group.name} has the same body in ${files.length} test files (${shown.join(", ")}); move it into a shared test-support module`;
+    if (DUPLICATES_FAIL) result.errors.push(message);
+    else result.notices.push(message);
+  }
+  for (const name of allowed) {
+    if (!copied.some((group) => group.name === name)) {
+      result.notices.push(
+        `scripts/check-repo.allow.json: duplicates entry ${name} is no longer copied; remove it`,
+      );
+    }
+  }
+  if (files.length === 0)
+    result.errors.push("no test files found; is --root the repository?");
+  const top = reported
+    .slice(0, 8)
+    .map((group) => `${group.name}×${group.files.size}`)
+    .join(", ");
+  result.summary = `${reported.length} copied groups in ${files.length} test files${DUPLICATES_FAIL ? "" : " (report-only)"}${top ? `: ${top}` : ""}`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// E11: stage tags in code comments (report-only).
+
+function areaOf(path) {
+  return (
+    /^(?:crates|packages|examples)\/[^/]+/.exec(path)?.[0] ??
+    (path.includes("/") ? (path.split("/")[0] ?? path) : ".")
+  );
+}
+
+export function countStageTags(repo, allow) {
+  const result = {
+    name: "stage tags in comments",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const lookalikes = new Set(allow.notStageIds);
+  const counts = new Map();
+  for (const path of codeFiles(repo)) {
+    for (const comment of commentsIn(repo, path)) {
+      for (const { id } of stageIds(comment.text)) {
+        if (lookalikes.has(id)) continue;
+        const area = areaOf(path);
+        counts.set(area, (counts.get(area) ?? 0) + 1);
+      }
+    }
+  }
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  const parts = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .map(([area, count]) => `${area} ${count}`)
+    .join(", ");
+  result.summary = `${total} (report-only)${parts ? `: ${parts}` : ""}`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+
+export const CHECKS = [
+  checkProtocolVersion,
+  checkLineCitations,
+  checkHeadingStageIds,
+  checkLinks,
+  checkStageIdsResolve,
+  checkAgentsLayout,
+  checkCrateBoundaries,
+  checkFileSizes,
+  checkDuplicateHelpers,
+  countStageTags,
+];
+
+/** @returns {CheckResult[]} */
+export function runChecks(repo, allow) {
+  return CHECKS.map((check) => check(repo, allow));
+}
+
+function listFiles(root) {
+  try {
+    const output = execFileSync(
+      "git",
+      [
+        "-C",
+        root,
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    // Tracked files deleted from the working tree are not part of the checkout.
+    return [...new Set(output.split("\0"))]
+      .filter((path) => path !== "" && existsSync(join(root, path)))
+      .sort();
+  } catch {
+    const found = [];
+    const walk = (dir) => {
+      for (const entry of readdirSync(join(root, dir), {
+        withFileTypes: true,
+      })) {
+        if (SKIPPED_DIRS.has(entry.name)) continue;
+        const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(path);
+        else found.push(path);
+      }
+    };
+    walk("");
+    return found.sort();
+  }
+}
+
+/** Reads a repository from disk; `read` caches, since several checks share files. */
+export function loadRepo(root) {
+  const cache = new Map();
+  return {
+    paths: listFiles(root),
+    read(path) {
+      let text = cache.get(path);
+      if (text === undefined) {
+        text = readFileSync(join(root, path), "utf8");
+        cache.set(path, text);
+      }
+      return text;
+    },
+  };
+}
+
+function main(argv) {
+  let root = fileURLToPath(new URL("..", import.meta.url));
+  let verbose = false;
+  for (let index = 0; index < argv.length; index++) {
+    if (argv[index] === "--root") root = argv[++index] ?? root;
+    else if (argv[index] === "--verbose") verbose = true;
+    else {
+      console.error(
+        `check-repo: unknown argument ${argv[index]}; usage: check-repo.mjs [--root DIR] [--verbose]`,
+      );
+      return 2;
+    }
+  }
+  const started = performance.now();
+  const allow = JSON.parse(
+    readFileSync(join(root, "scripts/check-repo.allow.json"), "utf8"),
+  );
+  const results = runChecks(loadRepo(root), allow);
+  let failed = 0;
+  for (const result of results) {
+    for (const error of result.errors) console.error(`error: ${error}`);
+    failed += result.errors.length;
+    const shown = verbose ? result.notices : result.notices.slice(0, 3);
+    for (const notice of shown) console.log(`note: ${notice}`);
+    if (shown.length < result.notices.length) {
+      console.log(
+        `note: ${result.notices.length - shown.length} more ${result.name} notes (--verbose lists them)`,
+      );
+    }
+    console.log(
+      `check-repo ${result.name}: ${result.errors.length === 0 ? "ok" : `${result.errors.length} failed`}; ${result.summary}`,
+    );
+  }
+  console.log(
+    `check-repo: ${failed === 0 ? "passed" : `${failed} failures`} in ${Math.round(performance.now() - started)} ms`,
+  );
+  return failed === 0 ? 0 : 1;
+}
+
+// The loader resolves symlinks in import.meta.url but not in argv, so compare real
+// paths; otherwise a run through a symlinked path (/tmp on macOS) checks nothing.
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  process.exitCode = main(process.argv.slice(2));
+}
