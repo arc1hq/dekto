@@ -1,7 +1,6 @@
 {
   "fileSize": {
     "crates/tansy-core/src/protocol.rs": 2569,
-    "crates/tansy-core/src/tree.rs": 5927,
     "crates/tansy-gpui/src/application.rs": 2242,
     "crates/tansy-gpui/src/retained/date_field.rs": 2020,
     "crates/tansy-gpui/src/retained/input.rs": 3102,
