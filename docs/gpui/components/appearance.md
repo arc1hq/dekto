@@ -166,7 +166,7 @@ Full ink tables are in each component's doc; this is the reasoning from the tabl
 
 ## Gallery
 
-In Dark, `examples/gallery/src/index.tsx` uses NSBox's 40 for cards (`DARK_CARD`), 30 for
+In Dark, `examples/gallery/src/kit.tsx` uses NSBox's 40 for cards (`DARK_CARD`), 30 for
 fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's line on
 the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
 

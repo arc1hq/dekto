@@ -1,0 +1,285 @@
+/**
+ * What every gallery card builds on: the Light and Dark sheets, the accent table, and
+ * the Card, Button, Chips and MenuTrigger components. Only helpers two or more cards
+ * share live here; a card's own constants stay in its file under `cards/`.
+ */
+import type { ReactNode } from "react";
+import { Pressable, StyleSheet, Text, useColorScheme, View } from "tansy";
+
+/** Line height, padding and border of every multiline field. */
+export const FIELD_LINE = 18;
+export const FIELD_PADDING = 6;
+export const FIELD_BORDER = 1;
+
+/** NSBox's Dark fill over the Dark window, read offscreen: 40 on 30. */
+const DARK_CARD = "#282828";
+/** Secondary text on Dark cards, the gallery header's Dark muted grey. */
+const DARK_SECONDARY = "#a8a59c";
+/**
+ * A Dark field, as NSTextField draws its bezel (DARK-POLISH offscreen probe): an opaque
+ * NSColor.textBackgroundColor fill, 30 on every surface, inside the material of a
+ * popover too, and a line of grey 127 at 22/255, which is 47 on the 40 card. Tansy
+ * draws the border over the field's own fill, so it takes the on-card value.
+ */
+const DARK_FIELD = "#1e1e1e";
+const DARK_FIELD_BORDER = "#2f2f2f";
+
+// Every section is a numbered, titled card with its own accent colour, so the same
+// section can be found and compared on screen between two renderers.
+export const lightStyles = StyleSheet.create({
+  page: { flexGrow: 1, padding: 12, gap: 10, backgroundColor: "#f4f1ea" },
+  header: { gap: 2 },
+  title: { fontSize: 20, fontWeight: "bold", color: "#1d1b16" },
+  subtitle: { fontSize: 12, color: "#5d584c" },
+  columns: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+  column: { flexGrow: 1, flexBasis: 0, minWidth: 0, gap: 10 },
+  card: {
+    padding: 10,
+    gap: 6,
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#d8d2c4",
+    borderRadius: 8,
+  },
+  cardTitle: { fontSize: 13, fontWeight: "bold" },
+  caption: { fontSize: 11, color: "#6b6556" },
+  outlineRow: { height: 22, paddingTop: 4, fontSize: 12 },
+  row: { flexDirection: "row", gap: 6, alignItems: "center" },
+  track: {
+    flexDirection: "row",
+    height: 34,
+    padding: 4,
+    gap: 4,
+    backgroundColor: "#eef3fb",
+    borderRadius: 4,
+  },
+  chip: { width: 18, height: 18, borderRadius: 3 },
+  button: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: "#3b5bdb",
+  },
+  buttonLabel: { color: "#ffffff", fontSize: 12, fontWeight: "medium" },
+  listText: { fontSize: 11, color: "#2b2a26" },
+  link: { fontWeight: "bold" },
+  pressable: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: "#1098ad",
+    cursor: "pointer",
+  },
+  pressableHover: { backgroundColor: "#0c8599" },
+  pressablePressed: { backgroundColor: "#0b7285", opacity: 0.8 },
+  stall: { backgroundColor: "#e03131" },
+  stallHover: { backgroundColor: "#c92a2a" },
+  stallPressed: { backgroundColor: "#a51111" },
+  hoverLink: { color: "#1c7ed6", fontWeight: "bold", cursor: "pointer" },
+  hoverLinkHover: { color: "#e64980" },
+  grow: { padding: 4, borderRadius: 4, backgroundColor: "#e3fafc" },
+  growHover: { paddingVertical: 12, backgroundColor: "#c5f6fa" },
+  hoverRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    backgroundColor: "#f8f9fa",
+  },
+  hoverRowHover: { backgroundColor: "#ffe066" },
+  field: {
+    fontSize: 13,
+    lineHeight: FIELD_LINE,
+    padding: FIELD_PADDING,
+    borderWidth: FIELD_BORDER,
+    borderColor: "#c9c2b2",
+    borderRadius: 6,
+    backgroundColor: "#fffdf8",
+  },
+  fieldFocus: { borderColor: "#5c940d" },
+  // A fixed, unshrinking label column: no readout change can move a stepper.
+  stepperValue: { fontSize: 13, width: 120, flexShrink: 0 },
+  // After its stepper, so its changing width moves nothing that sits before it.
+  stepperReadout: { fontSize: 13 },
+  stepperField: {
+    width: 36,
+    fontSize: 13,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: "#c9c2b2",
+    borderRadius: 4,
+  },
+  // Focus only recolours a border that is always there, so rows never shift.
+  sectionFocusable: { borderWidth: 2, borderColor: "transparent" },
+  sectionFocus: { borderColor: "#4263eb" },
+  sectionButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: "#1098ad",
+    cursor: "pointer",
+  },
+  sectionFilter: {
+    width: 110,
+    fontSize: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: "#c9c2b2",
+    borderRadius: 6,
+    backgroundColor: "#fffdf8",
+  },
+  // A Modal's dialog panel.
+  dialog: { backgroundColor: "#ffffff" },
+  body: { fontSize: 14, color: "#212529" },
+  note: { fontSize: 12, color: "#495057" },
+  error: { fontSize: 12, color: "#c92a2a" },
+  mailRow: { fontSize: 12, color: "#2b2a26" },
+  messages: { gap: 4, alignItems: "flex-end" },
+  message: {
+    maxWidth: "85%",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: "#ebfbee",
+  },
+});
+
+/**
+ * The Dark sheet: the page leaves the native window fill (30) showing, cards take
+ * NSBox's Dark fill (40 on 30, read offscreen), body text takes the native label ink
+ * and secondary text a light grey. Chips and fields with their own light fills keep
+ * them; what sits on them keeps its dark ink.
+ */
+export const darkStyles = StyleSheet.create({
+  ...lightStyles,
+  page: { flexGrow: 1, padding: 12, gap: 10 },
+  title: { fontSize: 20, fontWeight: "bold" },
+  subtitle: { fontSize: 12, color: DARK_SECONDARY },
+  card: { ...lightStyles.card, backgroundColor: DARK_CARD },
+  // An NSPanel's content fill, the Dark window colour (30), drawn offscreen.
+  dialog: { backgroundColor: "#1e1e1e" },
+  caption: { fontSize: 11, color: DARK_SECONDARY },
+  listText: { fontSize: 11 },
+  body: { fontSize: 14 },
+  note: { fontSize: 12, color: DARK_SECONDARY },
+  error: { fontSize: 12, color: "#ff6b6b" },
+  mailRow: { fontSize: 12 },
+  track: { ...lightStyles.track, backgroundColor: "#2c3440" },
+  field: {
+    ...lightStyles.field,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
+  // Light leaves the white card under it; Dark takes the field fill, or the 47 line
+  // would outline an unfilled box on the 40 card.
+  stepperField: {
+    ...lightStyles.stepperField,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
+  sectionFilter: {
+    ...lightStyles.sectionFilter,
+    borderColor: DARK_FIELD_BORDER,
+    backgroundColor: DARK_FIELD,
+  },
+});
+
+/** The gallery sheet for the window's appearance; no scheme reads as Light. */
+export function useStyles(): typeof lightStyles | typeof darkStyles {
+  return useColorScheme() === "dark" ? darkStyles : lightStyles;
+}
+
+export const accents = {
+  flex: "#e8590c",
+  box: "#2f9e44",
+  sizing: "#1971c2",
+  paint: "#9c36b5",
+  opacity: "#c2255c",
+  text: "#0c8599",
+  press: "#5f3dc4",
+  hidden: "#e67700",
+  list: "#495057",
+  scroll: "#087f5b",
+  hover: "#1098ad",
+  focus: "#a34b20",
+  controls: "#2563eb",
+  multiline: "#5c940d",
+  sections: "#4c6ef5",
+  segments: "#7048e8",
+} as const;
+
+/** `accent` mixed halfway to white: the accents and link inks are tuned for white cards. */
+export function lifted(accent: string): string {
+  const channel = (offset: number) =>
+    Math.round(
+      (Number.parseInt(accent.slice(offset, offset + 2), 16) + 255) / 2,
+    )
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
+export function Card(props: {
+  number: number;
+  title: string;
+  accent: string;
+  children: ReactNode;
+}): ReactNode {
+  const styles = useStyles();
+  const accent = styles === darkStyles ? lifted(props.accent) : props.accent;
+  return (
+    <View style={[styles.card, { borderColor: accent }]}>
+      <Text style={[styles.cardTitle, { color: accent }]}>
+        {`${props.number} · ${props.title}`}
+      </Text>
+      {props.children}
+    </View>
+  );
+}
+
+export function Button(props: {
+  label: string;
+  onPress: () => void;
+}): ReactNode {
+  const styles = useStyles();
+  return (
+    <View style={styles.button} onPress={props.onPress}>
+      <Text style={styles.buttonLabel}>{props.label}</Text>
+    </View>
+  );
+}
+
+export function Chips(props: { colour: string; count?: number }): ReactNode {
+  const styles = useStyles();
+  return Array.from({ length: props.count ?? 3 }, (_, index) => (
+    <View
+      // biome-ignore lint/suspicious/noArrayIndexKey: chips are fixed, positional decoration.
+      key={index}
+      style={[styles.chip, { backgroundColor: props.colour }]}
+    />
+  ));
+}
+
+/** Explicit labels let the headless gate find the same controls as the screen check. */
+export function MenuTrigger(props: {
+  label: string;
+  onOpen: () => void;
+}): ReactNode {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityLabel={props.label}
+      onPress={props.onOpen}
+      onKeyDown={({ key }) => {
+        if (key === "down" || key === "up") props.onOpen();
+      }}
+      style={styles.pressable}
+      hoverStyle={styles.pressableHover}
+      focusStyle={styles.sectionFocus}
+    >
+      <Text style={styles.buttonLabel}>{props.label}</Text>
+    </Pressable>
+  );
+}

@@ -1,6 +1,10 @@
 import { expect, test } from "vitest";
 import type { Batch, Op } from "../../../packages/tansy/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  cardSubtree,
+  compileGallery,
+  createGalleryRealm,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
@@ -24,27 +28,6 @@ function labelled(batch: Batch | undefined, label: string): number {
   );
   if (!node) throw new Error(`Missing gallery node: ${label}`);
   return node.id;
-}
-
-/** Ids in the subtree of the card titled `title` (its View holds the title Text). */
-function cardSubtree(batch: Batch | undefined, title: string): Set<number> {
-  const children = new Map<number, number[]>();
-  const parents = new Map<number, number>();
-  for (const op of batch?.ops ?? [])
-    if (op.op === "append" || op.op === "insert") {
-      children.set(op.parent, [...(children.get(op.parent) ?? []), op.child]);
-      parents.set(op.child, op.parent);
-    }
-  const raw = opsOf(batch, "create").find((op) => op.kind.raw === title);
-  const card = parents.get(parents.get(raw?.id ?? -1) ?? -1);
-  if (card === undefined) throw new Error(`Missing gallery card: ${title}`);
-  const ids = new Set<number>();
-  const visit = (id: number) => {
-    ids.add(id);
-    for (const child of children.get(id) ?? []) visit(child);
-  };
-  visit(card);
-  return ids;
 }
 
 test("SplitView card mounts nested splits and toggles the sidebar in one batch", () => {

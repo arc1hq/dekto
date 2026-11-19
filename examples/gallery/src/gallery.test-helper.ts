@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import type { Batch } from "../../../packages/tansy/src/protocol.js";
 import {
   createRealm,
   type Realm,
@@ -55,4 +56,37 @@ export function createGalleryRealm(
     environmentService: true,
     settle: true,
   });
+}
+
+/**
+ * Ids in the subtree of the card titled `title` (its View holds the title Text) in
+ * `batch`, so a test finds a card's nodes by its title, not by where the card sits
+ * on the page. Throws "Missing gallery card" when no card has that title.
+ */
+export function cardSubtree(
+  batch: Batch | undefined,
+  title: string,
+): Set<number> {
+  const children = new Map<number, number[]>();
+  const parents = new Map<number, number>();
+  let titleId: number | undefined;
+  for (const op of batch?.ops ?? []) {
+    if (op.op === "append" || op.op === "insert") {
+      const siblings = children.get(op.parent);
+      if (siblings) siblings.push(op.child);
+      else children.set(op.parent, [op.child]);
+      parents.set(op.child, op.parent);
+    } else if (op.op === "create" && titleId === undefined) {
+      if (op.kind.raw === title) titleId = op.id;
+    }
+  }
+  const card = parents.get(parents.get(titleId ?? -1) ?? -1);
+  if (card === undefined) throw new Error(`Missing gallery card: ${title}`);
+  const ids = new Set<number>();
+  const pending = [card];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    ids.add(id);
+    for (const child of children.get(id) ?? []) pending.push(child);
+  }
+  return ids;
 }

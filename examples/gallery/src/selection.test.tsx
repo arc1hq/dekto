@@ -1,6 +1,10 @@
 import { expect, test } from "vitest";
 import type { Batch, Event, Op } from "../../../packages/tansy/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  cardSubtree,
+  compileGallery,
+  createGalleryRealm,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
@@ -26,12 +30,14 @@ function labelled(batch: Batch | undefined, label: string): number {
   return node.id;
 }
 
+/** Card 34's list with selection `mode`, found inside the card wherever it sits. */
 function selectable(
   batch: Batch | undefined,
   mode: "single" | "multiple",
 ): number {
+  const card = cardSubtree(batch, "34 · Selection");
   const node = opsOf(batch, "create").find(
-    (op) => op.kind.view?.list?.selection?.mode === mode,
+    (op) => op.kind.view?.list?.selection?.mode === mode && card.has(op.id),
   );
   if (!node) throw new Error(`Missing selectable list: ${mode}`);
   return node.id;
