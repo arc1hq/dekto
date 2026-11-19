@@ -5,6 +5,10 @@ use super::{
     Rc, RefCell, Scheduler, Session, Value, checked, decode, diagnostics::out_of_memory, encode,
 };
 
+/// What native logs when `caught` stops the session for `null`, the value `QuickJS`
+/// throws when it cannot even allocate its out-of-memory error.
+const CAUGHT_NULL: &str = "Tansy React error: out of memory (JS heap exhausted; engine threw null)";
+
 pub(super) struct Control {
     object: Persistent<Object<'static>>,
     // Native closures hold weak keys, preventing a QuickJS function/context reference cycle.
@@ -36,15 +40,7 @@ pub(super) fn install(
             let keys = commit_keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
             commit_state.commit(&ctx, value, commit_sink.as_ref(), &keys)
         })?;
-        // React catches render failures, including the engine's out-of-memory values,
-        // and keeps its old tree; the renderer hands each caught value to native here.
-        // Classification reads at most two ASCII properties and allocates nothing.
-        let caught_state = state.clone();
-        let caught = Function::new(ctx.clone(), move |value: Value<'_>| {
-            if out_of_memory(value.ctx(), &value) {
-                caught_state.exhaust();
-            }
-        })?;
+        let caught = caught_function(&ctx, state.clone(), sink.clone())?;
         let alert = alert_function(
             &ctx,
             state.clone(),
@@ -53,7 +49,7 @@ pub(super) fn install(
             options.startup.roots.clone(),
         )?;
         let services = services(&ctx, state, sink, &options.startup.roots)?;
-        let output = console_output(&ctx, sink.clone())?;
+        let output = console_output(&ctx, sink.clone(), state.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
         let now = Function::new(ctx.clone(), move || task_clock.now())?;
@@ -131,6 +127,33 @@ pub(super) fn deliver<'js>(
     function.call((kind, data?))
 }
 
+/// Builds `caught`. React catches render failures, including the engine's
+/// out-of-memory values, and keeps its old tree; the renderer hands each caught value
+/// to native here. Heap exhaustion is logged here, before JS runs again: the stop
+/// raises the interrupt, so whether a line the renderer wrote after `caught` reached
+/// native would depend on where the engine's next interrupt poll falls. Classifying
+/// and logging read a few properties and allocate nothing on the engine heap.
+fn caught_function<'js>(
+    ctx: &Ctx<'js>,
+    state: Rc<Session>,
+    sink: Rc<dyn Fn(Output)>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), move |value: Value<'_>| {
+        let ctx = value.ctx();
+        if out_of_memory(ctx, &value) && state.exhaust() {
+            let text = if value.is_null() {
+                CAUGHT_NULL.to_owned()
+            } else {
+                format!("Tansy React error {}", inspect_error(ctx, &value, None))
+            };
+            sink(Output::Console {
+                level: ConsoleLevel::Error,
+                text,
+            });
+        }
+    })
+}
+
 // Reading existing Error strings in native code does not need JS heap for formatting.
 fn inspect_error<'js>(
     ctx: &Ctx<'js>,
@@ -200,6 +223,7 @@ fn console_string<'js>(
 fn console_output<'js>(
     ctx: &Ctx<'js>,
     console_sink: Rc<dyn Fn(Output)>,
+    session: Rc<Session>,
 ) -> rquickjs::Result<Function<'js>> {
     Function::new(
         ctx.clone(),
@@ -208,6 +232,12 @@ fn console_output<'js>(
               value: Value<'js>,
               original: rquickjs::function::Opt<rquickjs::Array<'js>>,
               sanitize: rquickjs::function::Opt<Function<'js>>| {
+            // After heap exhaustion the interrupt ends JS at an arbitrary poll, so a
+            // later line would arrive or not by that phase; none is forwarded. `caught`
+            // logs the exhaustion itself.
+            if session.exhausted() {
+                return Ok(());
+            }
             let mut text = if value.is_error() {
                 inspect_error(&ctx, &value, sanitize.0.as_ref())
             } else {

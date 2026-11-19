@@ -34,6 +34,11 @@ fn stop_reason(outputs: &[Output]) -> Option<&StopReason> {
     })
 }
 
+/// The React app whose button renders the shape named by `globalThis.shape`.
+fn memory_render() -> Result<String, Box<dyn StdError>> {
+    bundle_app(include_bytes!("memory-render.js"))
+}
+
 /// A running React app: its first commit has arrived and its button is known.
 struct App {
     handle: Handle,
@@ -43,7 +48,15 @@ struct App {
 
 impl App {
     fn start(prelude: &str, memory_bytes: usize) -> Result<Self, Box<dyn StdError>> {
-        let bundle = bundle_app(include_bytes!("memory-render.js"))?;
+        Self::start_bundle(&memory_render()?, prelude, memory_bytes)
+    }
+
+    /// Starts `bundle`, built once by a test that starts it many times, after `prelude`.
+    fn start_bundle(
+        bundle: &str,
+        prelude: &str,
+        memory_bytes: usize,
+    ) -> Result<Self, Box<dyn StdError>> {
         let mut config = limited(&format!("{prelude};{bundle}"), memory_bytes);
         config.startup.roots = vec![NodeId::new(0)?];
         let (sender, receiver) = mpsc::channel();
@@ -166,6 +179,123 @@ fn a_null_reported_by_react_names_heap_exhaustion() -> TestResult {
     Ok(())
 }
 
+/// The line native logs when React reports the engine's `null`.
+const NULL_REPORTED: &str =
+    "Tansy React error: out of memory (JS heap exhausted; engine threw null)";
+
+/// Starts the memory app after `prelude`, presses its button and returns the outputs
+/// up to the stop, which must be heap exhaustion reported without an exception.
+fn press_to_exhaustion(bundle: &str, prelude: &str) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let app = App::start_bundle(bundle, prelude, SMALL_HEAP)?;
+    app.press()?;
+    let outputs = until_stopped(&app.receiver)?;
+    app.handle.join()?;
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::OutOfMemory {
+            limit_bytes: SMALL_HEAP
+        }),
+        "{prelude}: {outputs:?}"
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. })),
+        "{prelude}: {outputs:?}"
+    );
+    Ok(outputs)
+}
+
+#[test]
+fn heap_exhaustion_reported_by_react_is_logged_once_whatever_js_runs_after_it() -> TestResult {
+    let bundle = memory_render()?;
+    // `caught` raises the interrupt and QuickJS polls for it once every 10,000 checks;
+    // a loop iteration is one check. A `console.error` that spins before it reaches
+    // native therefore meets a poll after the stop once the spin is longer than the
+    // checks left in the current period, and a spin past a whole period meets one at
+    // every phase. The line must not depend on JS that runs after the stop.
+    for spin in [0, 1, 10, 100, 1_000, 5_000, 10_000, 20_000] {
+        for (shape, heading) in [
+            ("null", NULL_REPORTED),
+            // A JS-built look-alike of the engine's error has the same contract.
+            (
+                "internal",
+                "Tansy React error InternalError: out of memory\n",
+            ),
+        ] {
+            let prelude = format!(
+                "globalThis.shape='{shape}';const log=console.error;\
+                 console.error=(...parts)=>{{for(let spin=0;spin<{spin};spin++);log(...parts)}}"
+            );
+            let outputs = press_to_exhaustion(&bundle, &prelude)?;
+            assert!(
+                matches!(console_text(&outputs).as_slice(), [line] if line.starts_with(heading)),
+                "{prelude}: {outputs:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_null_reported_by_react_is_logged_at_every_sampled_interrupt_phase() -> TestResult {
+    let bundle = memory_render()?;
+    // An inert loop before the bundle moves every later interrupt poll by its iteration
+    // count. The line once came and went with a shift of a few checks, so the sample
+    // covers every small shift and then a whole poll period in coarse steps.
+    for shift in (0..=16).chain((0..10_000).step_by(625)) {
+        let prelude = format!("globalThis.shape='null';for(let shift=0;shift<{shift};shift++);");
+        let outputs = press_to_exhaustion(&bundle, &prelude)?;
+        assert_eq!(
+            console_text(&outputs),
+            [NULL_REPORTED],
+            "{prelude}: {outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn caught_logs_heap_exhaustion_once_and_drops_console_output_after_the_stop() -> TestResult {
+    let heap = 8 * 1024 * 1024;
+    // The renderer logs after `caught`; a second report of the same failure and any
+    // line written after the stop are dropped, whatever the interrupt's phase.
+    let outputs = run_to_stop(
+        "console.log('running');\
+         __tansy.caught(null);\
+         __tansy.caught(null);\
+         __tansy.caught(new InternalError('out of memory'));\
+         console.error('after the stop');\
+         for (;;) {}",
+        heap,
+    )?;
+    assert_eq!(console_text(&outputs), ["running", NULL_REPORTED]);
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::OutOfMemory { limit_bytes: heap })
+    );
+    Ok(())
+}
+
+#[test]
+fn caught_after_another_stop_logs_nothing_and_keeps_that_stop() -> TestResult {
+    // The fatal handler runs after an apply failure stopped the session. Heap
+    // exhaustion reported then neither replaces the stop nor is logged, and the
+    // console keeps working.
+    let (outputs, reason) = manual_options(
+        options(
+            "__tansy.acknowledge({version:__tansy.startup.version});\
+             __tansy.listen({event(){},fatal(error){__tansy.caught(null);console.log('fatal',error.kind)}})",
+        ),
+        vec![Step::Apply(ApplyError::Batch {
+            reason: tansy_core::Reason::Revision,
+        })],
+    )?;
+    assert_eq!(reason, StopReason::Apply);
+    assert_eq!(console_text(&outputs), ["fatal apply"]);
+    Ok(())
+}
+
 fn run_to_stop(source: &str, memory_bytes: usize) -> Result<Vec<Output>, Box<dyn StdError>> {
     let (sender, receiver) = mpsc::channel();
     let handle = spawn(limited(source, memory_bytes), move |output| {
@@ -246,7 +376,7 @@ fn a_swallowed_failure_reported_through_caught_stops_and_interrupts() -> TestRes
          for (;;) {}",
         heap,
     )?;
-    assert_eq!(console_text(&outputs), ["alive"]);
+    assert_eq!(console_text(&outputs), ["alive", NULL_REPORTED]);
     assert_eq!(
         stop_reason(&outputs),
         Some(&StopReason::OutOfMemory { limit_bytes: heap })

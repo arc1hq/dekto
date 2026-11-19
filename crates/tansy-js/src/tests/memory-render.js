@@ -22,6 +22,9 @@ function Heavy() {
     // Elements fit; the reconciler's fibers and host instances do not.
     return rows(globalThis.rowCount);
   if (globalThis.shape === "null") throw null;
+  // QuickJS's own error type, built by JS, with the engine's out-of-memory message.
+  if (globalThis.shape === "internal")
+    throw new globalThis.InternalError("out of memory");
   throw new Error("ordinary render failure");
 }
 
