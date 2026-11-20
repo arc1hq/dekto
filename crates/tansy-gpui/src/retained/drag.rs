@@ -264,7 +264,7 @@ impl Renderer {
     #[inline(never)]
     fn arm_reorder_in_list(&mut self, tree: &Tree, position: Point<Pixels>) {
         self.reorder = None;
-        if self.input_drag.is_some() || self.slider_drag.is_some() {
+        if self.inputs.drag.is_some() || self.slider_drag.is_some() {
             return;
         }
         let Some((list, Some(row))) = self.list_press_target(tree, position, false) else {

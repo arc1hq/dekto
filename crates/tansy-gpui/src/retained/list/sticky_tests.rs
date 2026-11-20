@@ -243,7 +243,7 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                             .insert(id(LIST), super::super::focus::ScrollHold::Index(target));
                         renderer.lists.row_work.reset();
                         renderer.lists.row_phase = 0;
-                        renderer.measurement_frame += 1;
+                        renderer.lists.measurement.frame += 1;
                         renderer.apply_list_scroll(&surface.tree, slot, geometry);
                         // Stop after one measurement phase: later phases must not
                         // be needed to repair this phase's target-extent change.
@@ -373,7 +373,10 @@ fn measured_pin_off_window_tall_resize_anchor_and_quiet_both_modes_axes() -> Tes
                 }
                 cx.update(|_, cx| {
                     let renderer = &entity.read(cx).renderer;
-                    assert!(!renderer.measurement_pending, "pin correction converges");
+                    assert!(
+                        !renderer.lists.measurement.pending,
+                        "pin correction converges"
+                    );
                     assert!(renderer.lists.placements.skipped > 0);
                     assert!(renderer.lists.row_work.computations.is_empty());
                 });
@@ -440,8 +443,9 @@ fn measured_pin_first_measurement_corrects_once_and_unmounted_successor_pushes()
             });
             let mut continuations = 0;
             for _ in 0..3 {
-                continuations +=
-                    usize::from(cx.update(|_, cx| entity.read(cx).renderer.measurement_pending));
+                continuations += usize::from(
+                    cx.update(|_, cx| entity.read(cx).renderer.lists.measurement.pending),
+                );
                 cx.update(|window, _| window.refresh());
                 pin_computations += cx.update(|_, cx| {
                     entity
@@ -458,7 +462,7 @@ fn measured_pin_first_measurement_corrects_once_and_unmounted_successor_pushes()
             assert_eq!(pin_computations, 1);
             assert!(continuations <= 1);
             assert_eq!(placement(cx, entity), Some(pin));
-            cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+            cx.update(|_, cx| assert!(!entity.read(cx).renderer.lists.measurement.pending));
             Ok(())
         },
     )
@@ -566,7 +570,7 @@ fn measured_windowed_remembers_unmounted_header_and_successor_geometry() -> Test
             let next = placement(cx, entity).expect("remembered successor");
             assert_eq!(next.row, LogicalRow(1000));
             assert_eq!(next.occupied.height, 60.0);
-            cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+            cx.update(|_, cx| assert!(!entity.read(cx).renderer.lists.measurement.pending));
             Ok(())
         },
     )
@@ -640,7 +644,7 @@ fn measured_invalid_pin_uses_bounded_existing_extent_rejection() -> TestResult {
             }
             cx.update(|_, cx| {
                 let renderer = &entity.read(cx).renderer;
-                assert!(!renderer.measurement_pending);
+                assert!(!renderer.lists.measurement.pending);
                 assert!(renderer.lists.row_work.computations.is_empty());
             });
             assert!(placement(cx, entity).is_some_and(|pin| pin.occupied.height == 20.0));
@@ -689,7 +693,7 @@ fn measured_evicted_pin_remeasures_once_and_settles() -> TestResult {
             assert_eq!(placement(cx, entity), Some(corrected));
             cx.update(|_, cx| {
                 let renderer = &entity.read(cx).renderer;
-                assert!(!renderer.measurement_pending);
+                assert!(!renderer.lists.measurement.pending);
                 assert!(renderer.lists.row_work.computations.is_empty());
             });
             Ok(())

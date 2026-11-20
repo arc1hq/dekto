@@ -75,7 +75,7 @@ impl std::ops::Deref for ListIndices {
 }
 
 /// The renderer's list state that only list code writes, apart from the row indices
-/// (`ListIndices`, which paint borrows by name). Each emptiness test below is one
+/// (`ListIndices`, which paint borrows by name) and `measurement` (see there). Each emptiness test below is one
 /// container's `is_empty`, so ordinary paths pay what the loose fields cost.
 #[derive(Default)]
 pub(in crate::retained) struct Lists {
@@ -106,6 +106,44 @@ pub(in crate::retained) struct Lists {
     /// Measurement work counters for tests and benchmarks.
     #[cfg(any(test, feature = "test-support"))]
     pub(in crate::retained) measurement_work: MeasurementCounters,
+    /// Identity and continuation of the estimated-row measurement frame.
+    pub(in crate::retained) measurement: Measurement,
+}
+
+/// Estimated-row measurement bookkeeping across layouts. A layout runs under one
+/// measurement `frame`: the surface frame, or the retried frame when paint-time
+/// rehover asked to redo the layout it just ran, so a retry shares its prepaint's
+/// identity and row budget. At most one continuation frame is requested per
+/// measurement frame. Written by list layout and `Renderer::layout`, and also by
+/// `rehover` (`request_retry`), `queue_image_extent` and `retire_resources`
+/// (`resized_images`).
+#[derive(Default)]
+pub(in crate::retained) struct Measurement {
+    /// Paint-time rehover shares the preceding prepaint's measurement identity.
+    pub(in crate::retained) frame: u64,
+    /// The measurement frame the next layout repeats; `None` starts a fresh one.
+    pub(in crate::retained) retry: Option<u64>,
+    /// Some estimated row this layout needed could not be made ready in its budget.
+    pub(in crate::retained) pending: bool,
+    /// The measurement frame that last requested a continuation frame.
+    pub(in crate::retained) continuation: Option<u64>,
+    /// Images whose natural size changed since the last layout; their owning estimated
+    /// rows become stale there. Filled only while some list is estimated.
+    pub(in crate::retained) resized_images: HashSet<NodeId>,
+}
+
+impl Measurement {
+    /// Makes the next layout repeat this measurement frame instead of starting one.
+    pub(in crate::retained) fn request_retry(&mut self) {
+        self.retry = Some(self.frame);
+    }
+
+    /// The rotation that puts a different one of `len` peers first in each successive
+    /// measurement frame, so no list starves for row work. `len` is never zero: every
+    /// caller rotates a non-empty slice.
+    pub(in crate::retained) fn rotation(&self, len: usize) -> usize {
+        usize::try_from(self.frame).unwrap_or(0) % len
+    }
 }
 
 impl Lists {

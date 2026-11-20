@@ -33,16 +33,31 @@ impl Buttons {
     }
 }
 
+/// The renderer's combobox state: the focused input's resolved popup link, the
+/// declared button registry, and the ancestor paths whose changes resolve the link again.
+#[derive(Default)]
+pub(super) struct Comboboxes {
+    /// The focused input's validated link, `None` unless a focused combobox input
+    /// resolves to a live list and popover.
+    pub(super) link: Option<Resolved>,
+    /// Declared combobox buttons and the inputs they toggle.
+    buttons: Buttons,
+    /// Ordered ancestor paths of the focused combobox input, list and popover anchor.
+    path: Vec<NodeId>,
+    /// The same IDs as `path`, for per-change membership tests.
+    members: std::collections::HashSet<NodeId>,
+}
+
 impl Renderer {
     /// Negative resolutions must also be retried when a dangling link is mounted.
     pub(super) fn refresh_combobox(&mut self, tree: &Tree, changes: &ChangeSet) {
         // Creations registered in `create`; only declaration patches and destructions
         // remain, so a tree without combobox buttons does no per-node work here.
-        if !self.combobox_buttons.inputs.is_empty() {
+        if !self.comboboxes.buttons.inputs.is_empty() {
             for input in &changes.destroyed {
                 // An ID destroyed and created again in one commit was registered anew.
                 if tree.get(*input).is_none() {
-                    self.combobox_buttons.remove(*input);
+                    self.comboboxes.buttons.remove(*input);
                 }
             }
         }
@@ -64,14 +79,14 @@ impl Renderer {
                     NodeKind::Element(Kind::TextInput(input)) if input.combobox.is_some()
                 )
             });
-        if self.combobox_path.is_empty() && !focused_combobox {
+        if self.comboboxes.path.is_empty() && !focused_combobox {
             return;
         }
         // Membership is a set lookup: a commit can create tens of thousands of rows.
         if changes
             .destroyed
             .iter()
-            .any(|id| self.combobox_members.contains(id))
+            .any(|id| self.comboboxes.members.contains(id))
             || changes.live.iter().any(|change| {
                 change.layer()
                     || ((change.created
@@ -79,7 +94,7 @@ impl Renderer {
                         || change.hidden
                         || change.list
                         || change.input)
-                        && self.combobox_members.contains(&change.id))
+                        && self.comboboxes.members.contains(&change.id))
             })
         {
             self.resolve_combobox(tree);
@@ -88,24 +103,24 @@ impl Renderer {
 
     /// Walks at most the protocol's depth bound; unrelated nodes carry no state.
     pub(super) fn resolve_combobox(&mut self, tree: &Tree) {
-        self.combobox_path.clear();
+        self.comboboxes.path.clear();
         if let Some(input) = self.focus.target.and_then(|id| tree.get(id))
             && let NodeKind::Element(Kind::TextInput(declaration)) = input.kind()
             && let Some(link) = &declaration.combobox
         {
             for start in [Some(input.id()), link.list].into_iter().flatten() {
-                self.combobox_path.push(start);
+                self.comboboxes.path.push(start);
                 let mut cursor = tree.get(start).and_then(tansy_core::NodeRef::parent);
                 for _ in 0..256 {
                     let Some(node) = cursor else {
                         break;
                     };
-                    self.combobox_path.push(node.id());
+                    self.comboboxes.path.push(node.id());
                     cursor = node.parent();
                 }
             }
         }
-        let anchor = self.combobox_path.iter().find_map(|id| {
+        let anchor = self.comboboxes.path.iter().find_map(|id| {
             self.popovers
                 .get(id)
                 .filter(|state| state.passive())
@@ -115,20 +130,21 @@ impl Renderer {
                 })
         });
         if let Some(anchor) = anchor {
-            self.combobox_path.push(anchor);
+            self.comboboxes.path.push(anchor);
             let mut cursor = tree.get(anchor).and_then(tansy_core::NodeRef::parent);
             for _ in 0..256 {
                 let Some(node) = cursor else {
                     break;
                 };
-                self.combobox_path.push(node.id());
+                self.comboboxes.path.push(node.id());
                 cursor = node.parent();
             }
         }
-        self.combobox_members.clear();
-        self.combobox_members
-            .extend(self.combobox_path.iter().copied());
-        self.combobox = self.resolve_popup(tree);
+        self.comboboxes.members.clear();
+        self.comboboxes
+            .members
+            .extend(self.comboboxes.path.iter().copied());
+        self.comboboxes.link = self.resolve_popup(tree);
     }
 
     fn resolve_popup(&self, tree: &Tree) -> Option<Resolved> {
@@ -166,12 +182,13 @@ impl Renderer {
             return;
         };
         let id = node.id();
-        if !self.combobox_buttons.inputs.is_empty() {
-            self.combobox_buttons.remove(id);
+        if !self.comboboxes.buttons.inputs.is_empty() {
+            self.comboboxes.buttons.remove(id);
         }
         if let Some(button) = input.combobox.as_ref().and_then(|link| link.button) {
-            self.combobox_buttons.inputs.insert(id, button);
-            self.combobox_buttons
+            self.comboboxes.buttons.inputs.insert(id, button);
+            self.comboboxes
+                .buttons
                 .owners
                 .entry(button)
                 .or_default()
@@ -181,12 +198,12 @@ impl Renderer {
 
     /// Looks only along the hit ancestry, and does no tree work without buttons.
     pub(super) fn combobox_button_input(&self, tree: &Tree, hit: Option<NodeId>) -> Option<NodeId> {
-        if self.combobox_buttons.owners.is_empty() {
+        if self.comboboxes.buttons.owners.is_empty() {
             return None;
         }
         let mut cursor = hit.and_then(|id| tree.get(id));
         while let Some(node) = cursor {
-            if let Some(owners) = self.combobox_buttons.owners.get(&node.id())
+            if let Some(owners) = self.comboboxes.buttons.owners.get(&node.id())
                 && let Some(input) = owners
                     .iter()
                     .copied()
@@ -201,7 +218,7 @@ impl Renderer {
 
     /// A cached identity can outlive a native outside press or deactivation.
     pub(super) fn combobox_shown(&self) -> Option<Resolved> {
-        self.combobox.filter(|popup| {
+        self.comboboxes.link.filter(|popup| {
             self.popovers
                 .get(&popup.popover)
                 .is_some_and(|state| state.valid && !state.dismissed)
@@ -223,7 +240,7 @@ impl Renderer {
 
     /// Blur is queued first, including when the old input was hidden or destroyed.
     pub(super) fn leave_combobox(&mut self, previous: Option<NodeId>) {
-        if let Some(popup) = self.combobox.take() {
+        if let Some(popup) = self.comboboxes.link.take() {
             debug_assert_eq!(
                 Some(popup.input),
                 previous,
@@ -264,7 +281,7 @@ impl Renderer {
             }
             "escape" => {
                 self.dismiss_passive(popup.popover);
-                self.combobox = None;
+                self.comboboxes.link = None;
                 true
             }
             "enter" if !repeat => {
@@ -300,7 +317,7 @@ impl Renderer {
                     });
                 }
                 self.dismiss_passive(popup.popover);
-                self.combobox = None;
+                self.comboboxes.link = None;
                 cursor.is_some()
             }
             _ => false,

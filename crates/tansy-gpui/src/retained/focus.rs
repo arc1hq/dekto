@@ -1394,7 +1394,7 @@ impl Renderer {
                     });
                 }
             }
-            if self.combobox.is_some() && self.combobox_key(tree, name, modifiers, repeat) {
+            if self.comboboxes.link.is_some() && self.combobox_key(tree, name, modifiers, repeat) {
                 return true;
             }
             if layer_cancel(name, modifiers)

@@ -329,7 +329,7 @@ fn placeholder_enter_waits_for_mount_and_resolution_is_not_per_key() -> TestResu
     }]))?;
     renderer.apply(&tree, &changes);
     assert!(RESOLUTIONS.with(std::cell::Cell::get) > resolutions);
-    assert!(renderer.combobox.is_none());
+    assert!(renderer.comboboxes.link.is_none());
     Ok(())
 }
 

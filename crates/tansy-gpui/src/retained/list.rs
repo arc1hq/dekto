@@ -1423,11 +1423,11 @@ impl Renderer {
     /// Makes the estimated rows that own a resized Image stale, so the next window
     /// layout re-measures them under the shared budget. Costs the queued Images' depth.
     pub(super) fn invalidate_resized_images(&mut self, tree: &Tree) {
-        if self.resized_images.is_empty() {
+        if self.lists.measurement.resized_images.is_empty() {
             return;
         }
         let mut visited = HashSet::new();
-        for id in std::mem::take(&mut self.resized_images) {
+        for id in std::mem::take(&mut self.lists.measurement.resized_images) {
             // A commit removes destroyed Images from the queue, so each one is live.
             self.invalidate_row_ancestry(live(tree, id), &mut visited);
         }
@@ -2317,8 +2317,7 @@ impl Renderer {
                     // Discovery already ran outer-first; rotate all known viewports now,
                     // including nested ones, so depth cannot starve visible row work.
                     lists.sort_by_key(|&slot| self.nodes.get(slot).id);
-                    let rotation =
-                        usize::try_from(self.measurement_frame).unwrap_or(0) % lists.len();
+                    let rotation = self.lists.measurement.rotation(lists.len());
                     lists.rotate_left(rotation);
                 }
                 // Rotate peers at each depth without allowing children ahead of discovery.
@@ -2331,8 +2330,7 @@ impl Renderer {
                             .take_while(|&&slot| self.list_depth(tree, slot) == depth)
                             .count();
                     let peers = &mut lists[start..end];
-                    let rotation =
-                        usize::try_from(self.measurement_frame).unwrap_or(0) % peers.len();
+                    let rotation = self.lists.measurement.rotation(peers.len());
                     peers.rotate_left(rotation);
                     start = end;
                 }
@@ -3103,7 +3101,8 @@ impl Renderer {
             let effective = super::overlay::effective(row_props, self.activity(row_id, row_props));
             let cross = row_cross(geometry, &effective, window.scale_factor());
             let index = self.list_indices.get_mut(id);
-            let needs_measurement = index.needs_measurement(row_id, cross, self.measurement_frame);
+            let needs_measurement =
+                index.needs_measurement(row_id, cross, self.lists.measurement.frame);
             let valid = index.measured(row_id);
             let existing = self.nodes.slot(row_id);
             let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
@@ -3122,7 +3121,7 @@ impl Renderer {
             if needs_measurement {
                 self.list_indices
                     .get_mut(id)
-                    .attempted(row_id, self.measurement_frame);
+                    .attempted(row_id, self.lists.measurement.frame);
                 let measured = self
                     .layout_row(tree, row, RowLayout::Measure, geometry, window)
                     .unwrap_or_else(|| unreachable!("intrinsic extent"));
@@ -3323,7 +3322,7 @@ impl Renderer {
                 index.invalidate(candidate.id);
             }
             let needs_measurement =
-                index.needs_measurement(candidate.id, cross, self.measurement_frame);
+                index.needs_measurement(candidate.id, cross, self.lists.measurement.frame);
             let valid = index.measured(candidate.id);
             let existing = self.nodes.slot(candidate.id);
             let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
@@ -3342,7 +3341,7 @@ impl Renderer {
             if needs_measurement {
                 self.list_indices
                     .get_mut(id)
-                    .attempted(candidate.id, self.measurement_frame);
+                    .attempted(candidate.id, self.lists.measurement.frame);
                 let extent = self
                     .layout_row(tree, row, RowLayout::Measure, geometry, window)
                     .unwrap_or_else(|| unreachable!("intrinsic extent"));
@@ -3547,7 +3546,7 @@ impl Renderer {
             } else {
                 settled = false;
                 if self.lists.row_phase == self.lists.row_work.final_phase() {
-                    self.measurement_pending = true;
+                    self.lists.measurement.pending = true;
                 }
             }
         }
@@ -3881,7 +3880,7 @@ impl Renderer {
             } else {
                 settled = false;
                 if self.lists.row_phase == self.lists.row_work.final_phase() {
-                    self.measurement_pending = true;
+                    self.lists.measurement.pending = true;
                 }
             }
         }

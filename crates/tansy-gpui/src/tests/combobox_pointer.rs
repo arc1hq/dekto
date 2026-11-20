@@ -391,7 +391,7 @@ fn button_subtree_focus_has_no_focus_visible_and_map_tracks_patches() -> TestRes
         },
     }]))?;
     renderer.apply(&tree, &changes);
-    assert!(renderer.combobox_buttons.owners.is_empty());
+    assert!(renderer.comboboxes.buttons.owners.is_empty());
     renderer.pointer_focus(&tree, Some(id(65550)));
     assert_eq!(renderer.focus.target, Some(id(65537)));
     Ok(())
@@ -445,7 +445,7 @@ fn button_registry_remaps_and_removes_destroyed_inputs() -> TestResult {
     let mut tree = Tree::default();
     tree.add_root(id(0))?;
     let mut renderer = Renderer::new(&tree, id(0));
-    assert!(renderer.combobox_buttons.owners.is_empty());
+    assert!(renderer.comboboxes.buttons.owners.is_empty());
     let changes = tree.apply(batch(ops(false)))?;
     renderer.apply(&tree, &changes);
     assert_eq!(
@@ -479,7 +479,7 @@ fn button_registry_remaps_and_removes_destroyed_inputs() -> TestResult {
         Op::Destroy { id: id(65536) },
     ]))?;
     renderer.apply(&tree, &changes);
-    assert!(renderer.combobox_buttons.owners.is_empty());
+    assert!(renderer.comboboxes.buttons.owners.is_empty());
     Ok(())
 }
 

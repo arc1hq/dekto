@@ -27,7 +27,7 @@
 //! `SetValue` move it as a drag would, without collapsing either pane.
 use super::{Pending, Renderer, concealed, layout, live, nodes::Slot, props};
 use gpui::{Bounds, CursorStyle, Hsla, Pixels, Point, Window};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tansy_core::{
     ChangeSet, Direction, DividerDrag, Event, EventKind, NodeId, NodeRef, NonNegative, PaneState,
     Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
@@ -38,6 +38,27 @@ pub(super) const DIVIDER_STEP: f64 = 10.0;
 
 /// Global budget, shared by every nested split in a frame.
 pub(super) const MAX_SPLIT_PASSES: usize = 3;
+
+/// The renderer's split state. Empty on a surface without splits, so each test of it
+/// on an ordinary path costs one or two container `is_empty` checks.
+#[derive(Default)]
+pub(super) struct Splits {
+    /// Every live slot whose props declare `split`; empty means layout takes the base
+    /// path, with no split pass.
+    pub(super) containers: HashSet<Slot>,
+    /// Panes, bases and holding tier of each split container layout has seen. Named
+    /// like the binding `record_frame` and `paint_reorder_preview` destructure it into.
+    pub(super) split_layouts: HashMap<Slot, SplitLayout>,
+    /// Panes that hold the top tier in the next split layout, so their siblings absorb
+    /// the change: commit split requests, panes shown again and accessibility divider
+    /// moves. Cleared after each split layout.
+    pub(super) pins: HashSet<NodeId>,
+    /// The viewport split bases were last resolved for; a change rebases every split.
+    viewport: Option<Viewport>,
+    /// Promotion passes run in this measurement frame, shared by every nested split and
+    /// capped at `MAX_SPLIT_PASSES`; a layout that starts a fresh frame resets it.
+    pub(super) passes: usize,
+}
 
 /// Bitwise viewport identity avoids numerical tolerance in invalidation decisions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -587,7 +608,8 @@ impl Renderer {
         changes: &ChangeSet,
         pending: &mut Pending,
     ) {
-        self.split_pins
+        self.splits
+            .pins
             .extend(changes.split_requests.iter().copied());
         let mut affected = std::collections::HashSet::new();
         for change in &changes.live {
@@ -610,11 +632,11 @@ impl Renderer {
                 affected.insert(parent.id());
             }
         }
-        let containers: Vec<_> = self.splits.iter().copied().collect();
+        let containers: Vec<_> = self.splits.containers.iter().copied().collect();
         for slot in containers {
             let id = self.nodes.get(slot).id;
-            if affected.contains(&id) || !self.split_layouts.contains_key(&slot) {
-                self.split_layouts.entry(slot).or_default().dirty = true;
+            if affected.contains(&id) || !self.splits.split_layouts.contains_key(&slot) {
+                self.splits.split_layouts.entry(slot).or_default().dirty = true;
                 for child in live(tree, id).children() {
                     let child_slot = self
                         .nodes
@@ -627,13 +649,14 @@ impl Renderer {
         // Clearing a container declaration restores ordinary child sizing and reveals
         // collapsed children without dropping their native stored sizes.
         let removed: Vec<_> = self
+            .splits
             .split_layouts
             .keys()
             .copied()
-            .filter(|slot| !self.splits.contains(slot))
+            .filter(|slot| !self.splits.containers.contains(slot))
             .collect();
         for slot in removed {
-            self.split_layouts.remove(&slot);
+            self.splits.split_layouts.remove(&slot);
             if self.nodes.occupied(slot) {
                 let id = self.nodes.get(slot).id;
                 self.queue_restyle(slot);
@@ -660,12 +683,12 @@ impl Renderer {
         // Queued styles may resize an ancestor without changing the window. Rebase
         // nested splits together before Taffy runs, rather than chasing parent
         // dimensions with one compute per nesting level.
-        let resized = self.split_viewport != Some(viewport)
+        let resized = self.splits.viewport != Some(viewport)
             || !self.restyle.is_empty()
-            || self.split_layouts.values().any(|cache| cache.dirty);
-        self.split_viewport = Some(viewport);
-        let mut layouts = std::mem::take(&mut self.split_layouts);
-        for &slot in &self.splits {
+            || self.splits.split_layouts.values().any(|cache| cache.dirty);
+        self.splits.viewport = Some(viewport);
+        let mut layouts = std::mem::take(&mut self.splits.split_layouts);
+        for &slot in &self.splits.containers {
             layouts.entry(slot).or_default();
         }
         for (&slot, cache) in &mut layouts {
@@ -702,7 +725,7 @@ impl Renderer {
                 let state = tree
                     .pane_state(id)
                     .unwrap_or_else(|| unreachable!("initialized pane"));
-                let tier = if self.split_pins.contains(&id) || self.interaction.divider.drags(id) {
+                let tier = if self.splits.pins.contains(&id) || self.interaction.divider.drags(id) {
                     1000
                 } else if state.size.is_none() {
                     0
@@ -750,7 +773,7 @@ impl Renderer {
                 pane.flexible = flexible;
             }
         }
-        self.split_layouts = layouts;
+        self.splits.split_layouts = layouts;
     }
 
     /// Stores point sizes and promotes all exhausted splits within one shared budget.
@@ -764,7 +787,7 @@ impl Renderer {
         window: &Window,
     ) {
         loop {
-            let mut layouts = std::mem::take(&mut self.split_layouts);
+            let mut layouts = std::mem::take(&mut self.splits.split_layouts);
             let mut promoted = false;
             for (&slot, cache) in &mut layouts {
                 cache.continuing = false;
@@ -805,7 +828,7 @@ impl Renderer {
                 if residual.abs() > 0.5
                     && let Some(next) = next
                 {
-                    if self.split_passes == MAX_SPLIT_PASSES {
+                    if self.splits.passes == MAX_SPLIT_PASSES {
                         cache.continuing = true;
                         continue;
                     }
@@ -826,17 +849,17 @@ impl Renderer {
                     promoted = true;
                 }
             }
-            self.split_layouts = layouts;
+            self.splits.split_layouts = layouts;
             if !promoted {
                 break;
             }
             self.convert_styles(tree, scale);
             self.compute_split_layout(bounds, scale, window);
             self.counters.split_computes += 1;
-            self.split_passes += 1;
+            self.splits.passes += 1;
         }
         self.store_resolved_sizes(tree, scale, window);
-        self.split_pins.clear();
+        self.splits.pins.clear();
         self.observe_splits(tree);
     }
 
@@ -844,7 +867,7 @@ impl Renderer {
     /// asks for the frame a capped resolution continues in.
     fn store_resolved_sizes(&mut self, tree: &mut Tree, scale: f32, window: &Window) {
         let mut values_changed = false;
-        for (&slot, cache) in &self.split_layouts {
+        for (&slot, cache) in &self.splits.split_layouts {
             let row = self.layout.is_row(self.nodes.get(slot).layout);
             if !self.shown(tree, self.nodes.get(slot).id) {
                 continue;
@@ -887,7 +910,7 @@ impl Renderer {
     /// snapshot is dropped. Allocates only when a snapshot changes; O(children) per
     /// registered split, after the resolution that already read every pane.
     fn observe_splits(&mut self, tree: &Tree) {
-        let mut layouts = std::mem::take(&mut self.split_layouts);
+        let mut layouts = std::mem::take(&mut self.splits.split_layouts);
         for (&slot, cache) in &mut layouts {
             let id = self.nodes.get(slot).id;
             let released = cache.phase == DragPhase::Released;
@@ -924,7 +947,7 @@ impl Renderer {
                 kind: EventKind::SplitChange(Box::new(change)),
             });
         }
-        self.split_layouts = layouts;
+        self.splits.split_layouts = layouts;
     }
 
     /// Whether `cache`'s observed snapshot still lists the split's panes: the same
@@ -1047,7 +1070,7 @@ impl Renderer {
     /// reorder: on a divider band, starts a drag and returns true, so the caller skips
     /// all of those. The press changes no size. Free without splits.
     pub(crate) fn press_divider(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
-        if self.split_layouts.is_empty() {
+        if self.splits.split_layouts.is_empty() {
             return false;
         }
         // A press while a drag is held means its release never arrived.
@@ -1058,7 +1081,7 @@ impl Renderer {
         let Some(slot) = self.nodes.slot(split) else {
             return false;
         };
-        let Some((band, trade)) = self.split_layouts.get(&slot).and_then(|cache| {
+        let Some((band, trade)) = self.splits.split_layouts.get(&slot).and_then(|cache| {
             let band = cache.bands.get(usize::from(index.0)).copied()?;
             Some((band, cache.trade(band)))
         }) else {
@@ -1187,7 +1210,7 @@ impl Renderer {
         let cache = self
             .nodes
             .slot(drag.split)
-            .and_then(|slot| self.split_layouts.get_mut(&slot));
+            .and_then(|slot| self.splits.split_layouts.get_mut(&slot));
         match (cache, released) {
             (Some(cache), _) => {
                 cache.dirty = true;
@@ -1218,7 +1241,7 @@ impl Renderer {
     /// Updates the band under the pointer at `position`; returns whether it changed,
     /// which changes the cursor. Free without splits.
     pub(super) fn hover_divider(&mut self, position: Point<Pixels>) -> bool {
-        if self.split_layouts.is_empty() {
+        if self.splits.split_layouts.is_empty() {
             return false;
         }
         let hovered = self.hits.divider_at(position);
@@ -1237,7 +1260,7 @@ impl Renderer {
                 held: true,
             });
         }
-        if self.split_layouts.is_empty() {
+        if self.splits.split_layouts.is_empty() {
             return None;
         }
         // Content may have moved under a still pointer since the last move.
@@ -1246,7 +1269,7 @@ impl Renderer {
             .pointer_position()
             .and_then(|pointer| self.hits.divider_at(pointer));
         let (split, index) = self.interaction.divider.hovered?;
-        let cache = self.split_layouts.get(&self.nodes.slot(split)?)?;
+        let cache = self.splits.split_layouts.get(&self.nodes.slot(split)?)?;
         let band = cache.bands.get(usize::from(index.0)).copied()?;
         let trade = cache.trade(band);
         let declaration = props(tree.get(split)?)?.split?;
@@ -1330,7 +1353,7 @@ impl Renderer {
         tree: &Tree,
         split: NodeId,
     ) -> Option<(Direction, Vec<DividerSemantics>)> {
-        let cache = self.split_layouts.get(&self.nodes.slot(split)?)?;
+        let cache = self.splits.split_layouts.get(&self.nodes.slot(split)?)?;
         let declaration = props(tree.get(split)?)?.split?;
         let thickness = declaration.thickness.get();
         let mut start = 0.0;
@@ -1388,7 +1411,7 @@ impl Renderer {
             .get(slot)
             .painted
             .is_some_and(|painted| painted.frame == self.frame);
-        let Some(trade) = self.split_layouts.get(&slot).and_then(|cache| {
+        let Some(trade) = self.splits.split_layouts.get(&slot).and_then(|cache| {
             let band = cache
                 .bands
                 .iter()
@@ -1452,7 +1475,7 @@ impl Renderer {
         );
         let changed = leading.changed || trailing.changed;
         if changed {
-            self.split_pins.extend([trade.leading, trade.trailing]);
+            self.splits.pins.extend([trade.leading, trade.trailing]);
             self.cache_mut(slot).dirty = true;
             self.a11y_values_changed();
         }
@@ -1460,7 +1483,8 @@ impl Renderer {
     }
 
     fn cache_mut(&mut self, slot: Slot) -> &mut SplitLayout {
-        self.split_layouts
+        self.splits
+            .split_layouts
             .get_mut(&slot)
             .unwrap_or_else(|| unreachable!("registered splits own a layout cache"))
     }
@@ -1468,11 +1492,13 @@ impl Renderer {
     /// Split `id`'s divider drag phase.
     #[cfg(test)]
     pub(crate) fn split_phase(&self, id: NodeId) -> Option<&'static str> {
-        Some(match self.split_layouts.get(&self.nodes.slot(id)?)?.phase {
-            DragPhase::Idle => "idle",
-            DragPhase::Active => "active",
-            DragPhase::Released => "released",
-        })
+        Some(
+            match self.splits.split_layouts.get(&self.nodes.slot(id)?)?.phase {
+                DragPhase::Idle => "idle",
+                DragPhase::Active => "active",
+                DragPhase::Released => "released",
+            },
+        )
     }
 
     /// The split whose divider band is topmost at `position` in the latest frame.

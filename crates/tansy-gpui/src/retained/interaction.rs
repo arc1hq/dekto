@@ -246,7 +246,7 @@ impl Renderer {
         tree: &mut Tree,
         position: Point<Pixels>,
     ) -> bool {
-        if self.combobox.is_none() || self.interaction.pointer == Some(position) {
+        if self.comboboxes.link.is_none() || self.interaction.pointer == Some(position) {
             return false;
         }
         self.hover_combobox_row(tree, position)
@@ -260,7 +260,7 @@ impl Renderer {
         let effect = self.hover(tree, None);
         self.hide_tooltip(false);
         let disclosure = self.hover_disclosure(None, false);
-        let stepper = self.stepper_hold.is_some();
+        let stepper = self.steppers.hold.is_some();
         self.revalidate_stepper(tree);
         let indicator = self.animation.hover_indicators(None);
         effect.repaint || shown || disclosure || stepper || indicator
@@ -304,7 +304,7 @@ impl Renderer {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.focus.pointer_press = None;
-        self.input_drag = None;
+        self.inputs.drag = None;
         self.end_text_drag();
         let stepper = self.stop_stepper(tree);
         self.end_slider_drag(tree);
@@ -332,7 +332,7 @@ impl Renderer {
         self.focus.pointer_press = None;
         // The Space key-up goes elsewhere too; a later one finds no press to complete.
         self.focus.space = None;
-        self.input_drag = None;
+        self.inputs.drag = None;
         self.end_text_drag();
         let stepper = self.stop_stepper(tree);
         self.end_slider_drag(tree);
@@ -371,7 +371,7 @@ impl Renderer {
                 .and_then(|pointer| self.hits.hover_target_scan(pointer));
             let effect = self.retarget_drop(tree, hit);
             if effect.relayout {
-                self.measurement_retry = Some(self.measurement_frame);
+                self.lists.measurement.request_retry();
             }
             return effect;
         }
@@ -388,7 +388,7 @@ impl Renderer {
             self.hide_tooltip(self.interaction.button_held);
         }
         if effect.relayout {
-            self.measurement_retry = Some(self.measurement_frame);
+            self.lists.measurement.request_retry();
         }
         effect
     }

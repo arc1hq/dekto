@@ -413,8 +413,8 @@ fn request_clamps_and_reset_restores_ordinary_children_without_losing_state() ->
         props: patch,
     }]);
     harness.frame(cx, &view);
-    assert!(harness.renderer.splits.is_empty());
-    assert!(harness.renderer.split_layouts.is_empty());
+    assert!(harness.renderer.splits.containers.is_empty());
+    assert!(harness.renderer.splits.split_layouts.is_empty());
     assert!(harness.renderer.shown(&harness.tree, id(65537)));
     assert!(harness.tree.pane_state(id(65537)).unwrap().collapsed);
     close(harness.size(65537), 150.0);

@@ -132,7 +132,7 @@ impl Renderer {
                     })
                     .collect::<Vec<_>>(),
                 renderer.lists.row_work.admitted.get(&id).map(HashSet::len),
-                renderer.measurement_pending,
+                renderer.lists.measurement.pending,
                 renderer
                     .list_indices
                     .find(id)
@@ -194,7 +194,7 @@ impl Renderer {
                 renderer.lists.row_work.admitted.clone(),
                 renderer.lists.row_work.remaining,
                 renderer.counters,
-                renderer.measurement_pending,
+                renderer.lists.measurement.pending,
                 renderer.list_offset(id),
                 renderer
                     .lists

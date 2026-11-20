@@ -1006,7 +1006,7 @@ impl Renderer {
             unreachable!("TextInput nodes own input state");
         };
         if let Some(config) = input.multiline {
-            self.multiline_inputs.insert(node.id());
+            self.inputs.multiline.insert(node.id());
             let multiline = input_state
                 .multiline
                 .get_or_insert_with(|| MultilineState::new(config));
@@ -1200,7 +1200,7 @@ impl Renderer {
         if text_changed {
             self.clear_combobox_on_type(tree, id);
         }
-        if self.multiline_inputs.contains(&id) {
+        if self.inputs.multiline.contains(&id) {
             // The next layout shows the moved caret in the input's scroll ancestors.
             self.focus.caret = Some(id);
         }
@@ -1412,7 +1412,7 @@ impl Renderer {
         extend: bool,
         text: &WindowTextSystem,
     ) -> bool {
-        self.input_drag = None;
+        self.inputs.drag = None;
         let Some(id) = self
             .focus
             .target
@@ -1427,7 +1427,7 @@ impl Renderer {
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        self.input_drag = Some(id);
+        self.inputs.drag = Some(id);
         let anchor = if extend {
             current.anchor
         } else {
@@ -1452,11 +1452,11 @@ impl Renderer {
         position: Point<Pixels>,
         text: &WindowTextSystem,
     ) -> bool {
-        let Some(id) = self.input_drag else {
+        let Some(id) = self.inputs.drag else {
             return false;
         };
         if self.focus.target != Some(id) {
-            self.input_drag = None;
+            self.inputs.drag = None;
             return false;
         }
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
@@ -3008,7 +3008,7 @@ impl Renderer {
 
     /// Refresh native edits before Taffy can reuse a multiline leaf's height cache.
     pub(crate) fn consume_input_damage(&mut self, tree: &mut Tree, window: &Window) {
-        for id in &self.multiline_inputs {
+        for id in &self.inputs.multiline {
             let Some(slot) = self.nodes.slot(*id) else {
                 continue;
             };
@@ -3040,9 +3040,8 @@ impl Renderer {
     }
 
     pub(super) fn sync_multiline(&mut self, tree: &Tree, window: &Window) {
-        self.multiline_inputs
-            .retain(|id| self.nodes.slot(*id).is_some());
-        for id in &self.multiline_inputs {
+        self.inputs.retain_realized(&self.nodes);
+        for id in &self.inputs.multiline {
             let slot = self
                 .nodes
                 .slot(*id)

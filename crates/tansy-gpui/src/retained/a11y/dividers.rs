@@ -38,8 +38,9 @@ pub(super) type DividerValues = HashMap<NodeId, Vec<DividerSemantics>>;
 /// Whether `slot` is a split whose bands layout has prepared, so its children queue
 /// through `queue_split`. Free without splits.
 pub(super) fn prepared(renderer: &Renderer, slot: crate::retained::nodes::Slot) -> bool {
-    !renderer.split_layouts.is_empty()
+    !renderer.splits.split_layouts.is_empty()
         && renderer
+            .splits
             .split_layouts
             .get(&slot)
             .is_some_and(split::SplitLayout::prepared)
@@ -64,7 +65,7 @@ impl Snapshot {
         let id = renderer.nodes.get(slot).id;
         let mut bands = Vec::new();
         split::dividers(
-            &renderer.split_layouts,
+            &renderer.splits.split_layouts,
             &renderer.nodes,
             &renderer.layout,
             slot,

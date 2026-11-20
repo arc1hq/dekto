@@ -161,7 +161,7 @@ fn with_surface(
     }
     cx.update(|_, cx| {
         let renderer = &entity.read(cx).renderer;
-        assert!(!renderer.measurement_pending, "the fixture settles");
+        assert!(!renderer.lists.measurement.pending, "the fixture settles");
         assert!(renderer.lists.row_work.computations.is_empty());
     });
     test(cx, &entity)
@@ -341,7 +341,7 @@ fn surface_cap_eviction_invalidates_the_evicted_list_only() -> TestResult {
         assert!(!placed(cx, entity, FIRST_LIST), "evicted list is replaced");
         assert!(placed(cx, entity, SECOND_LIST));
         cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+        cx.update(|_, cx| assert!(!entity.read(cx).renderer.lists.measurement.pending));
         Ok(())
     })
 }

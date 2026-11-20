@@ -640,7 +640,7 @@ impl Renderer {
             animation,
             list_indices,
             selection_look,
-            split_layouts,
+            splits: super::split::Splits { split_layouts, .. },
             date_fields,
             ..
         } = self;
@@ -781,7 +781,7 @@ impl Renderer {
             root,
             frame,
             selection_look,
-            split_layouts,
+            splits: super::split::Splits { split_layouts, .. },
             date_fields,
             ..
         } = self;

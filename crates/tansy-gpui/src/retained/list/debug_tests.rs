@@ -105,7 +105,7 @@ impl Renderer {
     /// Makes the next layout a retry of the current surface frame, as a paint-time
     /// rehover that changed layout does: it keeps this frame's spent tokens.
     pub(crate) fn queue_measurement_retry(&mut self) {
-        self.measurement_retry = Some(self.measurement_frame);
+        self.lists.measurement.request_retry();
     }
 
     /// The pending reveal target and the completed one whose row is still held.

@@ -409,12 +409,8 @@ pub(crate) struct Renderer {
     popovers: HashMap<NodeId, popover::State>,
     /// Root order, rebuilt on commits; empty windows add no press ancestry work.
     passive_popovers: Vec<NodeId>,
-    combobox: Option<combobox::Resolved>,
-    combobox_buttons: combobox::Buttons,
-    /// Ordered ancestor paths of the focused combobox input, list and popover anchor.
-    combobox_path: Vec<NodeId>,
-    /// The same IDs as `combobox_path`, for per-change membership tests.
-    combobox_members: HashSet<NodeId>,
+    /// The focused combobox link, its declared buttons and the paths that revalidate it.
+    comboboxes: combobox::Comboboxes,
     /// Rooted sheet layers and the window size their caps were converted for.
     sheets: sheet::Sheets,
     /// Openings awaiting their first drawn frame, in commit/root order.
@@ -429,15 +425,12 @@ pub(crate) struct Renderer {
     animation: animation::Animations,
     /// Every node with scroll state, clamped after each layout.
     scrollers: HashSet<Slot>,
-    splits: HashSet<Slot>,
-    split_layouts: HashMap<Slot, split::SplitLayout>,
-    split_pins: HashSet<NodeId>,
-    split_viewport: Option<split::Viewport>,
-    split_passes: usize,
+    /// Split containers, their cached bands and the frame's split pass budget.
+    splits: split::Splits,
     /// Registered tables and their active cells; empty without tables.
     tables: table::Tables,
-    /// List state only list code writes; `lists.is_empty()` keeps list checks off the
-    /// ordinary paths.
+    /// List state only list code writes, apart from `lists.measurement` (see there);
+    /// `lists.is_empty()` keeps list checks off the ordinary paths.
     lists: list::Lists,
     /// Row order and visibility of each list in `lists` whose index has been built,
     /// kept current for every commit, whether or not the list is in a window. Not in
@@ -457,18 +450,14 @@ pub(crate) struct Renderer {
     outline_rows: Option<Box<outline::OutlineRows>>,
     /// The executor clock tooltips and the caret blink read; tests advance it.
     tooltip_clock: Option<gpui::BackgroundExecutor>,
-    /// The focused editable input's caret blink, written once per frame.
-    blink: input_caret::Blink,
     counters: Counters,
     focus: focus::Focus,
-    /// The input a primary press placed the caret in, while that press is held.
-    input_drag: Option<NodeId>,
-    multiline_inputs: std::collections::HashSet<NodeId>,
+    /// The held caret press, the multiline inputs and the focused caret's blink.
+    inputs: input_caret::Inputs,
     /// The slider a primary press is dragging, while that press is held.
     slider_drag: Option<slider::Drag>,
-    stepper_hold: Option<stepper::Hold>,
-    stepper_generation: stepper::Generation,
-    stepper_diagnostics: Vec<crate::RenderDiagnostic>,
+    /// The held Stepper press and the diagnostics refused Stepper edits queue.
+    steppers: stepper::Steppers,
     /// Date-mode Stepper fields: the parsed locale and per-leaf shaping.
     date_fields: date_field::DateFields,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
@@ -478,14 +467,6 @@ pub(crate) struct Renderer {
     // the shared change bit: the only nodes an activation change restyles, so a window
     // that declares none does no per-node work when it gains or loses key status.
     inactive_styled: NodeSet,
-    // Images whose natural size changed since the last layout; their owning estimated
-    // rows become stale there. Filled only while some list is estimated.
-    resized_images: HashSet<NodeId>,
-    // Paint-time rehover shares the preceding prepaint's measurement identity.
-    measurement_frame: u64,
-    measurement_retry: Option<u64>,
-    measurement_pending: bool,
-    continuation_frame: Option<u64>,
 }
 
 /// What selection fills read each frame.
@@ -520,10 +501,7 @@ impl Renderer {
             root_layers: Vec::new(),
             popovers: HashMap::new(),
             passive_popovers: Vec::new(),
-            combobox: None,
-            combobox_buttons: combobox::Buttons::default(),
-            combobox_path: Vec::new(),
-            combobox_members: HashSet::new(),
+            comboboxes: combobox::Comboboxes::default(),
             sheets: sheet::Sheets::default(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
@@ -533,11 +511,7 @@ impl Renderer {
             paint: paint::Scratch::default(),
             animation: animation::Animations::default(),
             scrollers: HashSet::new(),
-            splits: HashSet::new(),
-            split_layouts: HashMap::new(),
-            split_pins: HashSet::new(),
-            split_viewport: None,
-            split_passes: 0,
+            splits: split::Splits::default(),
             tables: table::Tables::default(),
             lists: list::Lists::default(),
             list_indices: list::ListIndices::default(),
@@ -554,23 +528,14 @@ impl Renderer {
             pointer_selection: None,
             outline_rows: None,
             tooltip_clock: None,
-            blink: input_caret::Blink::default(),
             counters: Counters::default(),
             focus: focus::Focus::default(),
-            input_drag: None,
-            multiline_inputs: std::collections::HashSet::new(),
+            inputs: input_caret::Inputs::default(),
             slider_drag: None,
-            stepper_hold: None,
-            stepper_generation: stepper::Generation::default(),
-            stepper_diagnostics: Vec::new(),
+            steppers: stepper::Steppers::default(),
             date_fields: date_field::DateFields::default(),
             ready_images: HashMap::new(),
             inactive_styled: NodeSet::default(),
-            resized_images: HashSet::new(),
-            measurement_frame: 0,
-            measurement_retry: None,
-            measurement_pending: false,
-            continuation_frame: None,
         };
         debug_assert!(
             tree.get(root)
@@ -903,7 +868,7 @@ impl Renderer {
             self.focus.returns.remove(id);
             self.animation.remove(*id);
             self.ready_images.remove(id);
-            self.resized_images.remove(id);
+            self.lists.measurement.resized_images.remove(id);
             self.dormant_scroll.remove(id);
         }
         if !self.inactive_styled.is_empty() {
@@ -1063,7 +1028,7 @@ impl Renderer {
             }
         }
         self.update_list_visibility(tree, changes);
-        if !self.splits.is_empty() || !self.split_layouts.is_empty() {
+        if !self.splits.containers.is_empty() || !self.splits.split_layouts.is_empty() {
             self.commit_splits(tree, changes, &mut pending);
         }
         if !self.tables.is_empty() {
@@ -1287,9 +1252,9 @@ impl Renderer {
             self.lists.declared.insert(node.id());
         }
         if props.split.is_some() {
-            self.splits.insert(slot);
-        } else if !self.splits.is_empty() {
-            self.splits.remove(&slot);
+            self.splits.containers.insert(slot);
+        } else if !self.splits.containers.is_empty() {
+            self.splits.containers.remove(&slot);
         }
         if props.table.is_some() {
             self.register_table(slot);
@@ -1356,7 +1321,7 @@ impl Renderer {
                 .and_then(crate::retained::props)
                 .is_some_and(|props| props.split.is_some())
         {
-            self.split_pins.insert(node.id());
+            self.splits.pins.insert(node.id());
         }
         if restyle {
             self.queue_restyle(slot);
@@ -1600,9 +1565,9 @@ impl Renderer {
     /// Frees derived state whose children, if any, were already detached. A scroll
     /// offset goes with it.
     fn retire(&mut self, slot: Slot) {
-        if !self.splits.is_empty() || !self.split_layouts.is_empty() {
-            self.splits.remove(&slot);
-            self.split_layouts.remove(&slot);
+        if !self.splits.containers.is_empty() || !self.splits.split_layouts.is_empty() {
+            self.splits.containers.remove(&slot);
+            self.splits.split_layouts.remove(&slot);
         }
         if !self.tables.is_empty() {
             self.retire_table_state(slot);
@@ -1720,13 +1685,13 @@ impl Renderer {
         if !self.interaction.selection_styles.rows.is_empty() {
             self.sync_selection_styles(tree);
         }
-        let retry = self.measurement_retry.take();
-        self.measurement_frame = retry.unwrap_or(self.frame);
+        let retry = self.lists.measurement.retry.take();
+        self.lists.measurement.frame = retry.unwrap_or(self.frame);
         if retry.is_none() {
             self.lists.row_work.reset();
-            self.split_passes = 0;
+            self.splits.passes = 0;
         }
-        self.measurement_pending = false;
+        self.lists.measurement.pending = false;
         self.date_fields.bind(window.text_system());
         let scale = window.scale_factor();
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
@@ -1743,7 +1708,7 @@ impl Renderer {
                 self.queue_restyle(slot);
             }
         }
-        if self.splits.is_empty() {
+        if self.splits.containers.is_empty() {
             self.compute_base_layout(tree, bounds, scale, window);
         } else {
             self.layout_splits(tree, bounds, scale, window);
@@ -1779,7 +1744,7 @@ impl Renderer {
             } else if self.in_estimated_list(tree, target) {
                 // Its row could not be made ready within this frame's shared budget; it
                 // stays the top-priority candidate of the continuation frame.
-                self.measurement_pending = true;
+                self.lists.measurement.pending = true;
             } else {
                 unreachable!("fixed windows realize a reachable, revealable target");
             }
@@ -1789,11 +1754,12 @@ impl Renderer {
             self.layout_list_set(tree, moved, scale, window);
             self.clamp_scrollers(scale, window.text_system());
         }
-        if self.measurement_pending && self.continuation_frame != Some(self.measurement_frame) {
-            self.continuation_frame = Some(self.measurement_frame);
+        let measurement = &mut self.lists.measurement;
+        if measurement.pending && measurement.continuation != Some(measurement.frame) {
+            measurement.continuation = Some(measurement.frame);
             window.request_animation_frame();
         }
-        if !self.measurement_pending {
+        if !self.lists.measurement.pending {
             // Every window is ready, so nothing can move the revealed row any more.
             self.focus.revealed = None;
             self.release_settled_list_scrolls();
@@ -1964,8 +1930,9 @@ impl Renderer {
             }
             let layout_node = state.layout;
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));
-            if !self.splits.is_empty() {
-                split::override_style(node, &self.nodes, &self.split_layouts, scale, &mut style);
+            if !self.splits.containers.is_empty() {
+                let split_layouts = &self.splits.split_layouts;
+                split::override_style(node, &self.nodes, split_layouts, scale, &mut style);
                 // Every table's header is a split, so cells ride the split branch.
                 if !self.tables.is_empty() {
                     self.override_table_cell(node, slot, &mut style);
@@ -2093,7 +2060,7 @@ impl Renderer {
     /// renderer without them does no work here.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::RenderDiagnostic> {
         if self.lists.estimated.is_empty() {
-            return std::mem::take(&mut self.stepper_diagnostics);
+            return std::mem::take(&mut self.steppers.diagnostics);
         }
         let mut diagnostics: Vec<_> = self
             .list_indices
@@ -2112,7 +2079,7 @@ impl Renderer {
             | crate::RenderDiagnostic::MenuShortcut
             | crate::RenderDiagnostic::StepperRevision { .. } => None,
         });
-        diagnostics.append(&mut self.stepper_diagnostics);
+        diagnostics.append(&mut self.steppers.diagnostics);
         diagnostics
     }
 

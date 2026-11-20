@@ -176,6 +176,27 @@ struct Restart {
     at: Instant,
 }
 
+/// The renderer's text input state that outlives one event: the held caret press, the
+/// multiline inputs and the focused input's caret blink. A window without inputs never
+/// sets `drag` or fills `multiline`.
+#[derive(Default)]
+pub(super) struct Inputs {
+    /// The input a primary press placed the caret in, while that press is held.
+    pub(super) drag: Option<NodeId>,
+    /// Inputs realized with a `multiline` declaration; `sync_multiline` drops those no
+    /// longer realized.
+    pub(super) multiline: std::collections::HashSet<NodeId>,
+    /// The focused editable input's caret blink, written once per frame.
+    blink: Blink,
+}
+
+impl Inputs {
+    /// Drops every multiline input that is no longer realized in `nodes`.
+    pub(super) fn retain_realized(&mut self, nodes: &super::Nodes) {
+        self.multiline.retain(|id| nodes.slot(*id).is_some());
+    }
+}
+
 /// The blink between frames. Only `Renderer::caret_frame` writes the phase, and only
 /// `Renderer::set_caret_settings` the settings.
 #[derive(Debug, Default)]
@@ -261,14 +282,14 @@ impl Renderer {
         // by the settings, and a clock, which is read only then.
         let blinking = edit.zip(slot).and_then(|((id, edit), slot)| {
             let input = self.nodes.get(slot).input_ref()?;
-            if ranged || self.blink.settings.steady || !input.drew_caret(self.frame) {
+            if ranged || self.inputs.blink.settings.steady || !input.drew_caret(self.frame) {
                 return None;
             }
             let now = self.tooltip_clock.as_ref()?.now();
             Some((id, edit.revision(), now))
         });
         let Some((input, revision, now)) = blinking else {
-            self.blink.stop();
+            self.inputs.blink.stop();
             return Caret {
                 slot,
                 ink: CaretInk {
@@ -277,7 +298,7 @@ impl Renderer {
                 },
             };
         };
-        let restart = match self.blink.restart {
+        let restart = match self.inputs.blink.restart {
             Some(restart) if restart.input == input && restart.revision == revision => restart,
             _ => Restart {
                 input,
@@ -287,10 +308,10 @@ impl Renderer {
         };
         let phase = phase(
             now.saturating_duration_since(restart.at),
-            self.blink.settings.periods,
+            self.inputs.blink.settings.periods,
         );
-        self.blink.restart = Some(restart);
-        self.blink.deadline = phase.next.and_then(|next| restart.at.checked_add(next));
+        self.inputs.blink.restart = Some(restart);
+        self.inputs.blink.deadline = phase.next.and_then(|next| restart.at.checked_add(next));
         Caret {
             slot,
             ink: CaretInk {
@@ -303,17 +324,17 @@ impl Renderer {
     /// Replaces the blink settings. True when they changed, so a frame must redraw; the
     /// blinking caret then restarts solid under the new settings.
     pub(crate) fn set_caret_settings(&mut self, settings: CaretSettings) -> bool {
-        if self.blink.settings == settings {
+        if self.inputs.blink.settings == settings {
             return false;
         }
-        self.blink.settings = settings;
-        self.blink.stop();
+        self.inputs.blink.settings = settings;
+        self.inputs.blink.stop();
         true
     }
 
     /// The next caret toggle the latest frame scheduled, if its caret blinks.
     pub(crate) fn caret_deadline(&self) -> Option<Instant> {
-        self.blink.deadline
+        self.inputs.blink.deadline
     }
 }
 

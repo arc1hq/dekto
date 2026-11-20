@@ -711,7 +711,7 @@ impl Renderer {
             // the popup closes. A release on another row inside it only commits nothing.
             if !self.popover_contains(popup.popover, position) {
                 self.dismiss_passive(popup.popover);
-                self.combobox = None;
+                self.comboboxes.link = None;
                 return;
             }
             if self.list_press_target(tree, position, true)
@@ -726,7 +726,7 @@ impl Renderer {
                     }),
                 });
                 self.dismiss_passive(popup.popover);
-                self.combobox = None;
+                self.comboboxes.link = None;
             }
             return;
         }

@@ -287,7 +287,7 @@ impl super::Renderer {
     /// rows. Fixed lists and ordinary layout need nothing beyond the leaf restyle.
     fn queue_image_extent(&mut self, id: tansy_core::NodeId) {
         if !self.lists.estimated.is_empty() {
-            self.resized_images.insert(id);
+            self.lists.measurement.resized_images.insert(id);
         }
     }
 

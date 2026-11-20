@@ -897,7 +897,7 @@ impl Measured {
 /// regression that never converges fails instead of hanging.
 fn settle(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> TestResult {
     for _ in 0..8 {
-        if !cx.update(|_, cx| entity.read(cx).renderer.measurement_pending) {
+        if !cx.update(|_, cx| entity.read(cx).renderer.lists.measurement.pending) {
             return Ok(());
         }
         cx.update(|window, _| window.refresh());
