@@ -504,12 +504,12 @@ fn a_request_cancels_a_pending_reveal_in_its_list_but_a_later_tab_wins() -> Test
         |_| {},
     )?;
     assert_eq!(offset(cx, &entity), 200.0, "the request wins");
-    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().0);
+    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().target);
     assert_eq!(focused, Some(id(FIRST + 80)), "focus does not move");
     events.borrow_mut().clear();
     // Tab after the commit, before its frame, starts a newer reveal: it wins.
     commit_then(cx, &entity, |_| {}, vec![to_index(10, 0.0, 0.0)?], tab)?;
-    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().0);
+    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().target);
     assert_eq!(focused, Some(id(FIRST + 81)));
     // Row 81 ends at 1,640: the reveal aligns its end with the viewport's.
     assert_eq!(offset(cx, &entity), 1_540.0);
@@ -542,7 +542,7 @@ fn a_request_never_moves_focus_or_posts_focus_events() -> TestResult {
         commit(cx, &entity, vec![to_end()])?;
         settle(cx)?;
         assert_eq!(focus_changes(&events), 0);
-        let (target, _) = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
+        let FocusState { target, .. } = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
         assert_eq!(target, Some(id(FIRST + 2)), "windowed {windowed}");
     }
     Ok(())
@@ -585,7 +585,7 @@ fn a_request_cancels_a_tab_waiting_on_its_list() -> TestResult {
         ],
     )?;
     settle(cx)?;
-    let (target, _) = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
+    let FocusState { target, .. } = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
     assert_eq!(target, Some(id(FIRST + 4)));
     assert_eq!(offset(cx, &entity), 10_000.0, "nothing scrolls back");
     assert_eq!(focus_changes(&events), 0);
@@ -851,7 +851,7 @@ fn a_windowed_hold_waits_for_its_row_and_survives_a_mount_only_commit() -> TestR
     // Remembered and estimated rows before the target, centred with its estimate.
     let extent = |cx: &mut gpui::VisualTestContext, row: u32| {
         cx.update(|_, cx| entity.read(cx).renderer.logical_row(id(LIST), row))
-            .map_or(0.0, |(extent, _, _)| extent)
+            .map_or(0.0, |row| row.extent)
     };
     let start: f64 = (0..500).map(|row| extent(cx, row)).sum();
     assert!(start > 10_000.0, "some leading rows measured 30 points");
@@ -944,7 +944,7 @@ fn held_scroll_target_gets_destination_measurement_priority() -> TestResult {
     };
     let (entity, cx, _) = open(&mut app, &shape)?;
     commit(cx, &entity, vec![to_index(2_000, 0.5, 0.0)?])?;
-    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(
         computations.first(),
         Some(&id(FIRST + 2_000)),
@@ -985,7 +985,10 @@ fn held_destination_priority_covers_windowed_and_sticky_lists() -> TestResult {
             };
             let (entity, cx, _) = open(&mut app, &shape)?;
             commit(cx, &entity, vec![to_index(2_000, 0.5, 0.0)?])?;
-            let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+            let RowWork {
+                rows: computations,
+                admitted,
+            } = cx.update(|_, cx| entity.read(cx).renderer.row_work());
             assert_eq!(
                 computations.first(),
                 Some(&id(FIRST + 2_000)),

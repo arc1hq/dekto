@@ -1,0 +1,135 @@
+//! Test-only accessors for renderer state, and the named-field values that test
+//! accessors in sibling modules return.
+
+use super::*;
+
+/// Paint ops and quads one recording queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PaintOps {
+    pub(crate) ops: usize,
+    pub(crate) quads: usize,
+}
+
+/// One input text row a reorder preview drew.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PreviewText {
+    pub(crate) text: gpui::SharedString,
+    /// Window origin of the row.
+    pub(crate) origin: Point<Pixels>,
+    /// Run colour, opacity applied.
+    pub(crate) color: Hsla,
+}
+
+/// Registered tables and realized cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableRegistry {
+    pub(crate) tables: usize,
+    pub(crate) cells: usize,
+}
+
+/// Table title passes and joined row labels accessibility snapshots made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableAccessibility {
+    pub(crate) titles: u64,
+    pub(crate) rows: u64,
+}
+
+/// The panes a held divider drag resizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DraggedPanes {
+    pub(crate) leading: NodeId,
+    pub(crate) trailing: NodeId,
+}
+
+/// A focused date leaf's cursor segment and typed-digit buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DateCursor {
+    pub(crate) segment: tansy_core::DateSegment,
+    pub(crate) pending: Option<tansy_core::PendingDigits>,
+}
+
+impl Renderer {
+    /// Length of the visibility undo log of list `id`'s pending anchor restore.
+    pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
+        self.list_restores
+            .get(&id)
+            .map(list::Restore::visibility_edits)
+    }
+
+    /// Hit regions registered by the latest frame.
+    pub(crate) fn hit_regions(&self) -> usize {
+        self.hits.region_count()
+    }
+
+    /// Whether `id` holds paragraph state.
+    pub(crate) fn has_paragraph(&self, id: NodeId) -> bool {
+        self.nodes
+            .slot(id)
+            .is_some_and(|slot| self.nodes.get(slot).paragraph_ref().is_some())
+    }
+
+    /// Whether the root's layout is dirty.
+    pub(crate) fn layout_dirty(&self) -> bool {
+        self.layout.dirty(self.nodes.get(self.root).layout)
+    }
+
+    /// The realized rows of list `id`, in child order.
+    pub(crate) fn list_window(&self, id: NodeId) -> Vec<NodeId> {
+        let slot = self.nodes.slot(id).expect("test list exists");
+        self.nodes
+            .get(slot)
+            .children
+            .iter()
+            .map(|&child| self.nodes.get(child).id)
+            .collect()
+    }
+
+    /// Placement reads of row `id`'s layout so far; zero for an unrealized node.
+    pub(crate) fn row_placement_reads(&self, id: NodeId) -> usize {
+        self.nodes
+            .slot(id)
+            .map_or(0, |slot| self.layout.row_reads(self.nodes.get(slot).layout))
+    }
+
+    /// Snapped bounds of `id`'s placement, in logical pixels.
+    pub(crate) fn row_layout(&self, id: NodeId) -> Option<Bounds<Pixels>> {
+        let slot = self.nodes.slot(id)?;
+        let placement = self.placement(slot);
+        Some(layout::snapped(
+            placement.x,
+            placement.y,
+            placement,
+            self.scale.unwrap_or(1.0),
+        ))
+    }
+
+    /// Queries of existing margin state; stays zero without transitions.
+    pub(crate) fn margin_work(&self) -> usize {
+        self.layout.margin_reads() + self.animation.margin_queries()
+    }
+
+    /// Nodes that hold scroll state.
+    pub(crate) fn scroll_containers(&self) -> usize {
+        debug_assert!(
+            self.scrollers
+                .iter()
+                .all(|&slot| self.nodes.get(slot).scroll.is_some())
+        );
+        self.scrollers.len()
+    }
+
+    /// Nodes that own derived state, the root included.
+    pub(crate) fn derived_nodes(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Lines paragraph `id` was painted with, if it was painted in the latest frame.
+    pub(crate) fn painted_lines(&self, id: NodeId) -> Option<text::PaintedLines> {
+        self.painted_bounds(id)?;
+        self.nodes
+            .get(self.nodes.slot(id)?)
+            .paragraph_ref()?
+            .painted
+            .clone()
+    }
+}

@@ -629,7 +629,7 @@ fn a_page_without_tables_records_the_same_scene_and_no_stripe_work() -> TestResu
     // rows: one quad run, pinned.
     assert_eq!(
         window.read(|surface| surface.renderer.paint_op_count()),
-        (1, 5)
+        PaintOps { ops: 1, quads: 5 }
     );
     assert_eq!(window.filled(ACTIVE).len(), 1);
     assert_eq!(window.counters(), Counts::default());

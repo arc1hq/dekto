@@ -228,7 +228,7 @@ impl Field {
 
     fn segment(&mut self) -> Option<DateSegment> {
         self.read(|surface| surface.renderer.date_cursor(id(DATE)))
-            .map(|(segment, _)| segment)
+            .map(|cursor| cursor.segment)
     }
 
     fn formats(&mut self) -> usize {

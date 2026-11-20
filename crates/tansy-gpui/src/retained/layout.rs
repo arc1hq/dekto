@@ -258,8 +258,7 @@ impl LayoutTree {
     /// Reads converted margins back into points. Only transition declarations need
     /// this: ordinary restyles retain no additional margin state and do no reads.
     pub(super) fn point_margin(&self, node: LayoutNode, scale: f32) -> [f32; 4] {
-        #[cfg(test)]
-        self.margin_reads.set(self.margin_reads.get() + 1);
+        test_count!(self.margin_reads);
         let style = self
             .taffy
             .style(node.0)
@@ -346,10 +345,7 @@ impl LayoutTree {
     /// Placement of `node` in device pixels relative to its parent's border box, with
     /// its `force_row_bounds` override applied when it has one.
     pub(super) fn row_placement(&self, node: LayoutNode) -> Placement {
-        #[cfg(test)]
-        {
-            *self.row_reads.borrow_mut().entry(node).or_default() += 1;
-        }
+        test_count!(*self.row_reads.borrow_mut().entry(node).or_default());
         self.row_bounds
             .get(&node)
             .copied()

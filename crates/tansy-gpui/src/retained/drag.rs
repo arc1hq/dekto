@@ -460,10 +460,7 @@ impl Renderer {
             return;
         };
         let elapsed = clock.tick(cx.background_executor().now());
-        #[cfg(test)]
-        {
-            scroll.steps += 1;
-        }
+        test_count!(scroll.steps);
         // Whether autoscroll goes on is the frame's `reorder_frame` to decide, from the
         // offsets this step reached: past the extent nothing can move and it stops.
         self.autoscroll_pass(

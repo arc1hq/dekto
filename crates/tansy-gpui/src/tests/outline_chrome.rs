@@ -740,7 +740,7 @@ fn a_frame_without_outline_declarations_records_no_chrome() -> TestResult {
     // A regression pin: the focusable list's hover region only, and one quad run of
     // two quads, recorded with no outline code reached.
     assert_eq!(regions, 1);
-    assert_eq!(ops, (1, 2));
+    assert_eq!(ops, crate::retained::PaintOps { ops: 1, quads: 2 });
     assert!(window.read(|surface| surface.renderer.outline_rows.is_none()));
     assert!(!window.read(|surface| surface.renderer.interaction.over_disclosure));
     window.click(slot_centre(0, 1));

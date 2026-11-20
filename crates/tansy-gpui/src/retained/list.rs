@@ -1258,68 +1258,6 @@ impl Renderer {
         events
     }
 
-    /// Takes the span-walk work since the preceding call on this test thread.
-    #[cfg(test)]
-    pub(crate) fn take_windowed_span_work() -> usize {
-        WINDOW_SPANS.with(|work| work.replace(0))
-    }
-
-    /// Seeds a retained zero run without realizing its rows for cursor tests.
-    #[cfg(test)]
-    pub(crate) fn zero_row_hints(&mut self, list: NodeId, rows: impl Iterator<Item = NodeId>) {
-        let index = self.list_indices.get_mut(&list).expect("test list exists");
-        for row in rows {
-            assert!(index.set_extent(row, 0.0));
-        }
-    }
-
-    /// Queues an explicit destination before the test frame starts.
-    #[cfg(test)]
-    pub(crate) fn budget_focus(&mut self, tree: &Tree, target: NodeId) {
-        self.change_focus(tree, Some(target), true);
-        self.focus.reveal = Some(target);
-    }
-
-    /// Makes the next layout a retry of the current surface frame, as a paint-time
-    /// rehover that changed layout does: it keeps this frame's spent tokens.
-    #[cfg(test)]
-    pub(crate) fn queue_measurement_retry(&mut self) {
-        self.measurement_retry = Some(self.measurement_frame);
-    }
-
-    /// The pending reveal target and the completed one whose row is still held.
-    #[cfg(test)]
-    pub(crate) fn reveal_state(&self) -> (Option<NodeId>, Option<NodeId>) {
-        (self.focus.reveal, self.focus.revealed)
-    }
-
-    /// Every node whose latest-frame hit region contains `position`, topmost first,
-    /// without the focus and press side effects of a real press.
-    #[cfg(test)]
-    pub(crate) fn hit_regions_at(&self, position: gpui::Point<gpui::Pixels>) -> Vec<NodeId> {
-        self.hits.brute_force(position)
-    }
-
-    /// The focus target and whether it is keyboard-visible.
-    #[cfg(test)]
-    pub(crate) fn focus_state(&self) -> (Option<NodeId>, bool) {
-        (self.focus.target, self.focus.visible)
-    }
-
-    /// Current frame island computations and per-list admission, including retries.
-    #[cfg(test)]
-    pub(crate) fn row_work(&self) -> (Vec<NodeId>, usize) {
-        (
-            self.row_work.computations.clone(),
-            self.row_work
-                .admitted
-                .values()
-                .map(HashSet::len)
-                .max()
-                .unwrap_or(0),
-        )
-    }
-
     /// Frame budget usage and cumulative thread-local query work, without tree walks.
     #[cfg(feature = "test-support")]
     pub(crate) fn sticky_benchmark_work(&self) -> crate::headless::StickyWork {
@@ -1337,27 +1275,6 @@ impl Renderer {
                 .map(HashSet::len)
                 .max()
                 .unwrap_or(0),
-        }
-    }
-
-    /// Estimated-window placements the memo skipped so far.
-    #[cfg(test)]
-    pub(crate) fn skipped_placements(&self) -> usize {
-        self.placements.skipped
-    }
-
-    /// Index work of this frame's candidate orders.
-    #[cfg(test)]
-    pub(crate) fn candidate_order_work(&self) -> CandidateOrderWork {
-        self.row_work.candidate_orders.get()
-    }
-
-    /// Returns cumulative measurement work without changing native state.
-    #[cfg(test)]
-    pub(crate) fn measurement_counters(&self) -> MeasurementCounters {
-        MeasurementCounters {
-            child_reads: self.counters.child_reads,
-            ..self.measurement_work
         }
     }
 
@@ -1428,59 +1345,6 @@ impl Renderer {
             candidates,
             computations: self.measurement_work.list_measurements,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn measured_row(&self, list: NodeId, row: NodeId) -> (f64, bool, usize) {
-        let index = self.list_indices.get(&list).expect("test list exists");
-        (
-            index.row_info(row).expect("test row exists").1,
-            index.measured(row),
-            index.intrinsic_layouts,
-        )
-    }
-
-    /// Windowed list `list`'s logical extent of `row`, whether it is a remembered
-    /// measurement, and the bytes the list remembers.
-    #[cfg(test)]
-    pub(crate) fn logical_row(&self, list: NodeId, row: u32) -> Option<(f64, bool, usize)> {
-        let state = self.windowed_lists.get(&list)?;
-        let info = state.rows.row_info(LogicalRow(row)).ok()?;
-        Some((info.extent, info.remembered, state.rows.remembered_bytes()))
-    }
-
-    /// Lowers the surface-wide remembered-extent cap for this test thread.
-    #[cfg(test)]
-    pub(crate) fn cap_surface_remembered_extents(cap: usize) {
-        SURFACE_CAP.with(|surface| surface.set(cap));
-    }
-
-    /// Logical-index chunk steps and batched measurement writes on this test thread.
-    #[cfg(test)]
-    pub(crate) fn logical_work() -> (usize, usize) {
-        super::list_logical::work_counters()
-    }
-
-    /// Whole logical-index snapshots taken on this test thread.
-    #[cfg(test)]
-    pub(crate) fn logical_snapshots() -> usize {
-        super::list_logical::snapshot_count()
-    }
-
-    /// Lowers windowed list `list`'s remembered-extent cap, so eviction is testable
-    /// without megabytes of rows.
-    #[cfg(test)]
-    pub(crate) fn cap_remembered_extents(&mut self, list: NodeId, cap: usize) {
-        self.windowed_lists
-            .get_mut(&list)
-            .expect("test windowed list exists")
-            .remembered_cap = cap;
-    }
-
-    /// Membership seam detects stale estimated state even after list mode removal.
-    #[cfg(test)]
-    pub(crate) fn estimated_list_count(&self) -> usize {
-        self.estimated_lists.len()
     }
 
     /// Follows only changed ancestry, including nodes without realized slots.
@@ -3467,43 +3331,7 @@ impl Renderer {
                 .is_some_and(|placed| placed.settled && placed.inputs == inputs)
         {
             #[cfg(test)]
-            {
-                self.placements.measurement_skipped += 1;
-                let snapshot = |renderer: &Self| {
-                    (
-                        renderer.placement_inputs(tree, id, geometry, offset),
-                        renderer
-                            .nodes
-                            .get(slot)
-                            .children
-                            .iter()
-                            .map(|&row| {
-                                (
-                                    row,
-                                    renderer
-                                        .layout
-                                        .forced_row_bounds(renderer.nodes.get(row).layout),
-                                )
-                            })
-                            .collect::<Vec<_>>(),
-                        renderer.row_work.admitted.clone(),
-                        renderer.row_work.remaining,
-                        renderer.counters,
-                        renderer.measurement_pending,
-                        renderer.list_offset(id),
-                        renderer
-                            .windowed_lists
-                            .get(&id)
-                            .map(|state| state.rows.remembered_bytes()),
-                    )
-                };
-                let before = snapshot(self);
-                self.measure_windowed_phase(tree, slot, geometry, window);
-                assert!(
-                    before == snapshot(self),
-                    "a skipped sticky measurement phase must be a no-op"
-                );
-            }
+            self.verify_skipped_measurement(tree, slot, geometry, window, offset);
             return;
         }
         self.measure_windowed_phase(tree, slot, geometry, window);
@@ -3911,26 +3739,7 @@ impl Renderer {
         let walks = RowIndex::prefix_walks();
         let candidates = self.candidate_order(tree, id, index, geometry, offset);
         #[cfg(test)]
-        {
-            let full = self
-                .row_work
-                .admitted
-                .get(&id)
-                .map(HashSet::len)
-                .filter(|&rows| rows == MAX_ADMITTED_ROWS);
-            let work = self.row_work.candidate_orders.get();
-            self.row_work.candidate_orders.set(CandidateOrderWork {
-                orders: work.orders + 1,
-                full: work.full + usize::from(full.is_some()),
-                rows: work.rows + full.unwrap_or(candidates.len()),
-                prefix_walks: work.prefix_walks + (RowIndex::prefix_walks() - walks),
-            });
-            debug_assert_eq!(
-                candidates,
-                self.measured_candidates_reference(tree, id, geometry, offset),
-                "a candidate order matches the reference order"
-            );
-        }
+        self.check_candidate_order(tree, id, geometry, offset, &candidates, walks);
         prioritize_measured_pin(
             candidates,
             index
@@ -4026,111 +3835,6 @@ impl Renderer {
         candidates
     }
 
-    /// `measured_candidates` as first written, querying the index for both cursors
-    /// on every step and for both rows on every comparison; test builds check every
-    /// order against it.
-    #[cfg(test)]
-    fn measured_candidates_reference(
-        &self,
-        tree: &Tree,
-        id: NodeId,
-        geometry: ListGeometry,
-        offset: f64,
-    ) -> Vec<(NodeId, u8)> {
-        let index = self.list_indices.get(&id).expect("list index");
-        let bounds = measured_bounds(index, geometry, offset);
-        if bounds.is_empty() {
-            return Vec::new();
-        }
-        let mut candidates = Vec::new();
-        let mut selected = HashSet::new();
-        let focus_row = self.measurement_destination(tree, id, None);
-        let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
-        let center = anchor.or_else(|| index.select(bounds.start));
-        let mut append = |row, priority| {
-            if bounds.contains(&index.rank(row)) && selected.insert(row) {
-                candidates.push((row, priority));
-            }
-        };
-        if let Some(row) = focus_row {
-            append(row, 0);
-        }
-        if let Some(row) = anchor {
-            append(row, 1);
-        }
-        let distance = |row| {
-            let start = row_start(index, row, geometry);
-            let end = start + row_extent(index, row, geometry);
-            (offset - end)
-                .max(start - offset - f64::from(geometry.viewport))
-                .max(0.0)
-        };
-        if let Some(admitted) = self
-            .row_work
-            .admitted
-            .get(&id)
-            .filter(|rows| rows.len() == MAX_ADMITTED_ROWS)
-        {
-            let mut bounded: Vec<_> = admitted
-                .iter()
-                .copied()
-                .filter(|&row| {
-                    index
-                        .row_info(row)
-                        .is_some_and(|(visible, extent)| visible && extent > 0.0)
-                        && bounds.contains(&index.rank(row))
-                })
-                .map(|row| {
-                    (
-                        row,
-                        if Some(row) == focus_row {
-                            0
-                        } else if Some(row) == anchor {
-                            1
-                        } else if distance(row) == 0.0 {
-                            2
-                        } else {
-                            3
-                        },
-                    )
-                })
-                .collect();
-            bounded.sort_by(|&(left, left_priority), &(right, right_priority)| {
-                left_priority
-                    .cmp(&right_priority)
-                    .then_with(|| distance(left).total_cmp(&distance(right)))
-                    .then_with(|| index.rank(left).cmp(&index.rank(right)))
-            });
-            return bounded;
-        }
-        let mut right = center;
-        let mut left = center.and_then(|row| index.positive_neighbor(row, false));
-        while candidates.len() < MAX_ADMITTED_ROWS {
-            right = right.filter(|&row| bounds.contains(&index.rank(row)));
-            left = left.filter(|&row| bounds.contains(&index.rank(row)));
-            let row = match (left, right) {
-                (None, None) => break,
-                (Some(before), Some(after)) if distance(before) < distance(after) => {
-                    left = index.positive_neighbor(before, false);
-                    before
-                }
-                (_, Some(after)) => {
-                    right = index.positive_neighbor(after, true);
-                    after
-                }
-                (Some(before), None) => {
-                    left = index.positive_neighbor(before, false);
-                    before
-                }
-            };
-            let priority = if distance(row) == 0.0 { 2 } else { 3 };
-            if selected.insert(row) {
-                candidates.push((row, priority));
-            }
-        }
-        candidates
-    }
-
     /// Places list `slot`'s ready rows, unless `PlacementMemo` shows that this pass
     /// already placed them from the same inputs. Test builds place anyway and assert
     /// that the skipped placement would have changed nothing.
@@ -4204,61 +3908,6 @@ impl Renderer {
             ),
             geometry: geometry.bits(),
         })
-    }
-
-    /// Runs a placement the memo skipped and asserts it changed nothing.
-    #[cfg(test)]
-    fn verify_skipped_placement(
-        &mut self,
-        tree: &Tree,
-        slot: Slot,
-        geometry: ListGeometry,
-        window: &Window,
-    ) {
-        let id = self.nodes.get(slot).id;
-        let snapshot = |renderer: &Self| {
-            let state = renderer.nodes.get(slot);
-            (
-                state.children.clone(),
-                state
-                    .children
-                    .iter()
-                    .map(|&row| {
-                        renderer
-                            .layout
-                            .forced_row_bounds(renderer.nodes.get(row).layout)
-                    })
-                    .collect::<Vec<_>>(),
-                renderer.row_work.admitted.get(&id).map(HashSet::len),
-                renderer.measurement_pending,
-                renderer
-                    .list_indices
-                    .get(&id)
-                    .and_then(RowIndex::sticky_placement),
-            )
-        };
-        let before = snapshot(self);
-        // Release builds run nothing here, so the memo they keep is the one restored
-        // below once the run is shown to have changed nothing.
-        let memo = self.placements.placed.clone();
-        let enclosing = self.placements.enclosing.clone();
-        let counters = self.counters;
-        let offset = main_axis(self.list_offset(id), geometry.axis);
-        if !geometry.estimated {
-            self.place_fixed_rows(tree, slot, geometry, window.scale_factor(), window);
-        } else if self.windowed_lists.contains_key(&id) {
-            self.place_windowed_rows(tree, slot, geometry, offset, window);
-        } else {
-            self.place_window_rows(tree, slot, geometry, offset, window);
-        }
-        assert!(
-            before == snapshot(self),
-            "a skipped placement must be a no-op"
-        );
-        self.placements.placed = memo;
-        self.placements.enclosing = enclosing;
-        self.counters = counters;
-        self.placements.skipped += 1;
     }
 
     /// Drops the memo entries of `list` and of every list enclosing it, after row work
@@ -4505,14 +4154,12 @@ impl Renderer {
         if let Some(logical) = self.windowed_lists.get(&state.id) {
             let visible =
                 self.accessible_windowed_rows(tree, state.id, logical, geometry, focused, buffers);
-            #[cfg(test)]
-            buffers.note_growth(capacity);
+            test_count!(buffers.growths, usize::from(buffers.capacity() > capacity));
             return visible;
         }
         let visible =
             self.accessible_mounted_rows(tree, slot, focused, geometry, &mut buffers.rows);
-        #[cfg(test)]
-        buffers.note_growth(capacity);
+        test_count!(buffers.growths, usize::from(buffers.capacity() > capacity));
         visible
     }
 
@@ -5141,8 +4788,7 @@ fn windowed_desired(
     let spans = core_invariant(state.rows.spans(&state.binding, first..LogicalRow(end)));
     let mut desired = Vec::new();
     for span in spans.take(limit) {
-        #[cfg(test)]
-        WINDOW_SPANS.with(|work| work.set(work.get() + 1));
+        test_count!(WINDOW_SPANS);
         if let RowSpan::Mounted { row, slot } = span {
             let position = row_start(&state.rows, row, geometry);
             if position >= upper || position >= geometry.length {
@@ -5500,12 +5146,6 @@ pub(super) struct AccessibleRowBuffers {
 
 #[cfg(test)]
 impl AccessibleRowBuffers {
-    fn note_growth(&mut self, capacity: usize) {
-        if self.capacity() > capacity {
-            self.growths += 1;
-        }
-    }
-
     /// Counts retained row/rank slots so tests detect fresh recording allocations.
     pub(super) fn capacity(&self) -> usize {
         self.rows.capacity() + self.ranks.capacity()
@@ -5607,21 +5247,7 @@ impl Renderer {
             // Reuse only within its pass; geometry, metadata, offset and revision
             // are all part of the inputs, including changes hidden by clipping.
             #[cfg(test)]
-            {
-                self.placements.sticky_skipped += 1;
-                let previous = self
-                    .list_indices
-                    .get(&id)
-                    .and_then(RowIndex::sticky_placement);
-                self.compute_sticky(tree, id, geometry, offset, scale);
-                assert_eq!(
-                    previous,
-                    self.list_indices
-                        .get(&id)
-                        .and_then(RowIndex::sticky_placement),
-                    "a skipped sticky selection must be a no-op"
-                );
-            }
+            self.verify_skipped_sticky(tree, id, geometry, offset, scale);
             return;
         }
         self.compute_sticky(tree, id, geometry, offset, scale);
@@ -5749,19 +5375,8 @@ impl Renderer {
             // priority pins can duplicate it; avoid a second deduplication set
             // and sorting all rows.
             #[cfg(test)]
-            let reference = {
-                self.placements.fast_admissions += 1;
-                let budget = self.row_work.admitted.clone();
-                let mut visible_geometry = geometry;
-                visible_geometry.overscan = 0.0;
-                let mut candidates =
-                    self.fixed_desired(id, visible_geometry, offset, scale, MAX_ADMITTED_ROWS);
-                candidates.extend(desired.iter().copied());
-                let expected = self
-                    .admit_fixed_sticky_prioritized(tree, id, geometry, offset, scale, candidates);
-                self.row_work.admitted = budget;
-                expected
-            };
+            let reference =
+                self.fast_admission_reference(tree, id, geometry, offset, scale, &desired);
             let index = self
                 .list_indices
                 .get(&id)
@@ -6559,3 +6174,9 @@ mod sticky_tests;
 
 #[cfg(test)]
 mod placement_memo_tests;
+
+#[cfg(test)]
+mod oracle_tests;
+
+#[cfg(test)]
+pub(crate) mod debug_tests;

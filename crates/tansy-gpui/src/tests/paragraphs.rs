@@ -1,5 +1,5 @@
 use super::*;
-use crate::retained::Renderer;
+use crate::retained::{Renderer, TruncationStats};
 
 /// The ink of text that declares no colour in the test window's Light appearance (v51).
 const LABEL: gpui::Hsla = crate::selection_colors::TextInks::LIGHT.label;
@@ -346,7 +346,7 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
                 append(0, 65536),
             ],
         )?;
-        let (shapes, fallbacks) = Renderer::take_truncation_stats();
+        let TruncationStats { shapes, fallbacks } = Renderer::take_truncation_stats();
         assert_eq!(shapes, if mode == EllipsizeMode::Clip { 1 } else { 2 });
         assert_eq!(fallbacks, 0);
         let frame = cx
@@ -717,7 +717,7 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
                         },
                     }],
                 )?;
-                let (shapes, fallbacks) = Renderer::take_truncation_stats();
+                let TruncationStats { shapes, fallbacks } = Renderer::take_truncation_stats();
                 assert!(shapes <= 2, "{mode:?}, {source:?}, {width}: {shapes}");
                 fast_total += shapes;
                 fallback_total += fallbacks;
@@ -729,9 +729,12 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
                     )
                 })
                 .ok_or("truncated display")?;
-                old_total += Renderer::take_truncation_stats().0 + 2; // TX-1 also shaped source and final display.
+                old_total += Renderer::take_truncation_stats().shapes + 2; // TX-1 also shaped source and final display.
                 cx.update(|window, cx| window.draw(cx).clear(cx));
-                assert_eq!(Renderer::take_truncation_stats(), (0, 0));
+                assert_eq!(
+                    Renderer::take_truncation_stats(),
+                    TruncationStats::default()
+                );
             }
             assert_eq!(fallback_total, 0);
             eprintln!(
@@ -771,7 +774,7 @@ fn text_truncation_fast_path_fallback_is_counted() -> TestResult {
     );
     Renderer::force_truncation_fallback(false);
     result?;
-    let (shapes, fallbacks) = Renderer::take_truncation_stats();
+    let TruncationStats { shapes, fallbacks } = Renderer::take_truncation_stats();
     assert_eq!(fallbacks, 1);
     assert!(shapes > 2);
     cx.update(|window, cx| {

@@ -62,6 +62,9 @@ pub(crate) mod window_drag;
 mod tests;
 
 #[cfg(test)]
+mod debug_tests;
+
+#[cfg(test)]
 #[path = "../tests/combobox_keys.rs"]
 mod combobox_keys;
 
@@ -71,9 +74,14 @@ mod split_tests;
 
 pub(crate) use element::SurfaceElement;
 pub(crate) use input::{KeyAction, key_action, multiline_key_action};
-#[cfg(test)]
-pub(crate) use input::{PaintedInput, PaintedMultiline};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
+#[cfg(test)]
+pub(crate) use {
+    debug_tests::{DraggedPanes, PaintOps, PreviewText, TableAccessibility, TableRegistry},
+    input::{PaintedInput, PaintedMultiline},
+    list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},
+    text::TruncationStats,
+};
 
 use crate::overlay::{self, Activity};
 use gpui::{Bounds, Hsla, Pixels, Point, Window};
@@ -2070,14 +2078,6 @@ impl Renderer {
         Some(gpui::point(gpui::px(offset.x), gpui::px(offset.y)))
     }
 
-    /// Length of the visibility undo log of list `id`'s pending anchor restore.
-    #[cfg(test)]
-    pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
-        self.list_restores
-            .get(&id)
-            .map(list::Restore::visibility_edits)
-    }
-
     /// Exact logical scroll position for headless assertions, including lists.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn logical_scroll_offset(&self, id: NodeId) -> Option<LogicalAxes> {
@@ -2119,11 +2119,6 @@ impl Renderer {
             .map(|painted| painted.bounds)
     }
 
-    #[cfg(test)]
-    pub(crate) fn hit_regions(&self) -> usize {
-        self.hits.region_count()
-    }
-
     /// Takes every diagnostic layout queued since the last call, tagged with its list
     /// and ordered by list id, then queue order. Only measured lists queue any, so a
     /// renderer without them does no work here.
@@ -2152,29 +2147,6 @@ impl Renderer {
         diagnostics
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_paragraph(&self, id: NodeId) -> bool {
-        self.nodes
-            .slot(id)
-            .is_some_and(|slot| self.nodes.get(slot).paragraph_ref().is_some())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn layout_dirty(&self) -> bool {
-        self.layout.dirty(self.nodes.get(self.root).layout)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn list_window(&self, id: NodeId) -> Vec<NodeId> {
-        let slot = self.nodes.slot(id).expect("test list exists");
-        self.nodes
-            .get(slot)
-            .children
-            .iter()
-            .map(|&child| self.nodes.get(child).id)
-            .collect()
-    }
-
     /// Whether this node crosses a list boundary; descendants retain Taffy placement.
     fn is_row_root(&self, slot: Slot) -> bool {
         self.nodes.get(slot).parent.is_some_and(|parent| {
@@ -2190,68 +2162,15 @@ impl Renderer {
             .placed(self.nodes.get(slot).layout, self.is_row_root(slot))
     }
 
-    #[cfg(test)]
-    pub(crate) fn row_placement_reads(&self, id: NodeId) -> usize {
-        self.nodes
-            .slot(id)
-            .map_or(0, |slot| self.layout.row_reads(self.nodes.get(slot).layout))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn row_layout(&self, id: NodeId) -> Option<Bounds<Pixels>> {
-        let slot = self.nodes.slot(id)?;
-        let placement = self.placement(slot);
-        Some(layout::snapped(
-            placement.x,
-            placement.y,
-            placement,
-            self.scale.unwrap_or(1.0),
-        ))
-    }
-
     /// Frames painted so far.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn frames(&self) -> u64 {
         self.frame
     }
 
-    /// Queries of existing margin state; stays zero without transitions.
-    #[cfg(test)]
-    pub(crate) fn margin_work(&self) -> usize {
-        self.layout.margin_reads() + self.animation.margin_queries()
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn counters(&self) -> Counters {
         self.counters
-    }
-
-    /// Nodes that hold scroll state.
-    #[cfg(test)]
-    pub(crate) fn scroll_containers(&self) -> usize {
-        debug_assert!(
-            self.scrollers
-                .iter()
-                .all(|&slot| self.nodes.get(slot).scroll.is_some())
-        );
-        self.scrollers.len()
-    }
-
-    /// Nodes that own derived state, the root included.
-    #[cfg(test)]
-    pub(crate) fn derived_nodes(&self) -> usize {
-        self.nodes.len()
-    }
-
-    /// Lines paragraph `id` was painted with, if it was painted in the latest frame.
-    #[cfg(test)]
-    pub(crate) fn painted_lines(&self, id: NodeId) -> Option<text::PaintedLines> {
-        self.painted_bounds(id)?;
-        self.nodes
-            .get(self.nodes.slot(id)?)
-            .paragraph_ref()?
-            .painted
-            .clone()
     }
 }
 

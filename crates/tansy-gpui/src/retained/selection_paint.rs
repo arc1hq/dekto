@@ -143,10 +143,7 @@ impl Renderer {
             if entry.stamp.as_ref() == Some(&stamp) {
                 continue;
             }
-            #[cfg(test)]
-            {
-                preparations += 1;
-            }
+            test_count!(preparations);
             entry.stamp = Some(stamp);
             entry.boxes.clear();
             self.accessible_rows_into(tree, slot, None, &mut buffers.viewport);
@@ -175,15 +172,15 @@ impl Renderer {
                 boxes.push(Highlight { placement, color });
             }
         }
-        #[cfg(test)]
-        if buffers.capacity() > capacity {
-            self.paint.selection_growths += 1;
-        }
-        #[cfg(test)]
-        {
-            self.paint.selection_growths += buffers.viewport.growths - viewport_growths;
-            self.paint.selection_preparations += preparations;
-        }
+        test_count!(
+            self.paint.selection_growths,
+            usize::from(buffers.capacity() > capacity)
+        );
+        test_count!(
+            self.paint.selection_growths,
+            buffers.viewport.growths - viewport_growths
+        );
+        test_count!(self.paint.selection_preparations, preparations);
         self.pointer_selection
             .as_mut()
             .unwrap_or_else(|| unreachable!("preparation preserves registry"))

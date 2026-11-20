@@ -68,10 +68,7 @@ impl<K: Copy + PartialEq + 'static> Wake<K> {
         let Some(expected) = key else {
             return;
         };
-        #[cfg(test)]
-        {
-            self.starts += 1;
-        }
+        test_count!(self.starts);
         let timer = cx
             .background_executor()
             .timer(delay(expected, cx.background_executor()));
@@ -509,8 +506,7 @@ impl Surface {
                 let _ = window.update(cx, |_, window, cx| {
                     for ready in retired {
                         cx.drop_image(ready.bitmap, Some(window));
-                        #[cfg(test)]
-                        drops.set(drops.get() + 1);
+                        test_count!(drops);
                     }
                 });
             });
@@ -571,10 +567,7 @@ impl Surface {
                         .iter()
                         .filter(|change| (change.created && changes.created_images) || change.image)
                     {
-                        #[cfg(test)]
-                        {
-                            self.image_kind_reads += 1;
-                        }
+                        test_count!(self.image_kind_reads);
                         if let NodeKind::Element(Kind::Image(props)) = self
                             .tree
                             .get(change.id)

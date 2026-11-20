@@ -282,8 +282,7 @@ impl Controller {
             surface.renderer.cancel_reorder();
             surface.arm_tooltip_timer(cx);
             cx.notify();
-            #[cfg(test)]
-            invocations.set(invocations.get() + 1);
+            test_count!(invocations);
             presenter(spec, window, cx)
         });
         let Ok(Presented { answer, end_sheet }) = answer else {

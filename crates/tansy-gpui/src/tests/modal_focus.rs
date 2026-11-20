@@ -351,7 +351,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
                 .expect("mounted input remains live");
             assert_eq!(edit.text(), "marked");
             assert!(edit.marked_range().is_none());
-            assert_eq!(surface.renderer.focus_state().0, Some(id(FIRST)));
+            assert_eq!(surface.renderer.focus_state().target, Some(id(FIRST)));
             assert!(surface.session.resetting());
             surface.replace_text_in_range(None, "late", window, cx);
             assert_eq!(

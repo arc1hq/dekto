@@ -266,8 +266,7 @@ impl Renderer {
         let mut region = None;
         let mut cursor = tree.get(hit);
         while let Some(node) = cursor {
-            #[cfg(test)]
-            CLAIM_VISITS.with(|visits| visits.set(visits.get() + 1));
+            test_count!(CLAIM_VISITS);
             let declared = props(node);
             if let Some(layer) = declared.and_then(|declared| declared.layer.as_deref()) {
                 // A press that hit a modal's own box hit nothing inside it: its backdrop.

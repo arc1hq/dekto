@@ -602,7 +602,7 @@ fn a_plain_tree_records_no_stepper_work_and_no_extra_ops() -> TestResult {
     // The window fill and three backgrounds in one quad run; nothing else.
     assert_eq!(
         window.read(|surface| surface.renderer.paint_op_count()),
-        (1, 4)
+        PaintOps { ops: 1, quads: 4 }
     );
     assert_eq!(window.records(), 0);
     assert!(window.paths().is_empty());

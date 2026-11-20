@@ -126,7 +126,7 @@ fn logical(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,
     row: u32,
-) -> Result<(f64, bool, usize), Box<dyn Error>> {
+) -> Result<LogicalRowState, Box<dyn Error>> {
     logical_on(cx, entity, LIST, row)
 }
 
@@ -135,7 +135,7 @@ fn logical_on(
     entity: &gpui::Entity<Surface>,
     list: u64,
     row: u32,
-) -> Result<(f64, bool, usize), Box<dyn Error>> {
+) -> Result<LogicalRowState, Box<dyn Error>> {
     Ok(cx
         .update(|_, cx| entity.read(cx).renderer.logical_row(id(list), row))
         .ok_or("logical row missing")?)
@@ -162,10 +162,10 @@ fn content_length_counts_remembered_and_estimated_rows() -> TestResult {
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 200.0)?)?;
-    assert_eq!(logical(cx, &entity, 0)?.0, 15.0);
-    assert!(logical(cx, &entity, 9)?.1);
-    assert_eq!(logical(cx, &entity, 10)?.0, 20.0);
-    assert!(!logical(cx, &entity, 10)?.1);
+    assert_eq!(logical(cx, &entity, 0)?.extent, 15.0);
+    assert!(logical(cx, &entity, 9)?.remembered);
+    assert_eq!(logical(cx, &entity, 10)?.extent, 20.0);
+    assert!(!logical(cx, &entity, 10)?.remembered);
     wheel(cx, 100_000.0);
     // 10 measured rows of 15 and 990 estimated rows of 20, less the viewport.
     assert_eq!(offset(cx, &entity), 10.0 * 15.0 + 990.0 * 20.0 - 100.0);
@@ -191,9 +191,9 @@ fn a_remount_reuses_the_remembered_extent_without_an_anchor_jump() -> TestResult
     unmount.push(rows_op(1_000, 1, &[(5, 15)], &[])?);
     commit(cx, &entity, unmount)?;
     settle(cx);
-    assert_eq!(logical(cx, &entity, 0)?.0, 15.0);
+    assert_eq!(logical(cx, &entity, 0)?.extent, 15.0);
     assert!(
-        logical(cx, &entity, 0)?.1,
+        logical(cx, &entity, 0)?.remembered,
         "unmounting keeps the measurement"
     );
     assert_eq!(offset(cx, &entity), 150.0);
@@ -227,7 +227,7 @@ fn an_estimate_edit_touches_no_chunk_and_keeps_remembered_extents() -> TestResul
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 200.0)?)?;
-    let (chunks, _) = crate::retained::Renderer::logical_work();
+    let chunks = crate::retained::Renderer::logical_work().chunk_steps;
     commit(
         cx,
         &entity,
@@ -240,10 +240,13 @@ fn an_estimate_edit_touches_no_chunk_and_keeps_remembered_extents() -> TestResul
         }],
     )?;
     settle(cx);
-    assert_eq!(crate::retained::Renderer::logical_work().0, chunks);
-    assert_eq!(logical(cx, &entity, 9)?.0, 15.0);
-    assert!(logical(cx, &entity, 9)?.1);
-    assert_eq!(logical(cx, &entity, 500)?.0, 30.0);
+    assert_eq!(
+        crate::retained::Renderer::logical_work().chunk_steps,
+        chunks
+    );
+    assert_eq!(logical(cx, &entity, 9)?.extent, 15.0);
+    assert!(logical(cx, &entity, 9)?.remembered);
+    assert_eq!(logical(cx, &entity, 500)?.extent, 30.0);
     wheel(cx, 100_000.0);
     assert_eq!(offset(cx, &entity), 10.0 * 15.0 + 990.0 * 30.0 - 100.0);
     Ok(())
@@ -275,7 +278,7 @@ fn a_measured_correction_above_the_viewport_keeps_visible_content_still() -> Tes
         }],
     )?;
     settle(cx);
-    assert_eq!(logical(cx, &entity, 15)?.0, 40.0);
+    assert_eq!(logical(cx, &entity, 15)?.extent, 40.0);
     assert_eq!(offset(cx, &entity), before + 25.0);
     assert_eq!(top(cx, &entity, FIRST + 25), Some(visible));
     Ok(())
@@ -288,9 +291,12 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-    let (_, passes) = crate::retained::Renderer::logical_work();
+    let passes = crate::retained::Renderer::logical_work().extent_passes;
     commit(cx, &entity, ops)?;
-    let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    let RowWork {
+        rows: computations,
+        admitted,
+    } = cx.update(|_, cx| entity.read(cx).renderer.row_work());
     assert_eq!(computations.len(), 32, "one surface budget per frame");
     assert!(computations.iter().any(|&row| row.get() > OTHER));
     assert!(
@@ -300,16 +306,16 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
     );
     assert!(admitted <= 512);
     // One batched logical write per measurement pass, at most one pass per phase.
-    assert!(crate::retained::Renderer::logical_work().1 - passes <= 4);
+    assert!(crate::retained::Renderer::logical_work().extent_passes - passes <= 4);
     for _ in 0..16 {
-        let (_, passes) = crate::retained::Renderer::logical_work();
+        let passes = crate::retained::Renderer::logical_work().extent_passes;
         if cx.update(gpui::Window::simulate_next_frame) == 0 {
             break;
         }
         cx.run_until_parked();
-        let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+        let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
         assert!(computations.len() <= 32);
-        assert!(crate::retained::Renderer::logical_work().1 - passes <= 4);
+        assert!(crate::retained::Renderer::logical_work().extent_passes - passes <= 4);
     }
     // 512 admitted rows per list, as for ordinary measured lists.
     let mut app = TestAppContext::single();
@@ -317,10 +323,10 @@ fn measurement_budgets_are_shared_with_ordinary_measured_lists() -> TestResult {
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     // 600 one-point rows inside a 700-point window: more candidates than admissions.
     start(cx, &entity, windowed(600, 600, 1.0, 1.0, 600.0)?)?;
-    let (_, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    let admitted = cx.update(|_, cx| entity.read(cx).renderer.row_work().admitted);
     assert_eq!(admitted, 512);
-    assert!(logical(cx, &entity, 511)?.1);
-    assert!(!logical(cx, &entity, 512)?.1);
+    assert!(logical(cx, &entity, 511)?.remembered);
+    assert!(!logical(cx, &entity, 512)?.remembered);
     Ok(())
 }
 
@@ -330,7 +336,7 @@ fn the_list_cap_evicts_far_extents_and_evicted_mounted_rows_remeasure() -> TestR
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 200, 15.0, 20.0, 0.0)?)?;
-    let (_, _, chunk) = logical(cx, &entity, 0)?;
+    let chunk = logical(cx, &entity, 0)?.remembered_bytes;
     cx.update(|_, cx| {
         entity.update(cx, |surface, _| {
             surface.renderer.cap_remembered_extents(id(LIST), 2 * chunk);
@@ -343,10 +349,17 @@ fn the_list_cap_evicts_far_extents_and_evicted_mounted_rows_remeasure() -> TestR
     // Entering row 128 densified a third chunk; evicting rows 0..64 gave them back
     // the estimate (5 points more each), which the leading-row anchor absorbed.
     assert_eq!(offset(cx, &entity), 2_000.0 + 64.0 * 5.0);
-    let (_, remembered, bytes) = logical(cx, &entity, 0)?;
+    let LogicalRowState {
+        remembered,
+        remembered_bytes: bytes,
+        ..
+    } = logical(cx, &entity, 0)?;
     assert!(!remembered, "the farthest chunk is evicted");
     assert!(bytes <= 2 * chunk);
-    assert!(logical(cx, &entity, 135)?.1, "the viewport's chunk is kept");
+    assert!(
+        logical(cx, &entity, 135)?.remembered,
+        "the viewport's chunk is kept"
+    );
     assert_eq!(top(cx, &entity, FIRST + 134), Some(10.0));
     let measured = cx.update(|_, cx| {
         entity
@@ -358,8 +371,8 @@ fn the_list_cap_evicts_far_extents_and_evicted_mounted_rows_remeasure() -> TestR
     wheel(cx, -100_000.0);
     settle(cx);
     assert_eq!(offset(cx, &entity), 0.0);
-    assert_eq!(logical(cx, &entity, 0)?.0, 15.0);
-    assert!(logical(cx, &entity, 0)?.1);
+    assert_eq!(logical(cx, &entity, 0)?.extent, 15.0);
+    assert!(logical(cx, &entity, 0)?.remembered);
     assert_eq!(top(cx, &entity, FIRST), Some(0.0));
     assert_eq!(top(cx, &entity, FIRST + 6), Some(90.0));
     assert!(
@@ -415,10 +428,11 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
     }
     // The first list remembers three chunks, the second one.
     for row in [0, 70, 135] {
-        assert!(logical(cx, &entity, row)?.1, "row {row}");
+        assert!(logical(cx, &entity, row)?.remembered, "row {row}");
     }
-    assert!(!logical_on(cx, &entity, OTHER, 70)?.1);
-    let cap = logical(cx, &entity, 0)?.2 + logical_on(cx, &entity, OTHER, 0)?.2;
+    assert!(!logical_on(cx, &entity, OTHER, 70)?.remembered);
+    let cap = logical(cx, &entity, 0)?.remembered_bytes
+        + logical_on(cx, &entity, OTHER, 0)?.remembered_bytes;
     crate::retained::Renderer::cap_surface_remembered_extents(cap);
     // The second list densifies its second chunk, which takes the surface over a cap
     // that held exactly what both lists remembered.
@@ -427,15 +441,19 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
         settle(cx);
     }
     assert!(
-        logical_on(cx, &entity, OTHER, 0)?.1,
+        logical_on(cx, &entity, OTHER, 0)?.remembered,
         "the active list keeps its rows"
     );
-    assert!(logical_on(cx, &entity, OTHER, 70)?.1);
+    assert!(logical_on(cx, &entity, OTHER, 70)?.remembered);
     assert!(
-        !logical(cx, &entity, 0)?.1,
+        !logical(cx, &entity, 0)?.remembered,
         "the other list's farthest chunk goes"
     );
-    assert!(logical(cx, &entity, 0)?.2 + logical_on(cx, &entity, OTHER, 0)?.2 <= cap);
+    assert!(
+        logical(cx, &entity, 0)?.remembered_bytes
+            + logical_on(cx, &entity, OTHER, 0)?.remembered_bytes
+            <= cap
+    );
     Ok(())
 }
 
@@ -459,7 +477,7 @@ fn no_commit_copies_the_logical_index() -> TestResult {
     settle(cx);
     assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
     assert_eq!(offset(cx, &entity), at);
-    assert!(logical(cx, &entity, 3)?.1);
+    assert!(logical(cx, &entity, 3)?.remembered);
     // Hiding and unhiding a row above the anchor collapses and restores one logical
     // row, and an estimate patch changes every unmeasured one. Each edits the rows in
     // place, and the restore reads what it needs before the edit, without a copy.
@@ -529,7 +547,11 @@ fn an_axis_change_forgets_remembered_extents_of_unmounted_rows() -> TestResult {
     commit(cx, &entity, unmount)?;
     assert_eq!(
         logical(cx, &entity, 7)?,
-        (15.0, true, logical(cx, &entity, 7)?.2)
+        LogicalRowState {
+            extent: 15.0,
+            remembered: true,
+            remembered_bytes: logical(cx, &entity, 7)?.remembered_bytes,
+        }
     );
     let mut horizontal = config(20.0, 200.0, true)?;
     horizontal.axis = ListAxis::Horizontal;
@@ -545,10 +567,12 @@ fn an_axis_change_forgets_remembered_extents_of_unmounted_rows() -> TestResult {
         }],
     )?;
     settle(cx);
-    let (extent, remembered, _) = logical(cx, &entity, 7)?;
+    let LogicalRowState {
+        extent, remembered, ..
+    } = logical(cx, &entity, 7)?;
     assert_eq!((extent, remembered), (20.0, false));
     assert_eq!(
-        logical(cx, &entity, 0)?.0,
+        logical(cx, &entity, 0)?.extent,
         200.0,
         "mounted rows remeasure across"
     );

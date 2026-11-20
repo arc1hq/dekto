@@ -2870,15 +2870,15 @@ fn measured_main_sizes_min_max_zero_and_horizontal_axes() -> TestResult {
         }
         estimated_commit(cx, &entity, ops, 20.0)?;
         for (offset, expected) in [(0, 35.0), (1, 42.0), (2, 51.0), (3, 0.0)] {
-            let (extent, measured, count) = cx.update(|_, cx| {
+            let row = cx.update(|_, cx| {
                 entity
                     .read(cx)
                     .renderer
                     .measured_row(id(LIST), id(FIRST + offset))
             });
-            assert!((extent - expected).abs() < 1e-6);
-            assert!(measured);
-            assert!(count <= 4);
+            assert!((row.extent - expected).abs() < 1e-6);
+            assert!(row.measured);
+            assert!(row.intrinsic_layouts <= 4);
         }
         let bounds = painted(cx, &entity, id(FIRST + 2)).ok_or("measured row missing")?;
         assert_eq!(
@@ -2917,9 +2917,9 @@ fn different_wrapping_text_lengths_measure_different_heights() -> TestResult {
             .renderer
             .measured_row(id(LIST), id(FIRST + 1))
     });
-    assert!(short.0 > 0.0);
-    assert!(long.0 > short.0, "{short:?} vs {long:?}");
-    assert!(short.1 && long.1);
+    assert!(short.extent > 0.0);
+    assert!(long.extent > short.extent, "{short:?} vs {long:?}");
+    assert!(short.measured && long.measured);
     Ok(())
 }
 
@@ -2943,17 +2943,17 @@ fn estimated_window_corrects_prefixes_and_reuses_evicted_measurements() -> TestR
     let state = |cx: &mut gpui::VisualTestContext, row| {
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
     };
-    assert!((state(cx, FIRST).0 - 40.0).abs() < 1e-6);
-    assert!((state(cx, FIRST + 50).0 - 20.0).abs() < 1e-6);
-    assert!(!state(cx, FIRST + 50).1);
-    assert!(state(cx, FIRST).2 <= 5);
+    assert!((state(cx, FIRST).extent - 40.0).abs() < 1e-6);
+    assert!((state(cx, FIRST + 50).extent - 20.0).abs() < 1e-6);
+    assert!(!state(cx, FIRST + 50).measured);
+    assert!(state(cx, FIRST).intrinsic_layouts <= 5);
     wheel(cx, 1000.0, false);
     assert!(painted(cx, &entity, id(FIRST)).is_none());
-    assert!((state(cx, FIRST).0 - 40.0).abs() < 1e-6);
+    assert!((state(cx, FIRST).extent - 40.0).abs() < 1e-6);
     wheel(cx, -10_000.0, false);
     assert!(painted(cx, &entity, id(FIRST)).is_some());
     assert_eq!(
-        state(cx, FIRST).2,
+        state(cx, FIRST).intrinsic_layouts,
         0,
         "re-entry must reuse retained measurements"
     );
@@ -2967,18 +2967,18 @@ fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
     wheel(cx, 1000.0, false);
-    let (_, measured, count) = cx.update(|_, cx| {
+    let row = cx.update(|_, cx| {
         entity
             .read(cx)
             .renderer
             .measured_row(id(LIST), id(FIRST + 50))
     });
-    assert!(!measured);
-    assert_eq!(count, 0);
+    assert!(!row.measured);
+    assert_eq!(row.intrinsic_layouts, 0);
     let work = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     assert_eq!(work.list_measurements, 0);
     assert_eq!(work.measurement_ancestors, 0);
-    assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.is_empty()));
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.is_empty()));
     Ok(())
 }
 
@@ -3019,7 +3019,7 @@ fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> Te
             .read(cx)
             .renderer
             .measured_row(id(LIST), id(FIRST + 50))
-            .2
+            .intrinsic_layouts
     });
     assert!(count <= 10);
     Ok(())
@@ -3065,7 +3065,7 @@ fn measured_text_edits_remeasure_visible_rows_and_keep_off_window_hints() -> Tes
             text: "wrapped text ".repeat(80),
         }],
     )?;
-    let tall = state(cx).0;
+    let tall = state(cx).extent;
     assert!(tall > 40.0);
     assert_eq!(
         top(cx, &entity, FIRST),
@@ -3083,14 +3083,14 @@ fn measured_text_edits_remeasure_visible_rows_and_keep_off_window_hints() -> Tes
         }],
     )?;
     let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
-    assert!((state(cx).0 - tall).abs() < 1e-6);
-    assert!(!state(cx).1);
+    assert!((state(cx).extent - tall).abs() < 1e-6);
+    assert!(!state(cx).measured);
     assert_eq!(after.list_measurements, before.list_measurements);
     assert_eq!(after.child_reads, before.child_reads);
     assert!(after.measurement_ancestors - before.measurement_ancestors <= 3);
     wheel(cx, -10_000.0, false);
-    assert!((state(cx).0 - 40.0).abs() < 1e-6);
-    assert!(state(cx).1);
+    assert!((state(cx).extent - 40.0).abs() < 1e-6);
+    assert!(state(cx).measured);
     Ok(())
 }
 
@@ -3154,7 +3154,7 @@ fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult 
     )?;
     assert!(
         (cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
-            .0
+            .extent
             - 40.0)
             .abs()
             < 1e-6
@@ -3195,7 +3195,7 @@ fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> 
             .read(cx)
             .renderer
             .measured_row(id(LIST), id(FIRST + 50)))
-            .1
+            .measured
     );
     for font_size in [None, Some(NonNegative::new(30.0)?)] {
         let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
@@ -3224,7 +3224,7 @@ fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> 
                 .read(cx)
                 .renderer
                 .measured_row(id(LIST), id(FIRST + 50)))
-                .1
+                .measured
         );
     }
     let before = cx
@@ -3276,7 +3276,7 @@ fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
         let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
         let extent = cx
             .update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
-            .0;
+            .extent;
         assert!((extent - if layout_change { 70.0 } else { 40.0 }).abs() < 1e-6);
         assert_eq!(
             after.list_measurements - before.list_measurements,
@@ -3286,7 +3286,7 @@ fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
         cx.run_until_parked();
         assert!(
             (cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
-                .0
+                .extent
                 - 40.0)
                 .abs()
                 < 1e-6
@@ -3460,7 +3460,7 @@ fn off_window_measured_rows_go_stale_only_for_layout_style_edits() -> TestResult
                     .renderer
                     .measured_row(id(LIST), id(OFF_WINDOW_ROW))
             })
-            .1
+            .measured
         };
         // Measure the row, then scroll it out of the window and evict its derived state.
         wheel(cx, 2000.0, false);
@@ -3530,7 +3530,7 @@ fn measured_nested_lists_own_independent_invalidations() -> TestResult {
     );
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
-            .2,
+            .intrinsic_layouts,
         0
     );
     let before = cx
@@ -3564,7 +3564,7 @@ fn measured_nested_lists_own_independent_invalidations() -> TestResult {
             .read(cx)
             .renderer
             .measured_row(id(91_000), id(91_001)))
-            .2,
+            .intrinsic_layouts,
         0
     );
     Ok(())
@@ -3627,15 +3627,15 @@ fn measured_rehover_defers_a_second_compute_to_the_next_native_frame() -> TestRe
     estimated_commit(cx, &entity, ops, 40.0)?;
     let first = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
     assert!(
-        !first.1,
+        !first.measured,
         "rehover leaves an already measured row stale until next frame"
     );
-    assert!((first.0 - 40.0).abs() < 1e-6);
+    assert!((first.extent - 40.0).abs() < 1e-6);
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
     cx.run_until_parked();
     let next = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
-    assert!(next.1);
-    assert!((next.0 - 70.0).abs() < 1e-6);
+    assert!(next.measured);
+    assert!((next.extent - 70.0).abs() < 1e-6);
     Ok(())
 }
 
@@ -3669,9 +3669,9 @@ fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResu
     }
     estimated_commit(cx, &entity, ops, 1.0)?;
     for frame in 0..16 {
-        let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
-        assert_eq!(computations.len(), 32, "frame {frame}");
-        assert_eq!(admitted, 512);
+        let work = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+        assert_eq!(work.rows.len(), 32, "frame {frame}");
+        assert_eq!(work.admitted, 512);
         assert!(painted(cx, &entity, id(FIRST + 512)).is_none());
         assert_eq!(
             cx.update(gpui::Window::simulate_next_frame),
@@ -3684,7 +3684,7 @@ fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResu
             .read(cx)
             .renderer
             .measured_row(id(LIST), id(FIRST + 511))
-            .1
+            .measured
     }));
     assert!(cx.update(|_, cx| entity.read(cx).renderer.counters().list_rows) < 20_000);
     Ok(())
@@ -3740,7 +3740,7 @@ fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> Test
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, tiny_measured_rows(50_000, 1.0)?, 1.0)?;
     wheel(cx, 25_000.0, false);
-    let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(computations.len(), 32);
     assert_eq!(computations.first(), Some(&id(FIRST + 25_000)));
     assert!(computations.iter().all(|row| row.get() >= FIRST + 25_000));
@@ -3748,11 +3748,11 @@ fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> Test
     for _ in 0..4 {
         cx.update(gpui::Window::simulate_next_frame);
         cx.run_until_parked();
-        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()) <= 32);
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()) <= 32);
         assert_offset(cx, &entity, 25_000.0);
     }
     wheel(cx, -25_000.0, false);
-    let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(computations.len(), 32, "definite re-entry costs tokens too");
     assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
     Ok(())
@@ -3805,7 +3805,7 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
         })
     })?;
     cx.run_until_parked();
-    let first = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let first = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(first.len(), 32);
     assert!(first.contains(&id(FIRST)));
     assert!(first.contains(&id(100_001)));
@@ -3815,7 +3815,7 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
     );
     cx.update(gpui::Window::simulate_next_frame);
     cx.run_until_parked();
-    let second = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let second = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(second.len(), 32);
     // Each later frame hands the bulk of the visible work to another viewport. The
     // rotation is keyed on the frames the surface has drawn, so which viewport a given
@@ -3828,7 +3828,7 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
     for _ in 0..4 {
         cx.update(gpui::Window::simulate_next_frame);
         cx.run_until_parked();
-        let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+        let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
         assert!(computations.len() <= 32);
         assert_ne!(list(&computations), previous);
         previous = list(&computations);
@@ -3855,7 +3855,7 @@ fn focus_destination_precedes_anchor_and_other_visible_rows() -> TestResult {
         })
     })?;
     cx.run_until_parked();
-    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(computations.len(), 32);
     assert_eq!(computations.first(), Some(&id(FIRST + 90)));
     assert_eq!(computations.get(1), Some(&id(FIRST)));
@@ -3868,9 +3868,9 @@ fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end(
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     estimated_commit(cx, &entity, tiny_measured_rows(50_000, 0.001)?, 0.001)?;
-    let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
-    assert_eq!(computations.len(), 32);
-    assert_eq!(admitted, 512);
+    let work = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    assert_eq!(work.rows.len(), 32);
+    assert_eq!(work.admitted, 512);
     assert!(painted(cx, &entity, id(FIRST + 1000)).is_none());
     cx.update(|_, cx| {
         entity.update(cx, |surface, _| {
@@ -3895,7 +3895,7 @@ fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end(
         });
     });
     cx.run_until_parked();
-    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(computations, vec![id(FIRST + 49_999)]);
     Ok(())
 }
@@ -3925,7 +3925,7 @@ fn hidden_and_zero_cross_viewports_stop_measurement_continuations() -> TestResul
                 },
             }],
         )?;
-        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.is_empty()));
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.is_empty()));
         // A callback already queued by the preceding visible frame can still arrive.
         assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
         cx.run_until_parked();
@@ -3957,7 +3957,7 @@ fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> Test
         }],
     )?;
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()),
         32
     );
     assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
@@ -4061,7 +4061,7 @@ fn pending_reveal_after(
     ops: Vec<Op>,
 ) -> TestResult {
     estimated_commit(cx, entity, ops, 2.0)?;
-    let spent = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let spent = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(spent.len(), 32);
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
@@ -4073,13 +4073,13 @@ fn pending_reveal_after(
     });
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().0),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().rows),
         spent,
         "a retry neither resets nor replaces the frame's tokens"
     );
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
-        (Some(id(TARGET)), None)
+        Reveal::pending(id(TARGET))
     );
     // Index arithmetic already aligned the estimated row's end: 32 measured rows of 1
     // point and 468 estimated rows of 2 put it at 968..970 in a 100-point viewport.
@@ -4095,7 +4095,7 @@ fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_i
     pending_reveal(cx, &entity)?;
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
-        (Some(id(TARGET)), true),
+        FocusState::shown(id(TARGET)),
         "focus itself moved at once"
     );
     assert!(painted(cx, &entity, id(TARGET)).is_none());
@@ -4107,7 +4107,7 @@ fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_i
 
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
     cx.run_until_parked();
-    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert!(
         computations.len() <= 32,
         "the reveal pass shares the frame's tokens"
@@ -4115,7 +4115,7 @@ fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_i
     assert_eq!(computations.first(), Some(&id(TARGET)));
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
-        (None, Some(id(TARGET)))
+        Reveal::held(id(TARGET))
     );
     let bounds = painted(cx, &entity, id(TARGET)).ok_or("revealed row missing")?;
     // It was below the viewport, so its measured box is aligned to the viewport's end.
@@ -4131,14 +4131,14 @@ fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_i
             break;
         }
         cx.run_until_parked();
-        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()) <= 32);
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()) <= 32);
         assert_eq!(top(cx, &entity, TARGET), Some(60.0));
     }
     assert!(settled, "continuations stop once the window is ready");
     assert_eq!(top(cx, &entity, TARGET), Some(60.0));
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
-        (None, None)
+        Reveal::IDLE
     );
     Ok(())
 }
@@ -4191,12 +4191,12 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
         }
         assert_eq!(
             cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
-            (expected_focus.map(id), expected_focus.is_some()),
+            expected_focus.map_or(FocusState::default(), |row| FocusState::shown(id(row))),
             "{navigation}: focus stays as the focus model says"
         );
         assert_eq!(
             cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
-            (None, None),
+            Reveal::IDLE,
             "{navigation}"
         );
         match navigation {
@@ -4269,12 +4269,12 @@ fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> Tes
         }],
     )?;
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()),
         32
     );
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
-        (Some(id(FIRST + 90)), true)
+        FocusState::shown(id(FIRST + 90))
     );
     assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
     assert!(
@@ -4363,7 +4363,7 @@ fn image_readiness_remeasures_its_row_and_moves_only_following_rows() -> TestRes
     let extent = |cx: &mut gpui::VisualTestContext, row| {
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
     };
-    assert!((extent(cx, FIRST + 12).0 - 20.0).abs() < 1e-6);
+    assert!((extent(cx, FIRST + 12).extent - 20.0).abs() < 1e-6);
     assert_eq!(top(cx, &entity, FIRST + 10), Some(-5.0));
     assert_eq!(top(cx, &entity, FIRST + 13), Some(55.0));
     let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
@@ -4371,7 +4371,7 @@ fn image_readiness_remeasures_its_row_and_moves_only_following_rows() -> TestRes
     let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     assert_eq!(after.list_measurements - before.list_measurements, 1);
     assert_eq!(after.child_reads, before.child_reads);
-    assert!((extent(cx, FIRST + 12).0 - 50.0).abs() < 1e-6);
+    assert!((extent(cx, FIRST + 12).extent - 50.0).abs() < 1e-6);
     assert_eq!(top(cx, &entity, FIRST + 13), Some(85.0));
     // The anchor row above the image keeps its screen position.
     assert_eq!(top(cx, &entity, FIRST + 10), Some(-5.0));
@@ -4397,19 +4397,19 @@ fn a_culled_image_that_becomes_ready_makes_its_row_stale_until_it_reenters() -> 
                 .measured_row(id(LIST), id(FIRST + 60))
         })
     };
-    assert!(extent(cx).1, "measured while it was in view");
+    assert!(extent(cx).measured, "measured while it was in view");
     assert!(painted(cx, &entity, id(IMAGE)).is_none());
     let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     image_ready(cx, &entity)?;
     let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     assert_eq!(after.list_measurements, before.list_measurements);
-    let (hint, measured, _) = extent(cx);
-    assert!(!measured, "its old measurement is stale");
-    assert!((hint - 20.0).abs() < 1e-6, "and kept as the hint");
+    let stale = extent(cx);
+    assert!(!stale.measured, "its old measurement is stale");
+    assert!((stale.extent - 20.0).abs() < 1e-6, "and kept as the hint");
     wheel(cx, 1200.0, false);
     settle(cx);
-    assert!((extent(cx).0 - 50.0).abs() < 1e-6);
-    assert!(extent(cx).1);
+    assert!((extent(cx).extent - 50.0).abs() < 1e-6);
+    assert!(extent(cx).measured);
     Ok(())
 }
 
@@ -4453,17 +4453,11 @@ fn focus_now(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, t
     cx.run_until_parked();
 }
 
-fn reveal_state(
-    cx: &mut gpui::VisualTestContext,
-    entity: &gpui::Entity<Surface>,
-) -> (Option<NodeId>, Option<NodeId>) {
+fn reveal_state(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Reveal {
     cx.update(|_, cx| entity.read(cx).renderer.reveal_state())
 }
 
-fn focus_state(
-    cx: &mut gpui::VisualTestContext,
-    entity: &gpui::Entity<Surface>,
-) -> (Option<NodeId>, bool) {
+fn focus_state(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> FocusState {
     cx.update(|_, cx| entity.read(cx).renderer.focus_state())
 }
 
@@ -4539,12 +4533,12 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
         assert_eq!(cx.update(gpui::Window::simulate_next_frame), 0);
         assert_eq!(
             reveal_state(cx, &entity),
-            (None, None),
+            Reveal::IDLE,
             "nested {nested}: an unreachable reveal is dropped, as for an empty viewport"
         );
         assert_eq!(
             focus_state(cx, &entity),
-            (Some(id(target)), true),
+            FocusState::shown(id(target)),
             "nested {nested}: focus itself stays"
         );
         assert!(painted(cx, &entity, id(target)).is_none());
@@ -4584,7 +4578,7 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
     // The rejected row keeps its validated signature, so it is placed at its kept
     // hint on the next frame instead of being remeasured: not a never-ready target.
     assert!(frames_until_idle(cx, 64) <= 2);
-    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
     let bounds = painted(cx, &entity, id(BAD)).ok_or("rejected row placed at its hint")?;
     assert_eq!(bounds.size.height, px(1.0));
     assert_eq!(
@@ -4609,7 +4603,7 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
     }
     estimated_commit(cx, &entity, ops, 1.0)?;
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().1),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().admitted),
         512
     );
     cx.update(|_, cx| {
@@ -4621,11 +4615,11 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
         });
     });
     cx.run_until_parked();
-    assert_eq!(reveal_state(cx, &entity), (Some(id(FAR)), None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::pending(id(FAR)));
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.first().copied()),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.first().copied()),
         Some(id(FAR)),
         "the fresh frame admits the destination first"
     );
@@ -4634,7 +4628,7 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
         frames_until_idle(cx, 64) < 64,
         "the dense window still settles"
     );
-    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
     Ok(())
 }
 
@@ -4715,13 +4709,13 @@ fn nested_pending_reveals_converge_within_the_shared_budget() -> TestResult {
             })
         })?;
         cx.run_until_parked();
-        let first = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+        let first = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
         assert!(first.len() <= 32);
         // One row per level plus the target's: deeper than one frame's tokens stays
         // pending; two levels are ready in the first frame.
         let pending = depth > 31;
         assert_eq!(
-            reveal_state(cx, &entity).0.is_some(),
+            reveal_state(cx, &entity).pending.is_some(),
             pending,
             "depth {depth}"
         );
@@ -4729,12 +4723,12 @@ fn nested_pending_reveals_converge_within_the_shared_budget() -> TestResult {
         while cx.update(gpui::Window::simulate_next_frame) != 0 {
             cx.run_until_parked();
             frames += 1;
-            assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()) <= 32);
+            assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()) <= 32);
             assert!(frames < 16, "depth {depth}: continuations terminate");
         }
-        assert_eq!(reveal_state(cx, &entity), (None, None), "depth {depth}");
+        assert_eq!(reveal_state(cx, &entity), Reveal::IDLE, "depth {depth}");
         assert!(painted(cx, &entity, id(target)).is_some(), "depth {depth}");
-        assert_eq!(focus_state(cx, &entity), (Some(id(target)), true));
+        assert_eq!(focus_state(cx, &entity), FocusState::shown(id(target)));
     }
     Ok(())
 }
@@ -4792,14 +4786,14 @@ fn commits_during_a_pending_reveal_keep_or_drop_it_as_the_focus_model_says() -> 
         };
         commit(cx, &entity, ops)?;
         assert!(frames_until_idle(cx, 32) < 32, "{edit}: continuations stop");
-        assert_eq!(reveal_state(cx, &entity), (None, None), "{edit}");
+        assert_eq!(reveal_state(cx, &entity), Reveal::IDLE, "{edit}");
         let kept = !matches!(edit, "hide target" | "remove target");
         assert_eq!(
             focus_state(cx, &entity),
             if kept {
-                (Some(id(TARGET)), true)
+                FocusState::shown(id(TARGET))
             } else {
-                (None, false)
+                FocusState::default()
             },
             "{edit}"
         );
@@ -4842,7 +4836,7 @@ fn a_commit_during_a_held_reveal_restores_the_leading_anchor_and_ends_the_hold()
     pending_reveal(cx, &entity)?;
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
     cx.run_until_parked();
-    assert_eq!(reveal_state(cx, &entity), (None, Some(id(TARGET))));
+    assert_eq!(reveal_state(cx, &entity), Reveal::held(id(TARGET)));
     assert_eq!(top(cx, &entity, TARGET), Some(60.0));
     // Unmeasured rows inserted between the leading row and the held row, and a
     // deletion far above.
@@ -4851,7 +4845,7 @@ fn a_commit_during_a_held_reveal_restores_the_leading_anchor_and_ends_the_hold()
     commit(cx, &entity, ops)?;
     assert_eq!(
         reveal_state(cx, &entity),
-        (None, None),
+        Reveal::IDLE,
         "the commit's keyed anchor supersedes the hold"
     );
     let (leading, screen) =
@@ -4941,17 +4935,17 @@ fn navigation_between_two_frames_resolves_in_arrival_order() -> TestResult {
         navigate(cx, &entity, &inputs);
         cx.run_until_parked();
         assert!(frames_until_idle(cx, 32) < 32);
-        assert_eq!(reveal_state(cx, &entity), (None, None), "{inputs:?}");
+        assert_eq!(reveal_state(cx, &entity), Reveal::IDLE, "{inputs:?}");
         match inputs {
             [Wheel, Tab] => {
-                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET + 1)), true));
+                assert_eq!(focus_state(cx, &entity), FocusState::shown(id(TARGET + 1)));
                 assert!(
                     painted(cx, &entity, id(TARGET + 1)).is_some(),
                     "the later Tab wins"
                 );
             }
             [Tab, Wheel] => {
-                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET + 1)), true));
+                assert_eq!(focus_state(cx, &entity), FocusState::shown(id(TARGET + 1)));
                 assert!(
                     painted(cx, &entity, id(TARGET + 1)).is_none(),
                     "the later wheel wins"
@@ -4959,14 +4953,14 @@ fn navigation_between_two_frames_resolves_in_arrival_order() -> TestResult {
                 assert!(anchored_offset(cx, &entity) < 200.0);
             }
             [ScrollIntoView, Press] => {
-                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
+                assert_eq!(focus_state(cx, &entity), FocusState::shown(id(TARGET)));
                 assert!(
                     painted(cx, &entity, id(FIRST + 10)).is_none(),
                     "the later press wins"
                 );
             }
             _ => {
-                assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
+                assert_eq!(focus_state(cx, &entity), FocusState::shown(id(TARGET)));
                 assert_eq!(
                     top(cx, &entity, FIRST + 10),
                     Some(0.0),
@@ -4996,7 +4990,7 @@ fn a_wheel_that_moves_nothing_at_a_boundary_keeps_the_pending_reveal() -> TestRe
         });
     });
     cx.run_until_parked();
-    assert_eq!(reveal_state(cx, &entity), (Some(id(LAST)), None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::pending(id(LAST)));
     let moved = cx.update(|_, cx| {
         entity.update(cx, |surface, _| {
             surface
@@ -5005,12 +4999,12 @@ fn a_wheel_that_moves_nothing_at_a_boundary_keeps_the_pending_reveal() -> TestRe
         })
     });
     assert!(!moved, "the list is already at its end");
-    assert_eq!(reveal_state(cx, &entity), (Some(id(LAST)), None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::pending(id(LAST)));
     cx.run_until_parked();
     frames_until_idle(cx, 32);
     let bounds = painted(cx, &entity, id(LAST)).ok_or("revealed at the end")?;
     assert_eq!(bounds.bottom(), px(100.0));
-    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
     Ok(())
 }
 
@@ -5054,7 +5048,7 @@ fn image_resets_errors_and_scale_changes_remeasure_only_their_row() -> TestResul
         cx.update(|_, cx| {
             let renderer = &entity.read(cx).renderer;
             (
-                renderer.measured_row(id(LIST), id(FIRST + 2)).0,
+                renderer.measured_row(id(LIST), id(FIRST + 2)).extent,
                 renderer.measurement_counters().list_measurements,
             )
         })
@@ -5139,7 +5133,7 @@ fn image_readiness_in_a_fixed_list_nested_in_an_estimated_row_stays_inside_it() 
         })
     };
     assert!(
-        (row(cx).0 - 30.0).abs() < 1e-9,
+        (row(cx).extent - 30.0).abs() < 1e-9,
         "the nested list's own height, never its rows'"
     );
     let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
@@ -5148,9 +5142,9 @@ fn image_readiness_in_a_fixed_list_nested_in_an_estimated_row_stays_inside_it() 
     let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     assert!(painted(cx, &entity, id(IMAGE)).is_some());
     assert_eq!(after.list_measurements, before.list_measurements);
-    let (extent, valid, _) = row(cx);
+    let outer = row(cx);
     assert!(
-        (extent - 30.0).abs() < 1e-9 && valid,
+        (outer.extent - 30.0).abs() < 1e-9 && outer.measured,
         "the outer row stays valid"
     );
     assert_eq!(top(cx, &entity, FIRST + 3), Some(70.0));
@@ -5245,7 +5239,7 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
         }],
     )?;
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()),
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().rows.len()),
         32
     );
     cx.update(|_, cx| {
@@ -5257,9 +5251,9 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
         });
     });
     cx.run_until_parked();
-    assert_eq!(reveal_state(cx, &entity), (Some(id(FIRST + 50)), None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::pending(id(FIRST + 50)));
     settle(cx);
-    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
     assert_eq!(left(cx, FIRST + 50), Some((0.0, 40.0)));
     assert_eq!(left(cx, FIRST + 51), Some((43.0, 45.0)), "one gap after it");
     Ok(())
@@ -5386,11 +5380,11 @@ fn wire_estimated_modes_measure_reset_and_remove_native_state() -> TestResult {
         let renderer = &entity.read(cx).renderer;
         assert_eq!(renderer.estimated_list_count(), 1);
         assert_eq!(
-            renderer.measured_row(id(LIST), id(FIRST)).0.to_bits(),
+            renderer.measured_row(id(LIST), id(FIRST)).extent.to_bits(),
             35.0_f64.to_bits()
         );
-        assert!(renderer.measured_row(id(LIST), id(FIRST)).1);
-        assert!(!renderer.measured_row(id(LIST), id(FIRST + 99)).1);
+        assert!(renderer.measured_row(id(LIST), id(FIRST)).measured);
+        assert!(!renderer.measured_row(id(LIST), id(FIRST + 99)).measured);
     });
     let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
     commit(
@@ -5405,11 +5399,11 @@ fn wire_estimated_modes_measure_reset_and_remove_native_state() -> TestResult {
     cx.update(|_, cx| {
         let renderer = &entity.read(cx).renderer;
         assert_eq!(
-            renderer.measured_row(id(LIST), id(FIRST)).0.to_bits(),
+            renderer.measured_row(id(LIST), id(FIRST)).extent.to_bits(),
             35.0_f64.to_bits()
         );
         assert_eq!(
-            renderer.measured_row(id(LIST), id(FIRST + 99)).0.to_bits(),
+            f64::to_bits(renderer.measured_row(id(LIST), id(FIRST + 99)).extent),
             60.0_f64.to_bits()
         );
     });
@@ -5545,10 +5539,9 @@ fn quiet_estimated_frames_reuse_the_window_and_still_see_every_change() -> TestR
             },
         }],
     )?;
-    let (extent, measured, _) =
-        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
-    assert!((extent - 60.0).abs() < 1e-6);
-    assert!(measured);
+    let row = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
+    assert!((row.extent - 60.0).abs() < 1e-6);
+    assert!(row.measured);
     // The anchor row grew below the offset, so its successors move down.
     assert_eq!(top(cx, &entity, FIRST + 2), Some(59.0));
     Ok(())
@@ -5625,7 +5618,7 @@ fn an_estimate_patch_resizes_unmeasured_rows_above_and_keeps_drawn_rows_in_place
     let unmeasured_above = (FIRST..leading)
         .filter(|&row| {
             !cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
-                .1
+                .measured
         })
         .count();
     assert!(unmeasured_above > 0, "the wheel skipped unmeasured rows");
@@ -5662,14 +5655,14 @@ fn an_axis_patch_resets_every_measured_hint_to_the_declared_estimate() -> TestRe
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
     };
     let far: Vec<u64> = (FIRST + 10..FIRST + 100)
-        .filter(|&row| row_state(cx, row).1)
+        .filter(|&row| row_state(cx, row).measured)
         .collect();
     assert!(
         !far.is_empty(),
         "the wheel measured rows far from the start"
     );
     for &row in &far {
-        assert_eq!(row_state(cx, row).0.to_bits(), 35.0_f64.to_bits());
+        assert_eq!(row_state(cx, row).extent.to_bits(), 35.0_f64.to_bits());
     }
     let rebuilds = cx.update(|_, cx| entity.read(cx).renderer.counters().list_rebuilds);
     commit(
@@ -5695,13 +5688,16 @@ fn an_axis_patch_resets_every_measured_hint_to_the_declared_estimate() -> TestRe
         "an axis change starts at zero"
     );
     for row in far {
-        let (extent, measured, _) = row_state(cx, row);
-        assert_eq!(extent.to_bits(), 20.0_f64.to_bits(), "row {row}");
-        assert!(!measured, "row {row}");
+        let state = row_state(cx, row);
+        assert_eq!(state.extent.to_bits(), 20.0_f64.to_bits(), "row {row}");
+        assert!(!state.measured, "row {row}");
     }
-    let (extent, measured, _) = row_state(cx, FIRST);
-    assert!(measured, "the new window is measured along the new axis");
-    assert_eq!(extent.to_bits(), 50.0_f64.to_bits());
+    let state = row_state(cx, FIRST);
+    assert!(
+        state.measured,
+        "the new window is measured along the new axis"
+    );
+    assert_eq!(state.extent.to_bits(), 50.0_f64.to_bits());
     Ok(())
 }
 
@@ -5733,7 +5729,7 @@ fn a_fixed_list_realizes_its_whole_window_while_the_measured_budget_is_spent() -
         ops.extend([view(row, Props::default()), append(FIXED, row)]);
     }
     estimated_commit(cx, &entity, ops, 1.0)?;
-    let spent = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    let spent = cx.update(|_, cx| entity.read(cx).renderer.row_work().rows);
     assert_eq!(spent.len(), 32);
     assert!(
         spent
@@ -5879,15 +5875,15 @@ fn lb14t_wheel_on_unrelated_scroll_view_cancels_pending_list_reveal() -> TestRes
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-25.0))),
         ..Default::default()
     });
-    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
     assert_offset(cx, &entity, before);
     let offset = cx
         .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(SCROLLER)))
         .ok_or("unrelated scroll state missing")?;
     assert_eq!(offset.y.to_bits(), 25.0_f64.to_bits());
     assert!(frames_until_idle(cx, 32) < 32);
-    assert_eq!(reveal_state(cx, &entity), (None, None));
-    assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
+    assert_eq!(reveal_state(cx, &entity), Reveal::IDLE);
+    assert_eq!(focus_state(cx, &entity), FocusState::shown(id(TARGET)));
     Ok(())
 }
 

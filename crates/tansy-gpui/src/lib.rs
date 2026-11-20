@@ -1,4 +1,62 @@
 //! Main-thread desktop renderer with owned, bounded protocol transport.
+
+/// Adds to a work counter that tests read: `test_count!(counter)` adds one and
+/// `test_count!(counter, amount)` adds `amount`. `counter` is an integer place, a
+/// `Cell<usize>` or a `thread_local!` `Cell<usize>`. Outside `cfg(test)` it expands to
+/// nothing and its arguments are never compiled, so they may name test-only items.
+/// Defined before every `mod` line because `macro_rules!` scope is textual.
+#[cfg(test)]
+macro_rules! test_count {
+    ($counter:expr) => {
+        test_count!($counter, 1)
+    };
+    ($counter:expr, $amount:expr) => {{
+        use $crate::test_count::Tally as _;
+        $counter.tally($amount);
+    }};
+}
+
+#[cfg(not(test))]
+macro_rules! test_count {
+    ($($ignored:tt)*) => {};
+}
+
+/// The counter shapes `test_count!` accepts. Method-call autoref picks the impl: a
+/// plain integer place borrows mutably, a `Cell` or thread-local shares.
+#[cfg(test)]
+mod test_count {
+    use std::cell::Cell;
+    use std::thread::LocalKey;
+
+    pub(crate) trait Tally {
+        fn tally(self, amount: usize);
+    }
+
+    impl Tally for &mut usize {
+        fn tally(self, amount: usize) {
+            *self += amount;
+        }
+    }
+
+    impl Tally for &mut u64 {
+        fn tally(self, amount: usize) {
+            *self += u64::try_from(amount).expect("test counts fit u64");
+        }
+    }
+
+    impl Tally for &Cell<usize> {
+        fn tally(self, amount: usize) {
+            self.set(self.get() + amount);
+        }
+    }
+
+    impl Tally for &'static LocalKey<Cell<usize>> {
+        fn tally(self, amount: usize) {
+            self.set(self.get() + amount);
+        }
+    }
+}
+
 mod app_menu;
 #[cfg(target_os = "macos")]
 mod appkit;

@@ -191,7 +191,7 @@ impl Harness {
         accesskit_consumer::Tree::new(update, true)
     }
 
-    fn counts(&mut self) -> (u64, u64) {
+    fn counts(&mut self) -> TableAccessibility {
         self.read(|surface| surface.renderer.table_accessibility_counts())
     }
 
@@ -270,7 +270,13 @@ fn joined_names_preserve_children_headers_splitters_and_selection() -> TestResul
     );
     let published = node(&tree, BODY).children().count();
     assert!(published < 10);
-    assert_eq!(harness.counts(), (1, u64::try_from(published)?));
+    assert_eq!(
+        harness.counts(),
+        TableAccessibility {
+            titles: 1,
+            rows: u64::try_from(published)?
+        }
+    );
     // The neighbour has no cell layout but receives the same joined name.
     assert_eq!(
         node(&tree, row(3)).label().as_deref(),
@@ -374,8 +380,8 @@ fn title_patch_builds_once_and_only_names_published_rows() -> TestResult {
     let (builds, _) = harness.cache(1);
     assert_eq!(builds, 1);
     let after = harness.counts();
-    assert_eq!(after.0 - before.0, 1);
-    assert_eq!(after.1 - before.1, 4);
+    assert_eq!(after.titles - before.titles, 1);
+    assert_eq!(after.rows - before.rows, 4);
     assert_eq!(
         node(&harness.consumer(), row(0)).label().as_deref(),
         Some("Filename: file")
@@ -391,7 +397,7 @@ fn plain_list_does_no_table_naming_work() -> TestResult {
         node(&harness.consumer(), row(3)).label().as_deref(),
         Some("file")
     );
-    assert_eq!(harness.counts(), (0, 0));
+    assert_eq!(harness.counts(), TableAccessibility { titles: 0, rows: 0 });
     Ok(())
 }
 
@@ -437,7 +443,7 @@ fn placeholders_remain_busy_unnamed_selectable_items() -> TestResult {
         assert!(placeholder.supports_action(Action::Click, &accesskit_consumer::common_filter));
         assert_eq!(placeholder.children().count(), 0);
     }
-    assert_eq!(harness.counts(), (1, 1));
+    assert_eq!(harness.counts(), TableAccessibility { titles: 1, rows: 1 });
     Ok(())
 }
 

@@ -137,8 +137,7 @@ impl Renderer {
             return None;
         };
         let list = declaration.combobox.as_ref()?.list?;
-        #[cfg(test)]
-        RESOLUTIONS.with(|count| count.set(count.get() + 1));
+        test_count!(RESOLUTIONS);
         let mut node = tree.get(list)?;
         if props(node)?.list.as_ref()?.selection?.mode != SelectionMode::Single
             || !self.shown(tree, list)
@@ -319,8 +318,7 @@ impl Renderer {
                     || !selection.ranges().is_empty()
             })
         {
-            #[cfg(test)]
-            NATIVE_CLEARS.with(|count| count.set(count.get() + 1));
+            test_count!(NATIVE_CLEARS);
             self.replace_selection(tree, popup.list, Vec::new(), None, None);
         }
     }

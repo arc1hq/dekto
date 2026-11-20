@@ -250,7 +250,7 @@ impl Window {
         self.read(|surface| surface.renderer.table_counters())
     }
 
-    fn registry(&mut self) -> (usize, usize) {
+    fn registry(&mut self) -> TableRegistry {
         self.read(|surface| surface.renderer.table_registry())
     }
 
@@ -564,7 +564,13 @@ fn misplaced_cells_are_inert_and_a_reset_table_releases_its_cells() -> TestResul
     // The nested cell sits at its parent cell's start, not under column 1.
     assert_eq!(window.span(EXTRA + 5)?, (window.span(cell(0, 2))?.0, 50.0));
     assert_eq!(window.span(EXTRA + 6)?, (0.0, 50.0));
-    assert_eq!(window.registry(), (1, 6));
+    assert_eq!(
+        window.registry(),
+        TableRegistry {
+            tables: 1,
+            cells: 6
+        }
+    );
     // Resetting the declaration makes every cell inert at once.
     window.commit(vec![Op::Patch {
         id: id(TABLE),
@@ -577,7 +583,13 @@ fn misplaced_cells_are_inert_and_a_reset_table_releases_its_cells() -> TestResul
             ..PropsPatch::default()
         },
     }])?;
-    assert_eq!(window.registry(), (0, 0));
+    assert_eq!(
+        window.registry(),
+        TableRegistry {
+            tables: 0,
+            cells: 0
+        }
+    );
     // Back in flow: the app's 5-point width and 9-point leading margin.
     assert_eq!(window.span(cell(0, 1))?, (9.0, 5.0));
     Ok(())
@@ -649,7 +661,13 @@ fn rows_realized_after_a_drag_align_on_their_first_frame() -> TestResult {
     assert!(window.realized().contains(&id(row(9_999))));
     // Only realized cells are registered, never the 30,000 mounted ones.
     let rows = window.realized().len();
-    assert_eq!(window.registry(), (1, 3 * rows));
+    assert_eq!(
+        window.registry(),
+        TableRegistry {
+            tables: 1,
+            cells: 3 * rows
+        }
+    );
     Ok(())
 }
 
@@ -669,7 +687,13 @@ fn surfaces_without_tables_do_no_table_work() -> TestResult {
     window.release((150.0, 14.0));
     window.wheel(100.0);
     assert_eq!(window.counters(), crate::retained::TableCounters::default());
-    assert_eq!(window.registry(), (0, 0));
+    assert_eq!(
+        window.registry(),
+        TableRegistry {
+            tables: 0,
+            cells: 0
+        }
+    );
     // Cells keep their own 5-point width.
     assert_eq!(window.span(cell(5, 1))?, (9.0, 5.0));
     Ok(())

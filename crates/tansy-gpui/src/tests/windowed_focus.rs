@@ -110,7 +110,7 @@ fn focus(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, targe
 }
 
 fn target(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Option<NodeId> {
-    cx.update(|_, cx| entity.read(cx).renderer.focus_state().0)
+    cx.update(|_, cx| entity.read(cx).renderer.focus_state().target)
 }
 
 fn mount_destination(
@@ -238,7 +238,7 @@ fn windowed_focus_cancellation_does_not_resume_after_mount() -> TestResult {
         }
         if cancellation == "pointer" {
             assert_eq!(target(cx, &entity), Some(id(ROW)));
-            assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().1));
+            assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().visible));
         }
         if cancellation == "destroy" {
             assert_eq!(target(cx, &entity), None);

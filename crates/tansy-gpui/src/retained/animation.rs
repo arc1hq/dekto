@@ -352,8 +352,7 @@ impl Animations {
     /// The target of layout motion already in flight, so unrelated restyles do not
     /// restart it merely because the current layout still shows an intermediate value.
     pub(super) fn margin_target(&self, id: NodeId) -> Option<[f32; 4]> {
-        #[cfg(test)]
-        self.margin_queries.set(self.margin_queries.get() + 1);
+        test_count!(self.margin_queries);
         if self.transitions.is_empty() {
             return None;
         }
@@ -410,8 +409,7 @@ impl Animations {
 
     /// The sampled point edges, if layout must override the effective target.
     pub(super) fn margin(&self, id: NodeId) -> Option<[f32; 4]> {
-        #[cfg(test)]
-        self.margin_queries.set(self.margin_queries.get() + 1);
+        test_count!(self.margin_queries);
         if self.transitions.is_empty() {
             return None;
         }

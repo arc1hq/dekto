@@ -157,10 +157,7 @@ impl Scheduler {
     }
 
     pub(crate) fn changed(&mut self, node: NodeId, props: &ImageProps) -> Option<Job> {
-        #[cfg(test)]
-        {
-            self.bookkeeping += 1;
-        }
+        test_count!(self.bookkeeping);
         if self.known.get(&node) == Some(&props.source) {
             return None;
         }
@@ -185,10 +182,7 @@ impl Scheduler {
     }
 
     fn touch(&mut self, index: usize) {
-        #[cfg(test)]
-        {
-            self.bookkeeping += 1;
-        }
+        test_count!(self.bookkeeping);
         self.remove_unused(index);
         self.clock = self
             .clock
@@ -224,10 +218,10 @@ impl Scheduler {
     }
 
     pub(crate) fn retire(&mut self, node: NodeId) {
-        #[cfg(test)]
-        if self.known.contains_key(&node) {
-            self.bookkeeping += 1;
-        }
+        test_count!(
+            self.bookkeeping,
+            usize::from(self.known.contains_key(&node))
+        );
         self.known.remove(&node);
         self.release(node);
     }

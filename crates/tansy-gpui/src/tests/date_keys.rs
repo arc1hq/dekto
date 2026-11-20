@@ -162,13 +162,13 @@ impl Field {
 
     fn segment(&mut self) -> Option<DateSegment> {
         self.read(|surface| surface.renderer.date_cursor(id(DATE)))
-            .map(|(segment, _)| segment)
+            .map(|cursor| cursor.segment)
     }
 
     /// The buffer's (number, length), `None` without one.
     fn pending(&mut self) -> Option<(i32, u8)> {
         self.read(|surface| surface.renderer.date_cursor(id(DATE)))
-            .and_then(|(_, pending)| pending)
+            .and_then(|cursor| cursor.pending)
             .map(|pending| (pending.number(), pending.len()))
     }
 

@@ -1238,7 +1238,7 @@ impl ParagraphState {
                 } else {
                     let mut ellipsis = run.clone();
                     ellipsis.len = "…".len();
-                    count_truncation_shape();
+                    test_count!(TRUNCATION_SHAPES);
                     let lines =
                         shape_source(text, "…".into(), self.metrics.font_size, &[ellipsis], None);
                     let advance = lines.first().map_or(Pixels::ZERO, |line| line.width());
@@ -1286,7 +1286,7 @@ impl ParagraphState {
                 }
             }
         }
-        count_truncation_fallback();
+        test_count!(TRUNCATION_FALLBACKS);
         let display = self.search_display(width, 1, mode, text);
         shaped = truncation_shape(text, &display, self.metrics.font_size, width);
         (display, shaped)
@@ -1316,7 +1316,7 @@ struct Truncation {
 
 impl Truncation {
     fn new(cap: Cap) -> Self {
-        count_truncation_allocation();
+        test_count!(TRUNCATION_ALLOCATIONS);
         Self {
             cap,
             display: None,
@@ -1372,7 +1372,7 @@ fn truncation_shape(
     font_size: Pixels,
     width: Pixels,
 ) -> Vec<WrappedLine> {
-    count_truncation_shape();
+    test_count!(TRUNCATION_SHAPES);
     shape_source(
         text,
         display.content.clone(),
@@ -1384,30 +1384,20 @@ fn truncation_shape(
 
 #[cfg(test)]
 thread_local! {
-    static TRUNCATION_STATS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    static TRUNCATION_SHAPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TRUNCATION_FALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FORCE_TRUNCATION_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TRUNCATION_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn count_truncation_allocation() {
-    #[cfg(test)]
-    TRUNCATION_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
-}
-
-fn count_truncation_shape() {
-    #[cfg(test)]
-    TRUNCATION_STATS.with(|stats| {
-        let (shapes, fallbacks) = stats.get();
-        stats.set((shapes + 1, fallbacks));
-    });
-}
-
-fn count_truncation_fallback() {
-    #[cfg(test)]
-    TRUNCATION_STATS.with(|stats| {
-        let (shapes, fallbacks) = stats.get();
-        stats.set((shapes, fallbacks + 1));
-    });
+/// Truncation work on one test thread since the last `take_truncation_stats`.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TruncationStats {
+    /// Truncation shape calls.
+    pub(crate) shapes: usize,
+    /// Fallback searches.
+    pub(crate) fallbacks: usize,
 }
 
 fn force_truncation_fallback() -> bool {
@@ -1422,8 +1412,11 @@ fn force_truncation_fallback() -> bool {
 #[cfg(test)]
 impl super::Renderer {
     /// Reads and resets actual truncation shape calls and fallback searches on this thread.
-    pub(crate) fn take_truncation_stats() -> (usize, usize) {
-        TRUNCATION_STATS.with(|stats| stats.replace((0, 0)))
+    pub(crate) fn take_truncation_stats() -> TruncationStats {
+        TruncationStats {
+            shapes: TRUNCATION_SHAPES.replace(0),
+            fallbacks: TRUNCATION_FALLBACKS.replace(0),
+        }
     }
 
     /// Reads and resets how many paragraphs allocated truncation state on this thread.

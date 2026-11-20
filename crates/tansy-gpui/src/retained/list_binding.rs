@@ -14,11 +14,6 @@ thread_local! {
     static SPAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-fn count_step() {
-    SPAN_STEPS.with(|steps| steps.set(steps.get() + 1));
-}
-
 /// Position of a mounted child in its list's core child order. A distinct index space
 /// from [`LogicalRow`]: slot `k` is the `k`-th mounted row, whatever its logical row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -137,8 +132,7 @@ impl RunBinding {
     #[allow(clippy::indexing_slicing)]
     fn runs_from(&self, row: u32) -> &[BoundRun] {
         let first = self.runs.partition_point(|run| {
-            #[cfg(test)]
-            count_step();
+            test_count!(SPAN_STEPS);
             run.end <= row
         });
         &self.runs[first..]
@@ -224,8 +218,7 @@ impl Iterator for Spans<'_> {
         if self.cursor >= self.end {
             return None;
         }
-        #[cfg(test)]
-        count_step();
+        test_count!(SPAN_STEPS);
         match self.runs.split_first() {
             Some((run, rest)) if run.start <= self.cursor => {
                 debug_assert!(self.cursor < run.end);

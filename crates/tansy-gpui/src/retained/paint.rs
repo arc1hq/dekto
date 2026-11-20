@@ -894,9 +894,7 @@ impl Renderer {
     /// The input text rows the latest reorder preview drew: text, window origin and
     /// run colour, opacity applied. Empty without a drag.
     #[cfg(test)]
-    pub(crate) fn preview_input_rows(
-        &self,
-    ) -> Vec<(gpui::SharedString, gpui::Point<Pixels>, Hsla)> {
+    pub(crate) fn preview_input_rows(&self) -> Vec<super::debug_tests::PreviewText> {
         match self.reorder.as_deref() {
             Some(super::drag::ReorderSession::Dragging { preview, .. }) => preview
                 .buffers
@@ -911,8 +909,11 @@ impl Renderer {
 
     /// Paint ops the latest frame recorded, outside any reorder preview.
     #[cfg(test)]
-    pub(crate) fn paint_op_count(&self) -> (usize, usize) {
-        (self.paint.ops.len(), self.paint.quads.len())
+    pub(crate) fn paint_op_count(&self) -> super::debug_tests::PaintOps {
+        super::debug_tests::PaintOps {
+            ops: self.paint.ops.len(),
+            quads: self.paint.quads.len(),
+        }
     }
 
     /// Steppers whose chrome frames have recorded since this renderer began.
@@ -2111,10 +2112,7 @@ fn record_stepper(
     opacity: f32,
     clip: Option<ClipId>,
 ) {
-    #[cfg(test)]
-    {
-        scratch.stepper_records += 1;
-    }
+    test_count!(scratch.stepper_records);
     let id = traversal.nodes.get(slot).id;
     let tree = traversal.tree;
     let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper))) =

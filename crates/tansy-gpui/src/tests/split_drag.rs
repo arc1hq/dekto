@@ -203,7 +203,7 @@ impl Window {
         })
     }
 
-    fn dragged(&mut self) -> Option<(NodeId, NodeId)> {
+    fn dragged(&mut self) -> Option<DraggedPanes> {
         self.read(|surface| surface.renderer.dragged_panes())
     }
 
@@ -406,7 +406,13 @@ fn a_divider_press_focuses_presses_and_resizes_nothing() -> TestResult {
     window.release((300.0, 50.0));
     assert_eq!(window.posted(), ["focus:65538", "press:65538"]);
     window.press((200.0, 50.0));
-    assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(FIRST),
+            trailing: id(SECOND)
+        })
+    );
     window.release((200.0, 50.0));
     assert_eq!(window.posted(), Vec::<String>::new());
     assert_eq!(window.blocking_focus_target(), Some(id(SECOND)));
@@ -511,7 +517,13 @@ fn edge_grips_restore_collapsed_first_and_last_panes() -> TestResult {
     // The leading grip spans the first 7 points; a short move keeps it collapsed.
     assert_eq!(window.band(6.9, 50.0), Some(id(SPLIT)));
     window.press((3.0, 50.0));
-    assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(FIRST),
+            trailing: id(SECOND)
+        })
+    );
     window.drag((30.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((150.0, true)));
     window.drag((160.0, 50.0));
@@ -522,7 +534,13 @@ fn edge_grips_restore_collapsed_first_and_last_panes() -> TestResult {
     // the pointer, as it does from the leading grip.
     assert_eq!(window.band(595.1, 50.0), Some(id(SPLIT)));
     window.press((599.0, 50.0));
-    assert_eq!(window.dragged(), Some((id(SECOND), id(THIRD))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(SECOND),
+            trailing: id(THIRD)
+        })
+    );
     window.drag((480.0, 50.0));
     window.release((480.0, 50.0));
     assert_eq!(window.pane(THIRD), Some((122.0, false)));
@@ -1039,7 +1057,13 @@ fn last_drag_trades_with_the_last_pane_only() -> TestResult {
     let mut window = Window::new(&mut app, four(DividerDrag::Last, four_plain()))?;
     assert_eq!(sizes(&mut window), open([150.0, 150.0, 150.0, 151.0]));
     window.press((150.0, 50.0));
-    assert_eq!(window.dragged(), Some((id(FIRST), id(FOURTH))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(FIRST),
+            trailing: id(FOURTH)
+        })
+    );
     window.drag((250.0, 50.0));
     assert_eq!(sizes(&mut window), open([250.0, 150.0, 150.0, 51.0]));
     // Laid out in the next frame: the middle panes move along, at their sizes.
@@ -1071,7 +1095,13 @@ fn adjacent_drags_keep_their_v35_results() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, four(DividerDrag::Adjacent, four_plain()))?;
     window.press((150.0, 50.0));
-    assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(FIRST),
+            trailing: id(SECOND)
+        })
+    );
     window.drag((250.0, 50.0));
     assert_eq!(sizes(&mut window), open([250.0, 50.0, 150.0, 151.0]));
     window.drag((50.0, 50.0));
@@ -1097,7 +1127,13 @@ fn the_divider_before_the_last_pane_drags_as_adjacent() -> TestResult {
         ];
         let mut window = Window::new(&mut app, four(drag, panes))?;
         window.press((452.0, 50.0));
-        assert_eq!(window.dragged(), Some((id(THIRD), id(FOURTH))));
+        assert_eq!(
+            window.dragged(),
+            Some(DraggedPanes {
+                leading: id(THIRD),
+                trailing: id(FOURTH)
+            })
+        );
         let mut steps = Vec::new();
         for x in script {
             window.drag((x, 50.0));
@@ -1212,7 +1248,13 @@ fn a_hidden_or_collapsed_last_pane_hands_the_trade_to_the_previous_one() -> Test
             ]
         );
         window.press((150.0, 50.0));
-        assert_eq!(window.dragged(), Some((id(FIRST), id(THIRD))));
+        assert_eq!(
+            window.dragged(),
+            Some(DraggedPanes {
+                leading: id(FIRST),
+                trailing: id(THIRD)
+            })
+        );
         window.drag((190.0, 50.0));
         assert_eq!(
             sizes(&mut window),
@@ -1299,7 +1341,13 @@ fn under_last_a_grip_restores_its_collapsed_pane_and_never_collapses_it_again() 
     let third = window.pane(THIRD);
     window.press((3.0, 50.0));
     // A grip keeps its own pair: the collapsed pane and its in-flow neighbour.
-    assert_eq!(window.dragged(), Some((id(FIRST), id(SECOND))));
+    assert_eq!(
+        window.dragged(),
+        Some(DraggedPanes {
+            leading: id(FIRST),
+            trailing: id(SECOND)
+        })
+    );
     // The first move restores the pane at least at its minimum, and moving back
     // towards the edge does not collapse it again.
     window.drag((30.0, 50.0));

@@ -445,10 +445,13 @@ impl Renderer {
         self.tables.counters
     }
 
-    /// Registered tables and cells, for tests: (tables, cells).
+    /// Registered tables and cells, for tests.
     #[cfg(test)]
-    pub(crate) fn table_registry(&self) -> (usize, usize) {
-        (self.tables.registered.len(), self.tables.cells.len())
+    pub(crate) fn table_registry(&self) -> super::debug_tests::TableRegistry {
+        super::debug_tests::TableRegistry {
+            tables: self.tables.registered.len(),
+            cells: self.tables.cells.len(),
+        }
     }
 }
 
@@ -514,8 +517,11 @@ impl Renderer {
 
     /// Table title passes and joined row labels, for deterministic snapshot tests.
     #[cfg(test)]
-    pub(crate) fn table_accessibility_counts(&self) -> (u64, u64) {
-        (self.tables.a11y_titles.get(), self.tables.a11y_rows.get())
+    pub(crate) fn table_accessibility_counts(&self) -> super::debug_tests::TableAccessibility {
+        super::debug_tests::TableAccessibility {
+            titles: self.tables.a11y_titles.get(),
+            rows: self.tables.a11y_rows.get(),
+        }
     }
 }
 

@@ -95,10 +95,7 @@ impl RectCache {
                 .windows(2)
                 .all(|pair| matches!(pair, [above, below] if above.bottom() <= below.top()))
         );
-        #[cfg(test)]
-        {
-            self.computes += 1;
-        }
+        test_count!(self.computes);
         self.key = Some(RectKey {
             hit: Rc::clone(hit),
             range,
@@ -438,10 +435,7 @@ impl Renderer {
         };
         let elapsed = autoscroll.clock.tick(cx.background_executor().now());
         let (owner, pointer) = (selection.owner, autoscroll.pointer);
-        #[cfg(test)]
-        {
-            selection.autoscroll_steps += 1;
-        }
+        test_count!(selection.autoscroll_steps);
         let first = tree.get(owner).and_then(NodeRef::parent);
         if !self.autoscroll_pass(first, pointer, Trigger::Beyond, Some(elapsed)) {
             let Some(selection) = &mut self.text_selection else {

@@ -50,8 +50,7 @@ pub(super) fn valid_anchor(
         return false;
     }
     for _ in 0..256 {
-        #[cfg(test)]
-        VALIDATION_STEPS.with(|steps| steps.set(steps.get() + 1));
+        test_count!(VALIDATION_STEPS);
         if !layer_valid(node.id())
             || node.id() == popover
             || props(node).is_some_and(|props| {

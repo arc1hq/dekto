@@ -370,7 +370,7 @@ fn focus(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, targe
 }
 
 fn target(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Option<NodeId> {
-    cx.update(|_, cx| entity.read(cx).renderer.focus_state().0)
+    cx.update(|_, cx| entity.read(cx).renderer.focus_state().target)
 }
 
 fn offset(

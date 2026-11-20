@@ -1329,10 +1329,10 @@ fn frames_record_the_preview_outside_the_frame_ops() -> TestResult {
     let end = window.list(55.0)?;
     window.drag(end);
     assert!(previews(&window.quads()));
-    let (ops, quads) = window.read(|surface| surface.renderer.paint_op_count());
+    let PaintOps { ops, quads } = window.read(|surface| surface.renderer.paint_op_count());
     // The frame itself gains only the gap's line; the preview records elsewhere.
-    assert_eq!(quads, quiet.1 + 1);
-    assert!(ops <= quiet.0 + 1, "{ops} ops against {}", quiet.0);
+    assert_eq!(quads, quiet.quads + 1);
+    assert!(ops <= quiet.ops + 1, "{ops} ops against {}", quiet.ops);
     window.release(end);
     assert_eq!(
         window.read(|surface| surface.renderer.paint_op_count()),
@@ -2465,7 +2465,7 @@ mod keyboard_selection {
         focus(&mut window, LIST);
         assert!(key(&mut window, "down", Modifiers::default(), false));
         assert_eq!(
-            window.read(|surface| surface.renderer.focus_state().0),
+            window.read(|surface| surface.renderer.focus_state().target),
             Some(id(row(0)))
         );
         assert!(state(&mut window).0.is_empty());
@@ -2566,7 +2566,7 @@ fn input_geometry(window: &mut Window) -> InputGeometry {
     })
 }
 
-fn preview_rows(window: &mut Window) -> Vec<(gpui::SharedString, Point<Pixels>, Hsla)> {
+fn preview_rows(window: &mut Window) -> Vec<PreviewText> {
     window.read(|surface| surface.renderer.preview_input_rows())
 }
 
@@ -2600,11 +2600,11 @@ fn the_preview_draws_a_single_line_inputs_text_at_its_offset() -> TestResult {
     // The line the input shows, moved by the pointer's travel, at 0.75 of its opacity.
     assert_eq!(
         preview_rows(&mut window),
-        [(
-            "hello".into(),
-            line + (end - start),
-            painted.color.opacity(0.75)
-        )]
+        [PreviewText {
+            text: "hello".into(),
+            origin: line + (end - start),
+            color: painted.color.opacity(0.75)
+        }]
     );
     // The input keeps its one placement: painting, content box and IME geometry.
     assert_eq!(input_geometry(&mut window), placed);
@@ -2649,11 +2649,11 @@ fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
     window.drag(end);
     assert!(previews(&window.quads()));
     let rows = preview_rows(&mut window);
-    let texts: Vec<_> = rows.iter().map(|(text, _, _)| text.to_string()).collect();
+    let texts: Vec<_> = rows.iter().map(|row| row.text.to_string()).collect();
     assert_eq!(texts, ["first", "second", "third"], "{rows:?}");
     // The preview's 0.75 over the unset value's label ink (v51).
     let ink = crate::selection_colors::TextInks::LIGHT.label.opacity(0.75);
-    for (row, (_, origin, color)) in rows.iter().enumerate() {
+    for (row, PreviewText { origin, color, .. }) in rows.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)] // Three rows.
         let below = px(20.0 * row as f32);
         assert_eq!(

@@ -130,8 +130,7 @@ impl Renderer {
                 .get(change.id)
                 .and_then(props)
                 .and_then(|props| props.outline_row);
-            #[cfg(test)]
-            VIEW_READS.with(|reads| reads.set(reads.get() + 1));
+            test_count!(VIEW_READS);
             if let Some(declaration) = declaration {
                 self.outline_rows
                     .get_or_insert_default()

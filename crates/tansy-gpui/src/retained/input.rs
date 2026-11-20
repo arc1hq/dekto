@@ -675,10 +675,7 @@ impl InputState {
             if self.coordinates.as_ref() != Some(&coordinates) {
                 self.coordinates = Some(coordinates);
                 window.invalidate_character_coordinates();
-                #[cfg(test)]
-                {
-                    self.coordinate_invalidations += 1;
-                }
+                test_count!(self.coordinate_invalidations);
             }
         }
     }
@@ -794,10 +791,7 @@ impl InputState {
                 // AppKit may have queried immediately after setMarkedText, before
                 // this paint could replace the fallback with exact coordinates.
                 window.invalidate_character_coordinates();
-                #[cfg(test)]
-                {
-                    self.coordinate_invalidations += 1;
-                }
+                test_count!(self.coordinate_invalidations);
             }
         }
         #[cfg(test)]
@@ -846,8 +840,12 @@ impl PreviewRow {
 
     /// The row's text, window origin and run colour, for tests.
     #[cfg(test)]
-    pub(super) fn painted(&self) -> (SharedString, Point<Pixels>, Hsla) {
-        (self.line.text.clone(), self.origin, self.color)
+    pub(super) fn painted(&self) -> super::debug_tests::PreviewText {
+        super::debug_tests::PreviewText {
+            text: self.line.text.clone(),
+            origin: self.origin,
+            color: self.color,
+        }
     }
 }
 
@@ -2560,10 +2558,7 @@ impl MultilineState {
                 std::collections::HashMap::new()
             };
         if !wrap_current {
-            #[cfg(test)]
-            {
-                self.placeholder_builds += 1;
-            }
+            test_count!(self.placeholder_builds);
             self.placeholder = Some(PlaceholderLines {
                 width: width.to_bits(),
                 lines: super::input_lines::InputLines::new(
@@ -2688,10 +2683,7 @@ impl MultilineState {
         {
             return cached.line.clone();
         }
-        #[cfg(test)]
-        {
-            self.ime_shapes += 1;
-        }
+        test_count!(self.ime_shapes);
         let line = shape_row(edit.text(), range.clone(), look, 1., text);
         self.ime_shape = Some(ImeShape {
             revision: edit.revision(),

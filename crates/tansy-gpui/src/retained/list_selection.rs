@@ -63,8 +63,7 @@ pub(super) fn control(node: NodeRef<'_>) -> bool {
 }
 
 fn selection_node(tree: &Tree, id: NodeId) -> Option<NodeRef<'_>> {
-    #[cfg(test)]
-    TREE_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+    test_count!(TREE_LOOKUPS);
     tree.get(id)
 }
 
@@ -84,13 +83,13 @@ impl<'a> SelectionChanges<'a> {
             .list_splices
             .iter()
             .map(|(list, splices)| {
-                note_commit_visit();
+                test_count!(COMMIT_VISITS);
                 (*list, splices.as_ref())
             })
             .collect();
         let mut edges = HashMap::<NodeId, Vec<NodeId>>::new();
         for edge in &changes.selection_edges {
-            note_commit_visit();
+            test_count!(COMMIT_VISITS);
             edges.entry(edge.list).or_default().push(edge.row);
         }
         Self { splices, edges }
@@ -125,9 +124,9 @@ impl Renderer {
         let grouped = SelectionChanges::new(changes);
         let mut edited = BTreeMap::<NodeId, Vec<NodeId>>::new();
         for change in &changes.live {
-            note_commit_visit();
+            test_count!(COMMIT_VISITS);
             if (change.list_rows || change.children) && state.lists.contains(&change.id) {
-                note_candidate();
+                test_count!(CANDIDATE_INSERTS);
                 edited.entry(change.id).or_default();
                 // A windowed mount answer can rebind unchanged identities without a
                 // splice or a hidden invalidation; its mounted-only visibility must reset.
@@ -138,7 +137,7 @@ impl Renderer {
                             .get(&change.id)
                             .is_none_or(|splices| splices.is_empty()))
                 {
-                    note_candidate();
+                    test_count!(CANDIDATE_INSERTS);
                     rebuild.insert(change.id);
                 }
             }
@@ -150,7 +149,7 @@ impl Renderer {
                 && let Some(parent) = node.parent()
                 && state.lists.contains(&parent.id())
             {
-                note_candidate();
+                test_count!(CANDIDATE_INSERTS);
                 edited.entry(parent.id()).or_default().push(change.id);
             }
         }
@@ -205,7 +204,7 @@ impl Renderer {
             }
         }
         for list in rebuild {
-            note_index_work();
+            test_count!(INDEX_WORK);
             state.items.insert(list, selection_index(tree, list));
         }
     }
@@ -223,7 +222,7 @@ impl Renderer {
                     .get_or_insert_default()
                     .lists
                     .insert(change.id);
-                note_candidate();
+                test_count!(CANDIDATE_INSERTS);
                 rebuild.insert(change.id);
             } else if change.list
                 && let Some(state) = self.pointer_selection.as_mut()
@@ -870,7 +869,7 @@ fn edit_selection_index(
     }
     collapses.sort_unstable_by_key(|(row, _)| *row);
     collapses.dedup_by_key(|(row, _)| *row);
-    note_index_work();
+    test_count!(INDEX_WORK);
     items
         .splice_local(splices)
         .unwrap_or_else(|_| unreachable!("core validates list splices"));
@@ -978,7 +977,7 @@ fn inserted_visibility(
         })
     };
     for &id in edges {
-        note_commit_visit();
+        test_count!(COMMIT_VISITS);
         let position = position_of(id);
         let node = tree
             .get(id)
@@ -1045,21 +1044,6 @@ thread_local! {
     static CANDIDATE_INSERTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COMMIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-fn note_commit_visit() {
-    #[cfg(test)]
-    COMMIT_VISITS.with(|work| work.set(work.get() + 1));
-}
-
-fn note_candidate() {
-    #[cfg(test)]
-    CANDIDATE_INSERTS.with(|work| work.set(work.get() + 1));
-}
-
-fn note_index_work() {
-    #[cfg(test)]
-    INDEX_WORK.with(|work| work.set(work.get() + 1));
 }
 
 fn cursor_neighbor(items: &LogicalRows, cursor: Option<u32>, after: bool) -> Option<u32> {

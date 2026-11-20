@@ -1124,8 +1124,7 @@ impl DateFields {
     pub(super) fn spoken(&self, id: NodeId, value: i32) -> Box<str> {
         let revision = self.format.revision;
         let format = || {
-            #[cfg(test)]
-            self.spoken_formats.set(self.spoken_formats.get() + 1);
+            test_count!(self.spoken_formats);
             self.format.spoken(value)
         };
         let Some(leaf) = self.leaves.get(&id) else {
@@ -1328,10 +1327,7 @@ impl DateFields {
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) -> Recorded {
-        #[cfg(test)]
-        {
-            self.records += 1;
-        }
+        test_count!(self.records);
         // Style conversion, which every layout runs before paint, registers the leaf.
         let Some(look) = self.leaves.get(&id).and_then(|leaf| leaf.look) else {
             unreachable!("a painted date leaf was restyled");
@@ -1653,9 +1649,12 @@ impl Renderer {
 
     /// The focused date leaf's cursor and buffer, for tests.
     #[cfg(test)]
-    pub(crate) fn date_cursor(&self, id: NodeId) -> Option<(DateSegment, Option<PendingDigits>)> {
+    pub(crate) fn date_cursor(&self, id: NodeId) -> Option<super::debug_tests::DateCursor> {
         let leaf = self.date_fields.leaves.get(&id)?;
-        Some((leaf.cursor?, leaf.pending.map(|buffer| buffer.digits)))
+        Some(super::debug_tests::DateCursor {
+            segment: leaf.cursor?,
+            pending: leaf.pending.map(|buffer| buffer.digits),
+        })
     }
 
     /// Date-field recordings since this renderer began.

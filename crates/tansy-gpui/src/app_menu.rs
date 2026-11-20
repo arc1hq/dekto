@@ -401,16 +401,14 @@ thread_local! {
 
 impl PartialEq for MenuCommand {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(test)]
-        PAYLOAD_COMPARISONS.set(PAYLOAD_COMPARISONS.get() + 1);
+        test_count!(PAYLOAD_COMPARISONS);
         self.item == other.item
     }
 }
 
 impl PartialEq for MenuDisabled {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(test)]
-        PAYLOAD_COMPARISONS.set(PAYLOAD_COMPARISONS.get() + 1);
+        test_count!(PAYLOAD_COMPARISONS);
         self.item == other.item
     }
 }

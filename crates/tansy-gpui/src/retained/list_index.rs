@@ -314,8 +314,7 @@ impl RowIndex {
             *next += 1;
             return Some(row);
         }
-        #[cfg(test)]
-        self.retention_probes.set(self.retention_probes.get() + 1);
+        test_count!(self.retention_probes);
         self.positions.get(&id).map(|&position| {
             *next = position.0 + 1;
             self.row(position)
@@ -382,8 +381,7 @@ impl RowIndex {
     #[allow(clippy::indexing_slicing)]
     fn branch(&self, cursor: usize) -> usize {
         debug_assert!(cursor > 0 && cursor < self.nodes.len());
-        #[cfg(test)]
-        self.cursor_visits.set(self.cursor_visits.get() + 1);
+        test_count!(self.cursor_visits);
         self.nodes[cursor].branch
     }
 
@@ -445,10 +443,7 @@ impl RowIndex {
             cursor /= 2;
             self.nodes[cursor] =
                 Self::parent(cursor, self.nodes[cursor * 2], self.nodes[cursor * 2 + 1]);
-            #[cfg(test)]
-            {
-                self.recomputations += 1;
-            }
+            test_count!(self.recomputations);
         }
     }
 

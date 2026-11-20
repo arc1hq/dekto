@@ -694,8 +694,7 @@ impl InputLines {
     fn byte_chunk(&self, byte: usize) -> usize {
         self.chunks
             .partition_point(|chunk| {
-                #[cfg(test)]
-                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                test_count!(self.lookup_steps);
                 chunk.prefix.bytes <= byte
             })
             .saturating_sub(1)
@@ -709,8 +708,7 @@ impl InputLines {
         let chunk = self
             .chunks
             .partition_point(|chunk| {
-                #[cfg(test)]
-                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                test_count!(self.lookup_steps);
                 chunk.prefix.rows <= row.0
             })
             .saturating_sub(1);
@@ -768,8 +766,7 @@ impl InputLines {
         let chunk = self.chunks.at(self
             .chunks
             .partition_point(|chunk| {
-                #[cfg(test)]
-                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                test_count!(self.lookup_steps);
                 chunk.prefix.utf16 <= units.0
             })
             .saturating_sub(1));

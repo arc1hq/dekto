@@ -844,8 +844,7 @@ fn input_semantics(node: &mut Node, core: tansy_core::NodeRef<'_>, renderer: &Re
             node.set_placeholder(input.placeholder.clone());
         }
         if input.combobox.is_some() {
-            #[cfg(test)]
-            COMBOBOX_INPUTS.with(|count| count.set(count.get() + 1));
+            test_count!(COMBOBOX_INPUTS);
             node.set_has_popup(accesskit::HasPopup::Listbox);
             node.set_expanded(
                 renderer

@@ -1483,11 +1483,14 @@ impl Renderer {
 
     /// The panes a held divider drag resizes.
     #[cfg(test)]
-    pub(crate) fn dragged_panes(&self) -> Option<(NodeId, NodeId)> {
+    pub(crate) fn dragged_panes(&self) -> Option<super::debug_tests::DraggedPanes> {
         self.interaction
             .divider
             .drag
-            .map(|drag| (drag.leading, drag.trailing))
+            .map(|drag| super::debug_tests::DraggedPanes {
+                leading: drag.leading,
+                trailing: drag.trailing,
+            })
     }
 }
 

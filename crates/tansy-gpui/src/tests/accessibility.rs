@@ -2170,7 +2170,7 @@ fn search_cancel_is_skipped_by_tab_and_preserves_field_focus_on_pointer_press() 
             .map(|node| node.locate().0.0),
         Some(73_000)
     );
-    assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().1));
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_state().visible));
     cx.simulate_input("x");
     assert_eq!(
         ak(&consumer(cx, &entity), 73_000).value().as_deref(),

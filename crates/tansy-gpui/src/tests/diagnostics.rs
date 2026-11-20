@@ -99,7 +99,7 @@ fn assert_extent(
     row: u64,
     expected: f64,
 ) {
-    let (extent, _, _) =
+    let MeasuredRow { extent, .. } =
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)));
     assert!((extent - expected).abs() < 1e-9, "row {row}: {extent}");
 }
@@ -119,7 +119,7 @@ fn an_invalid_extent_reports_once_with_its_list_and_row() -> TestResult {
     assert_extent(&mut cx, &entity, BAD, 20.0);
     assert!(
         cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(BAD)))
-            .1
+            .measured
     );
     let layouts = measurements(&mut cx, &entity);
     assert_extent(&mut cx, &entity, GOOD, 30.0);

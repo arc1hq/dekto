@@ -309,8 +309,7 @@ impl DenseRows {
     }
 
     fn summarize(&mut self) {
-        #[cfg(test)]
-        count(&ROW_STEPS, self.states.len());
+        test_count!(ROW_STEPS, self.states.len());
         let mut summary = Summary {
             rows: self.len(),
             ..Summary::default()
@@ -398,8 +397,7 @@ impl DenseRows {
             .iter()
             .zip(self.extents.iter())
             .map(move |(&state, &remembered)| {
-                #[cfg(test)]
-                count(&ROW_STEPS, 1);
+                test_count!(ROW_STEPS);
                 let start = position;
                 let extent = state.extent(remembered, estimate);
                 if state.visible() {
@@ -688,8 +686,7 @@ impl ChunkStore {
     // Same position invariant as `take`.
     #[allow(clippy::indexing_slicing)]
     fn put(&mut self, position: ChunkPosition, chunk: Option<Chunk>) {
-        #[cfg(test)]
-        count(&STORE_MOVES, 1);
+        test_count!(STORE_MOVES);
         debug_assert!(
             self.slots[position.0].is_none(),
             "callers take before they put"
@@ -718,8 +715,7 @@ impl ChunkStore {
         let step_remainder = window.size.checked_rem(placed).unwrap_or(0);
         let (mut offset, mut remainder) = (0, 0);
         for chunk in chunks {
-            #[cfg(test)]
-            count(&STORE_MOVES, 1);
+            test_count!(STORE_MOVES);
             self.occupied += 1;
             self.heap_bytes += chunk.heap_bytes();
             self.slots[window.first + offset] = Some(chunk);
@@ -730,8 +726,7 @@ impl ChunkStore {
                 remainder -= placed;
             }
         }
-        #[cfg(test)]
-        count(&SLOT_STEPS, window.size);
+        test_count!(SLOT_STEPS, window.size);
         for slot in window.slots() {
             self.nodes[self.capacity + slot] = self.slots[slot]
                 .as_ref()
@@ -756,15 +751,13 @@ impl ChunkStore {
     fn drain(&mut self, window: Window, position: ChunkPosition, run: Vec<Chunk>) -> Vec<Chunk> {
         let mut chunks = Vec::with_capacity(window.size.min(self.occupied + run.len()));
         let mut run = Some(run);
-        #[cfg(test)]
-        count(&SLOT_STEPS, window.size);
+        test_count!(SLOT_STEPS, window.size);
         for slot in window.slots() {
             if slot == position.0 {
                 chunks.extend(run.take().into_iter().flatten());
             }
             if let Some(chunk) = self.take(ChunkPosition(slot)) {
-                #[cfg(test)]
-                count(&STORE_MOVES, 1);
+                test_count!(STORE_MOVES);
                 chunks.push(chunk);
             }
         }
@@ -785,8 +778,7 @@ impl ChunkStore {
 
     /// Occupied leaves of `window`.
     fn occupied_in(&self, window: Window) -> usize {
-        #[cfg(test)]
-        count(&SLOT_STEPS, window.size);
+        test_count!(SLOT_STEPS, window.size);
         self.slots
             .get(window.slots())
             .unwrap_or_else(|| unreachable!("windows lie inside the leaves"))
@@ -1139,8 +1131,7 @@ pub(super) struct LogicalRows {
 // O(C) with two allocations per Dense chunk.
 impl Clone for LogicalRows {
     fn clone(&self) -> Self {
-        #[cfg(test)]
-        count(&COPIES, 1);
+        test_count!(COPIES);
         Self {
             store: self.store.clone(),
             estimate: self.estimate,
@@ -1461,8 +1452,7 @@ impl LogicalRows {
                 // boundary. Correctly rounded products and sums are monotone, so it
                 // never decreases in `row`.
                 let after = |row: u32| {
-                    #[cfg(test)]
-                    count(&ROW_STEPS, 1);
+                    test_count!(ROW_STEPS);
                     self.uniform_start(base, row, gap) + self.estimate > offset
                 };
                 let guess = (offset - base - self.estimate) / (self.estimate + gap);
@@ -1751,8 +1741,7 @@ impl LogicalRows {
             edits.push((row, to_f32(valid_extent(extent)?)));
             fresh.note(row, self.store.chunk(self.locate(row).position));
         }
-        #[cfg(test)]
-        count(&EXTENT_PASSES, 1);
+        test_count!(EXTENT_PASSES);
         if self.merge_pass(fresh) {
             self.edit_windows(edits, |state, _, extent| {
                 (RowState::with(true, !state.visible()), extent)
@@ -2205,16 +2194,14 @@ impl SpliceMap {
     #[allow(clippy::indexing_slicing)]
     fn hunk(&self, index: usize) -> OldSplice {
         debug_assert!(index < self.hunks.len());
-        #[cfg(test)]
-        count(&HUNK_PROBES, 1);
+        test_count!(HUNK_PROBES);
         self.hunks[index]
     }
 
     /// Hunks wholly before old `row`: an insertion at `row` comes before it. O(log S).
     fn hunks_before_old(&self, row: u32) -> usize {
         self.hunks.partition_point(|hunk| {
-            #[cfg(test)]
-            count(&HUNK_PROBES, 1);
+            test_count!(HUNK_PROBES);
             hunk.old_end() <= row
         })
     }
@@ -2222,8 +2209,7 @@ impl SpliceMap {
     /// Hunks whose inserted rows all lie before new `row`. O(log S).
     fn hunks_before_new(&self, row: u32) -> usize {
         self.hunks.partition_point(|hunk| {
-            #[cfg(test)]
-            count(&HUNK_PROBES, 1);
+            test_count!(HUNK_PROBES);
             hunk.new_end() <= row
         })
     }

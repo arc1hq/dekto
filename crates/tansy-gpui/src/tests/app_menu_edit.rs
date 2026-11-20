@@ -402,7 +402,7 @@ fn no_item_is_available_with_nothing_or_a_pressable_focused() -> TestResult {
     let (entity, mut cx) = window(&mut app, vec![view(INPUT, pressable), append(0, INPUT)], "")?;
     assert_eq!(available(&mut cx), NONE);
     cx.simulate_keystrokes("tab");
-    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().0);
+    let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().target);
     assert_eq!(focused, Some(id(INPUT)));
     assert_eq!(available(&mut cx), NONE);
     Ok(())
