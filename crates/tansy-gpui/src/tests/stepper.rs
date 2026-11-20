@@ -313,7 +313,7 @@ fn timer_requests_frame_with_no_other_input_and_owns_one_wake() -> TestResult {
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer.starts),
         1
     );
     let frames = harness
@@ -333,7 +333,7 @@ fn timer_requests_frame_with_no_other_input_and_owns_one_wake() -> TestResult {
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer.starts),
         2
     );
     harness.moved(6.0);
@@ -341,7 +341,7 @@ fn timer_requests_frame_with_no_other_input_and_owns_one_wake() -> TestResult {
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer.starts),
         2
     );
     Ok(())
@@ -496,7 +496,7 @@ fn thousand_idle_steppers_create_no_timer() -> TestResult {
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer.starts),
         0
     );
     Ok(())
@@ -735,7 +735,7 @@ fn duplicate_down_keeps_one_session_and_nonfocusable_pointer_still_adjusts() -> 
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).stepper_timer_starts),
+            .update(|_, cx| harness.base.entity.read(cx).stepper_timer.starts),
         1
     );
     harness.wake(500);

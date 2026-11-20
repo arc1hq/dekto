@@ -407,7 +407,7 @@ fn a_window_opened_inactive_draws_no_ring_until_its_first_activation() -> TestRe
     assert!(window.events.borrow().is_empty());
     let (tooltip, date) = window.base.cx.update(|_, cx| {
         let surface = window.base.entity.read(cx);
-        (surface.tooltip_timer_starts, surface.date_timer.starts)
+        (surface.tooltip_timer.starts, surface.date_timer.starts)
     });
     assert_eq!((tooltip, date), (0, 0));
     window.key("tab");

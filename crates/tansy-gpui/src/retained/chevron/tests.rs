@@ -75,12 +75,12 @@ fn triangles_tile_without_overlap() {
         // Sample centres on a 0.01 pt grid; the boxes are at most 7.5 x 10.5 pt.
         for row in 0..1100_u16 {
             let y = (f32::from(row) + 0.5) * step;
-            if y >= template.size.height {
+            if y >= template.size().height {
                 break;
             }
             for column in 0..800_u16 {
                 let x = (f32::from(column) + 0.5) * step;
-                if x >= template.size.width {
+                if x >= template.size().width {
                     break;
                 }
                 let sample = point(x, y);

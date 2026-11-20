@@ -133,7 +133,7 @@ The chevrons are 7.5 pt wide at both sizes (about 4.5 tall), drawn with
 (`Chevrons::Numeric`). A width cannot tell the two apart (a date field near 20 pt would
 have scale 1), so `stepper::Look` carries the variant. The shape is
 [chevron](chevron.md)'s round-capped, round-joined builder (`chevron::Stroke`, shared
-with the CHEV-1 ComboBox mark) with `stepper::DATE_STROKE`: reach 3.09 and half stroke
+with the CHEV-1 ComboBox mark) with `chevron::DATE_STROKE`: reach 3.09 and half stroke
 0.66, a 1.32 pt stroke at 45 degrees in a 7.5 × 4.41 pt box. It is anchored by
 `DATE_BOX`, 7.5 × 4.5 pt, laid `DATE_BOX_SHIFT` (0.25 pt) up and left of its half's
 centre, as AppKit lays it at both sizes and at 1x and 2x; at 2x, with the centres

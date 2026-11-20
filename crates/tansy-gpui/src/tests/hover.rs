@@ -1215,7 +1215,7 @@ mod tooltip {
             move_at(&mut cx, if step % 2 == 0 { 10.0 } else { 50.0 });
             assert!(cx.update(|_, cx| view.read(cx).renderer.tooltip_deadline().is_some()));
         }
-        assert_eq!(cx.update(|_, cx| view.read(cx).tooltip_timer_starts), 1000);
+        assert_eq!(cx.update(|_, cx| view.read(cx).tooltip_timer.starts), 1000);
         advance(&mut cx, 500);
         assert_eq!(shown(&mut cx, &view), Some(id(FIRST)));
         assert!(cx.update(|_, cx| view.read(cx).renderer.tooltip_deadline().is_none()));

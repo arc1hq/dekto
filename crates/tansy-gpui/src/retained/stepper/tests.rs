@@ -1,4 +1,6 @@
+use super::super::chevron::{CAP, CHEVRON_APEX, CHEVRON_DROP, CHEVRON_RADIUS, CHEVRON_REACH};
 use super::*;
+use gpui::PathVertex;
 
 #[test]
 fn cached_chevrons_preserve_vertices_and_scaled_coverage() {
@@ -202,7 +204,7 @@ fn numeric_chevrons_keep_their_ink_within_nsteppers() {
 #[test]
 fn date_chevrons_fill_the_7_5_by_4_5_box_with_a_1_32_point_stroke() {
     let centre = point(px(40.0), px(12.0));
-    let [up, down] = &*DATE_CHEVRONS;
+    let [up, down] = &TEMPLATES.date;
     for (template, pointing) in [(up, -1.0), (down, 1.0)] {
         let bounds = template.bounds(centre, 1.0);
         // As wide as before and the arrow column expects; reach plus two half
@@ -236,8 +238,8 @@ fn date_chevrons_fill_the_7_5_by_4_5_box_with_a_1_32_point_stroke() {
         ) else {
             unreachable!("a chevron has triangles");
         };
-        let edge = *inner_end - *inner_apex;
-        let to_outer = *outer_end - *inner_apex;
+        let edge = (*inner_end - *inner_apex).map(px);
+        let to_outer = (*outer_end - *inner_apex).map(px);
         let length = f32::from(edge.x).hypot(f32::from(edge.y));
         let across = (f32::from(edge.x) * f32::from(to_outer.y)
             - f32::from(edge.y) * f32::from(to_outer.x))

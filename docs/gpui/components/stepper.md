@@ -3,7 +3,7 @@
 The numeric Stepper: an arrows-only control drawn like `NSStepper`, with native press,
 repeat, keys and accessibility actions. Core holds its props and value
 (`tansy_core::StepperProps`, `Tree::adjust_stepper`). The renderer side is
-`retained/stepper.rs` (hold, geometry, chrome, chevrons), `layout::stepper_intrinsic`,
+`retained/stepper.rs` (hold, geometry, chrome; chevron shapes in `retained/chevron.rs`), `layout::stepper_intrinsic`,
 `paint::record_stepper` and `selection_colors::StepperColors`. A Stepper with `date`
 set is a date field ([date picker](date-picker.md)); it shares the hold, chrome and
 colours below.
@@ -65,7 +65,9 @@ centre-line arms 5 pt across and 5 pt down at 45 degrees (`CHEVRON_REACH`,
 and ending in round caps, 11.6 pt across and centred on device pixels in its half. Each
 arm is two triangles plus a four-triangle cap fan (`CAP`), twelve non-overlapping
 triangles per chevron, so the path size is fixed and a translucent ink stays even. Both
-chevrons share one path when they share an ink; only a dimmed arrow splits them.
+chevrons share one path when they share an ink; only a dimmed arrow splits them. The
+constants and the mitre-joined builder live in `retained::chevron`, cached with the
+other chevron templates.
 
 Through GPUI's 4x MSAA raster the numeric chevron inks exactly 26.875 pt² at 2x against
 `NSStepper`'s 25.6–25.7 (CUA-5 captures and an offscreen probe), within the 6% bar, so

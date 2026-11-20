@@ -335,7 +335,7 @@ fn simultaneous_closes_share_one_timer_and_earliest_deadline_rearms_it() -> Test
             )
         })
     })?;
-    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer_starts), 1);
+    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer.starts), 1);
     advance(cx, 200);
     assert_eq!(
         *events.borrow(),
@@ -344,7 +344,7 @@ fn simultaneous_closes_share_one_timer_and_earliest_deadline_rearms_it() -> Test
             kind: EventKind::Dismiss
         }]
     );
-    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer_starts), 2);
+    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer.starts), 2);
     advance(cx, 50);
     assert_eq!(
         events.borrow().last(),
@@ -358,7 +358,7 @@ fn simultaneous_closes_share_one_timer_and_earliest_deadline_rearms_it() -> Test
             .read(|cx| entity.read(cx).renderer.modal_deadline())
             .is_none()
     );
-    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer_starts), 2);
+    assert_eq!(cx.cx.read(|cx| entity.read(cx).modal_timer.starts), 2);
     Ok(())
 }
 

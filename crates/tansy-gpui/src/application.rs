@@ -24,44 +24,82 @@ const DATE_COMMIT_DELAY_MS: u64 = 500;
 
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
-/// The one wake for the end of an overlay scroll indicator's hold: its task and the
-/// deadline it was armed for.
-#[derive(Default)]
-pub(crate) struct IndicatorTimer {
+/// One of the surface's wakes: at most one task, armed for one key (a deadline or a
+/// generation). Its firing only updates the surface on the main thread, so no wake
+/// waits on JS or runs per frame, and a surface with nothing pending holds no task.
+pub(crate) struct Wake<K> {
     task: Option<gpui::Task<()>>,
-    deadline: Option<std::time::Instant>,
+    key: Option<K>,
     /// Wakes armed since the surface began.
     #[cfg(test)]
     pub(crate) starts: usize,
 }
 
-/// The one wake of a blinking caret (CARET-1): its task and the toggle it was armed for.
-#[derive(Default)]
-pub(crate) struct CaretTimer {
-    task: Option<gpui::Task<()>>,
-    deadline: Option<std::time::Instant>,
-    /// Wakes armed since the surface began.
-    #[cfg(test)]
-    pub(crate) starts: usize,
+impl<K> Default for Wake<K> {
+    fn default() -> Self {
+        Self {
+            task: None,
+            key: None,
+            #[cfg(test)]
+            starts: 0,
+        }
+    }
 }
 
-/// The one pending-digit wake of the focused date field (A1): its task, and the
-/// buffer generation it was armed for.
-#[derive(Default)]
-pub(crate) struct DateTimer {
-    task: Option<gpui::Task<()>>,
-    generation: Option<u64>,
-    /// Wakes armed since the surface began.
-    #[cfg(test)]
-    pub(crate) starts: usize,
-}
+impl<K: Copy + PartialEq + 'static> Wake<K> {
+    /// Arms the wake for `key`; nothing changes when it is already armed for `key`.
+    /// Otherwise it drops the armed task, which cancels that wake, and for `Some` key
+    /// spawns the one task that waits `delay(key)` (read now), then disarms `slot` and
+    /// runs `on_wake`. Because `on_wake` runs disarmed, a wake that arms again for the
+    /// same key (an extended hold, the caret's next frame) gets a task rather than none.
+    fn arm(
+        &mut self,
+        key: Option<K>,
+        delay: fn(K, &gpui::BackgroundExecutor) -> std::time::Duration,
+        cx: &mut Context<Surface>,
+        slot: fn(&mut Surface) -> &mut Self,
+        on_wake: fn(&mut Surface, K, &mut Context<Surface>),
+    ) {
+        if key == self.key {
+            return;
+        }
+        self.task = None;
+        self.key = key;
+        let Some(expected) = key else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            self.starts += 1;
+        }
+        let timer = cx
+            .background_executor()
+            .timer(delay(expected, cx.background_executor()));
+        self.task = Some(cx.spawn(async move |surface, cx| {
+            timer.await;
+            let _ = surface.update(cx, |surface, cx| {
+                let wake = slot(surface);
+                // Re-arming drops the old task, so GPUI never runs a replaced wake; the
+                // check keeps a stale one inert without relying on that.
+                if wake.key != Some(expected) {
+                    return;
+                }
+                wake.cancel();
+                on_wake(surface, expected, cx);
+            });
+        }));
+    }
 
-impl DateTimer {
     /// Drops the task, which cancels its wake. The test counter keeps counting.
     fn cancel(&mut self) {
         self.task = None;
-        self.generation = None;
+        self.key = None;
     }
+}
+
+/// How long until `deadline` on `executor`'s clock; zero once it has passed.
+fn until(deadline: std::time::Instant, executor: &gpui::BackgroundExecutor) -> std::time::Duration {
+    deadline.saturating_duration_since(executor.now())
 }
 
 pub(crate) struct Surface {
@@ -101,21 +139,18 @@ pub(crate) struct Surface {
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     menu_timer: Option<gpui::Task<()>>,
     pub(crate) launch_title: String,
-    stepper_timer: Option<gpui::Task<()>>,
-    stepper_timer_deadline: Option<(crate::retained::stepper::Generation, std::time::Instant)>,
-    #[cfg(test)]
-    pub(crate) stepper_timer_starts: usize,
-    pub(crate) date_timer: DateTimer,
-    modal_timer: Option<gpui::Task<()>>,
-    tooltip_timer: Option<gpui::Task<()>>,
-    tooltip_timer_deadline: Option<std::time::Instant>,
-    #[cfg(test)]
-    pub(crate) tooltip_timer_starts: usize,
-    pub(crate) indicator_timer: IndicatorTimer,
-    pub(crate) caret_timer: CaretTimer,
-    #[cfg(test)]
-    pub(crate) modal_timer_starts: usize,
-    modal_timer_deadline: Option<std::time::Instant>,
+    /// The one held native Stepper's repeat wake, keyed by its session and deadline.
+    pub(crate) stepper_timer: Wake<(crate::retained::stepper::Generation, std::time::Instant)>,
+    /// The focused date field's pending-digit wake (A1), keyed by buffer generation.
+    pub(crate) date_timer: Wake<u64>,
+    /// The one wake for all closing layers.
+    pub(crate) modal_timer: Wake<std::time::Instant>,
+    /// The one tooltip wake.
+    pub(crate) tooltip_timer: Wake<std::time::Instant>,
+    /// The wake for the end of an overlay scroll indicator's hold.
+    pub(crate) indicator_timer: Wake<std::time::Instant>,
+    /// The wake for a blinking caret's next toggle (CARET-1).
+    pub(crate) caret_timer: Wake<std::time::Instant>,
 }
 
 impl Surface {
@@ -235,21 +270,12 @@ impl Surface {
             },
             menu_timer: None,
             launch_title: String::new(),
-            stepper_timer: None,
-            stepper_timer_deadline: None,
-            #[cfg(test)]
-            stepper_timer_starts: 0,
-            date_timer: DateTimer::default(),
-            modal_timer: None,
-            tooltip_timer: None,
-            tooltip_timer_deadline: None,
-            #[cfg(test)]
-            tooltip_timer_starts: 0,
-            indicator_timer: IndicatorTimer::default(),
-            caret_timer: CaretTimer::default(),
-            #[cfg(test)]
-            modal_timer_starts: 0,
-            modal_timer_deadline: None,
+            stepper_timer: Wake::default(),
+            date_timer: Wake::default(),
+            modal_timer: Wake::default(),
+            tooltip_timer: Wake::default(),
+            indicator_timer: Wake::default(),
+            caret_timer: Wake::default(),
         };
         // A window shown while another app is frontmost is not key, and no activation
         // change reaches it until it becomes key, so its first frame must not draw the
@@ -359,30 +385,15 @@ impl Surface {
     /// replaced task cancels its timer. A window at rest arms nothing.
     pub(crate) fn arm_indicator_timer(&mut self, cx: &mut Context<Self>) {
         let deadline = self.renderer.indicator_deadline();
-        if deadline == self.indicator_timer.deadline {
-            return;
-        }
-        self.indicator_timer.task = None;
-        self.indicator_timer.deadline = deadline;
-        if let Some(deadline) = deadline {
-            #[cfg(test)]
-            {
-                self.indicator_timer.starts += 1;
-            }
-            let timer = cx
-                .background_executor()
-                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
-            self.indicator_timer.task = Some(cx.spawn(async move |surface, cx| {
-                timer.await;
-                let _ = surface.update(cx, |surface, cx| {
-                    // Cleared before the frame re-arms, so a wake that finds the hold
-                    // still running (it was extended) arms again rather than stopping.
-                    surface.indicator_timer.task = None;
-                    surface.indicator_timer.deadline = None;
-                    cx.notify();
-                });
-            }));
-        }
+        // Disarmed before the frame re-arms, so a wake that finds the hold still
+        // running (it was extended) arms again rather than stopping.
+        self.indicator_timer.arm(
+            deadline,
+            until,
+            cx,
+            |surface| &mut surface.indicator_timer,
+            |_, _, cx| cx.notify(),
+        );
     }
 
     /// Owns at most one wake, for the next toggle of the caret the latest frame blinked
@@ -393,30 +404,15 @@ impl Surface {
     /// idle window has no wake. Dropping a replaced task cancels its timer.
     pub(crate) fn arm_caret_timer(&mut self, cx: &mut Context<Self>) {
         let deadline = self.renderer.caret_deadline();
-        if deadline == self.caret_timer.deadline {
-            return;
-        }
-        self.caret_timer.task = None;
-        self.caret_timer.deadline = deadline;
-        if let Some(deadline) = deadline {
-            #[cfg(test)]
-            {
-                self.caret_timer.starts += 1;
-            }
-            let timer = cx
-                .background_executor()
-                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
-            self.caret_timer.task = Some(cx.spawn(async move |surface, cx| {
-                timer.await;
-                let _ = surface.update(cx, |surface, cx| {
-                    // Cleared first, so the frame re-arms even for the same toggle (a
-                    // window that drew no frame since keeps no stale deadline).
-                    surface.caret_timer.task = None;
-                    surface.caret_timer.deadline = None;
-                    cx.notify();
-                });
-            }));
-        }
+        // Disarmed first, so the frame re-arms even for the same toggle (a window that
+        // drew no frame since keeps no stale deadline).
+        self.caret_timer.arm(
+            deadline,
+            until,
+            cx,
+            |surface| &mut surface.caret_timer,
+            |_, _, cx| cx.notify(),
+        );
     }
 
     fn image_events(&self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -764,8 +760,7 @@ impl Surface {
 
     fn stop_stepper_timer(&mut self) {
         self.renderer.stop_stepper(&self.tree);
-        self.stepper_timer = None;
-        self.stepper_timer_deadline = None;
+        self.stepper_timer.cancel();
         self.date_timer.cancel();
     }
 
@@ -781,46 +776,32 @@ impl Surface {
             cx.notify();
         }
         let deadline = self.renderer.stepper_deadline();
-        if deadline == self.stepper_timer_deadline {
-            return;
-        }
-        self.stepper_timer = None;
-        self.stepper_timer_deadline = deadline;
-        if let Some(expected) = deadline {
-            #[cfg(test)]
-            {
-                self.stepper_timer_starts += 1;
-            }
-            let timer = cx.background_executor().timer(
-                expected
-                    .1
-                    .saturating_duration_since(cx.background_executor().now()),
-            );
-            self.stepper_timer = Some(cx.spawn(async move |surface, cx| {
-                timer.await;
-                let _ = surface.update(cx, |surface, cx| {
-                    if surface.stepper_timer_deadline != Some(expected)
-                        || surface.renderer.stepper_deadline() != Some(expected)
-                    {
-                        return;
-                    }
-                    surface.stepper_timer = None;
-                    surface.stepper_timer_deadline = None;
-                    if surface.failed || surface.alert_open.get() {
-                        surface.renderer.stop_stepper(&surface.tree);
-                    }
-                    let changed = surface
-                        .renderer
-                        .expire_stepper(cx.background_executor().now(), &mut surface.tree);
-                    surface.arm_stepper_timer(cx);
-                    surface.deliver_deferred(cx);
-                    surface.deliver_frame_output(cx);
-                    if changed {
-                        cx.notify();
-                    }
-                });
-            }));
-        }
+        self.stepper_timer.arm(
+            deadline,
+            |(_, deadline), executor| until(deadline, executor),
+            cx,
+            |surface| &mut surface.stepper_timer,
+            |surface, expected, cx| {
+                // A hold that moved on without a re-arm leaves this wake stale. Its
+                // deadline only grows within a session and a stop is final, so the
+                // disarmed slot never misses a later arm for `expected`.
+                if surface.renderer.stepper_deadline() != Some(expected) {
+                    return;
+                }
+                if surface.failed || surface.alert_open.get() {
+                    surface.renderer.stop_stepper(&surface.tree);
+                }
+                let changed = surface
+                    .renderer
+                    .expire_stepper(cx.background_executor().now(), &mut surface.tree);
+                surface.arm_stepper_timer(cx);
+                surface.deliver_deferred(cx);
+                surface.deliver_frame_output(cx);
+                if changed {
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Settles the date segment cursor with focus (a blur or deactivation commits the
@@ -840,29 +821,12 @@ impl Surface {
             cx.notify();
         }
         let generation = self.renderer.date_deadline();
-        if generation == self.date_timer.generation {
-            return;
-        }
-        // Dropping the replaced task cancels its wake.
-        self.date_timer.cancel();
-        let Some(expected) = generation else {
-            return;
-        };
-        #[cfg(test)]
-        {
-            self.date_timer.starts += 1;
-        }
-        let timer = cx
-            .background_executor()
-            .timer(std::time::Duration::from_millis(DATE_COMMIT_DELAY_MS));
-        self.date_timer.generation = Some(expected);
-        self.date_timer.task = Some(cx.spawn(async move |surface, cx| {
-            timer.await;
-            let _ = surface.update(cx, |surface, cx| {
-                if surface.date_timer.generation != Some(expected) {
-                    return;
-                }
-                surface.date_timer.cancel();
+        self.date_timer.arm(
+            generation,
+            |_, _| std::time::Duration::from_millis(DATE_COMMIT_DELAY_MS),
+            cx,
+            |surface| &mut surface.date_timer,
+            |surface, expected, cx| {
                 if surface.failed {
                     return;
                 }
@@ -872,68 +836,42 @@ impl Surface {
                 if changed {
                     cx.notify();
                 }
-            });
-        }));
+            },
+        );
     }
 
     /// Keeps one cancellable timer for all closing layers, including occluded windows.
     pub(crate) fn arm_modal_timer(&mut self, cx: &mut Context<Self>) {
         self.renderer.expire_modals(cx);
         let deadline = self.renderer.modal_deadline();
-        if deadline == self.modal_timer_deadline {
-            return;
-        }
-        // Dropping the old task cancels its wake; layer generations also invalidate reopen deadlines.
-        self.modal_timer = None;
-        self.modal_timer_deadline = deadline;
-        if let Some(deadline) = deadline {
-            #[cfg(test)]
-            {
-                self.modal_timer_starts += 1;
-            }
-            let timer = cx
-                .background_executor()
-                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
-            self.modal_timer = Some(cx.spawn(async move |surface, cx| {
-                timer.await;
-                let _ = surface.update(cx, |surface, cx| {
-                    surface.modal_timer_deadline = None;
-                    surface.modal_timer = None;
-                    surface.arm_modal_timer(cx);
-                    let events = surface.renderer.focus_events();
-                    surface.image_events(events, cx);
-                    cx.notify();
-                });
-            }));
-        }
+        // Layer generations also invalidate reopen deadlines.
+        self.modal_timer.arm(
+            deadline,
+            until,
+            cx,
+            |surface| &mut surface.modal_timer,
+            |surface, _, cx| {
+                surface.arm_modal_timer(cx);
+                let events = surface.renderer.focus_events();
+                surface.image_events(events, cx);
+                cx.notify();
+            },
+        );
     }
 
     /// Owns at most one tooltip wake; dropping a replaced task cancels its timer.
     pub(crate) fn arm_tooltip_timer(&mut self, cx: &mut Context<Self>) {
         let deadline = self.renderer.tooltip_deadline();
-        if deadline == self.tooltip_timer_deadline {
-            return;
-        }
-        self.tooltip_timer = None;
-        self.tooltip_timer_deadline = deadline;
-        if let Some(deadline) = deadline {
-            #[cfg(test)]
-            {
-                self.tooltip_timer_starts += 1;
-            }
-            let timer = cx
-                .background_executor()
-                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
-            self.tooltip_timer = Some(cx.spawn(async move |surface, cx| {
-                timer.await;
-                let _ = surface.update(cx, |surface, cx| {
-                    surface.tooltip_timer = None;
-                    surface.tooltip_timer_deadline = None;
-                    surface.renderer.tooltip_due(cx.background_executor().now());
-                    cx.notify();
-                });
-            }));
-        }
+        self.tooltip_timer.arm(
+            deadline,
+            until,
+            cx,
+            |surface| &mut surface.tooltip_timer,
+            |surface, _, cx| {
+                surface.renderer.tooltip_due(cx.background_executor().now());
+                cx.notify();
+            },
+        );
     }
 
     /// Ends a held press without completing it when its release will go elsewhere (an

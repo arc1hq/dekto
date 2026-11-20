@@ -82,7 +82,7 @@ struct ArrowMetrics {
     /// The bezel's inset from the leaf's top and bottom.
     bezel_inset: f32,
     /// The chevrons' width (about 0.6 of it tall); `NSDatePicker`'s chevron shape
-    /// (`stepper::DATE_STROKE`) is drawn at this width, which keeps its proportions.
+    /// (`chevron::DATE_STROKE`) is drawn at this width, which keeps its proportions.
     chevron_width: f32,
 }
 

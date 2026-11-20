@@ -1,12 +1,14 @@
 //! Native arrow tracking, deadlines and chrome. No borrowed tree state survives an input.
-use super::{Renderer, chevron::Stroke, focus::LastInput};
+use super::{
+    Renderer,
+    chevron::{DATE_STROKE, TEMPLATES},
+    focus::LastInput,
+};
 use crate::selection_colors::StepperColors;
 use gpui::{
-    BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Path, PathVertex, Pixels,
-    Point, Size, point, px, quad, size,
+    BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Path, Pixels, Point, point, px, quad,
+    size,
 };
-use std::f32::consts::FRAC_1_SQRT_2;
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tansy_core::{
     Batch, DateSegment, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch,
@@ -431,61 +433,6 @@ const DIVIDER_INSET: f32 = 3.0;
 /// Thickness of the idle divider line; at least one device pixel.
 const DIVIDER: f32 = 1.0;
 
-/// Offset of a chevron's centre-line apex from its half's centre, towards where it
-/// points. This and the three constants below are fitted to the 2x ST-7 focus captures,
-/// where the arms leave the apex at 45 degrees and end in round caps.
-const CHEVRON_APEX: f32 = 2.25;
-
-/// Horizontal reach of each arm's centre line from the apex.
-const CHEVRON_REACH: f32 = 5.0;
-
-/// Vertical drop of each arm's centre line from the apex.
-const CHEVRON_DROP: f32 = 5.0;
-
-/// Half the stroke width, measured perpendicular to an arm, and the end caps' radius.
-const CHEVRON_RADIUS: f32 = 0.8;
-
-/// A date field's chevron (DP-FIX-7). `NSDatePicker` strokes its arrows' chevrons as
-/// `NSComboBox` does, at 45 degrees with round caps and a round join, in the same
-/// 7.5 x 4.5 pt box but thinner: its offscreen 2x probe inks 13.05 pt² a chevron at both
-/// sizes, where the Stepper shape scaled to 7.5 pt inked 10.2. Holding the 7.5 pt width,
-/// this half stroke read 12.75 pt² through GPUI's 4x MSAA with the box centred on the
-/// snapped centre (12.67 pt² of exact area; the DP-FIX-7 plateau was swept at that
-/// anchor). Placed as `DATE_BOX` lays it, it reads 12.81 at 2x and 13.25 to 13.5 at 1x
-/// (CHEV-ALIGN), within 5% of `AppKit`'s 13.05 and 13.03.
-const DATE_STROKE: Stroke = Stroke {
-    reach: 3.09,
-    radius: 0.66,
-};
-
-/// `NSDatePicker`'s chevron box, 7.5 x 4.5 pt, laid `DATE_BOX_SHIFT` up and to the left
-/// of its half's centre (CHEV-ALIGN). The chevron's apex touches the box edge it points
-/// at, its 4.41 pt stroke leaving the 0.09 pt spare on its open side.
-const DATE_BOX: Size<f32> = Size {
-    width: 7.5,
-    height: 4.5,
-};
-
-/// How far `DATE_BOX` sits up and to the left of its half's centre. `AppKit`'s boxes do so
-/// at both control sizes and at 1x and 2x (offscreen probe): at 2x, where `Chrome::new`
-/// snaps the centres to device pixels, the 15 x 9 px box then lies on whole pixels; at
-/// 1x it starts on the pixel left of centre and half a pixel above it, which matches
-/// `AppKit`'s 1x coverage about ten times better than either whole pixel. The same box
-/// position in both halves keeps the pair as far apart as their centres, 20 px at 2x.
-const DATE_BOX_SHIFT: f32 = 0.25;
-
-/// A round cap's vertices as weights of the arm's outer normal and its direction: a
-/// semicircle from the outer edge round the end to the inner edge, in four triangles.
-/// With 45 degree arms two vertices land on the cap's lowest and outermost points, so
-/// the path's bounds are the true shape's.
-const CAP: [(f32, f32); 5] = [
-    (1.0, 0.0),
-    (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
-    (0.0, 1.0),
-    (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
-    (-1.0, 0.0),
-];
-
 /// How far the keyboard focus ring reaches outside the frame (ST-7 focus captures).
 const FOCUS_RING_OUTSET: f32 = 3.0;
 
@@ -558,8 +505,8 @@ impl Look {
 pub(super) enum Chevrons {
     /// `NSStepper`'s, as measured from the ST-7 captures.
     Numeric,
-    /// `NSDatePicker`'s (`DATE_STROKE`), `width` points across: 7.5 at both anchor
-    /// sizes (N4), and scaled about each centre at other font sizes.
+    /// `NSDatePicker`'s (`chevron::DATE_STROKE`), `width` points across: 7.5 at both
+    /// anchor sizes (N4), and scaled about each centre at other font sizes.
     Date { width: f32 },
 }
 
@@ -706,8 +653,8 @@ fn chevron_paths(
     chevrons: Chevrons,
 ) -> (Inked, Option<Inked>) {
     let ([upper_template, lower_template], scale) = match chevrons {
-        Chevrons::Numeric => (&*CHEVRONS, 1.0),
-        Chevrons::Date { width } => (&*DATE_CHEVRONS, width / DATE_STROKE.size().width),
+        Chevrons::Numeric => (&TEMPLATES.numeric, 1.0),
+        Chevrons::Date { width } => (&TEMPLATES.date, width / DATE_STROKE.size().width),
     };
     let shared = up_ink == down_ink;
     let mut upper = upper_template.path(up, if shared { 2 } else { 1 }, scale);
@@ -781,126 +728,6 @@ fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQ
         clear,
         BorderStyle::default(),
     )
-}
-
-/// Immutable offsets in the original triangle order. Snapping happens to the centres
-/// before this point, so the same templates serve every device scale.
-static CHEVRONS: LazyLock<[ChevronTemplate; 2]> =
-    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::numeric));
-
-/// A date field's Up and Down chevrons, offsets from their halves' centres.
-static DATE_CHEVRONS: LazyLock<[ChevronTemplate; 2]> =
-    LazyLock::new(|| [-1.0, 1.0].map(ChevronTemplate::date));
-
-struct ChevronTemplate {
-    vertices: Vec<Point<Pixels>>,
-    minimum: Point<Pixels>,
-    maximum: Point<Pixels>,
-}
-
-impl ChevronTemplate {
-    /// The numeric Stepper's chevron: arms that meet in a mitre, with round caps.
-    fn numeric(pointing: f32) -> Self {
-        let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
-        let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
-        let apex = pointing * CHEVRON_APEX;
-        let outer_tip = point(px(0.0), px(pointing * (CHEVRON_APEX + mitre)));
-        let inner_tip = point(px(0.0), px(apex - pointing * mitre));
-        let mut vertices = Vec::with_capacity(36);
-        for side in [-1.0, 1.0] {
-            let end = (side * CHEVRON_REACH, apex - pointing * CHEVRON_DROP);
-            let along = (end.0 / length, -pointing * CHEVRON_DROP / length);
-            let normal = (
-                side * CHEVRON_DROP / length,
-                pointing * CHEVRON_REACH / length,
-            );
-            let offset = |(normal_weight, along_weight): (f32, f32)| {
-                point(
-                    px(end.0
-                        + CHEVRON_RADIUS * (normal_weight * normal.0 + along_weight * along.0)),
-                    px(end.1
-                        + CHEVRON_RADIUS * (normal_weight * normal.1 + along_weight * along.1)),
-                )
-            };
-            let end_outer = offset((1.0, 0.0));
-            let end_inner = offset((-1.0, 0.0));
-            vertices.extend([
-                outer_tip, end_outer, end_inner, outer_tip, end_inner, inner_tip,
-            ]);
-            let centre_of_cap = point(px(end.0), px(end.1));
-            for (from, to) in CAP.iter().zip(CAP.iter().skip(1)) {
-                vertices.extend([centre_of_cap, offset(*from), offset(*to)]);
-            }
-        }
-        Self::from_vertices(vertices)
-    }
-
-    /// The date chevron in `DATE_BOX`, its apex on the box edge it points at.
-    fn date(pointing: f32) -> Self {
-        let size = DATE_STROKE.size();
-        debug_assert!((size.width - DATE_BOX.width).abs() < 1e-5);
-        let left = -DATE_BOX.width / 2.0 - DATE_BOX_SHIFT;
-        let box_top = -DATE_BOX.height / 2.0 - DATE_BOX_SHIFT;
-        let top = if pointing < 0.0 {
-            box_top
-        } else {
-            box_top + DATE_BOX.height - size.height
-        };
-        Self::from_vertices(
-            super::chevron::chevron(DATE_STROKE, pointing)
-                .into_iter()
-                .map(|vertex| point(px(left + vertex.x), px(top + vertex.y)))
-                .collect(),
-        )
-    }
-
-    /// The template of `vertices`, whose extent is its bounds.
-    fn from_vertices(vertices: Vec<Point<Pixels>>) -> Self {
-        debug_assert!(!vertices.is_empty() && vertices.len().is_multiple_of(3));
-        let mut minimum = point(px(f32::MAX), px(f32::MAX));
-        let mut maximum = point(px(f32::MIN), px(f32::MIN));
-        for vertex in &vertices {
-            minimum.x = minimum.x.min(vertex.x);
-            minimum.y = minimum.y.min(vertex.y);
-            maximum.x = maximum.x.max(vertex.x);
-            maximum.y = maximum.y.max(vertex.y);
-        }
-        Self {
-            vertices,
-            minimum,
-            maximum,
-        }
-    }
-
-    /// The chevron at `centre`, `scale` times the template's size (1 keeps every
-    /// vertex exact), with room for `count` chevrons.
-    fn path(&self, centre: Point<Pixels>, count: usize, scale: f32) -> Path<Pixels> {
-        let mut path = Path::new(centre);
-        path.vertices = Vec::with_capacity(self.vertices.len() * count);
-        path.bounds = self.bounds(centre, scale);
-        self.append_vertices(&mut path, centre, scale);
-        path
-    }
-
-    fn bounds(&self, centre: Point<Pixels>, scale: f32) -> Bounds<Pixels> {
-        let minimum = centre + self.minimum * scale;
-        let maximum = centre + self.maximum * scale;
-        Bounds::new(minimum, size(maximum.x - minimum.x, maximum.y - minimum.y))
-    }
-
-    fn append(&self, path: &mut Path<Pixels>, centre: Point<Pixels>, scale: f32) {
-        path.bounds = path.bounds.union(&self.bounds(centre, scale));
-        self.append_vertices(path, centre, scale);
-    }
-
-    fn append_vertices(&self, path: &mut Path<Pixels>, centre: Point<Pixels>, scale: f32) {
-        path.vertices
-            .extend(self.vertices.iter().map(|offset| PathVertex {
-                xy_position: centre + *offset * scale,
-                st_position: point(0.0, 1.0),
-                content_mask: ContentMask::default(),
-            }));
-    }
 }
 
 #[cfg(test)]

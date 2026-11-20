@@ -2,8 +2,9 @@
 
 A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`down`) or
 pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it.
-`tansy_gpui::retained::chevron` builds the marks and the round-capped stroke builder
-(`chevron::Stroke`) the date arrows share ([date picker](date-picker.md));
+`tansy_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
+arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
+all from one stroke builder (`chevron::Stroke`);
 `retained::paint::record_chevron` records them.
 
 ## Measured targets
@@ -22,7 +23,8 @@ An offscreen probe rendered NSComboBox and NSPopUpButton at regular size into 2x
 
 ## Template
 
-Both marks are built once (`LazyLock`); paint only translates them. `MARK` has reach
+Both marks are built once, in the same `LazyLock` (`chevron::TEMPLATES`) as the Stepper
+and date arrows; paint only translates them. `MARK` has reach
 3.0 pt and half stroke 0.75 pt, so the box is exactly 7.5 × 4.5 pt; `PAIR_PITCH` is
 6 pt. Each chevron is 18 triangles tiled without overlap, because GPUI blends each path
 triangle over the last and an overlap would double a translucent ink. Cap and join
