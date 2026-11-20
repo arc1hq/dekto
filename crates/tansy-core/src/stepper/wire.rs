@@ -25,8 +25,10 @@ impl<'de> serde::Deserialize<'de> for DateMode {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// Common and stepper flags can vary independently.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "common and stepper flags can vary independently"
+)]
 pub(super) struct Wire {
     #[serde(
         default,

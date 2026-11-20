@@ -1,6 +1,8 @@
 //! Stepper native state, numeric rule, patches, requests, rollback and events.
-// Exact numeric outputs and revision identity are the stepper contract.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "exact numeric outputs and revision identity are the stepper contract"
+)]
 use crate::support::{batch, id};
 use serde::Deserialize;
 use serde_json::json;

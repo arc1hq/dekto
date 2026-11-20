@@ -311,8 +311,10 @@ fn minimum(bundle: &str, count: u32, scenario: Scenario) -> Result<usize, Box<dy
     Ok(high)
 }
 
-#[allow(clippy::cast_precision_loss)]
-// Heap sizes are far below 2^52 bytes, so the conversion for printing is exact.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "heap sizes are far below 2^52 bytes, so the conversion for printing is exact"
+)]
 fn mebibytes(bytes: usize) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }

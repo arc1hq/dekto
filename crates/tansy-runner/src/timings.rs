@@ -113,8 +113,11 @@ struct Summary {
     max: Duration,
 }
 
-// Indices are below the checked nonzero count; sorting guarantees upper >= lower.
-#[allow(clippy::indexing_slicing, clippy::unchecked_time_subtraction)]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::unchecked_time_subtraction,
+    reason = "indices are below the checked nonzero count; sorting guarantees upper >= lower"
+)]
 fn summarize(latencies: &mut [Duration]) -> Option<Summary> {
     let count = latencies.len();
     if count == 0 {

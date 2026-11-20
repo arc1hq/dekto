@@ -67,8 +67,10 @@ pub struct SelectionEdge {
 /// pre-commit and post-commit values; reverting a value produces no invalidation.
 /// Child-list flags conservatively include structural edits that cancel each other,
 /// avoiding a scan or copy of an untouched sibling list during report construction.
-// Independent invalidations can coexist; these flags are not mutually exclusive states.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent invalidations can coexist; the flags are not exclusive states"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeChange {
     /// Stable identity to query after the commit.
@@ -568,8 +570,10 @@ impl Tree {
             });
             // Only the reply methods index a created node, for its reply.
             if let Some(index) = mark.change {
-                // Only the update methods create indices, and retain runs after all edits.
-                #[allow(clippy::indexing_slicing)]
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "only the update methods create indices, and retain runs after all edits"
+                )]
                 let change = &mut changes.live[index];
                 debug_assert_eq!(change.id, id);
                 change.created = true;
@@ -637,8 +641,10 @@ impl Tree {
             changes.live.push(NodeChange::new(node.id));
             index
         });
-        // Only this method creates indices, and retain runs after all edits finish.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "only this method creates indices, and retain runs after all edits finish"
+        )]
         edit(&mut changes.live[index], node);
     }
 

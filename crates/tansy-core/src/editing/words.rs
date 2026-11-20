@@ -55,7 +55,6 @@ pub(super) fn end_after(text: &str, caret: usize, deleting: bool) -> Option<usiz
 fn paragraph(text: &str, bounds: Range<usize>) -> &str {
     debug_assert!(bounds.start <= bounds.end);
     // Paragraph bounds are zero, EOF or adjacent to a one-byte LF, all scalar boundaries.
-    #[allow(clippy::indexing_slicing)]
     &text[bounds]
 }
 

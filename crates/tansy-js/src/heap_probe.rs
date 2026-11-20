@@ -12,8 +12,10 @@
 //! (`quickjs/quickjs.c`, `quickjs/libregexp.c`) and for rquickjs-core 0.14.0, both
 //! pinned by `Cargo.lock`.
 
-// Probing the engine heap from inside the interrupt handler needs the raw runtime pointer.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "probing the engine heap from the interrupt handler needs the raw runtime pointer"
+)]
 
 use rquickjs::{Context, qjs};
 use std::{num::NonZeroUsize, ptr::NonNull};

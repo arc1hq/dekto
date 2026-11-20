@@ -80,8 +80,11 @@ pub(super) fn install(
         let clear = Function::new(ctx.clone(), move |id: f64| {
             if id.is_finite() && id.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&id)
             {
-                // The finite positive safe-integer check makes this exact.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "the finite positive safe-integer check makes this exact"
+                )]
                 if let Some(clear_tasks) = clear_tasks.upgrade() {
                     clear_tasks.borrow_mut().clear(id as u64);
                 }

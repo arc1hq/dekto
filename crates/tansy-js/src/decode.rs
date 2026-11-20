@@ -681,8 +681,7 @@ fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
         .ok_or_else(|| fail(Reason::Type("object")))
 }
 
-// All scalar decoders share an owning signature for tuple/patch composition.
-#[allow(clippy::needless_pass_by_value)]
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
 fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
     let number = value
         .as_number()
@@ -693,8 +692,11 @@ fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
     {
         return Err(fail(Reason::Integer));
     }
-    // The checked safe-integer range makes both casts exact.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the checked safe-integer range makes both casts exact"
+    )]
     Ok(number as u64)
 }
 
@@ -711,14 +713,12 @@ fn id(value: Value<'_>) -> Result<NodeId, DecodeError> {
     NodeId::new(integer(value)?).map_err(|error| fail(error.into()))
 }
 
-// All scalar decoders share an owning signature for tuple/patch composition.
-#[allow(clippy::needless_pass_by_value)]
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
 fn boolean(value: Value<'_>) -> Result<bool, DecodeError> {
     value.as_bool().ok_or_else(|| fail(Reason::Type("boolean")))
 }
 
-// All scalar decoders share an owning signature for tuple/patch composition.
-#[allow(clippy::needless_pass_by_value)]
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
 fn number(value: Value<'_>) -> Result<f64, DecodeError> {
     value
         .as_number()
@@ -750,8 +750,7 @@ fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
 }
 
 impl Decoder<'_> {
-    // Stateless field access keeps call sites uniform with schema readers.
-    #[allow(clippy::unused_self)]
+    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
     fn get<'js>(
         &self,
         object: &Object<'js>,
@@ -770,8 +769,7 @@ impl Decoder<'_> {
         self.scan_object(object(value)?, allowed)
     }
 
-    // Stateless scanning keeps call sites uniform with schema readers.
-    #[allow(clippy::unused_self)]
+    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
     fn scan_object<'js>(
         &self,
         object: Object<'js>,
@@ -3632,8 +3630,7 @@ impl Decoder<'_> {
             .map(Edges::from)
     }
 
-    // Keep the complete fixed schema together, read in scan-list order.
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one fixed schema in scan-list order")]
     fn style(&self, value: Value<'_>) -> Result<Style, DecodeError> {
         scan_list! {
             style {

@@ -55,7 +55,6 @@ pub const MAX_BATCH_TEXT_BYTES: usize = 16_777_216;
 /// Explicit retained content; native roots cannot occur in a Create operation.
 #[derive(Debug, Clone, PartialEq)]
 // Keeping content inline avoids a heap allocation and pointer chase per rendered node.
-#[allow(clippy::large_enum_variant)]
 pub enum NodeKind {
     /// Immutable native window attachment point without props.
     Root,
@@ -250,8 +249,10 @@ impl Storage {
         }
     }
 
-    // Slots are created only by allocate and remain in bounds until journal rollback.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "slots are created only by allocate and stay in bounds until journal rollback"
+    )]
     fn entry(&mut self, slot: Slot) -> &mut Option<Node> {
         #[cfg(test)]
         STORAGE_ACCESSES.with(|accesses| accesses.set(accesses.get() + 1));
@@ -259,8 +260,10 @@ impl Storage {
         &mut self.0[slot.0]
     }
 
-    // Live links and the identity map always name occupied entries.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "live links and the identity map always name occupied entries"
+    )]
     fn get(&self, slot: Slot) -> &Node {
         #[cfg(test)]
         STORAGE_ACCESSES.with(|accesses| accesses.set(accesses.get() + 1));
@@ -490,8 +493,10 @@ struct ReportMark {
 struct ReportMarks(Vec<ReportMark>);
 
 impl ReportMarks {
-    // Every journal slot was allocated before report construction sizes the marks.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "every journal slot was allocated before report construction sizes the marks"
+    )]
     fn entry(&mut self, slot: Slot, revision: u64) -> &mut ReportMark {
         debug_assert!(slot.0 < self.0.len());
         let mark = &mut self.0[slot.0];

@@ -30,7 +30,10 @@ pub const MAX_DATA_URI_BYTES: usize = DATA_URI_HEADER_BYTES + ENCODED_BASE64_BYT
 /// `data:image/jpeg;base64,`, the longest header the grammar accepts.
 const DATA_URI_HEADER_BYTES: usize = "data:image/jpeg;base64,".len();
 
-#[allow(clippy::cast_possible_truncation)] // 8 MiB fits every supported usize.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "8 MiB fits every supported usize"
+)]
 const ENCODED_BASE64_BYTES: usize = (MAX_ENCODED_BYTES as usize).div_ceil(3) * 4;
 /// Maximum relative source path size in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;

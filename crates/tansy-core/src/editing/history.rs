@@ -42,7 +42,6 @@ impl Entry {
     /// The entry for `before` becoming `after`, where `known` are affixes the change is
     /// known to have left untouched ([`Affixes::NONE`] when nothing is known).
     // Prefix/suffix are scalar boundaries computed from these exact strings.
-    #[allow(clippy::indexing_slicing)]
     fn between(
         before: &str,
         after: &str,
@@ -117,7 +116,10 @@ impl History {
 
     /// Records `before` becoming `after`; `unchanged` bounds what the change left
     /// untouched (ignored when the texts are equal).
-    #[allow(clippy::too_many_arguments)] // Both ends of one validated transaction are needed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "both ends of one validated transaction are needed"
+    )]
     pub(super) fn record(
         &mut self,
         before: &str,

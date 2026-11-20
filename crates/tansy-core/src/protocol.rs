@@ -325,8 +325,7 @@ impl Default for FocusGroup {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
-// Press, context-menu, focus and visibility flags are independent wire fields.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub struct Props {
     /// Declarative style overrides; the default shares one immutable allocation.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -1181,8 +1180,7 @@ pub enum Priority {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
-// Each physical modifier is independent; the exact wire shape requires five booleans.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(clippy::struct_excessive_bools, reason = "independent modifier keys")]
 pub struct Modifiers {
     /// Control key state.
     pub control: bool,

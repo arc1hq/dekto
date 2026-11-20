@@ -29,8 +29,10 @@ fn shared_slider_snapping_fixture() -> Result<(), serde_json::Error> {
             step: case.step,
             ..SliderProps::default()
         };
-        // Exact equality is the wire echo contract, rather than an approximate match.
-        #[allow(clippy::float_cmp)]
+        #[expect(
+            clippy::float_cmp,
+            reason = "exact equality is the wire echo contract, not an approximate match"
+        )]
         {
             assert_eq!(slider.snap(case.value), case.expected, "{case:?}");
         }

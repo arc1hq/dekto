@@ -326,7 +326,6 @@ pub fn word_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
     let window_start = text.ceil_char_boundary(offset.saturating_sub(WORD_WINDOW));
     let window_end = text.floor_char_boundary(offset.saturating_add(WORD_WINDOW).min(text.len()));
     // These bounds are clamped scalar boundaries, including for arbitrary caller offsets.
-    #[allow(clippy::indexing_slicing)]
     let window = &text[window_start..window_end];
     let local = offset - window_start;
     let start = window
@@ -342,7 +341,6 @@ pub fn word_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
         offset..offset + 1
     } else {
         // LF searches above return ordered scalar boundaries inside this window.
-        #[allow(clippy::indexing_slicing)]
         let segment = &window[start..end];
         let target = local - start;
         let range = words::segments(segment)
@@ -401,7 +399,6 @@ fn cluster_edge(text: &str, edge: usize, inner: usize, outward: Direction) -> us
 fn first_boundary(text: &str, span: Range<usize>, direction: Direction) -> Option<usize> {
     debug_assert!(span.start <= span.end);
     // Callers pass ordered scalar boundaries of `text`.
-    #[allow(clippy::indexing_slicing)]
     let slice = &text[span.clone()];
     let starts = slice.char_indices().map(|(index, _)| span.start + index);
     let boundary = |position: &usize| is_grapheme_boundary(text, *position);
@@ -585,7 +582,6 @@ impl Affixes {
     /// The longest common scalar prefix of `before` and `after`, then the longest common
     /// scalar suffix of what remains. Linear in the shorter text.
     // Prefix bytes are scalar boundaries of both texts, computed from these strings.
-    #[allow(clippy::indexing_slicing)]
     fn between(before: &str, after: &str) -> Self {
         let prefix = before
             .chars()
@@ -614,9 +610,10 @@ impl Affixes {
     /// everything before it already matches. The suffix of what remains after that
     /// prefix is the texts' common suffix, capped at the shorter remainder (a scalar
     /// boundary of both); it too is found bytewise and cut back to a scalar start.
-    // `self` lies within both texts on scalar boundaries (asserted), and every slice
-    // below stays inside the prefix or suffix bounds derived from it.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`self` is on scalar boundaries of both texts and every slice stays in its bounds"
+    )]
     fn widen(self, before: &str, after: &str) -> Self {
         debug_assert!(self.prefix + self.suffix <= before.len().min(after.len()));
         debug_assert_eq!(
@@ -826,7 +823,6 @@ impl EditState {
         debug_assert!(self.text.is_char_boundary(range.start));
         debug_assert!(self.text.is_char_boundary(range.end));
         // Private state stores only in-bounds scalar selection endpoints.
-        #[allow(clippy::indexing_slicing)]
         &self.text[range]
     }
 
@@ -1321,7 +1317,6 @@ impl EditState {
             return Err(EditError::TreeTextBudget);
         }
         // The endpoints are scalar boundaries within the text (asserted above).
-        #[allow(clippy::indexing_slicing)]
         let removed_utf16 = self.text[range.start.0..range.end.0].encode_utf16().count();
         let utf16_len = self.utf16_len - removed_utf16 + insertion.encode_utf16().count();
         // Live text may exceed a limit lowered after it was typed. An edit that inserts

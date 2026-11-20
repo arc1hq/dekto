@@ -123,8 +123,10 @@ pub(super) struct State {
     busy: bool,
 }
 
-// serde passes skipped fields by reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes skipped fields by reference"
+)]
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -136,8 +138,7 @@ fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
-// serde passes the field by reference.
-#[allow(clippy::ref_option)]
+#[expect(clippy::ref_option, reason = "serde passes the field by reference")]
 fn serialize_text<S: serde::Serializer>(
     text: &Option<AccessibilityText>,
     serializer: S,
@@ -169,8 +170,11 @@ fn deserialize_text<'de, D: serde::Deserializer<'de>>(
     deserializer.deserialize_str(Bounded)
 }
 
-// serde passes the field by reference.
-#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
 fn serialize_checked<S: serde::Serializer>(
     checked: &Option<Checked>,
     serializer: S,

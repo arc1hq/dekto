@@ -1,6 +1,8 @@
 //! Slider native state, rollback and wire guarantees.
-// Exact numeric outputs and revision identity are the slider contract.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "exact numeric outputs and revision identity are the slider contract"
+)]
 use crate::support::{batch, id};
 use serde_json::json;
 use tansy_core::*;

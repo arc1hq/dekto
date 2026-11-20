@@ -7,8 +7,7 @@ use tansy_core::{Event, EventKind, NodeId, PROTOCOL_VERSION, Startup};
 use tansy_js::{Limits, Options, Output, spawn};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-#[allow(clippy::unwrap_used)]
-// The constant native root zero is valid.
+#[expect(clippy::unwrap_used, reason = "the constant native root zero is valid")]
 fn options(source: String) -> Options {
     Options {
         source,

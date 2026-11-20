@@ -6,7 +6,6 @@
 pub(super) fn start(text: &str, offset: usize) -> usize {
     debug_assert!(text.is_char_boundary(offset));
     // Callers pass scalar boundaries of `text` (EditState's selection invariant).
-    #[allow(clippy::indexing_slicing)]
     let before = &text[..offset];
     // LF is one byte that never occurs inside a multi-byte scalar, so the byte after
     // it is a scalar boundary.
@@ -18,7 +17,6 @@ pub(super) fn start(text: &str, offset: usize) -> usize {
 pub(super) fn end(text: &str, offset: usize) -> usize {
     debug_assert!(text.is_char_boundary(offset));
     // Callers pass scalar boundaries of `text` (EditState's selection invariant).
-    #[allow(clippy::indexing_slicing)]
     let after = &text[offset..];
     after
         .find('\n')

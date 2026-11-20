@@ -114,8 +114,10 @@ impl StepperState {
 
     /// Stores `value` (normalising negative zero) and advances the revision once if
     /// it differs; an exhausted revision refuses a change and keeps the state.
-    // Value identity is exact: an epsilon would hide legitimate tiny steps.
-    #[allow(clippy::float_cmp)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "value identity is exact: an epsilon would hide legitimate tiny steps"
+    )]
     pub(crate) fn set(&mut self, value: f64) -> Result<bool, Reason> {
         let value = positive_zero(value);
         if self.value == value {
@@ -167,8 +169,10 @@ impl Default for DateMode {
         into = "wire::Wire"
     )
 )]
-// Subscription and native interaction flags are independent.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "subscription and native interaction flags are independent"
+)]
 pub struct StepperProps {
     /// Presence fixes civil-date mode at creation, costing numeric leaves one pointer.
     pub date: Option<Box<DateMode>>,
@@ -270,8 +274,10 @@ impl StepperProps {
     /// false at a non-wrapping endpoint, for equal bounds and when `step` no longer
     /// moves the f64 value. Renderers use it to stop a held arrow's repeat after a
     /// controlled replacement, with the same rule as [`StepperAdjust::repeatable`].
-    // Exact identity decides whether an adjustment would make progress.
-    #[allow(clippy::float_cmp)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "exact identity decides whether an adjustment would make progress"
+    )]
     #[must_use]
     pub fn repeatable(&self, direction: StepperDirection) -> bool {
         let value = self.state.value;
@@ -311,8 +317,10 @@ impl StepperProps {
                 value.fract() == 0.0
                     && (f64::from(crate::MIN_DAY)..=f64::from(crate::MAX_DAY)).contains(&value)
             );
-            // An integer in the civil range by date-mode validation.
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "an integer in the civil range by date-mode validation"
+            )]
             let day = value as i32;
             day
         };

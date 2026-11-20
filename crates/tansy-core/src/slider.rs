@@ -55,8 +55,10 @@ impl SliderState {
         }
     }
 
-    // Value identity is exact: an epsilon would suppress legitimate continuous edits.
-    #[allow(clippy::float_cmp)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "value identity is exact: an epsilon would suppress legitimate continuous edits"
+    )]
     pub(crate) fn set(&mut self, value: f64) -> Result<bool, crate::Reason> {
         if self.value == value {
             return Ok(false);
@@ -80,8 +82,6 @@ impl SliderState {
         into = "wire::Wire"
     )
 )]
-// Subscription and native interaction flags are independent.
-#[allow(clippy::struct_excessive_bools)]
 pub struct SliderProps {
     /// Historical controlled declaration; presence fixes controlled mode.
     pub value: Option<f64>,

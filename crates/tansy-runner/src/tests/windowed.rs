@@ -454,8 +454,11 @@ impl Harness {
         let last = ((offset + VIEWPORT) / row_height).ceil();
         let mut index = first;
         while index < last {
-            // The indices are small positive integers here.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the indices are small positive integers here"
+            )]
             let logical = index as u32;
             let row = rows
                 .get(&logical)
@@ -781,8 +784,10 @@ fn a_measured_windowed_list_remounts_rows_at_their_remembered_extents() -> Resul
     Ok(())
 }
 
-// Fixed lists guarantee an exact logical offset, even past f32 precision.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "fixed lists guarantee an exact logical offset, even past f32 precision"
+)]
 #[test]
 fn a_list_ref_jump_mounts_row_500000_of_one_million_at_the_exact_offset() -> Result {
     let config = Config {

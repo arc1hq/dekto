@@ -11,7 +11,10 @@ use tansy_core::{EventKind, NodeId, ValueChange};
 fn value(node: u64, revision: u64, sync: bool) -> Result<Event, Box<dyn StdError>> {
     // Each revision has its own fractional value, so a popped snapshot names the post it
     // came from and JSON keeps it a float.
-    #[allow(clippy::cast_precision_loss)] // Test revisions are far below 2^52.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test revisions are far below 2^52"
+    )]
     let number = revision as f64 + 0.5;
     Ok(Event {
         node: NodeId::new(node)?,

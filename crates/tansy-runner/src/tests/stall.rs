@@ -97,8 +97,10 @@ struct Frozen {
 }
 
 #[test]
-// One scenario drives scrolling, hover and press against the same blocked JS session.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario drives scrolling, hover and press against the same blocked JS session"
+)]
 fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     let source = test_app::bundle("hover_stall.js")?;
     let session = Rc::new(RefCell::new(Session::new(None, false)));

@@ -612,8 +612,11 @@ fn service_decode(
     if !number.is_finite() || number.fract() != 0.0 || !(0.0..65536.0).contains(&number) {
         return Err(HostApiError::InvalidRoot);
     }
-    // The finite integral native-root range is exactly representable.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the finite integral native-root range is exactly representable"
+    )]
     let root = tansy_core::NodeId::new(number as u64).map_err(|_| HostApiError::InvalidRoot)?;
     tansy_core::validate_host_root(root, roots)?;
     let op = service_string(object.get("op").map_err(|_| invalid())?, 16, keys)?;

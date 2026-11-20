@@ -3,8 +3,10 @@ use crate::protocol::{Combobox, Props, TextInputProps};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// Subscription, visibility and editability flags are independent wire fields.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "subscription, visibility and editability flags are independent wire fields"
+)]
 pub(in crate::protocol) struct Wire {
     #[serde(default)]
     style: crate::StyleStorage,

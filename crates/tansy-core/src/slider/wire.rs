@@ -32,8 +32,10 @@ impl From<ValueChange> for ChangeWire {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// Common and slider flags can vary independently.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "common and slider flags can vary independently"
+)]
 pub(super) struct Wire {
     #[serde(default)]
     style: crate::StyleStorage,

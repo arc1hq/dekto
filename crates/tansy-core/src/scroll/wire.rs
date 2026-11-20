@@ -41,8 +41,11 @@ impl TryFrom<ScrollListWire> for ListScroll {
                 {
                     return Err(ScrollError::Row);
                 }
-                // The finite integer was checked against the u32 subset above.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "the finite integer was checked against the u32 subset above"
+                )]
                 let row = index as u32;
                 Self {
                     id,

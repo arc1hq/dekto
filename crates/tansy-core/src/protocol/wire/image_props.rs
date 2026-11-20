@@ -3,8 +3,10 @@ use crate::protocol::{ImageProps, ImageRequest, Props, ResizeMode};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// Independent native event interests and common state flags.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent native event interests and common state flags"
+)]
 pub(in crate::protocol) struct Wire {
     #[serde(deserialize_with = "super::map_only")]
     source: ImageRequest,

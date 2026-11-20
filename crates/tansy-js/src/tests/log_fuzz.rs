@@ -52,8 +52,10 @@ impl Rng {
     /// A value in `low..=high`. Modulo bias is irrelevant for driving a fuzz.
     fn between(&mut self, low: usize, high: usize) -> usize {
         let span = (high - low) as u64 + 1;
-        // The remainder is below `span`, which came from a usize, so it fits one.
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the remainder is below `span`, which came from a usize, so it fits one"
+        )]
         let offset = (self.next() % span) as usize;
         low + offset
     }
@@ -152,8 +154,10 @@ fn latest_event(
             )
         }
         Stream::Value => {
-            // Fuzz revisions stay far below 2^52, so the conversion is exact.
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "fuzz revisions stay far below 2^52, so the conversion is exact"
+            )]
             let number = revision as f64;
             EventKind::ValueChange(ValueChange::new(number, revision)?.with_sync(sync))
         }
@@ -182,9 +186,11 @@ fn identify(event: &Event) -> Result<Popped, String> {
         }),
         EventKind::ValueChange(change) => {
             // A value carries its revision as its number, so the two must agree exactly.
-            // Fuzz revisions stay far below 2^52, so the conversion and the identity are
-            // exact.
-            #[allow(clippy::cast_precision_loss, clippy::float_cmp)]
+            #[expect(
+                clippy::cast_precision_loss,
+                clippy::float_cmp,
+                reason = "fuzz revisions stay far below 2^52, so the conversion and the identity are exact"
+            )]
             let consistent = change.value() == change.revision() as f64;
             if !consistent {
                 return Err(format!("value and revision disagree in {event:?}"));

@@ -170,9 +170,11 @@ impl Entries {
     fn get_mut(&mut self, position: Position) -> &mut Entry {
         debug_assert!(self.holds(position), "{position:?} is not held");
         let offset = position.0 - self.base.0;
-        // `base <= position < end`, so `offset < entries.len()`, which is a usize: the
-        // conversion cannot truncate and the index is in bounds.
-        #[allow(clippy::cast_possible_truncation, clippy::indexing_slicing)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::indexing_slicing,
+            reason = "`base <= position < end`: the cast cannot truncate and the index is in bounds"
+        )]
         &mut self.entries[offset as usize]
     }
 

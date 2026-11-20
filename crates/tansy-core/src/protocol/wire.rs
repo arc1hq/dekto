@@ -588,8 +588,10 @@ pub(super) fn popover_offset() -> crate::NonNegative {
 }
 
 impl PopoverInitialFocus {
-    // serde passes skipped fields by reference.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde passes skipped fields by reference"
+    )]
     pub(super) fn is_first(&self) -> bool {
         *self == Self::First
     }

@@ -414,8 +414,11 @@ impl TransitionDuration {
         {
             return Err(ValueError::TransitionDuration { value });
         }
-        // The range and integer checks above prove this conversion is exact.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the range and integer checks above prove this conversion is exact"
+        )]
         let milliseconds = value as u16;
         Ok(Self(std::num::NonZeroU16::MIN.saturating_add(milliseconds)))
     }

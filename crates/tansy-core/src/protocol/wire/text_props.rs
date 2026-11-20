@@ -3,8 +3,10 @@ use crate::protocol::{Props, Scroll};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-// Press, context-menu, focus and visibility flags are independent wire fields.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "press, context-menu, focus and visibility flags are independent wire fields"
+)]
 struct TextProps {
     #[serde(default)]
     style: crate::StyleStorage,
@@ -40,8 +42,10 @@ struct TextProps {
 }
 
 #[derive(serde::Serialize)]
-// Press, context-menu, focus and visibility flags are independent wire fields.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "press, context-menu, focus and visibility flags are independent wire fields"
+)]
 struct TextPropsRef<'a> {
     style: &'a crate::Style,
     #[serde(skip_serializing_if = "empty")]
@@ -69,20 +73,26 @@ struct TextPropsRef<'a> {
     accessibility: &'a Option<Box<crate::Accessibility>>,
 }
 
-// Serde skip predicates receive a reference to the serialized field.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip predicates receive a reference to the serialized field"
+)]
 fn is_tail(mode: &crate::protocol::EllipsizeMode) -> bool {
     *mode == crate::protocol::EllipsizeMode::Tail
 }
 
-// serde passes a reference to the borrowed field.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference to the borrowed field"
+)]
 fn empty(overlay: &&Overlay) -> bool {
     overlay.is_empty()
 }
 
-// serde passes a reference to the borrowed field.
-#[allow(clippy::trivially_copy_pass_by_ref, clippy::ref_option)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference to the borrowed field"
+)]
 fn undeclared(declaration: &&Option<Box<crate::Accessibility>>) -> bool {
     declaration.is_none()
 }

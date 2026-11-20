@@ -426,7 +426,6 @@ fn slice(text: &str, start: usize, end: usize) -> &str {
     debug_assert!(start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
     // Invariant: every offset is a `find` result, a run of one-byte ASCII letters, or
     // a position next to a one-byte `'`, all within `text`, so these are boundaries.
-    #[allow(clippy::indexing_slicing)] // Boundaries are guaranteed by the parser above.
     &text[start..end]
 }
 

@@ -166,8 +166,10 @@ pub enum LinkResult {
 
 /// Native authority; never supplied or mutated by an OTA bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)]
-// Independent native authority grants have no shared state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent native authority grants have no shared state machine"
+)]
 pub struct HostApiPolicy {
     /// Permit native file drops; OTA bundles cannot change this grant.
     pub file_drops: bool,

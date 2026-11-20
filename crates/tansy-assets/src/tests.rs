@@ -1,6 +1,3 @@
-// Test fixtures and assertions deliberately use indexing and unwrap for precise failures.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
