@@ -437,7 +437,7 @@ impl Renderer {
             };
             if let Some(pin) = self
                 .list_indices
-                .get(&parent.id())
+                .find(parent.id())
                 .and_then(super::super::list::RowIndex::sticky_placement)
                 .filter(|pin| pin.node == Some(node.id()))
             {
@@ -576,7 +576,8 @@ impl Renderer {
     /// rows under that index.
     fn select_placeholder(&mut self, tree: &mut Tree, list: NodeId, row: LogicalRow) -> bool {
         let shown = self
-            .windowed_lists
+            .lists
+            .windowed
             .get(&list)
             .is_some_and(|state| state.rows.row_info(row).is_ok_and(|info| info.visible));
         tree.list_selection(list).is_some()
@@ -594,7 +595,7 @@ impl Renderer {
         inside
             && self
                 .list_indices
-                .get(&list)
+                .find(list)
                 .and_then(|index| index.sticky.as_ref())
                 .is_none_or(|sticky| sticky.index.kind(row) == tansy_core::ListRowKind::Item)
     }

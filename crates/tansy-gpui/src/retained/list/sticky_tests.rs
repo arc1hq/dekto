@@ -181,7 +181,7 @@ fn placement(
             .read(cx)
             .renderer
             .list_indices
-            .get(&id(LIST))
+            .find(id(LIST))
             .unwrap()
             .sticky_placement()
     })
@@ -241,8 +241,8 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                             .focus
                             .scroll_holds
                             .insert(id(LIST), super::super::focus::ScrollHold::Index(target));
-                        renderer.row_work.reset();
-                        renderer.row_phase = 0;
+                        renderer.lists.row_work.reset();
+                        renderer.lists.row_phase = 0;
                         renderer.measurement_frame += 1;
                         renderer.apply_list_scroll(&surface.tree, slot, geometry);
                         // Stop after one measurement phase: later phases must not
@@ -255,7 +255,7 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                         assert!(
                             renderer
                                 .list_indices
-                                .get(&id(LIST))
+                                .find(id(LIST))
                                 .is_some_and(|index| index.measured(id(FIRST + 1_000)))
                         );
                         let expected = renderer.scroll_destination(
@@ -354,10 +354,19 @@ fn measured_pin_off_window_tall_resize_anchor_and_quiet_both_modes_axes() -> Tes
                         offset, 10_220.0,
                         "natural leading row stays at the same screen position"
                     );
-                    assert!(renderer.row_work.admitted.get(&id(LIST)).is_some_and(
-                        |rows| rows.len() <= MAX_ADMITTED_ROWS && rows.contains(&id(FIRST))
-                    ));
-                    assert!(renderer.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME);
+                    assert!(
+                        renderer
+                            .lists
+                            .row_work
+                            .admitted
+                            .get(&id(LIST))
+                            .is_some_and(
+                                |rows| rows.len() <= MAX_ADMITTED_ROWS && rows.contains(&id(FIRST))
+                            )
+                    );
+                    assert!(
+                        renderer.lists.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME
+                    );
                 });
                 for _ in 0..3 {
                     cx.update(|window, _| window.refresh());
@@ -365,8 +374,8 @@ fn measured_pin_off_window_tall_resize_anchor_and_quiet_both_modes_axes() -> Tes
                 cx.update(|_, cx| {
                     let renderer = &entity.read(cx).renderer;
                     assert!(!renderer.measurement_pending, "pin correction converges");
-                    assert!(renderer.placements.skipped > 0);
-                    assert!(renderer.row_work.computations.is_empty());
+                    assert!(renderer.lists.placements.skipped > 0);
+                    assert!(renderer.lists.row_work.computations.is_empty());
                 });
                 for hidden in [true, false] {
                     apply(
@@ -422,6 +431,7 @@ fn measured_pin_first_measurement_corrects_once_and_unmounted_successor_pushes()
                 entity
                     .read(cx)
                     .renderer
+                    .lists
                     .row_work
                     .computations
                     .iter()
@@ -437,6 +447,7 @@ fn measured_pin_first_measurement_corrects_once_and_unmounted_successor_pushes()
                     entity
                         .read(cx)
                         .renderer
+                        .lists
                         .row_work
                         .computations
                         .iter()
@@ -618,7 +629,7 @@ fn measured_invalid_pin_uses_bounded_existing_extent_rejection() -> TestResult {
                         .read(cx)
                         .renderer
                         .list_indices
-                        .get(&id(LIST))
+                        .find(id(LIST))
                         .expect("test index")
                         .intrinsic_layouts,
                     1
@@ -630,7 +641,7 @@ fn measured_invalid_pin_uses_bounded_existing_extent_rejection() -> TestResult {
             cx.update(|_, cx| {
                 let renderer = &entity.read(cx).renderer;
                 assert!(!renderer.measurement_pending);
-                assert!(renderer.row_work.computations.is_empty());
+                assert!(renderer.lists.row_work.computations.is_empty());
             });
             assert!(placement(cx, entity).is_some_and(|pin| pin.occupied.height == 20.0));
             Ok(())
@@ -660,7 +671,8 @@ fn measured_evicted_pin_remeasures_once_and_settles() -> TestResult {
                 entity.update(cx, |surface, _| {
                     let state = surface
                         .renderer
-                        .windowed_lists
+                        .lists
+                        .windowed
                         .get_mut(&id(LIST))
                         .expect("test logical rows");
                     state.rows.enforce_cap(LogicalRow(500), 0);
@@ -678,7 +690,7 @@ fn measured_evicted_pin_remeasures_once_and_settles() -> TestResult {
             cx.update(|_, cx| {
                 let renderer = &entity.read(cx).renderer;
                 assert!(!renderer.measurement_pending);
-                assert!(renderer.row_work.computations.is_empty());
+                assert!(renderer.lists.row_work.computations.is_empty());
             });
             Ok(())
         },
@@ -722,12 +734,20 @@ fn measured_pin_shares_real_admission_and_computation_caps() -> TestResult {
                 cx.update(|_, cx| {
                     let renderer = &entity.read(cx).renderer;
                     assert_eq!(
-                        renderer.row_work.admitted.get(&id(LIST)).map(HashSet::len),
+                        renderer
+                            .lists
+                            .row_work
+                            .admitted
+                            .get(&id(LIST))
+                            .map(HashSet::len),
                         Some(MAX_ADMITTED_ROWS)
                     );
-                    assert!(renderer.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME);
+                    assert!(
+                        renderer.lists.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME
+                    );
                     assert!(
                         renderer
+                            .lists
                             .row_work
                             .admitted
                             .get(&id(LIST))
@@ -858,8 +878,17 @@ fn fixed_sticky_off_window_and_next_unmounted_push_up_both_axes() -> TestResult 
                             .hover_target_scan(gpui::point(gpui::px(10.0), gpui::px(10.0))),
                         Some(id(FIRST))
                     );
-                    assert_eq!(renderer.row_work.remaining, 32);
-                    assert!(renderer.row_work.admitted.get(&id(LIST)).unwrap().len() <= 512);
+                    assert_eq!(renderer.lists.row_work.remaining, 32);
+                    assert!(
+                        renderer
+                            .lists
+                            .row_work
+                            .admitted
+                            .get(&id(LIST))
+                            .unwrap()
+                            .len()
+                            <= 512
+                    );
                 });
                 scroll(cx, entity, 199_990.0);
                 let pushed = placement(cx, entity).unwrap();
@@ -895,7 +924,7 @@ fn builds(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> usize {
             .read(cx)
             .renderer
             .list_indices
-            .get(&id(LIST))
+            .find(id(LIST))
             .and_then(|index| index.sticky.as_ref())
             .map_or(0, |state| state.builds)
     })
@@ -943,7 +972,7 @@ fn metadata_replacement_hidden_boundary_toggle_and_quiet_memo() -> TestResult {
             }
             repeat_fixed_layout(cx, entity);
             assert_eq!(builds(cx, entity), 1);
-            cx.update(|_, cx| assert!(entity.read(cx).renderer.placements.skipped > 0));
+            cx.update(|_, cx| assert!(entity.read(cx).renderer.lists.placements.skipped > 0));
             for hidden in [true, false] {
                 apply(
                     cx,
@@ -1195,10 +1224,16 @@ fn sticky_pin_shares_admission_with_dense_viewport() -> TestResult {
                 let slot = renderer.nodes.slot(id(LIST)).unwrap();
                 assert_eq!(renderer.nodes.get(slot).children.len(), 512);
                 assert_eq!(
-                    renderer.row_work.admitted.get(&id(LIST)).unwrap().len(),
+                    renderer
+                        .lists
+                        .row_work
+                        .admitted
+                        .get(&id(LIST))
+                        .unwrap()
+                        .len(),
                     512
                 );
-                assert_eq!(renderer.row_work.remaining, 32);
+                assert_eq!(renderer.lists.row_work.remaining, 32);
             });
             Ok(())
         },

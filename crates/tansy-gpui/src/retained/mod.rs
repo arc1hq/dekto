@@ -94,8 +94,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use table::TableCounters;
 use tansy_core::{
-    ChangeSet, Kind, NodeId, NodeKind, NodeMap, NodeRef, NodeSet, Overflow, Props, Scroll, Style,
-    Tree,
+    ChangeSet, Kind, NodeId, NodeKind, NodeRef, NodeSet, Overflow, Props, Scroll, Style, Tree,
 };
 use text::{ParagraphState, Rebuild};
 
@@ -437,25 +436,13 @@ pub(crate) struct Renderer {
     split_passes: usize,
     /// Registered tables and their active cells; empty without tables.
     tables: table::Tables,
-    /// Every live node whose props declare `list`, realized or not. Empty means no list
-    /// work at all, which keeps list checks off the ordinary paths.
-    lists: HashSet<NodeId>,
+    /// List state only list code writes; `lists.is_empty()` keeps list checks off the
+    /// ordinary paths.
+    lists: list::Lists,
     /// Row order and visibility of each list in `lists` whose index has been built,
-    /// kept current for every commit, whether or not the list is in a window.
-    list_indices: NodeMap<list::RowIndex>,
-    /// Logical geometry and mounted binding for fixed windowed lists only.
-    windowed_lists: NodeMap<list::Windowed>,
-    /// Declared mode, including estimated lists awaiting C7.
-    windowed_configs: HashSet<NodeId>,
-    /// Main-axis geometry each list was last laid out with: what the user sees, and
-    /// so what the next commit that changes the list's rows or geometry anchors to.
-    list_presented: HashMap<NodeId, list::Presented>,
-    /// Anchors captured by commits since the list's last layout, restored by its next
-    /// layout against the final geometry of every such commit. Hidden lists keep theirs.
-    list_restores: NodeMap<list::Restore>,
-    /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
-    /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
-    list_scrolls: HashMap<NodeId, tansy_core::ScrollTarget>,
+    /// kept current for every commit, whether or not the list is in a window. Not in
+    /// `lists` because paint borrows it by this field name.
+    list_indices: list::ListIndices,
     /// User scroll positions survive eviction of layout and shaped text.
     dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
@@ -491,8 +478,6 @@ pub(crate) struct Renderer {
     // the shared change bit: the only nodes an activation change restyles, so a window
     // that declares none does no per-node work when it gains or loses key status.
     inactive_styled: NodeSet,
-    // Lists in estimated mode; empty means no measurement bookkeeping runs at all.
-    estimated_lists: NodeSet,
     // Images whose natural size changed since the last layout; their owning estimated
     // rows become stale there. Filled only while some list is estimated.
     resized_images: HashSet<NodeId>,
@@ -500,12 +485,7 @@ pub(crate) struct Renderer {
     measurement_frame: u64,
     measurement_retry: Option<u64>,
     measurement_pending: bool,
-    row_work: list::RowWorkBudget,
-    row_phase: u8,
-    placements: list::PlacementMemo,
     continuation_frame: Option<u64>,
-    #[cfg(any(test, feature = "test-support"))]
-    measurement_work: list::MeasurementCounters,
 }
 
 /// What selection fills read each frame.
@@ -559,13 +539,8 @@ impl Renderer {
             split_viewport: None,
             split_passes: 0,
             tables: table::Tables::default(),
-            lists: HashSet::new(),
-            windowed_lists: NodeMap::default(),
-            windowed_configs: HashSet::new(),
-            list_indices: NodeMap::default(),
-            list_presented: HashMap::new(),
-            list_restores: NodeMap::default(),
-            list_scrolls: HashMap::new(),
+            lists: list::Lists::default(),
+            list_indices: list::ListIndices::default(),
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
             tooltip: None,
@@ -591,17 +566,11 @@ impl Renderer {
             date_fields: date_field::DateFields::default(),
             ready_images: HashMap::new(),
             inactive_styled: NodeSet::default(),
-            estimated_lists: NodeSet::default(),
             resized_images: HashSet::new(),
             measurement_frame: 0,
             measurement_retry: None,
             measurement_pending: false,
-            row_work: list::RowWorkBudget::default(),
-            row_phase: 0,
-            placements: list::PlacementMemo::default(),
             continuation_frame: None,
-            #[cfg(any(test, feature = "test-support"))]
-            measurement_work: list::MeasurementCounters::default(),
         };
         debug_assert!(
             tree.get(root)
@@ -1315,7 +1284,7 @@ impl Renderer {
             unreachable!("only views and paragraphs are refreshed");
         };
         if props.list.is_some() {
-            self.lists.insert(node.id());
+            self.lists.declared.insert(node.id());
         }
         if props.split.is_some() {
             self.splits.insert(slot);
@@ -1565,7 +1534,7 @@ impl Renderer {
         while let Some(&parent) = pending.resync.get(cursor) {
             cursor += 1;
             let id = self.nodes.get(parent).id;
-            if self.lists.contains(&id) {
+            if self.lists.contains(id) {
                 debug_assert!(self.list_indices.contains_key(&id));
                 self.nodes.get_mut(parent).marks.children = false;
                 continue;
@@ -1754,7 +1723,7 @@ impl Renderer {
         let retry = self.measurement_retry.take();
         self.measurement_frame = retry.unwrap_or(self.frame);
         if retry.is_none() {
-            self.row_work.reset();
+            self.lists.row_work.reset();
             self.split_passes = 0;
         }
         self.measurement_pending = false;
@@ -2123,7 +2092,7 @@ impl Renderer {
     /// and ordered by list id, then queue order. Only measured lists queue any, so a
     /// renderer without them does no work here.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::RenderDiagnostic> {
-        if self.estimated_lists.is_empty() {
+        if self.lists.estimated.is_empty() {
             return std::mem::take(&mut self.stepper_diagnostics);
         }
         let mut diagnostics: Vec<_> = self

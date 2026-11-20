@@ -51,7 +51,8 @@ pub(crate) struct DateCursor {
 impl Renderer {
     /// Length of the visibility undo log of list `id`'s pending anchor restore.
     pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
-        self.list_restores
+        self.lists
+            .restores
             .get(&id)
             .map(list::Restore::visibility_edits)
     }

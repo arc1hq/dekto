@@ -13,7 +13,7 @@ use crate::retained::{
     Renderer,
     focus::can_focus,
     layout::{Origin, Placement},
-    list::{AccessibleRows, RowGeometry},
+    list::{AccessibleRows, RowGeometry, row_u32},
     list_logical::LogicalRow,
     props,
 };
@@ -435,33 +435,24 @@ impl SectionRows<'_> {
     fn row(&self, position: usize) -> LogicalRow {
         if let Some(logical) = self.logical {
             logical
-                .select(u32::try_from(position - 1).unwrap_or_else(|_| unreachable!("row cap")))
+                .select(row_u32(position - 1))
                 .unwrap_or_else(|| unreachable!("visible rank"))
         } else {
             let id = self
                 .index
                 .select(position - 1)
                 .unwrap_or_else(|| unreachable!("visible rank"));
-            LogicalRow(
-                u32::try_from(
-                    self.index
-                        .core_position(id)
-                        .unwrap_or_else(|| unreachable!("indexed row")),
-                )
-                .unwrap_or_else(|_| unreachable!("row cap")),
-            )
+            LogicalRow(row_u32(
+                self.index
+                    .core_position(id)
+                    .unwrap_or_else(|| unreachable!("indexed row")),
+            ))
         }
     }
 
     fn item_rank(&self, row: LogicalRow, visible: usize) -> usize {
         self.index.sticky.as_ref().map_or(visible, |state| {
-            state
-                .index
-                .visible_item_rank(
-                    row,
-                    u32::try_from(visible).unwrap_or_else(|_| unreachable!("row cap")),
-                )
-                .0 as usize
+            state.index.visible_item_rank(row, row_u32(visible)).0 as usize
         })
     }
 }
@@ -523,10 +514,7 @@ pub(super) fn published_rows(
         .map_or(section.index.row_count(), |logical| {
             logical.count() as usize
         });
-    rows.visible = section.item_rank(
-        LogicalRow(u32::try_from(end).unwrap_or_else(|_| unreachable!("row cap"))),
-        rows.visible,
-    );
+    rows.visible = section.item_rank(LogicalRow(row_u32(end)), rows.visible);
     rows
 }
 

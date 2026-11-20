@@ -273,16 +273,14 @@ impl Renderer {
                     .and_then(tansy_core::ListSelection::cursor)
                     .filter(|index| self.selection_cursor_item(popup.list, *index));
                 if let Some(index) = cursor {
-                    let row = if self.windowed_lists.contains_key(&popup.list) {
+                    let row = if self.lists.windowed.contains_key(&popup.list) {
                         self.traversal_row(super::focus::PendingTraversal {
                             list: popup.list,
                             index: super::list_logical::LogicalRow(index),
                             reverse: false,
                         })
                     } else {
-                        let rows = self.list_indices.get(&popup.list).unwrap_or_else(|| {
-                            unreachable!("resolved mounted lists retain their row index")
-                        });
+                        let rows = self.list_indices.get(popup.list);
                         let row = rows
                             .logical_node(super::list_logical::LogicalRow(index))
                             .unwrap_or_else(|| {

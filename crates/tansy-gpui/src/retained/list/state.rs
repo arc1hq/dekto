@@ -1,0 +1,134 @@
+//! Storage of the renderer's list state: the row indices and the per-list maps that only
+//! list code writes. The list algorithms stay in `list.rs`; this file only owns the
+//! containers and the lookups whose invariants every caller shares.
+
+#[cfg(any(test, feature = "test-support"))]
+use super::MeasurementCounters;
+use super::{PlacementMemo, Presented, Restore, RowIndex, RowWorkBudget, Windowed};
+use std::collections::{HashMap, HashSet};
+use tansy_core::{NodeId, NodeMap, NodeSet};
+
+/// Row order and visibility of each declared list whose index has been built.
+///
+/// Invariant: commit preparation builds the index of every node that declares `list`
+/// (`initialize_list_indices` at creation, `rebuild_list_index` in `prepare_lists` for
+/// each created or re-declared list) and removes it only in `prepare_list_membership`,
+/// in the same commit that drops the declaration or destroys the node. Between commits,
+/// then, a list has an index exactly when it is declared, and every list that layout,
+/// row work, scrolling, restores or accessibility reach is a declared list. `get` and
+/// `get_mut` serve those callers; code that may hold a node that is not a list uses
+/// `find`.
+#[derive(Default)]
+pub(in crate::retained) struct ListIndices(NodeMap<RowIndex>);
+
+impl ListIndices {
+    /// The index of declared list `id`.
+    pub(in crate::retained) fn get(&self, id: NodeId) -> &RowIndex {
+        self.0
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("every declared list is indexed (`ListIndices`)"))
+    }
+
+    /// The index of declared list `id`, for an edit.
+    pub(in crate::retained) fn get_mut(&mut self, id: NodeId) -> &mut RowIndex {
+        self.0
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("every declared list is indexed (`ListIndices`)"))
+    }
+
+    /// The index of `id` when it is an indexed list; `None` for any other node.
+    pub(in crate::retained) fn find(&self, id: NodeId) -> Option<&RowIndex> {
+        self.0.get(&id)
+    }
+
+    /// The index of `id` for an edit when it is an indexed list; `None` for any other node.
+    pub(in crate::retained) fn find_mut(&mut self, id: NodeId) -> Option<&mut RowIndex> {
+        self.0.get_mut(&id)
+    }
+
+    /// Stores the index of list `id`, returning the one it replaces.
+    pub(in crate::retained) fn insert(&mut self, id: NodeId, index: RowIndex) -> Option<RowIndex> {
+        self.0.insert(id, index)
+    }
+
+    /// Drops the index of `id`, returning it if `id` was indexed.
+    pub(in crate::retained) fn remove(&mut self, id: NodeId) -> Option<RowIndex> {
+        self.0.remove(&id)
+    }
+
+    /// Every list and its index, for edits that visit all lists.
+    pub(in crate::retained) fn iter_mut(
+        &mut self,
+    ) -> std::collections::hash_map::IterMut<'_, NodeId, RowIndex> {
+        self.0.iter_mut()
+    }
+}
+
+/// Read-only map view: `paint` borrows the indices as a plain `&NodeMap<RowIndex>`
+/// (through this coercion) and looks up optional sticky placements for any node.
+impl std::ops::Deref for ListIndices {
+    type Target = NodeMap<RowIndex>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// The renderer's list state that only list code writes, apart from the row indices
+/// (`ListIndices`, which paint borrows by name). Each emptiness test below is one
+/// container's `is_empty`, so ordinary paths pay what the loose fields cost.
+#[derive(Default)]
+pub(in crate::retained) struct Lists {
+    /// Every live node whose props declare `list`, realized or not. Empty means no list
+    /// work at all, which keeps list checks off the ordinary paths (`is_empty`).
+    pub(in crate::retained) declared: HashSet<NodeId>,
+    /// Logical geometry and mounted binding for fixed windowed lists only.
+    pub(in crate::retained) windowed: NodeMap<Windowed>,
+    /// Declared mode, including estimated lists awaiting C7.
+    pub(in crate::retained) windowed_configs: HashSet<NodeId>,
+    /// Main-axis geometry each list was last laid out with: what the user sees, and
+    /// so what the next commit that changes the list's rows or geometry anchors to.
+    pub(in crate::retained) presented: HashMap<NodeId, Presented>,
+    /// Anchors captured by commits since the list's last layout, restored by its next
+    /// layout against the final geometry of every such commit. Hidden lists keep theirs.
+    pub(in crate::retained) restores: NodeMap<Restore>,
+    /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
+    /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
+    pub(in crate::retained) scrolls: HashMap<NodeId, tansy_core::ScrollTarget>,
+    /// Lists in estimated mode; empty means no measurement bookkeeping runs at all.
+    pub(in crate::retained) estimated: NodeSet,
+    /// Row computation tokens and per-list admission of the current surface frame.
+    pub(in crate::retained) row_work: RowWorkBudget,
+    /// Priority of the rows the running `layout_list_set` phase computes.
+    pub(in crate::retained) row_phase: u8,
+    /// Placements one `layout_list_set` pass may skip; see `PlacementMemo`.
+    pub(in crate::retained) placements: PlacementMemo,
+    /// Measurement work counters for tests and benchmarks.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::retained) measurement_work: MeasurementCounters,
+}
+
+impl Lists {
+    /// Whether no live node declares `list`: then the renderer does no list work, and
+    /// this one set test is all an ordinary path pays.
+    pub(in crate::retained) fn is_empty(&self) -> bool {
+        self.declared.is_empty()
+    }
+
+    /// Whether live node `id` declares `list`.
+    pub(in crate::retained) fn contains(&self, id: NodeId) -> bool {
+        self.declared.contains(&id)
+    }
+
+    /// Forgets list `id`, whose declaration was dropped or which was destroyed: its
+    /// membership, windowed state, mode, estimate, presented geometry and restore.
+    /// Pending scroll requests, placements and row work are released elsewhere.
+    pub(in crate::retained) fn forget(&mut self, id: NodeId) {
+        self.windowed.remove(&id);
+        self.windowed_configs.remove(&id);
+        self.declared.remove(&id);
+        self.estimated.remove(&id);
+        self.presented.remove(&id);
+        self.restores.remove(&id);
+    }
+}

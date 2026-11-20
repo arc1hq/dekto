@@ -189,7 +189,7 @@ fn placement(
             .read(cx)
             .renderer
             .list_indices
-            .get(&id(LIST))
+            .find(id(LIST))
             .unwrap()
             .sticky_placement()
     })

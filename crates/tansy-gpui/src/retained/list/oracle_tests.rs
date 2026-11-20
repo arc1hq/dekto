@@ -14,7 +14,7 @@ impl Renderer {
         geometry: ListGeometry,
         offset: f64,
     ) -> Vec<(NodeId, u8)> {
-        let index = self.list_indices.get(&id).expect("list index");
+        let index = self.list_indices.find(id).expect("list index");
         let bounds = measured_bounds(index, geometry, offset);
         if bounds.is_empty() {
             return Vec::new();
@@ -43,6 +43,7 @@ impl Renderer {
                 .max(0.0)
         };
         if let Some(admitted) = self
+            .lists
             .row_work
             .admitted
             .get(&id)
@@ -130,24 +131,24 @@ impl Renderer {
                             .forced_row_bounds(renderer.nodes.get(row).layout)
                     })
                     .collect::<Vec<_>>(),
-                renderer.row_work.admitted.get(&id).map(HashSet::len),
+                renderer.lists.row_work.admitted.get(&id).map(HashSet::len),
                 renderer.measurement_pending,
                 renderer
                     .list_indices
-                    .get(&id)
+                    .find(id)
                     .and_then(RowIndex::sticky_placement),
             )
         };
         let before = snapshot(self);
         // Release builds run nothing here, so the memo they keep is the one restored
         // below once the run is shown to have changed nothing.
-        let memo = self.placements.placed.clone();
-        let enclosing = self.placements.enclosing.clone();
+        let memo = self.lists.placements.placed.clone();
+        let enclosing = self.lists.placements.enclosing.clone();
         let counters = self.counters;
         let offset = main_axis(self.list_offset(id), geometry.axis);
         if !geometry.estimated {
             self.place_fixed_rows(tree, slot, geometry, window.scale_factor(), window);
-        } else if self.windowed_lists.contains_key(&id) {
+        } else if self.lists.windowed.contains_key(&id) {
             self.place_windowed_rows(tree, slot, geometry, offset, window);
         } else {
             self.place_window_rows(tree, slot, geometry, offset, window);
@@ -156,10 +157,10 @@ impl Renderer {
             before == snapshot(self),
             "a skipped placement must be a no-op"
         );
-        self.placements.placed = memo;
-        self.placements.enclosing = enclosing;
+        self.lists.placements.placed = memo;
+        self.lists.placements.enclosing = enclosing;
         self.counters = counters;
-        self.placements.skipped += 1;
+        self.lists.placements.skipped += 1;
     }
 
     /// Runs a sticky measurement phase the memo skipped and asserts it changed nothing.
@@ -172,7 +173,7 @@ impl Renderer {
         offset: f64,
     ) {
         let id = self.nodes.get(slot).id;
-        self.placements.measurement_skipped += 1;
+        self.lists.placements.measurement_skipped += 1;
         let snapshot = |renderer: &Self| {
             (
                 renderer.placement_inputs(tree, id, geometry, offset),
@@ -190,13 +191,14 @@ impl Renderer {
                         )
                     })
                     .collect::<Vec<_>>(),
-                renderer.row_work.admitted.clone(),
-                renderer.row_work.remaining,
+                renderer.lists.row_work.admitted.clone(),
+                renderer.lists.row_work.remaining,
                 renderer.counters,
                 renderer.measurement_pending,
                 renderer.list_offset(id),
                 renderer
-                    .windowed_lists
+                    .lists
+                    .windowed
                     .get(&id)
                     .map(|state| state.rows.remembered_bytes()),
             )
@@ -218,16 +220,16 @@ impl Renderer {
         offset: f64,
         scale: f32,
     ) {
-        self.placements.sticky_skipped += 1;
+        self.lists.placements.sticky_skipped += 1;
         let previous = self
             .list_indices
-            .get(&id)
+            .find(id)
             .and_then(RowIndex::sticky_placement);
         self.compute_sticky(tree, id, geometry, offset, scale);
         assert_eq!(
             previous,
             self.list_indices
-                .get(&id)
+                .find(id)
                 .and_then(RowIndex::sticky_placement),
             "a skipped sticky selection must be a no-op"
         );
@@ -244,8 +246,8 @@ impl Renderer {
         scale: f32,
         desired: &[(NodeId, f32)],
     ) -> Vec<(NodeId, f32)> {
-        self.placements.fast_admissions += 1;
-        let budget = self.row_work.admitted.clone();
+        self.lists.placements.fast_admissions += 1;
+        let budget = self.lists.row_work.admitted.clone();
         let mut visible_geometry = geometry;
         visible_geometry.overscan = 0.0;
         let mut candidates =
@@ -253,7 +255,7 @@ impl Renderer {
         candidates.extend(desired.iter().copied());
         let expected =
             self.admit_fixed_sticky_prioritized(tree, id, geometry, offset, scale, candidates);
-        self.row_work.admitted = budget;
+        self.lists.row_work.admitted = budget;
         expected
     }
 
@@ -269,18 +271,22 @@ impl Renderer {
         walks: usize,
     ) {
         let full = self
+            .lists
             .row_work
             .admitted
             .get(&id)
             .map(HashSet::len)
             .filter(|&rows| rows == MAX_ADMITTED_ROWS);
-        let work = self.row_work.candidate_orders.get();
-        self.row_work.candidate_orders.set(CandidateOrderWork {
-            orders: work.orders + 1,
-            full: work.full + usize::from(full.is_some()),
-            rows: work.rows + full.unwrap_or(candidates.len()),
-            prefix_walks: work.prefix_walks + (RowIndex::prefix_walks() - walks),
-        });
+        let work = self.lists.row_work.candidate_orders.get();
+        self.lists
+            .row_work
+            .candidate_orders
+            .set(CandidateOrderWork {
+                orders: work.orders + 1,
+                full: work.full + usize::from(full.is_some()),
+                rows: work.rows + full.unwrap_or(candidates.len()),
+                prefix_walks: work.prefix_walks + (RowIndex::prefix_walks() - walks),
+            });
         debug_assert_eq!(
             candidates,
             self.measured_candidates_reference(tree, id, geometry, offset),

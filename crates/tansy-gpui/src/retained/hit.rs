@@ -941,7 +941,7 @@ impl super::Renderer {
             if controls && super::list_selection::control(node) {
                 return None;
             }
-            if self.lists.contains(&node.id()) {
+            if self.lists.contains(node.id()) {
                 let row = match child {
                     Some(row) => Some(row),
                     None => self.list_row_at(tree, node.id(), position),
@@ -953,7 +953,7 @@ impl super::Renderer {
         }
         let ticket = self.hits.scroll_chain(position).into_iter().next()?;
         let list = self.nodes.get(self.nodes.redeem(ticket)?).id;
-        if !self.lists.contains(&list) {
+        if !self.lists.contains(list) {
             return None;
         }
         // A region that does not enclose the list lies above it, as a floating button.

@@ -162,7 +162,7 @@ fn with_surface(
     cx.update(|_, cx| {
         let renderer = &entity.read(cx).renderer;
         assert!(!renderer.measurement_pending, "the fixture settles");
-        assert!(renderer.row_work.computations.is_empty());
+        assert!(renderer.lists.row_work.computations.is_empty());
     });
     test(cx, &entity)
 }
@@ -172,7 +172,7 @@ fn container() -> NodeId {
 }
 
 fn skipped(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> usize {
-    cx.update(|_, cx| entity.read(cx).renderer.placements.skipped)
+    cx.update(|_, cx| entity.read(cx).renderer.lists.placements.skipped)
 }
 
 fn placed(cx: &mut VisualTestContext, entity: &Entity<Surface>, list: u64) -> bool {
@@ -180,6 +180,7 @@ fn placed(cx: &mut VisualTestContext, entity: &Entity<Surface>, list: u64) -> bo
         entity
             .read(cx)
             .renderer
+            .lists
             .placements
             .placed
             .contains_key(&id(list))
@@ -194,9 +195,9 @@ fn in_pass(
 ) {
     cx.update(|_, cx| {
         entity.update(cx, |surface, _| {
-            surface.renderer.placements.in_pass = true;
+            surface.renderer.lists.placements.in_pass = true;
             work(&mut surface.renderer, &surface.tree);
-            surface.renderer.placements.in_pass = false;
+            surface.renderer.lists.placements.in_pass = false;
         });
     });
 }
@@ -312,7 +313,7 @@ fn row_work_outside_a_pass_drops_every_entry() -> TestResult {
     with_surface(ops, |cx, entity| {
         cx.update(|_, cx| {
             entity.update(cx, |surface, _| {
-                assert!(!surface.renderer.placements.in_pass);
+                assert!(!surface.renderer.lists.placements.in_pass);
                 realize_existing(&mut surface.renderer, &surface.tree, FIRST_LIST);
             });
         });
@@ -328,7 +329,8 @@ fn surface_cap_eviction_invalidates_the_evicted_list_only() -> TestResult {
     with_surface(ops, |cx, entity| {
         in_pass(cx, entity, |renderer, _| {
             let held: usize = renderer
-                .windowed_lists
+                .lists
+                .windowed
                 .values()
                 .map(|state| state.rows.remembered_bytes())
                 .sum();
@@ -374,8 +376,8 @@ fn small_fixed_sticky_windows_use_ordered_admission() -> TestResult {
         with_surface(fixed_sticky_list(windowed), |cx, entity| {
             cx.update(|window, _| window.refresh());
             cx.update(|_, cx| {
-                assert!(entity.read(cx).renderer.placements.fast_admissions > 0);
-                assert!(entity.read(cx).renderer.placements.reused_admissions > 0);
+                assert!(entity.read(cx).renderer.lists.placements.fast_admissions > 0);
+                assert!(entity.read(cx).renderer.lists.placements.reused_admissions > 0);
             });
             Ok(())
         })?;
@@ -399,7 +401,17 @@ fn settled_sticky_measurement_phases_are_skipped() -> TestResult {
     }
     with_surface(ops, |cx, entity| {
         cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| assert!(entity.read(cx).renderer.placements.measurement_skipped > 0));
+        cx.update(|_, cx| {
+            assert!(
+                entity
+                    .read(cx)
+                    .renderer
+                    .lists
+                    .placements
+                    .measurement_skipped
+                    > 0
+            );
+        });
         Ok(())
     })
 }
@@ -415,7 +427,7 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                     let geometry =
                         renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                     let offset = main_axis(renderer.list_offset(id(FIRST_LIST)), geometry.axis);
-                    let before = renderer.placements.sticky_skipped;
+                    let before = renderer.lists.placements.sticky_skipped;
                     renderer.update_sticky(
                         &surface.tree,
                         id(FIRST_LIST),
@@ -423,7 +435,7 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                         offset,
                         window.scale_factor(),
                     );
-                    assert_eq!(renderer.placements.sticky_skipped, before + 1);
+                    assert_eq!(renderer.lists.placements.sticky_skipped, before + 1);
                     renderer.update_sticky(
                         &surface.tree,
                         id(FIRST_LIST),
@@ -431,8 +443,8 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                         offset + 1.0,
                         window.scale_factor(),
                     );
-                    assert_eq!(renderer.placements.sticky_skipped, before + 1);
-                    renderer.placements.in_pass = true;
+                    assert_eq!(renderer.lists.placements.sticky_skipped, before + 1);
+                    renderer.lists.placements.in_pass = true;
                     renderer.invalidate_placements(|_| slot);
                     renderer.update_sticky(
                         &surface.tree,
@@ -441,7 +453,7 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                         offset,
                         window.scale_factor(),
                     );
-                    assert_eq!(renderer.placements.sticky_skipped, before + 1);
+                    assert_eq!(renderer.lists.placements.sticky_skipped, before + 1);
                 });
             });
             Ok(())
@@ -461,7 +473,7 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
                     let geometry =
                         renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                     let counters = renderer.counters;
-                    let skipped = renderer.placements.skipped;
+                    let skipped = renderer.lists.placements.skipped;
                     renderer.layout_fixed_list(
                         &surface.tree,
                         slot,
@@ -469,7 +481,7 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
                         window.scale_factor(),
                         window,
                     );
-                    assert_eq!(renderer.placements.skipped, skipped + 1);
+                    assert_eq!(renderer.lists.placements.skipped, skipped + 1);
                     assert_eq!(
                         renderer.counters, counters,
                         "verification restores work counters"
@@ -493,7 +505,7 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
                         window,
                     );
                     assert_eq!(
-                        renderer.placements.skipped,
+                        renderer.lists.placements.skipped,
                         skipped + 1,
                         "cross size is part of the key"
                     );
@@ -550,7 +562,8 @@ fn windowed_skip_is_verified_in_tests() {
                     .expect("realized test list");
                 let geometry = renderer.list_geometry(&surface.tree, slot, window.scale_factor());
                 let length = renderer
-                    .windowed_lists
+                    .lists
+                    .windowed
                     .get(&id(FIRST_LIST))
                     .expect("windowed test list")
                     .rows
@@ -562,7 +575,7 @@ fn windowed_skip_is_verified_in_tests() {
                 // State the memo inputs do not cover: a skip that trusted the entry
                 // would leave the window empty, and the verification must catch it.
                 renderer.nodes.get_mut(slot).children.clear();
-                renderer.placements.in_pass = true;
+                renderer.lists.placements.in_pass = true;
                 renderer.place_windowed_measured(
                     &surface.tree,
                     slot,

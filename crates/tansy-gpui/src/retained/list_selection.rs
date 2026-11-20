@@ -1,6 +1,6 @@
 //! Native pointer and keyboard policy; snapshots never wait for a JavaScript response.
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
-use super::{Renderer, nodes::RowOwner, props};
+use super::{Renderer, list::row_u32, nodes::RowOwner, props};
 use gpui::{Pixels, Point};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tansy_core::{
@@ -184,10 +184,7 @@ impl Renderer {
                 .items
                 .get_mut(&list)
                 .unwrap_or_else(|| unreachable!("registered lists own item ranks"));
-            let old = self
-                .list_indices
-                .get(&list)
-                .unwrap_or_else(|| unreachable!("existing list has mounted index"));
+            let old = self.list_indices.get(list);
             if !edit_selection_index(
                 items,
                 tree,
@@ -198,7 +195,7 @@ impl Renderer {
                 },
                 &splices,
                 old,
-                self.windowed_lists.contains_key(&list),
+                self.lists.windowed.contains_key(&list),
             ) {
                 rebuild.insert(list);
             }
@@ -617,7 +614,7 @@ impl Renderer {
     }
 
     fn visible_before(&self, list: NodeId, row: u32) -> u64 {
-        if let Some(state) = self.windowed_lists.get(&list) {
+        if let Some(state) = self.lists.windowed.get(&list) {
             return u64::from(if row == state.rows.count() {
                 state.rows.visible_count()
             } else {
@@ -629,10 +626,7 @@ impl Renderer {
                     })
             });
         }
-        let index = self
-            .list_indices
-            .get(&list)
-            .unwrap_or_else(|| unreachable!("a hit row owns a retained index"));
+        let index = self.list_indices.get(list);
         index.prefix(row as usize) as u64
     }
 
@@ -832,7 +826,7 @@ fn edit_selection_index(
                 let slot = old
                     .core_position(row)
                     .unwrap_or_else(|| unreachable!("mounted row"));
-                let mut remaining = u32::try_from(slot).unwrap_or_else(|_| unreachable!("row cap"));
+                let mut remaining = row_u32(slot);
                 let declaration = tree
                     .list_rows(list)
                     .unwrap_or_else(|| unreachable!("row declaration"));
@@ -1023,8 +1017,7 @@ fn changed_row_position(
             break *position;
         }
         if let Some(index) = old.core_position(id)
-            && let Some(index) =
-                survivors.position(u32::try_from(index).unwrap_or_else(|_| unreachable!("row cap")))
+            && let Some(index) = survivors.position(row_u32(index))
         {
             break index;
         }

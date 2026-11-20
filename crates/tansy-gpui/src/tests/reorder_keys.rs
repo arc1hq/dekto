@@ -253,7 +253,7 @@ fn zero_extent_neighbor_is_skipped() -> TestResult {
     assert!(
         renderer
             .list_indices
-            .get_mut(&id(LIST))
+            .find_mut(id(LIST))
             .ok_or("missing index")?
             .set_extent(id(MIDDLE), 0.0)
     );

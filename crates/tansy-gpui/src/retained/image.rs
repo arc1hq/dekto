@@ -286,7 +286,7 @@ impl super::Renderer {
     /// row that owns it stale: O(1) here and O(depth) there, never a scan of images or
     /// rows. Fixed lists and ordinary layout need nothing beyond the leaf restyle.
     fn queue_image_extent(&mut self, id: tansy_core::NodeId) {
-        if !self.estimated_lists.is_empty() {
+        if !self.lists.estimated.is_empty() {
             self.resized_images.insert(id);
         }
     }

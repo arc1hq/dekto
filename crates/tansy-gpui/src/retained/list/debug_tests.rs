@@ -90,7 +90,7 @@ impl Renderer {
 
     /// Seeds a retained zero run without realizing its rows for cursor tests.
     pub(crate) fn zero_row_hints(&mut self, list: NodeId, rows: impl Iterator<Item = NodeId>) {
-        let index = self.list_indices.get_mut(&list).expect("test list exists");
+        let index = self.list_indices.find_mut(list).expect("test list exists");
         for row in rows {
             assert!(index.set_extent(row, 0.0));
         }
@@ -133,8 +133,9 @@ impl Renderer {
     /// Current frame island computations and per-list admission, including retries.
     pub(crate) fn row_work(&self) -> RowWork {
         RowWork {
-            rows: self.row_work.computations.clone(),
+            rows: self.lists.row_work.computations.clone(),
             admitted: self
+                .lists
                 .row_work
                 .admitted
                 .values()
@@ -146,26 +147,26 @@ impl Renderer {
 
     /// Estimated-window placements the memo skipped so far.
     pub(crate) fn skipped_placements(&self) -> usize {
-        self.placements.skipped
+        self.lists.placements.skipped
     }
 
     /// Index work of this frame's candidate orders.
     pub(crate) fn candidate_order_work(&self) -> CandidateOrderWork {
-        self.row_work.candidate_orders.get()
+        self.lists.row_work.candidate_orders.get()
     }
 
     /// Returns cumulative measurement work without changing native state.
     pub(crate) fn measurement_counters(&self) -> MeasurementCounters {
         MeasurementCounters {
             child_reads: self.counters.child_reads,
-            ..self.measurement_work
+            ..self.lists.measurement_work
         }
     }
 
     /// Mounted row `row` of list `list`: its extent, whether it is measured, and the
     /// list's intrinsic layouts so far.
     pub(crate) fn measured_row(&self, list: NodeId, row: NodeId) -> MeasuredRow {
-        let index = self.list_indices.get(&list).expect("test list exists");
+        let index = self.list_indices.find(list).expect("test list exists");
         MeasuredRow {
             extent: index.row_info(row).expect("test row exists").1,
             measured: index.measured(row),
@@ -176,7 +177,7 @@ impl Renderer {
     /// Windowed list `list`'s logical extent of `row`, whether it is a remembered
     /// measurement, and the bytes the list remembers.
     pub(crate) fn logical_row(&self, list: NodeId, row: u32) -> Option<LogicalRowState> {
-        let state = self.windowed_lists.get(&list)?;
+        let state = self.lists.windowed.get(&list)?;
         let info = state.rows.row_info(LogicalRow(row)).ok()?;
         Some(LogicalRowState {
             extent: info.extent,
@@ -207,7 +208,8 @@ impl Renderer {
     /// Lowers windowed list `list`'s remembered-extent cap, so eviction is testable
     /// without megabytes of rows.
     pub(crate) fn cap_remembered_extents(&mut self, list: NodeId, cap: usize) {
-        self.windowed_lists
+        self.lists
+            .windowed
             .get_mut(&list)
             .expect("test windowed list exists")
             .remembered_cap = cap;
@@ -215,6 +217,6 @@ impl Renderer {
 
     /// Membership seam detects stale estimated state even after list mode removal.
     pub(crate) fn estimated_list_count(&self) -> usize {
-        self.estimated_lists.len()
+        self.lists.estimated.len()
     }
 }

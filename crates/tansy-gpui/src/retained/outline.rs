@@ -199,7 +199,7 @@ impl Renderer {
             mounted_offset += run.count;
         }
         let row = mounted_slot
-            .and_then(|slot| self.list_indices.get(&list)?.logical_node(LogicalRow(slot)));
+            .and_then(|slot| self.list_indices.find(list)?.logical_node(LogicalRow(slot)));
         let declaration = row.and_then(|row| self.outline_rows.as_ref()?.rows.get(&row));
         if declaration.is_some_and(|row| match action {
             DisclosureAction::Right => !row.expandable(),

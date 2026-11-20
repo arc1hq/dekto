@@ -16,6 +16,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use tansy_core::{ListAxis, NodeId, NodeMap, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
+pub(super) use state::{ListIndices, Lists};
+
+mod state;
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Default)]
@@ -243,10 +246,7 @@ struct PostedRange {
 }
 
 fn live_axis(tree: &Tree, id: NodeId) -> ListAxis {
-    props(live(tree, id))
-        .and_then(|props| props.list.as_deref())
-        .unwrap_or_else(|| unreachable!("windowed list config"))
-        .axis
+    list_config(live(tree, id)).axis
 }
 
 impl Windowed {
@@ -629,6 +629,48 @@ fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| unreachable!("core validates logical rows at batch end: {error}"))
 }
 
+/// A list row position, rank or count from core as the `u32` of logical rows. Exact:
+/// core caps a list's rows below 2^24, and every caller passes a value bounded by
+/// one list's row count.
+pub(super) fn row_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or_else(|_| unreachable!("core caps list rows below 2^24"))
+}
+
+/// The list declaration of `node`, which declares one: callers pass a declared list
+/// (indexed, windowed, realized or laid out), and `prepare_list_membership` forgets a
+/// list in the commit that drops its declaration.
+fn list_config(node: NodeRef<'_>) -> &tansy_core::ListConfig {
+    props(node)
+        .and_then(|props| props.list.as_deref())
+        .unwrap_or_else(|| unreachable!("declared lists have a list config"))
+}
+
+/// The props of live list row `id`: a row has a layout role, and every node with one
+/// except the root is an element with props.
+fn row_props(tree: &Tree, id: NodeId) -> &tansy_core::Props {
+    props(live(tree, id)).unwrap_or_else(|| unreachable!("list rows are elements"))
+}
+
+/// The scroll state of realized list `slot`: `scroll_axes` gives every node that
+/// declares `list` a scroll axis, so its slot always has one.
+fn list_scroll(nodes: &super::nodes::Nodes, slot: Slot) -> super::scroll::ScrollState {
+    nodes
+        .get(slot)
+        .scroll
+        .as_deref()
+        .copied()
+        .unwrap_or_else(|| unreachable!("lists scroll"))
+}
+
+/// `list_scroll` for an edit.
+fn list_scroll_mut(nodes: &mut super::nodes::Nodes, slot: Slot) -> &mut super::scroll::ScrollState {
+    nodes
+        .get_mut(slot)
+        .scroll
+        .as_deref_mut()
+        .unwrap_or_else(|| unreachable!("lists scroll"))
+}
+
 /// Index-space work of the latest `scroll_destination` on this test thread: logical
 /// chunk steps, mounted prefix walks and sticky placement evaluations.
 #[cfg(any(test, feature = "test-support"))]
@@ -667,20 +709,20 @@ impl Renderer {
     /// focus reveal of one of its rows, a Tab waiting on one of its rows and its hold.
     /// Keyboard focus itself never moves.
     pub(super) fn prepare_list_scrolls(&mut self, tree: &Tree, changes: &tansy_core::ChangeSet) {
-        if !self.list_scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
+        if !self.lists.scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
             for id in &changes.destroyed {
-                self.list_scrolls.remove(id);
+                self.lists.scrolls.remove(id);
                 self.focus.scroll_holds.remove(id);
             }
             for change in &changes.live {
                 // A `list` change may switch mode, axis or windowing, and a mounted
                 // list's child change is a structural edit: keyed anchoring takes over.
-                if change.list || (change.children && !self.windowed_lists.contains_key(&change.id))
+                if change.list || (change.children && !self.lists.windowed.contains_key(&change.id))
                 {
                     self.focus.scroll_holds.remove(&change.id);
                 }
-                if change.list && !self.lists.contains(&change.id) {
-                    self.list_scrolls.remove(&change.id);
+                if change.list && !self.lists.contains(change.id) {
+                    self.lists.scrolls.remove(&change.id);
                 }
             }
             for (id, _) in &changes.list_splices {
@@ -694,8 +736,8 @@ impl Renderer {
         self.a11y_dirty = true;
         for request in &changes.list_scrolls {
             let list = request.id;
-            debug_assert!(self.lists.contains(&list), "core accepts list targets only");
-            self.list_scrolls.insert(list, request.target);
+            debug_assert!(self.lists.contains(list), "core accepts list targets only");
+            self.lists.scrolls.insert(list, request.target);
             self.focus.scroll_holds.remove(&list);
             if list_row_of(tree, list, self.focus.reveal).is_some() {
                 self.focus.reveal = None;
@@ -720,8 +762,8 @@ impl Renderer {
     /// without travel hysteresis; a measured list holds an index or end request.
     fn apply_list_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
         let id = self.nodes.get(slot).id;
-        let target = if let Some(target) = self.list_scrolls.remove(&id) {
-            if let Some(state) = self.windowed_lists.get_mut(&id) {
+        let target = if let Some(target) = self.lists.scrolls.remove(&id) {
+            if let Some(state) = self.lists.windowed.get_mut(&id) {
                 state.last_posted = None;
             }
             if geometry.estimated {
@@ -756,12 +798,7 @@ impl Renderer {
         target: tansy_core::ScrollTarget,
     ) -> bool {
         let desired = self.scroll_destination(tree, slot, geometry, target);
-        let scroll = self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let scroll = list_scroll_mut(&mut self.nodes, slot);
         let before = scroll.logical_offset();
         scroll.place_logical(along(geometry.axis, desired));
         let moved = scroll.logical_offset() != before;
@@ -799,11 +836,8 @@ impl Renderer {
             tansy_core::ScrollTarget::Offset(offset) => offset.get(),
             tansy_core::ScrollTarget::End => (geometry.length - viewport).max(0.0),
             tansy_core::ScrollTarget::Index(request) => {
-                let index = self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
-                let windowed = self.windowed_lists.get(&id);
+                let index = self.list_indices.get(id);
+                let windowed = self.lists.windowed.get(&id);
                 let count = windowed.map_or_else(
                     || {
                         u32::try_from(index.row_count())
@@ -890,23 +924,14 @@ impl Renderer {
         view_position: f64,
     ) -> f64 {
         let viewport = f64::from(geometry.viewport);
-        let metadata = &props(live(tree, id))
-            .and_then(|props| props.list.as_deref())
-            .unwrap_or_else(|| unreachable!("realized list config"))
-            .row_metadata;
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let metadata = &list_config(live(tree, id)).row_metadata;
+        let index = self.list_indices.get_mut(id);
         super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
         let Some(mut sticky) = index.sticky.take() else {
             return natural;
         };
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
-        let windowed = self.windowed_lists.get(&id);
+        let index = self.list_indices.get(id);
+        let windowed = self.lists.windowed.get(&id);
         let scale = self.scale.unwrap_or(1.0);
         let padding_start = f64::from(geometry.start);
         let marker = sticky.index.active(row);
@@ -942,10 +967,7 @@ impl Renderer {
                 None => start,
             }
         };
-        self.list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"))
-            .sticky = Some(sticky);
+        self.list_indices.get_mut(id).sticky = Some(sticky);
         aligned
     }
 
@@ -959,17 +981,9 @@ impl Renderer {
     ) -> Option<NodeId> {
         let held =
             self.focus.scroll_holds.get(&id).and_then(|hold| {
-                let index = self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
-                let count = windowed.map_or_else(
-                    || {
-                        u32::try_from(index.row_count())
-                            .unwrap_or_else(|_| unreachable!("core row cap"))
-                    },
-                    |state| state.rows.count(),
-                );
+                let index = self.list_indices.get(id);
+                let count =
+                    windowed.map_or_else(|| row_u32(index.row_count()), |state| state.rows.count());
                 let last = count.checked_sub(1)?;
                 let row = LogicalRow(match hold {
                     super::focus::ScrollHold::Index(target) => target.row().min(last),
@@ -1010,7 +1024,7 @@ impl Renderer {
         if self.focus.scroll_holds.is_empty() {
             return;
         }
-        let windowed_lists = &self.windowed_lists;
+        let windowed_lists = &self.lists.windowed;
         self.focus.scroll_holds.retain(|id, hold| {
             windowed_lists.get(id).is_some_and(|state| {
                 let row = match hold {
@@ -1029,7 +1043,7 @@ impl Renderer {
     /// Logical index storage size for benchmark bounds, in O(1).
     #[cfg(feature = "test-support")]
     pub(crate) fn logical_chunks(&self, id: NodeId) -> Option<crate::headless::LogicalChunks> {
-        Some(self.windowed_lists.get(&id)?.rows.benchmark_chunks())
+        Some(self.lists.windowed.get(&id)?.rows.benchmark_chunks())
     }
 
     /// Index-space work of the latest scroll destination on this test thread.
@@ -1042,7 +1056,7 @@ impl Renderer {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn list_scroll_state(&self, id: NodeId) -> (bool, bool) {
         (
-            self.list_scrolls.contains_key(&id),
+            self.lists.scrolls.contains_key(&id),
             self.focus.scroll_holds.contains_key(&id),
         )
     }
@@ -1063,11 +1077,11 @@ impl Renderer {
         reverse: bool,
     ) -> Option<super::focus::PendingTraversal> {
         // Tab visits many nodes per keystroke; without windowed lists skip the walk up.
-        if self.windowed_lists.is_empty() {
+        if self.lists.windowed.is_empty() {
             return None;
         }
         while let Some(parent) = cursor.parent() {
-            if let Some(state) = self.windowed_lists.get(&parent.id())
+            if let Some(state) = self.lists.windowed.get(&parent.id())
                 && list_row_of(tree, parent.id(), self.focus.target).is_some()
                 && let Some(declaration) = tree.list_rows(parent.id())
             {
@@ -1116,7 +1130,8 @@ impl Renderer {
 
     /// A pending destination must still name a declared row in a laid-out list.
     pub(super) fn traversal_valid(&self, traversal: super::focus::PendingTraversal) -> bool {
-        self.windowed_lists
+        self.lists
+            .windowed
             .get(&traversal.list)
             .is_some_and(|state| traversal.index.0 < state.rows.count() && state.geometry.is_some())
     }
@@ -1126,7 +1141,7 @@ impl Renderer {
         &self,
         traversal: super::focus::PendingTraversal,
     ) -> Option<NodeId> {
-        let state = self.windowed_lists.get(&traversal.list)?;
+        let state = self.lists.windowed.get(&traversal.list)?;
         let slot = state.binding.slot(traversal.index)?;
         Some(
             state
@@ -1146,12 +1161,14 @@ impl Renderer {
             return;
         };
         let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
-        self.windowed_lists
+        self.lists
+            .windowed
             .get_mut(&traversal.list)
             .unwrap_or_else(|| unreachable!("pending traversal belongs to a windowed list"))
             .last_posted = None;
         let state = self
-            .windowed_lists
+            .lists
+            .windowed
             .get(&traversal.list)
             .unwrap_or_else(|| unreachable!("pending traversal belongs to a windowed list"));
         let start = row_start(&state.rows, traversal.index, geometry);
@@ -1182,7 +1199,7 @@ impl Renderer {
     /// anchoring, layout and focus reveals never change the preferred direction.
     pub(super) fn windowed_scrolled(&mut self, id: NodeId, delta: LogicalAxes) {
         self.focus.traversal = None;
-        if let Some(state) = self.windowed_lists.get_mut(&id) {
+        if let Some(state) = self.lists.windowed.get_mut(&id) {
             let delta = main_axis(delta, state.axis);
             if delta != 0.0 {
                 state.direction = if delta < 0.0 { 1 } else { -1 };
@@ -1193,7 +1210,7 @@ impl Renderer {
     /// Evaluates final frame geometry once, after paint's possible rehover layout.
     /// The caller defers delivery until the surface lease and frame have ended.
     pub(crate) fn list_requests(&mut self, tree: &Tree) -> Vec<tansy_core::Event> {
-        let mut lists: Vec<_> = self.windowed_lists.keys().copied().collect();
+        let mut lists: Vec<_> = self.lists.windowed.keys().copied().collect();
         lists.sort_unstable();
         let mut events = Vec::new();
         for id in lists {
@@ -1212,7 +1229,8 @@ impl Renderer {
             let focus_row = list_row_of(tree, id, self.focus.target);
             let drag_row = self.reorder_source(id);
             let state = self
-                .windowed_lists
+                .lists
+                .windowed
                 .get_mut(&id)
                 .unwrap_or_else(|| unreachable!("collected live windowed list"));
             let Some(geometry) =
@@ -1243,7 +1261,7 @@ impl Renderer {
                 .map(|traversal| traversal.index);
             let sticky = self
                 .list_indices
-                .get(&id)
+                .find(id)
                 .and_then(|index| index.sticky.as_ref())
                 .map(|state| &state.index);
             if let Some(range) =
@@ -1267,8 +1285,9 @@ impl Renderer {
             max_comparisons: counts.max_comparisons,
             prefix_walks: RowIndex::prefix_walks(),
             logical_prefix_queries: super::list_logical::prefix_queries(),
-            computations: ROW_COMPUTATIONS_PER_FRAME - self.row_work.remaining,
+            computations: ROW_COMPUTATIONS_PER_FRAME - self.lists.row_work.remaining,
             admitted: self
+                .lists
                 .row_work
                 .admitted
                 .values()
@@ -1282,13 +1301,10 @@ impl Renderer {
     /// protocol exposes it.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn estimate_list(&mut self, id: NodeId, estimate: f64) {
-        self.list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("test list exists"))
-            .estimate(estimate);
-        self.estimated_lists.insert(id);
-        self.list_presented.remove(&id);
-        self.list_restores.remove(&id);
+        self.list_indices.get_mut(id).estimate(estimate);
+        self.lists.estimated.insert(id);
+        self.lists.presented.remove(&id);
+        self.lists.restores.remove(&id);
     }
 
     /// Whether `id` is a list with a row index, which `estimate_list` requires.
@@ -1301,7 +1317,7 @@ impl Renderer {
     /// charged against its cap; `None` when `id` has no windowed state. O(1).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn remembered_bytes(&self, id: NodeId) -> Option<usize> {
-        Some(self.windowed_lists.get(&id)?.rows.remembered_bytes())
+        Some(self.lists.windowed.get(&id)?.rows.remembered_bytes())
     }
 
     /// Window state of list `id` after the latest frame; `None` when `id` has no
@@ -1313,12 +1329,12 @@ impl Renderer {
         id: NodeId,
     ) -> Option<crate::headless::ListWindow> {
         let slot = self.nodes.slot(id)?;
-        let index = self.list_indices.get(&id)?;
+        let index = self.list_indices.find(id)?;
         let estimated = matches!(index.mode, ExtentMode::Estimated(_));
         let candidates = if estimated {
             let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
             let offset = main_axis(self.list_offset(id), geometry.axis);
-            match self.windowed_lists.get(&id) {
+            match self.lists.windowed.get(&id) {
                 Some(state) => windowed_candidates(
                     state,
                     geometry,
@@ -1327,7 +1343,7 @@ impl Renderer {
                     index
                         .sticky_placement()
                         .and_then(|placement| placement.node),
-                    self.row_work.sticky_phase,
+                    self.lists.row_work.sticky_phase,
                 )
                 .len(),
                 None => self.measured_candidates(tree, id, geometry, offset).len(),
@@ -1343,7 +1359,7 @@ impl Renderer {
                 .count(),
             realized: self.nodes.get(slot).children.len(),
             candidates,
-            computations: self.measurement_work.list_measurements,
+            computations: self.lists.measurement_work.list_measurements,
         })
     }
 
@@ -1352,7 +1368,7 @@ impl Renderer {
         &mut self,
         changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
     ) {
-        if self.estimated_lists.is_empty() {
+        if self.lists.estimated.is_empty() {
             return;
         }
         let mut visited = HashSet::new();
@@ -1361,11 +1377,11 @@ impl Renderer {
             // or not, so paint-only edits keep off-window measurements without a
             // remembered copy of each measured node's style. Overlays becoming active
             // or inactive are native interaction changes, invalidated by `restyle_state`.
-            let children_changed = change.children && !self.lists.contains(&node.id());
+            let children_changed = change.children && !self.lists.contains(node.id());
             let hidden_changed = change.hidden
                 && !node
                     .parent()
-                    .is_some_and(|parent| self.lists.contains(&parent.id()));
+                    .is_some_and(|parent| self.lists.contains(parent.id()));
             if change.text
                 || children_changed
                 || hidden_changed
@@ -1384,16 +1400,16 @@ impl Renderer {
         mut node: NodeRef<'_>,
         visited: &mut HashSet<NodeId>,
     ) {
-        if self.estimated_lists.is_empty() {
+        if self.lists.estimated.is_empty() {
             return;
         }
         while visited.insert(node.id()) {
             #[cfg(any(test, feature = "test-support"))]
             {
-                self.measurement_work.measurement_ancestors += 1;
+                self.lists.measurement_work.measurement_ancestors += 1;
             }
             let Some(parent) = node.parent() else { break };
-            if let Some(index) = self.list_indices.get_mut(&parent.id()) {
+            if let Some(index) = self.list_indices.find_mut(parent.id()) {
                 if matches!(index.mode, ExtentMode::Estimated(_)) {
                     index.invalidate(node.id());
                 }
@@ -1419,15 +1435,15 @@ impl Renderer {
 
     /// Whether some estimated list holds `target`, so that its row can be pending.
     pub(super) fn in_estimated_list(&self, tree: &Tree, target: NodeId) -> bool {
-        !self.estimated_lists.is_empty()
+        !self.lists.estimated.is_empty()
             && std::iter::successors(live(tree, target).parent(), |node| node.parent())
-                .any(|node| self.estimated_lists.contains(&node.id()))
+                .any(|node| self.lists.estimated.contains(&node.id()))
     }
 
     pub(super) fn initialize_list_indices(&mut self, tree: &Tree) {
         for node in tree.nodes() {
             if props(node).is_some_and(|props| props.list.is_some()) {
-                self.lists.insert(node.id());
+                self.lists.declared.insert(node.id());
                 self.rebuild_list_index(node, false);
                 self.update_windowed(tree, node, &[]);
             }
@@ -1439,27 +1455,27 @@ impl Renderer {
     fn update_windowed(&mut self, tree: &Tree, node: NodeRef<'_>, splices: &[Splice]) {
         let config = props(node).and_then(|props| props.list.as_deref());
         let windowed = config.is_some_and(|config| config.windowed);
-        let was_windowed = self.windowed_configs.contains(&node.id());
+        let was_windowed = self.lists.windowed_configs.contains(&node.id());
         if windowed {
-            self.windowed_configs.insert(node.id());
+            self.lists.windowed_configs.insert(node.id());
         } else {
-            self.windowed_configs.remove(&node.id());
+            self.lists.windowed_configs.remove(&node.id());
         }
         if was_windowed != windowed {
             self.reset_list_offset(node.id());
         }
         let Some(config) = config.filter(|config| config.windowed) else {
-            if self.windowed_lists.remove(&node.id()).is_some() {
+            if self.lists.windowed.remove(&node.id()).is_some() {
                 self.reset_list_offset(node.id());
             }
             return;
         };
         // Fixed and measured logical rows mean different things, so switching discards
         // every remembered extent and the offset, as a toggle does.
-        if self.windowed_lists.get(&node.id()).is_some_and(|state| {
+        if self.lists.windowed.get(&node.id()).is_some_and(|state| {
             measured_extent(state.config.extent) != measured_extent(config.extent)
         }) {
-            self.windowed_lists.remove(&node.id());
+            self.lists.windowed.remove(&node.id());
         }
         let declaration = tree
             .list_rows(node.id())
@@ -1469,9 +1485,9 @@ impl Renderer {
             declaration.mounted(),
             node.children().map(NodeRef::id),
         ));
-        let fresh = !self.windowed_lists.contains_key(&node.id());
+        let fresh = !self.lists.windowed.contains_key(&node.id());
         let splices = if fresh { &[] } else { splices };
-        let mut state = self.windowed_lists.remove(&node.id()).unwrap_or_else(|| {
+        let mut state = self.lists.windowed.remove(&node.id()).unwrap_or_else(|| {
             self.reset_list_offset(node.id());
             Windowed::new(WindowedConfig::from(config), declaration.count())
         });
@@ -1497,7 +1513,7 @@ impl Renderer {
         let map = core_invariant(state.rows.splice_map(splices));
         let sticky = self
             .list_indices
-            .get_mut(&node.id())
+            .find_mut(node.id())
             .and_then(|index| index.sticky.as_mut())
             .map(|state| &mut state.index);
         let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map, sticky);
@@ -1536,12 +1552,12 @@ impl Renderer {
         }
         state.binding = binding;
         state.identities = identities;
-        self.windowed_lists.insert(node.id(), state);
+        self.lists.windowed.insert(node.id(), state);
     }
 
     fn reset_list_offset(&mut self, id: NodeId) {
-        self.list_restores.remove(&id);
-        self.list_presented.remove(&id);
+        self.lists.restores.remove(&id);
+        self.lists.presented.remove(&id);
         if let Some(scroll) = self
             .nodes
             .slot(id)
@@ -1580,16 +1596,17 @@ impl Renderer {
         self.counters.list_rebuilds += 1;
         let mut sticky = self
             .list_indices
-            .get_mut(&node.id())
+            .find_mut(node.id())
             .and_then(|index| index.sticky.take());
         if sticky.is_none()
-            && let Some(restore) = self.list_restores.get_mut(&node.id())
+            && let Some(restore) = self.lists.restores.get_mut(&node.id())
             && let PresentedRows::Snapshot(old) = &mut restore.old
         {
             sticky = old.sticky.take();
         }
-        let previous = self.list_indices.get(&node.id()).or_else(|| {
-            self.list_restores
+        let previous = self.list_indices.find(node.id()).or_else(|| {
+            self.lists
+                .restores
                 .get(&node.id())
                 .and_then(|restore| match &restore.old {
                     PresentedRows::Snapshot(index) => Some(index.as_ref()),
@@ -1604,12 +1621,10 @@ impl Renderer {
         } else {
             previous.map_or(mode, |index| index.mode)
         };
-        let axis = props(node)
-            .and_then(|props| props.list.as_deref())
-            .unwrap_or_else(|| unreachable!("list config"))
-            .axis;
+        let axis = list_config(node).axis;
         let compatible = self
-            .list_restores
+            .lists
+            .restores
             .get(&node.id())
             .is_none_or(|restore| restore.presented.configuration.axis == axis);
         let retained = previous.filter(|index| {
@@ -1619,18 +1634,13 @@ impl Renderer {
         });
         // One lookup per rebuild, not per row: the list's windowed state is fixed
         // while its children are read.
-        let windowed = self.windowed_lists.get(&node.id());
+        let windowed = self.lists.windowed.get(&node.id());
         let mut index = RowIndex::rebuild(
             node.children().enumerate().map(|(position, child)| {
                 self.counters.child_reads += 1;
                 let visible = !props(child).is_some_and(|props| props.hidden);
                 let logical = windowed.map_or_else(
-                    || {
-                        LogicalRow(
-                            u32::try_from(position)
-                                .unwrap_or_else(|_| unreachable!("core row cap")),
-                        )
-                    },
+                    || LogicalRow(row_u32(position)),
                     |state| bound_row(state, child.id()),
                 );
                 if let Some(sticky) = &mut sticky {
@@ -1642,18 +1652,15 @@ impl Renderer {
             retained,
         );
         if matches!(mode, ExtentMode::Estimated(_)) {
-            self.estimated_lists.insert(node.id());
+            self.lists.estimated.insert(node.id());
         } else {
-            self.estimated_lists.remove(&node.id());
+            self.lists.estimated.remove(&node.id());
         }
         index.sticky = sticky;
-        let metadata = &props(node)
-            .and_then(|props| props.list.as_deref())
-            .unwrap_or_else(|| unreachable!("list config"))
-            .row_metadata;
+        let metadata = &list_config(node).row_metadata;
         let mut sticky = index.sticky.take();
         super::list_sticky::StickyState::synchronize_visibility(&mut sticky, metadata, |row| {
-            self.windowed_lists.get(&node.id()).map_or_else(
+            self.lists.windowed.get(&node.id()).map_or_else(
                 || {
                     index
                         .logical_node(row)
@@ -1668,7 +1675,7 @@ impl Renderer {
     }
 
     pub(super) fn is_list(&self, slot: Slot) -> bool {
-        !self.lists.is_empty() && self.lists.contains(&self.nodes.get(slot).id)
+        !self.lists.is_empty() && self.lists.contains(self.nodes.get(slot).id)
     }
 
     pub(super) fn prepare_lists(
@@ -1685,7 +1692,7 @@ impl Renderer {
         }
         self.prepare_windowed_lists(tree, changes, live_changes);
         for &(change, node) in live_changes {
-            if !self.lists.contains(&change.id) {
+            if !self.lists.contains(change.id) {
                 continue;
             }
             // One rebuild per list per commit, from its final children: the core
@@ -1696,10 +1703,10 @@ impl Renderer {
                 || change.children
                 || self
                     .list_indices
-                    .get(&change.id)
+                    .find(change.id)
                     .is_none_or(|index| change.list && index.mode != list_mode(node));
             if !change.created
-                && !self.windowed_lists.contains_key(&change.id)
+                && !self.lists.windowed.contains_key(&change.id)
                 && (rebuild || change.list || change.style)
             {
                 // Only a child-list change can drop the anchor row from membership.
@@ -1713,14 +1720,15 @@ impl Renderer {
             if change.list
                 && !rebuild
                 && self
-                    .list_presented
+                    .lists
+                    .presented
                     .get(&change.id)
                     .is_some_and(|presented| {
                         props(node)
                             .and_then(|props| props.list.as_deref())
                             .is_some_and(|config| config.axis != presented.configuration.axis)
                     })
-                && let Some(index) = self.list_indices.get_mut(&change.id)
+                && let Some(index) = self.list_indices.find_mut(change.id)
                 && let ExtentMode::Estimated(estimate) = index.mode
             {
                 index.estimate(estimate);
@@ -1728,20 +1736,14 @@ impl Renderer {
             if rebuild {
                 self.rebuild_list_index(node, change.list);
             } else if change.list {
-                let metadata = &props(node)
-                    .and_then(|props| props.list.as_deref())
-                    .unwrap_or_else(|| unreachable!("list config"))
-                    .row_metadata;
-                let index = self
-                    .list_indices
-                    .get_mut(&node.id())
-                    .unwrap_or_else(|| unreachable!("list index"));
+                let metadata = &list_config(node).row_metadata;
+                let index = self.list_indices.get_mut(node.id());
                 let mut sticky = index.sticky.take();
                 super::list_sticky::StickyState::synchronize_visibility(
                     &mut sticky,
                     metadata,
                     |row| {
-                        self.windowed_lists.get(&node.id()).map_or_else(
+                        self.lists.windowed.get(&node.id()).map_or_else(
                             || {
                                 index
                                     .logical_node(row)
@@ -1797,20 +1799,15 @@ impl Renderer {
         for &(change, node) in live_changes {
             if change.created || change.list {
                 if props(node).is_some_and(|props| props.list.is_some()) {
-                    self.lists.insert(change.id);
+                    self.lists.declared.insert(change.id);
                     if !change.created
                         && let Some(slot) = self.nodes.slot(change.id)
                     {
                         self.release_former_children(tree, slot, node);
                     }
                 } else if change.list {
-                    self.windowed_lists.remove(&change.id);
-                    self.windowed_configs.remove(&change.id);
-                    self.lists.remove(&change.id);
-                    self.estimated_lists.remove(&change.id);
-                    self.list_indices.remove(&change.id);
-                    self.list_presented.remove(&change.id);
-                    self.list_restores.remove(&change.id);
+                    self.lists.forget(change.id);
+                    self.list_indices.remove(change.id);
                     if let Some(slot) = self.nodes.slot(change.id) {
                         // Normal layout must replace the fixed row dimensions and insets.
                         for row in self.nodes.get(slot).children.clone() {
@@ -1822,13 +1819,8 @@ impl Renderer {
             }
         }
         for id in &changes.destroyed {
-            self.windowed_configs.remove(id);
-            self.windowed_lists.remove(id);
-            self.lists.remove(id);
-            self.estimated_lists.remove(id);
-            self.list_indices.remove(id);
-            self.list_presented.remove(id);
-            self.list_restores.remove(id);
+            self.lists.forget(*id);
+            self.list_indices.remove(*id);
         }
         // After membership, so a request's list and a removed config are both known.
         self.prepare_list_scrolls(tree, changes);
@@ -1843,7 +1835,7 @@ impl Renderer {
         // Apps without windowed lists must not pay a per-change lookup on every commit
         // (a 5k first mount carries 5k changes). Only a creation or a list patch can
         // make a list windowed, and that is visible in the node's own props.
-        if self.windowed_configs.is_empty()
+        if self.lists.windowed_configs.is_empty()
             && !live_changes.iter().any(|&(change, node)| {
                 (change.created || change.list)
                     && props(node)
@@ -1874,12 +1866,12 @@ impl Renderer {
             .iter()
             .filter(|(change, _)| change.hidden)
             .filter_map(|(_, node)| node.parent().map(NodeRef::id))
-            .filter(|id| self.windowed_lists.contains_key(id))
+            .filter(|id| self.lists.windowed.contains_key(id))
             .collect();
         let retired: HashSet<_> = changes.retired_channels.iter().copied().collect();
         let mut updated = HashSet::new();
         for &(change, node) in live_changes {
-            if !self.lists.contains(&change.id) {
+            if !self.lists.contains(change.id) {
                 continue;
             }
             if change.created
@@ -1890,7 +1882,7 @@ impl Renderer {
             {
                 let splices = splice_sets.get(&change.id).map_or(&[][..], Vec::as_slice);
                 if change.list && retired.contains(&change.id) {
-                    self.windowed_lists.remove(&change.id);
+                    self.lists.windowed.remove(&change.id);
                 }
                 self.update_windowed(tree, node, splices);
                 updated.insert(change.id);
@@ -1964,29 +1956,23 @@ impl Renderer {
     /// fallback needs presented starts, so the presented index is copied once, in
     /// O(n). Amortized over the log, any other edit costs O(log n).
     fn record_visibility(&mut self, list: NodeId, row: NodeId, visible: bool) {
-        let index = self
-            .list_indices
-            .get(&list)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(list);
         let (previous, _) = index
             .row_info(row)
             .unwrap_or_else(|| unreachable!("a list's core children are indexed"));
-        let logical = self.windowed_lists.get(&list).map_or_else(
+        let logical = self.lists.windowed.get(&list).map_or_else(
             || {
-                LogicalRow(
-                    u32::try_from(
-                        index
-                            .core_position(row)
-                            .unwrap_or_else(|| unreachable!("indexed row")),
-                    )
-                    .unwrap_or_else(|_| unreachable!("core row cap")),
-                )
+                LogicalRow(row_u32(
+                    index
+                        .core_position(row)
+                        .unwrap_or_else(|| unreachable!("indexed row")),
+                ))
             },
             |state| bound_row(state, row),
         );
         if let Some(sticky) = self
             .list_indices
-            .get_mut(&list)
+            .find_mut(list)
             .and_then(|index| index.sticky.as_mut())
         {
             sticky.index.set_collapsed(logical, !visible);
@@ -1995,21 +1981,15 @@ impl Renderer {
         if previous == visible {
             return;
         }
-        if self.windowed_lists.contains_key(&list) {
+        if self.lists.windowed.contains_key(&list) {
             // The logical index already restored this visibility change in prepare.
-            self.list_indices
-                .get_mut(&list)
-                .unwrap_or_else(|| unreachable!("list index"))
-                .set_visible(row, visible);
+            self.list_indices.get_mut(list).set_visible(row, visible);
             return;
         }
         self.begin_restore(list, Change::GeometryOnly, false);
-        let index = self
-            .list_indices
-            .get_mut(&list)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get_mut(list);
         // A list never laid out has no restore, and a snapshot needs no undo log.
-        if let Some(restore) = self.list_restores.get_mut(&list)
+        if let Some(restore) = self.lists.restores.get_mut(&list)
             && let PresentedRows::Edited(edits) = &mut restore.old
         {
             // A hidden list can take edits for many commits; past one per row a copy
@@ -2033,17 +2013,17 @@ impl Renderer {
     /// presented one is moved out rather than copied. Lists never laid out show
     /// nothing to keep.
     fn begin_restore(&mut self, id: NodeId, change: Change, rebuild: bool) {
-        let Some(&presented) = self.list_presented.get(&id) else {
+        let Some(&presented) = self.lists.presented.get(&id) else {
             return;
         };
-        if let Some(restore) = self.list_restores.get_mut(&id) {
+        if let Some(restore) = self.lists.restores.get_mut(&id) {
             if matches!(change, Change::Structural) {
                 restore.change = Change::Structural;
             }
             if rebuild && let PresentedRows::Edited(edits) = &mut restore.old {
                 let mut index = self
                     .list_indices
-                    .remove(&id)
+                    .remove(id)
                     .unwrap_or_else(|| unreachable!("presented lists are indexed"));
                 undo(&mut index, edits);
                 restore.old = PresentedRows::Snapshot(Box::new(index));
@@ -2051,21 +2031,18 @@ impl Renderer {
             return;
         }
         let offset = main_axis(self.list_offset(id), presented.configuration.axis);
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("presented lists are indexed"));
+        let index = self.list_indices.get(id);
         let position = Position::capture(index, presented.geometry, offset);
         let old = if rebuild {
             PresentedRows::Snapshot(Box::new(
                 self.list_indices
-                    .remove(&id)
+                    .remove(id)
                     .unwrap_or_else(|| unreachable!("presented lists are indexed")),
             ))
         } else {
             PresentedRows::Edited(Vec::new())
         };
-        self.list_restores.insert(
+        self.lists.restores.insert(
             id,
             Restore {
                 position,
@@ -2099,10 +2076,7 @@ impl Renderer {
         offset: f64,
         shape: Shape,
     ) -> f64 {
-        let live = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("restored lists are indexed"));
+        let live = self.list_indices.get(id);
         if let Some(reset) = anchor::reset(
             Some(restore.presented.configuration),
             Some(current.configuration),
@@ -2191,8 +2165,8 @@ impl Renderer {
             if let Some(slot) = self.nodes.slot(id) {
                 slots.push(slot);
                 // Retires any list nested in the row; ids of other nodes have no entry.
-                if !self.placements.placed.is_empty() {
-                    self.placements.placed.remove(&id);
+                if !self.lists.placements.placed.is_empty() {
+                    self.lists.placements.placed.remove(&id);
                 }
                 // Stored children include nodes destroyed or moved by this commit.
                 let state = self.nodes.get(slot);
@@ -2307,22 +2281,22 @@ impl Renderer {
         window: &Window,
     ) {
         let initial: Vec<_> = lists.iter().map(|&slot| self.nodes.ticket(slot)).collect();
-        self.placements.begin_pass();
-        self.row_work.sticky_phase = self.estimated_lists.iter().any(|id| {
+        self.lists.placements.begin_pass();
+        self.lists.row_work.sticky_phase = self.lists.estimated.iter().any(|id| {
             props(live(tree, *id))
                 .and_then(|props| props.list.as_deref())
                 .is_some_and(|config| !config.row_metadata.is_empty())
         });
-        let phases = if self.estimated_lists.is_empty() {
+        let phases = if self.lists.estimated.is_empty() {
             1
-        } else if self.row_work.sticky_phase {
+        } else if self.lists.row_work.sticky_phase {
             5
         } else {
             4
         };
         let mut fixed_visited = HashSet::new();
         for phase in 0..phases {
-            self.row_phase = phase;
+            self.lists.row_phase = phase;
             lists = initial
                 .iter()
                 .filter_map(|&ticket| self.nodes.redeem(ticket))
@@ -2349,7 +2323,7 @@ impl Renderer {
                 }
                 // Rotate peers at each depth without allowing children ahead of discovery.
                 let mut start = 0;
-                while phase < 2 && !self.estimated_lists.is_empty() && start < lists.len() {
+                while phase < 2 && !self.lists.estimated.is_empty() && start < lists.len() {
                     let depth = self.list_depth(tree, lists[start]);
                     let end = start
                         + lists[start..]
@@ -2376,7 +2350,7 @@ impl Renderer {
                     }
                     if self.shown(tree, self.nodes.get(slot).id) {
                         let id = self.nodes.get(slot).id;
-                        if self.estimated_lists.contains(&id) || fixed_visited.insert(id) {
+                        if self.lists.estimated.contains(&id) || fixed_visited.insert(id) {
                             self.layout_list(tree, slot, scale, window);
                         }
                     } else {
@@ -2398,7 +2372,7 @@ impl Renderer {
             }
         }
         // Entries stay readable until the next pass clears them.
-        self.placements.in_pass = false;
+        self.lists.placements.in_pass = false;
     }
 
     fn list_depth(&self, tree: &Tree, slot: Slot) -> usize {
@@ -2443,19 +2417,17 @@ impl Renderer {
         let axis = config.axis;
         let extent = config.extent.get();
         let stride = extent + gap;
-        let index = self
-            .list_indices
-            .get(&self.nodes.get(slot).id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(self.nodes.get(slot).id);
         let count = self
-            .windowed_lists
+            .lists
+            .windowed
             .get(&state.id)
             .map_or_else(|| index.len(), |state| state.rows.visible_count() as usize);
         let length = (f64::from(start) + f64::from(end))
             + count_points(count) * extent
             + count_points(count.saturating_sub(1)) * gap;
         let estimated = matches!(index.mode, ExtentMode::Estimated(_));
-        let length = match (estimated, self.windowed_lists.get(&state.id)) {
+        let length = match (estimated, self.lists.windowed.get(&state.id)) {
             (true, Some(windowed)) => windowed.rows.total(gap, f64::from(start), f64::from(end)),
             (true, None) => index.total(gap, f64::from(start), f64::from(end)),
             (false, _) => length,
@@ -2491,18 +2463,12 @@ impl Renderer {
         let mut child = live(tree, target);
         while let Some(parent) = child.parent() {
             if let Some(slot) = self.nodes.slot(parent.id())
-                && let Some(index) = self.list_indices.get(&parent.id())
+                && let Some(index) = self.list_indices.find(parent.id())
             {
                 let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
                 let position = self.mounted_row_start(parent.id(), child.id(), index, geometry);
                 let extent = self.mounted_row_extent(parent.id(), child.id(), index, geometry);
-                let scroll = self
-                    .nodes
-                    .get(slot)
-                    .scroll
-                    .as_deref()
-                    .copied()
-                    .unwrap_or_else(|| unreachable!("lists scroll"));
+                let scroll = list_scroll(&self.nodes, slot);
                 let offset = if geometry.horizontal {
                     scroll.logical_offset().x
                 } else {
@@ -2535,7 +2501,7 @@ impl Renderer {
         index: &RowIndex,
         geometry: ListGeometry,
     ) -> f64 {
-        self.windowed_lists.get(&list).map_or_else(
+        self.lists.windowed.get(&list).map_or_else(
             || row_start(index, row, geometry),
             |state| row_start(&state.rows, bound_row(state, row), geometry),
         )
@@ -2550,7 +2516,7 @@ impl Renderer {
         index: &RowIndex,
         geometry: ListGeometry,
     ) -> f64 {
-        self.windowed_lists.get(&list).map_or_else(
+        self.lists.windowed.get(&list).map_or_else(
             || row_extent(index, row, geometry),
             |state| row_extent(&state.rows, bound_row(state, row), geometry),
         )
@@ -2559,10 +2525,7 @@ impl Renderer {
     /// Precise logical start and axis for a direct row crossing a list boundary.
     pub(super) fn logical_row_start(&self, tree: &Tree, list: Slot, row: Slot) -> (bool, f64) {
         let geometry = self.list_geometry(tree, list, self.scale.unwrap_or(1.0));
-        let index = self
-            .list_indices
-            .get(&self.nodes.get(list).id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(self.nodes.get(list).id);
         (
             geometry.horizontal,
             self.mounted_row_start(
@@ -2588,10 +2551,7 @@ impl Renderer {
         let Some(child) = list_row_of(tree, id, Some(target)) else {
             return;
         };
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         let start = self.mounted_row_start(id, child, index, geometry);
         let end = start + self.mounted_row_extent(id, child, index, geometry);
         let row = self.mounted_logical_row(id, child);
@@ -2600,12 +2560,7 @@ impl Renderer {
             ListReveal::Offset(desired) => desired,
             ListReveal::Pinned { .. } => current,
         };
-        let scroll = self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let scroll = list_scroll_mut(&mut self.nodes, slot);
         if scroll.consume(&mut along(geometry.axis, current - desired)) {
             self.animation.indicator_scrolled(id);
         }
@@ -2614,14 +2569,14 @@ impl Renderer {
     /// Logical row of mounted direct row `row` of list `list`: its binding in a
     /// windowed list, its core position otherwise (the row metadata's index space).
     fn mounted_logical_row(&self, list: NodeId, row: NodeId) -> LogicalRow {
-        self.windowed_lists.get(&list).map_or_else(
+        self.lists.windowed.get(&list).map_or_else(
             || {
                 let position = self
                     .list_indices
-                    .get(&list)
+                    .find(list)
                     .and_then(|index| index.core_position(row))
                     .unwrap_or_else(|| unreachable!("mounted rows are indexed"));
-                LogicalRow(u32::try_from(position).unwrap_or_else(|_| unreachable!("core row cap")))
+                LogicalRow(row_u32(position))
             },
             |state| bound_row(state, row),
         )
@@ -2682,25 +2637,16 @@ impl Renderer {
         let reveal_work = crate::headless::RevealWork::default();
         let viewport = f64::from(geometry.viewport);
         let natural = natural_reveal(start, end, current, viewport);
-        let metadata = &props(live(tree, id))
-            .and_then(|props| props.list.as_deref())
-            .unwrap_or_else(|| unreachable!("realized list config"))
-            .row_metadata;
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let metadata = &list_config(live(tree, id)).row_metadata;
+        let index = self.list_indices.get_mut(id);
         // A commit may have replaced the table since the last placement; synchronizing
         // here is the same identity check `update_sticky` repeats after the reveal.
         super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
         let Some(mut sticky) = index.sticky.take() else {
             return ListReveal::Offset(natural);
         };
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
-        let windowed = self.windowed_lists.get(&id);
+        let index = self.list_indices.get(id);
+        let windowed = self.lists.windowed.get(&id);
         let scale = self.scale.unwrap_or(1.0);
         let padding_start = f64::from(geometry.start);
         let marker = sticky.index.active(row);
@@ -2761,10 +2707,7 @@ impl Renderer {
                 }
             }
         };
-        self.list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"))
-            .sticky = Some(sticky);
+        self.list_indices.get_mut(id).sticky = Some(sticky);
         reveal
     }
 
@@ -2795,18 +2738,13 @@ impl Renderer {
             },
             configuration: Configuration {
                 axis,
-                mode: match self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"))
-                    .mode
-                {
+                mode: match self.list_indices.get(id).mode {
                     ExtentMode::Fixed(_) => Mode::Fixed,
                     ExtentMode::Estimated(_) => Mode::Measured,
                 },
             },
         };
-        if let Some(mut state) = self.windowed_lists.remove(&id) {
+        if let Some(mut state) = self.lists.windowed.remove(&id) {
             let offset = main_axis(self.list_offset(id), axis);
             let restored = state.geometry.map_or(offset, |old_geometry| {
                 let map = core_invariant(state.rows.splice_map(&[]));
@@ -2823,20 +2761,16 @@ impl Renderer {
             });
             self.place_windowed_offset(id, axis, &state.rows, presented.geometry, restored);
             state.geometry = Some(presented.geometry);
-            self.windowed_lists.insert(id, state);
+            self.lists.windowed.insert(id, state);
         }
         // Restore before clamping, so the old maximum never limits the anchored offset.
         let current = main_axis(self.list_offset(id), axis);
         let anchored = self
-            .list_restores
+            .lists
+            .restores
             .remove(&id)
             .map(|restore| self.restored_offset(id, &restore, presented, current, shape));
-        let scroll = self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let scroll = list_scroll_mut(&mut self.nodes, slot);
         let max = (length - f64::from(viewport)).max(0.0);
         scroll.clamp_logical(along(axis, max));
         if let Some(anchored) = anchored {
@@ -2848,8 +2782,8 @@ impl Renderer {
                 self.focus.revealed = None;
             }
         }
-        self.list_presented.insert(id, presented);
-        if !self.list_scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
+        self.lists.presented.insert(id, presented);
+        if !self.lists.scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
             self.apply_list_scroll(tree, slot, geometry);
         }
         self.reveal_list_row(tree, slot, geometry);
@@ -2861,7 +2795,7 @@ impl Renderer {
                 main_axis(self.list_offset(id), geometry.axis),
                 scale,
             );
-            if self.windowed_lists.contains_key(&id) {
+            if self.lists.windowed.contains_key(&id) {
                 self.layout_windowed_measured(tree, slot, geometry, window);
             } else {
                 self.layout_measured_list(tree, slot, geometry, window);
@@ -2888,13 +2822,7 @@ impl Renderer {
         scale: f32,
         window: &Window,
     ) {
-        let scroll = self
-            .nodes
-            .get(slot)
-            .scroll
-            .as_deref()
-            .copied()
-            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let scroll = list_scroll(&self.nodes, slot);
         let offset = if geometry.horizontal {
             scroll.logical_offset().x
         } else {
@@ -2904,10 +2832,10 @@ impl Renderer {
         self.update_sticky(tree, id, geometry, offset, scale);
         let sticky = self
             .list_indices
-            .get(&id)
+            .find(id)
             .is_some_and(|index| index.sticky.is_some());
         if sticky
-            && let Some(placed) = self.placements.placed.get(&id)
+            && let Some(placed) = self.lists.placements.placed.get(&id)
             && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
             && placed.inputs == inputs
         {
@@ -2932,10 +2860,11 @@ impl Renderer {
         let offset = main_axis(self.list_offset(id), geometry.axis);
         let sticky = self
             .list_indices
-            .get(&id)
+            .find(id)
             .is_some_and(|index| index.sticky.is_some());
         let fresh_admission = sticky
             && self
+                .lists
                 .row_work
                 .admitted
                 .get(&id)
@@ -2944,7 +2873,12 @@ impl Renderer {
             let mut desired = self.fixed_desired(id, geometry, offset, scale, MAX_ADMITTED_ROWS);
             // With room for both pins, every candidate fits: viewport-first
             // gathering would only repeat the same prefix queries and rows.
-            let already_admitted = self.row_work.admitted.get(&id).map_or(0, HashSet::len);
+            let already_admitted = self
+                .lists
+                .row_work
+                .admitted
+                .get(&id)
+                .map_or(0, HashSet::len);
             if desired.len() + already_admitted > MAX_ADMITTED_ROWS - 2 {
                 let mut visible_geometry = geometry;
                 visible_geometry.overscan = 0.0;
@@ -2963,7 +2897,7 @@ impl Renderer {
         }
         let pin = if sticky {
             self.list_indices
-                .get(&id)
+                .find(id)
                 .and_then(RowIndex::sticky_placement)
                 .and_then(|placement| placement.node)
         } else {
@@ -2975,6 +2909,7 @@ impl Renderer {
         // detach here. Writing its empty child list would dirty ordinary ancestors.
         if sticky && fresh_admission {
             let wanted = self
+                .lists
                 .row_work
                 .admitted
                 .get(&id)
@@ -2984,7 +2919,7 @@ impl Renderer {
             // and must build their own wanted set instead.
             #[cfg(test)]
             {
-                self.placements.reused_admissions += 1;
+                self.lists.placements.reused_admissions += 1;
                 assert_eq!(wanted.len(), desired.len());
                 assert!(desired.iter().all(|&(row, _)| wanted.contains(&row)));
             }
@@ -3010,14 +2945,14 @@ impl Renderer {
         }
         if let Some(state) = self
             .list_indices
-            .get_mut(&id)
+            .find_mut(id)
             .and_then(|index| index.sticky.as_mut())
             && let Some(placement) = state.placement.as_mut()
         {
             placement.ready = pin_ready;
         }
         if sticky && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
-            self.placements.placed.insert(
+            self.lists.placements.placed.insert(
                 id,
                 Placed {
                     inputs,
@@ -3045,10 +2980,7 @@ impl Renderer {
         sticky: bool,
         desired: &mut Vec<(NodeId, f32)>,
     ) {
-        let index = self
-            .list_indices
-            .get(&list)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(list);
         // A commit since the last frame may have detached or hidden the source; that
         // frame's revalidation ends the drag, and until then nothing is kept.
         let Some(position) = index.core_position(row) else {
@@ -3066,7 +2998,7 @@ impl Renderer {
         let start = self.mounted_row_start(list, row, index, geometry);
         // A sticky list releases what its admission set leaves out; a full admission
         // keeps the source out, and its preview is then a placeholder.
-        if sticky && !self.row_work.admit(list, row) {
+        if sticky && !self.lists.row_work.admit(list, row) {
             return;
         }
         desired.insert(at, (row, device_position(start, offset, scale)));
@@ -3082,10 +3014,7 @@ impl Renderer {
             }
             ancestor = node.parent();
         }
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get_mut(id);
         index.constrain(Constraints {
             axis: Some(geometry.axis),
             cross: list_cross(geometry).to_bits(),
@@ -3120,14 +3049,8 @@ impl Renderer {
         let scroll_hold = self.focus.scroll_holds.get(&id).copied();
         let held = match scroll_hold {
             Some(super::focus::ScrollHold::Index(target)) => {
-                let index = self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
-                // Core rows never exceed 2^24, so the conversion is exact.
-                let last = index.row_count().checked_sub(1).map(|last| {
-                    u32::try_from(last).unwrap_or_else(|_| unreachable!("core row cap"))
-                });
+                let index = self.list_indices.get(id);
+                let last = index.row_count().checked_sub(1).map(row_u32);
                 last.map(|last| {
                     let row = index
                         .logical_node(LogicalRow(target.row().min(last)))
@@ -3140,10 +3063,7 @@ impl Renderer {
             }
             Some(super::focus::ScrollHold::End) => None,
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
-                let index = self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
+                let index = self.list_indices.get(id);
                 debug_assert!(
                     index.row_info(row).is_some_and(|(visible, _)| visible),
                     "a revealable target's row is shown"
@@ -3155,11 +3075,8 @@ impl Renderer {
             }),
         };
         let keeps_end = scroll_hold == Some(super::focus::ScrollHold::End);
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
-        if self.row_phase == 0 {
+        let index = self.list_indices.get_mut(id);
+        if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
         }
         let position = Position::capture(index, anchor_geometry, offset);
@@ -3170,26 +3087,22 @@ impl Renderer {
         let mut measured_any = false;
         let mut processed = HashSet::with_capacity(candidates.len());
         while let Some((row_id, priority)) = candidates.pop_front() {
-            if priority != self.row_phase || !processed.insert(row_id) {
+            if priority != self.lists.row_phase || !processed.insert(row_id) {
                 continue;
             }
             let previous_extent = self
                 .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"))
+                .get(id)
                 .row_info(row_id)
                 .unwrap_or_else(|| unreachable!("indexed row"))
                 .1;
-            if !self.row_work.admit(id, row_id) {
+            if !self.lists.row_work.admit(id, row_id) {
                 break;
             }
-            let row_props = props(live(tree, row_id)).unwrap_or_else(|| unreachable!("row props"));
+            let row_props = row_props(tree, row_id);
             let effective = super::overlay::effective(row_props, self.activity(row_id, row_props));
             let cross = row_cross(geometry, &effective, window.scale_factor());
-            let index = self
-                .list_indices
-                .get_mut(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
+            let index = self.list_indices.get_mut(id);
             let needs_measurement = index.needs_measurement(row_id, cross, self.measurement_frame);
             let valid = index.measured(row_id);
             let existing = self.nodes.slot(row_id);
@@ -3197,31 +3110,27 @@ impl Renderer {
             if !needs_measurement && (!valid || !dirty) {
                 continue;
             }
-            if !self.row_work.take() {
+            if !self.lists.row_work.take() {
                 continue;
             }
             #[cfg(test)]
             {
-                self.row_work.computations.push(row_id);
+                self.lists.row_work.computations.push(row_id);
             }
             let row = self.realize_row(tree, row_id, slot);
             self.convert_styles(tree, window.scale_factor());
             if needs_measurement {
                 self.list_indices
-                    .get_mut(&id)
-                    .unwrap_or_else(|| unreachable!("list index"))
+                    .get_mut(id)
                     .attempted(row_id, self.measurement_frame);
                 let measured = self
                     .layout_row(tree, row, RowLayout::Measure, geometry, window)
                     .unwrap_or_else(|| unreachable!("intrinsic extent"));
-                let index = self
-                    .list_indices
-                    .get_mut(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
+                let index = self.list_indices.get_mut(id);
                 index.intrinsic_layouts += 1;
                 #[cfg(any(test, feature = "test-support"))]
                 {
-                    self.measurement_work.list_measurements += 1;
+                    self.lists.measurement_work.list_measurements += 1;
                 }
                 if !index.accept_measurement(row_id, measured) {
                     // A row realized by an earlier pass is still linked in the window;
@@ -3249,12 +3158,7 @@ impl Renderer {
                 } else {
                     position.measured_offset(index, anchor_geometry, old_extent)
                 };
-                let scroll = self
-                    .nodes
-                    .get_mut(slot)
-                    .scroll
-                    .as_mut()
-                    .unwrap_or_else(|| unreachable!("lists scroll"));
+                let scroll = list_scroll_mut(&mut self.nodes, slot);
                 scroll.clamp_logical(along(
                     axis,
                     (length - f64::from(geometry.viewport)).max(0.0),
@@ -3267,8 +3171,7 @@ impl Renderer {
             } else {
                 let extent = self
                     .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"))
+                    .get(id)
                     .row_info(row_id)
                     .unwrap_or_else(|| unreachable!("indexed row"))
                     .1;
@@ -3286,15 +3189,11 @@ impl Renderer {
             }
         }
         if measured_any && self.focus.scroll_holds.contains_key(&id) {
-            let length = self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"))
-                .total(
-                    geometry.gap,
-                    f64::from(geometry.start),
-                    f64::from(geometry.end),
-                );
+            let length = self.list_indices.get(id).total(
+                geometry.gap,
+                f64::from(geometry.start),
+                f64::from(geometry.end),
+            );
             self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
         }
         self.place_measured_window(tree, slot, geometry, window);
@@ -3318,13 +3217,14 @@ impl Renderer {
     ) {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
-        if self.row_phase > 0
+        if self.lists.row_phase > 0
             && self
                 .list_indices
-                .get(&id)
+                .find(id)
                 .is_some_and(|index| index.sticky.is_some())
             && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
             && self
+                .lists
                 .placements
                 .placed
                 .get(&id)
@@ -3357,7 +3257,8 @@ impl Renderer {
         let offset = main_axis(self.list_offset(id), axis);
         self.constrain_list(tree, id, geometry, window);
         let mut state = self
-            .windowed_lists
+            .lists
+            .windowed
             .remove(&id)
             .unwrap_or_else(|| unreachable!("measured windowed list state"));
         // A settling programmatic scroll, mounted or not, or else a reveal, pending or
@@ -3381,11 +3282,8 @@ impl Renderer {
             }),
         };
         let keeps_end = scroll_hold == Some(super::focus::ScrollHold::End);
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
-        if self.row_phase == 0 {
+        let index = self.list_indices.get_mut(id);
+        if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
         }
         let position = Position::capture(&state.rows, anchor_geometry, offset);
@@ -3401,30 +3299,26 @@ impl Renderer {
             offset,
             self.measurement_destination(tree, id, Some(&state)),
             self.list_indices
-                .get(&id)
+                .find(id)
                 .and_then(RowIndex::sticky_placement)
                 .and_then(|placement| placement.node),
-            self.row_work.sticky_phase,
+            self.lists.row_work.sticky_phase,
         );
         let mut measured = Vec::new();
         let mut processed = HashSet::with_capacity(candidates.len());
         for candidate in candidates {
-            if candidate.priority != self.row_phase || !processed.insert(candidate.id) {
+            if candidate.priority != self.lists.row_phase || !processed.insert(candidate.id) {
                 continue;
             }
-            if !self.row_work.admit(id, candidate.id) {
+            if !self.lists.row_work.admit(id, candidate.id) {
                 break;
             }
-            let row_props =
-                props(live(tree, candidate.id)).unwrap_or_else(|| unreachable!("row props"));
+            let row_props = row_props(tree, candidate.id);
             let effective =
                 super::overlay::effective(row_props, self.activity(candidate.id, row_props));
             let cross = row_cross(geometry, &effective, window.scale_factor());
             let remembered = core_invariant(state.rows.row_info(candidate.row)).remembered;
-            let index = self
-                .list_indices
-                .get_mut(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
+            let index = self.list_indices.get_mut(id);
             if !remembered {
                 index.invalidate(candidate.id);
             }
@@ -3436,31 +3330,27 @@ impl Renderer {
             if !needs_measurement && (!valid || !dirty) {
                 continue;
             }
-            if !self.row_work.take() {
+            if !self.lists.row_work.take() {
                 continue;
             }
             #[cfg(test)]
             {
-                self.row_work.computations.push(candidate.id);
+                self.lists.row_work.computations.push(candidate.id);
             }
             let row = self.realize_row(tree, candidate.id, slot);
             self.convert_styles(tree, window.scale_factor());
             if needs_measurement {
                 self.list_indices
-                    .get_mut(&id)
-                    .unwrap_or_else(|| unreachable!("list index"))
+                    .get_mut(id)
                     .attempted(candidate.id, self.measurement_frame);
                 let extent = self
                     .layout_row(tree, row, RowLayout::Measure, geometry, window)
                     .unwrap_or_else(|| unreachable!("intrinsic extent"));
-                let index = self
-                    .list_indices
-                    .get_mut(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
+                let index = self.list_indices.get_mut(id);
                 index.intrinsic_layouts += 1;
                 #[cfg(any(test, feature = "test-support"))]
                 {
-                    self.measurement_work.list_measurements += 1;
+                    self.lists.measurement_work.list_measurements += 1;
                 }
                 if index.accept_measurement(candidate.id, extent) {
                     measured.push((candidate.row, extent));
@@ -3520,7 +3410,7 @@ impl Renderer {
             f64::from(geometry.start),
             f64::from(geometry.end),
         );
-        self.windowed_lists.insert(id, state);
+        self.lists.windowed.insert(id, state);
         if !measured.is_empty() {
             self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
         }
@@ -3543,7 +3433,8 @@ impl Renderer {
     /// O(lists) when under budget and one O(C) eviction per list it trims otherwise.
     fn enforce_surface_cap(&mut self, active: usize) {
         let held: usize = self
-            .windowed_lists
+            .lists
+            .windowed
             .values()
             .map(|other| other.rows.remembered_bytes())
             .sum();
@@ -3551,11 +3442,12 @@ impl Renderer {
         if excess == 0 {
             return;
         }
-        let mut lists: Vec<_> = self.windowed_lists.keys().copied().collect();
+        let mut lists: Vec<_> = self.lists.windowed.keys().copied().collect();
         lists.sort_unstable();
         for id in lists {
             let other = self
-                .windowed_lists
+                .lists
+                .windowed
                 .get_mut(&id)
                 .unwrap_or_else(|| unreachable!("collected windowed list"));
             let bytes = other.rows.remembered_bytes();
@@ -3564,7 +3456,7 @@ impl Renderer {
                 .enforce_cap(other.leading, bytes.saturating_sub(excess));
             if freed > 0 {
                 // Eviction can change prefixes without changing the mounted index.
-                self.placements.placed.remove(&id);
+                self.lists.placements.placed.remove(&id);
             }
             excess = excess.saturating_sub(freed);
             if excess == 0 {
@@ -3587,9 +3479,9 @@ impl Renderer {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
         let inputs = self.placement_inputs(tree, id, geometry, offset);
-        if self.placements.placed.get(&id).is_some_and(|placed| {
+        if self.lists.placements.placed.get(&id).is_some_and(|placed| {
             Some(placed.inputs) == inputs
-                && (self.row_phase < self.row_work.final_phase() || placed.settled)
+                && (self.lists.row_phase < self.lists.row_work.final_phase() || placed.settled)
         }) {
             #[cfg(test)]
             self.verify_skipped_placement(tree, slot, geometry, window);
@@ -3598,7 +3490,8 @@ impl Renderer {
         let settled = self.place_windowed_rows(tree, slot, geometry, offset, window);
         self.invalidate_placements(|_| slot);
         if let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
-            self.placements
+            self.lists
+                .placements
                 .placed
                 .insert(id, Placed { inputs, settled });
         }
@@ -3618,28 +3511,26 @@ impl Renderer {
     ) -> bool {
         let id = self.nodes.get(slot).id;
         let state = self
-            .windowed_lists
+            .lists
+            .windowed
             .get(&id)
             .unwrap_or_else(|| unreachable!("measured windowed list state"));
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         let candidates = windowed_candidates(
             state,
             geometry,
             offset,
             self.measurement_destination(tree, id, Some(state)),
             self.list_indices
-                .get(&id)
+                .find(id)
                 .and_then(RowIndex::sticky_placement)
                 .and_then(|placement| placement.node),
-            self.row_work.sticky_phase,
+            self.lists.row_work.sticky_phase,
         );
         let mut ready = Vec::new();
         let mut settled = true;
         for candidate in candidates {
-            if !self.row_work.admit(id, candidate.id) {
+            if !self.lists.row_work.admit(id, candidate.id) {
                 continue;
             }
             let info = core_invariant(state.rows.row_info(candidate.row));
@@ -3655,7 +3546,7 @@ impl Renderer {
                 });
             } else {
                 settled = false;
-                if self.row_phase == self.row_work.final_phase() {
+                if self.lists.row_phase == self.lists.row_work.final_phase() {
                     self.measurement_pending = true;
                 }
             }
@@ -3680,6 +3571,7 @@ impl Renderer {
         offset: f64,
     ) -> Vec<(NodeId, u8)> {
         let bounded = self
+            .lists
             .row_work
             .admitted
             .get(&id)
@@ -3688,20 +3580,17 @@ impl Renderer {
             return self.measured_candidates(tree, id, geometry, offset);
         }
         let key = window_key(
-            self.row_work.sticky_phase,
+            self.lists.row_work.sticky_phase,
             tree,
             id,
             geometry,
             offset,
             self.measurement_destination(tree, id, None),
             self.list_indices
-                .get(&id)
+                .find(id)
                 .and_then(RowIndex::sticky_placement),
         );
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         if let Some(cached) = index.cached_window(key) {
             #[cfg(test)]
             {
@@ -3715,8 +3604,7 @@ impl Renderer {
         }
         let candidates = self.measured_candidates(tree, id, geometry, offset);
         self.list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"))
+            .get_mut(id)
             .cache_window(key, candidates.clone());
         candidates
     }
@@ -3731,10 +3619,7 @@ impl Renderer {
         geometry: ListGeometry,
         offset: f64,
     ) -> Vec<(NodeId, u8)> {
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         #[cfg(test)]
         let walks = RowIndex::prefix_walks();
         let candidates = self.candidate_order(tree, id, index, geometry, offset);
@@ -3746,7 +3631,7 @@ impl Renderer {
                 .sticky_placement()
                 .and_then(|placement| placement.node),
             self.measurement_destination(tree, id, None),
-            self.row_work.sticky_phase,
+            self.lists.row_work.sticky_phase,
         )
     }
 
@@ -3769,6 +3654,7 @@ impl Renderer {
         let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
         let center = anchor.or_else(|| index.select(bounds.start));
         if let Some(admitted) = self
+            .lists
             .row_work
             .admitted
             .get(&id)
@@ -3848,9 +3734,9 @@ impl Renderer {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
         let inputs = self.placement_inputs(tree, id, geometry, offset);
-        let unchanged = self.placements.placed.get(&id).is_some_and(|placed| {
+        let unchanged = self.lists.placements.placed.get(&id).is_some_and(|placed| {
             Some(placed.inputs) == inputs
-                && (self.row_phase < self.row_work.final_phase() || placed.settled)
+                && (self.lists.row_phase < self.lists.row_work.final_phase() || placed.settled)
         });
         if unchanged {
             #[cfg(test)]
@@ -3862,12 +3748,13 @@ impl Renderer {
         // Recorded after the invalidation, so the next phase compares against this state.
         match self.placement_inputs(tree, id, geometry, offset) {
             Some(inputs) => {
-                self.placements
+                self.lists
+                    .placements
                     .placed
                     .insert(id, Placed { inputs, settled });
             }
             None => {
-                self.placements.placed.remove(&id);
+                self.lists.placements.placed.remove(&id);
             }
         }
     }
@@ -3882,6 +3769,7 @@ impl Renderer {
         offset: f64,
     ) -> Option<PlacementInputs> {
         if self
+            .lists
             .row_work
             .admitted
             .get(&id)
@@ -3889,21 +3777,18 @@ impl Renderer {
         {
             return None;
         }
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         Some(PlacementInputs {
             revision: index.revision(),
             key: window_key(
-                self.row_work.sticky_phase,
+                self.lists.row_work.sticky_phase,
                 tree,
                 id,
                 geometry,
                 offset,
                 self.focus.reveal,
                 self.list_indices
-                    .get(&id)
+                    .find(id)
                     .and_then(RowIndex::sticky_placement),
             ),
             geometry: geometry.bits(),
@@ -3915,25 +3800,26 @@ impl Renderer {
     /// every entry is dropped. O(1) per list on the enclosing chain; the chain itself
     /// is walked once per list per pass.
     fn invalidate_placements(&mut self, list: impl FnOnce(&Self) -> Slot) {
-        if self.placements.placed.is_empty() {
+        if self.lists.placements.placed.is_empty() {
             return;
         }
-        if !self.placements.in_pass {
-            self.placements.placed.clear();
+        if !self.lists.placements.in_pass {
+            self.lists.placements.placed.clear();
             return;
         }
         let mut current = self.nodes.get(list(self)).id;
         loop {
-            self.placements.placed.remove(&current);
+            self.lists.placements.placed.remove(&current);
             // A lone list's own row work ends here, at one map operation.
-            if self.placements.placed.is_empty() {
+            if self.lists.placements.placed.is_empty() {
                 return;
             }
-            let enclosing = if let Some(&enclosing) = self.placements.enclosing.get(&current) {
+            let enclosing = if let Some(&enclosing) = self.lists.placements.enclosing.get(&current)
+            {
                 enclosing
             } else {
                 let enclosing = self.enclosing_list(current);
-                self.placements.enclosing.insert(current, enclosing);
+                self.lists.placements.enclosing.insert(current, enclosing);
                 enclosing
             };
             match enclosing {
@@ -3979,13 +3865,10 @@ impl Renderer {
         let mut ready = Vec::new();
         let mut settled = true;
         for (row_id, _) in candidates {
-            if !self.row_work.admit(id, row_id) {
+            if !self.lists.row_work.admit(id, row_id) {
                 continue;
             }
-            let index = self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
+            let index = self.list_indices.get(id);
             let row = self.nodes.slot(row_id);
             if index.measured(row_id)
                 && row.is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout))
@@ -3997,7 +3880,7 @@ impl Renderer {
                 });
             } else {
                 settled = false;
-                if self.row_phase == self.row_work.final_phase() {
+                if self.lists.row_phase == self.lists.row_work.final_phase() {
                     self.measurement_pending = true;
                 }
             }
@@ -4036,10 +3919,7 @@ impl Renderer {
         if self.layout.dirty(self.nodes.get(slot).layout) {
             return;
         }
-        let index = self
-            .list_indices
-            .get(&list)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(list);
         // A commit since the last frame may have detached or hidden the source; that
         // frame's revalidation ends the drag, and until then nothing is kept.
         if index.core_position(row).is_none()
@@ -4048,7 +3928,7 @@ impl Renderer {
         {
             return;
         }
-        if let Some(state) = self.windowed_lists.get(&list)
+        if let Some(state) = self.lists.windowed.get(&list)
             && !core_invariant(state.rows.row_info(bound_row(state, row))).remembered
         {
             return;
@@ -4056,7 +3936,7 @@ impl Renderer {
         let start = self.mounted_row_start(list, row, index, geometry);
         let extent = self.mounted_row_extent(list, row, index, geometry);
         // A full admission keeps the source out; its preview is then a placeholder.
-        if !self.row_work.admit(list, row) {
+        if !self.lists.row_work.admit(list, row) {
             return;
         }
         ready.push(MeasuredPlacement { row, start, extent });
@@ -4081,7 +3961,7 @@ impl Renderer {
         for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
             if !wanted.contains(&self.nodes.get(row).id) {
                 settled = false;
-                if self.row_phase == self.row_work.final_phase() {
+                if self.lists.row_phase == self.lists.row_work.final_phase() {
                     self.release_row(tree, row);
                 } else {
                     self.nodes.get_mut(slot).children.push(row);
@@ -4094,8 +3974,7 @@ impl Renderer {
                 .nodes
                 .slot(placement.row)
                 .unwrap_or_else(|| unreachable!("ready island exists"));
-            let row_props =
-                props(live(tree, placement.row)).unwrap_or_else(|| unreachable!("row props"));
+            let row_props = row_props(tree, placement.row);
             let effective =
                 super::overlay::effective(row_props, self.activity(placement.row, row_props));
             let local = ListGeometry {
@@ -4151,7 +4030,7 @@ impl Renderer {
         let capacity = buffers.capacity();
         let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
         let state = self.nodes.get(slot);
-        if let Some(logical) = self.windowed_lists.get(&state.id) {
+        if let Some(logical) = self.lists.windowed.get(&state.id) {
             let visible =
                 self.accessible_windowed_rows(tree, state.id, logical, geometry, focused, buffers);
             test_count!(buffers.growths, usize::from(buffers.capacity() > capacity));
@@ -4169,12 +4048,12 @@ impl Renderer {
         list: NodeId,
         row: LogicalRow,
     ) -> Option<(Slot, super::list_sticky::StickyPlacement)> {
-        let state = self.windowed_lists.get(&list)?;
+        let state = self.lists.windowed.get(&list)?;
         if state.binding.is_mounted(row) || !state.rows.row_info(row).is_ok_and(|info| info.visible)
         {
             return None;
         }
-        let pin = self.list_indices.get(&list)?.sticky_placement()?;
+        let pin = self.list_indices.find(list)?.sticky_placement()?;
         (pin.row == row && pin.node.is_none()).then(|| {
             (
                 self.nodes
@@ -4189,11 +4068,8 @@ impl Renderer {
     pub(super) fn section_accessibility(&self, slot: Slot) -> super::a11y::lists::SectionRows<'_> {
         let id = self.nodes.get(slot).id;
         super::a11y::lists::SectionRows {
-            index: self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index")),
-            logical: self.windowed_lists.get(&id).map(|state| &state.rows),
+            index: self.list_indices.get(id),
+            logical: self.lists.windowed.get(&id).map(|state| &state.rows),
         }
     }
 
@@ -4207,10 +4083,7 @@ impl Renderer {
     ) -> usize {
         let scale = self.scale.unwrap_or(1.0);
         let state = self.nodes.get(slot);
-        let index = self
-            .list_indices
-            .get(&state.id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(state.id);
         let offset = main_axis(self.list_offset(state.id), geometry.axis);
         // `layout_list` realizes a run of consecutive visible ranks in order, so one
         // rank query places the whole window.
@@ -4272,7 +4145,7 @@ impl Renderer {
                 });
                 return;
             }
-            let row_props = props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+            let row_props = row_props(tree, id);
             let effective = super::overlay::effective(row_props, self.activity(id, row_props));
             let row_geometry = ListGeometry {
                 extent: row_extent(index, id, geometry),
@@ -4366,8 +4239,7 @@ impl Renderer {
             let (id, layout) = if let Some(id) = mounted {
                 let layout = self.nodes.slot(id).map_or_else(
                     || {
-                        let row_props =
-                            props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+                        let row_props = row_props(tree, id);
                         let effective =
                             super::overlay::effective(row_props, self.activity(id, row_props));
                         RowGeometry::Estimated(geometry.row_placement(&effective, position, scale))
@@ -4406,16 +4278,13 @@ impl Renderer {
         if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
             return;
         }
-        let (start, extent) = if let Some(logical) = self.windowed_lists.get(&list) {
+        let (start, extent) = if let Some(logical) = self.lists.windowed.get(&list) {
             (
                 row_start(&logical.rows, row, geometry),
                 row_extent(&logical.rows, row, geometry),
             )
         } else {
-            let index = self
-                .list_indices
-                .get(&list)
-                .unwrap_or_else(|| unreachable!("laid-out list index"));
+            let index = self.list_indices.get(list);
             let node = index
                 .logical_node(row)
                 .unwrap_or_else(|| unreachable!("bounded selection row"));
@@ -4430,12 +4299,7 @@ impl Renderer {
                 ListReveal::Offset(desired) => desired,
                 ListReveal::Pinned { .. } => current,
             };
-        if self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"))
+        if list_scroll_mut(&mut self.nodes, slot)
             .consume(&mut along(geometry.axis, current - desired))
         {
             self.animation.indicator_scrolled(list);
@@ -4458,12 +4322,7 @@ impl Renderer {
             "pagedown" => current + f64::from(geometry.viewport),
             _ => return,
         };
-        if self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"))
+        if list_scroll_mut(&mut self.nodes, slot)
             .consume(&mut along(geometry.axis, current - desired))
         {
             self.animation.indicator_scrolled(list);
@@ -4482,7 +4341,7 @@ impl Renderer {
         let Some(slot) = self.nodes.slot(list) else {
             return false;
         };
-        let Some(logical) = self.windowed_lists.get(&list) else {
+        let Some(logical) = self.lists.windowed.get(&list) else {
             return false;
         };
         if logical.binding.is_mounted(row)
@@ -4501,12 +4360,7 @@ impl Renderer {
             ListReveal::Offset(desired) => desired,
             ListReveal::Pinned { .. } => current,
         };
-        let scroll = self
-            .nodes
-            .get_mut(slot)
-            .scroll
-            .as_deref_mut()
-            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let scroll = list_scroll_mut(&mut self.nodes, slot);
         let mut delta = along(geometry.axis, current - desired);
         if scroll.consume(&mut delta) {
             self.animation.indicator_scrolled(list);
@@ -4535,7 +4389,7 @@ impl Renderer {
         let scale = window.scale_factor();
         let id = self.nodes.get(row).id;
         let row_state = self.nodes.get(row);
-        let row_props = props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+        let row_props = row_props(tree, id);
         let effective = super::overlay::effective(row_props, self.activity(id, row_props));
         let mut row_style = layout::container_style(
             &effective,
@@ -5198,14 +5052,11 @@ impl Renderer {
             overscan,
             ..
         } = geometry;
-        if let Some(state) = self.windowed_lists.get(&id) {
+        if let Some(state) = self.lists.windowed.get(&id) {
             windowed_desired(state, geometry, offset, scale, limit)
         } else {
             let (first, last) = geometry.rank_span(offset, overscan);
-            let index = self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
+            let index = self.list_indices.get(id);
             let mut desired = Vec::new();
             // Finite nonnegative ranks are bounded by the number of core children.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -5235,10 +5086,10 @@ impl Renderer {
         offset: f64,
         scale: f32,
     ) {
-        if let Some(placed) = self.placements.placed.get(&id)
+        if let Some(placed) = self.lists.placements.placed.get(&id)
             && self
                 .list_indices
-                .get(&id)
+                .find(id)
                 .is_some_and(|index| index.sticky.is_some())
             && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
             && placed.inputs == inputs
@@ -5261,14 +5112,8 @@ impl Renderer {
         offset: f64,
         scale: f32,
     ) {
-        let metadata = &props(live(tree, id))
-            .and_then(|props| props.list.as_deref())
-            .unwrap_or_else(|| unreachable!("realized list config"))
-            .row_metadata;
-        let index = self
-            .list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let metadata = &list_config(live(tree, id)).row_metadata;
+        let index = self.list_indices.get_mut(id);
         super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
         let Some(mut state) = index.sticky.take() else {
             return;
@@ -5277,7 +5122,7 @@ impl Renderer {
         state.placement = sticky_placement(
             &mut state.index,
             index,
-            self.windowed_lists.get(&id),
+            self.lists.windowed.get(&id),
             geometry,
             offset,
             scale,
@@ -5285,8 +5130,7 @@ impl Renderer {
         if let Some(placement) = state.placement.as_mut()
             && let Some(node) = placement.node
         {
-            let row_props =
-                props(live(tree, node)).unwrap_or_else(|| unreachable!("list row props"));
+            let row_props = row_props(tree, node);
             let effective = super::overlay::effective(row_props, self.activity(node, row_props));
             let (before, after) = effective.margin.map_or((0.0, 0.0), |margin| {
                 if geometry.horizontal {
@@ -5310,24 +5154,18 @@ impl Renderer {
                 current.ready = previous.ready;
             }
         }
-        self.list_indices
-            .get_mut(&id)
-            .unwrap_or_else(|| unreachable!("list index"))
-            .sticky = Some(state);
+        self.list_indices.get_mut(id).sticky = Some(state);
     }
 
     /// A measured pin is ready only after its ordinary budgeted layout succeeds.
     fn refresh_measured_sticky(&mut self, id: NodeId) {
         let ready = self
             .list_indices
-            .get(&id)
+            .find(id)
             .and_then(RowIndex::sticky_placement)
             .and_then(|placement| placement.node)
             .is_some_and(|node| {
-                let index = self
-                    .list_indices
-                    .get(&id)
-                    .unwrap_or_else(|| unreachable!("list index"));
+                let index = self.list_indices.get(id);
                 index.measured(node)
                     && self
                         .nodes
@@ -5341,7 +5179,7 @@ impl Renderer {
             });
         if let Some(placement) = self
             .list_indices
-            .get_mut(&id)
+            .find_mut(id)
             .and_then(|index| index.sticky.as_mut())
             .and_then(|state| state.placement.as_mut())
         {
@@ -5358,10 +5196,7 @@ impl Renderer {
         scale: f32,
         desired: Vec<(NodeId, f32)>,
     ) -> Vec<(NodeId, f32)> {
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         if index.sticky.is_none() {
             return desired;
         }
@@ -5369,7 +5204,12 @@ impl Renderer {
             .sticky_placement()
             .and_then(|placement| placement.node);
         let focus = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed));
-        let already_admitted = self.row_work.admitted.get(&id).map_or(0, HashSet::len);
+        let already_admitted = self
+            .lists
+            .row_work
+            .admitted
+            .get(&id)
+            .map_or(0, HashSet::len);
         if desired.len() + already_admitted <= MAX_ADMITTED_ROWS - 2 {
             // fixed_desired is already unique and in core order. Only the two
             // priority pins can duplicate it; avoid a second deduplication set
@@ -5377,10 +5217,7 @@ impl Renderer {
             #[cfg(test)]
             let reference =
                 self.fast_admission_reference(tree, id, geometry, offset, scale, &desired);
-            let index = self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
+            let index = self.list_indices.get(id);
             let mut admitted = desired;
             for row in focus.into_iter().chain(pin) {
                 let position = admitted
@@ -5394,7 +5231,8 @@ impl Renderer {
             }
             // The conservative fit check includes every previously admitted row,
             // so the union cannot hit the cap, regardless of overlap or priority.
-            self.row_work
+            self.lists
+                .row_work
                 .admitted
                 .entry(id)
                 .or_default()
@@ -5418,10 +5256,7 @@ impl Renderer {
         scale: f32,
         desired: Vec<(NodeId, f32)>,
     ) -> Vec<(NodeId, f32)> {
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
+        let index = self.list_indices.get(id);
         let pin = index
             .sticky_placement()
             .and_then(|placement| placement.node);
@@ -5429,13 +5264,13 @@ impl Renderer {
         let mut admitted = Vec::new();
         let mut seen = HashSet::new();
         for row in focus.into_iter().chain(pin) {
-            if seen.insert(row) && self.row_work.admit(id, row) {
+            if seen.insert(row) && self.lists.row_work.admit(id, row) {
                 let position = self.mounted_row_start(id, row, index, geometry);
                 admitted.push((row, device_position(position, offset, scale)));
             }
         }
         for entry in desired {
-            if seen.insert(entry.0) && self.row_work.admit(id, entry.0) {
+            if seen.insert(entry.0) && self.lists.row_work.admit(id, entry.0) {
                 admitted.push(entry);
             }
         }
@@ -5464,12 +5299,7 @@ fn sticky_leading_row(
                             .core_position(node)
                             .unwrap_or_else(|| unreachable!("seek names an indexed row"))
                     })
-                    .map(|position| {
-                        LogicalRow(
-                            u32::try_from(position)
-                                .unwrap_or_else(|_| unreachable!("core row cap")),
-                        )
-                    })
+                    .map(|position| LogicalRow(row_u32(position)))
             },
             |state| {
                 state
@@ -5478,13 +5308,8 @@ fn sticky_leading_row(
             },
         )
         .or_else(|| {
-            let count = windowed.map_or_else(
-                || {
-                    u32::try_from(index.row_count())
-                        .unwrap_or_else(|_| unreachable!("core row cap"))
-                },
-                |state| state.rows.count(),
-            );
+            let count =
+                windowed.map_or_else(|| row_u32(index.row_count()), |state| state.rows.count());
             count.checked_sub(1).map(LogicalRow)
         })?;
     let leading_start = windowed.map_or_else(
@@ -5765,11 +5590,7 @@ fn device_position(position: f64, offset: f64, scale: f32) -> f32 {
 
 /// Exclusive native interpretation of a validated list declaration.
 fn list_mode(node: NodeRef<'_>) -> ExtentMode {
-    match props(node)
-        .and_then(|props| props.list.as_deref())
-        .unwrap_or_else(|| unreachable!("indexed nodes are lists"))
-        .extent
-    {
+    match list_config(node).extent {
         tansy_core::ListExtent::Fixed(value) => ExtentMode::Fixed(value.get()),
         tansy_core::ListExtent::Estimated(value) => ExtentMode::Estimated(value.get()),
     }
@@ -6028,7 +5849,7 @@ impl Renderer {
         position: gpui::Point<gpui::Pixels>,
     ) -> Option<(ReorderGap, u32)> {
         let (geometry, content, offset) = self.list_point(tree, list, position)?;
-        let gap = if let Some(state) = self.windowed_lists.get(&list) {
+        let gap = if let Some(state) = self.lists.windowed.get(&list) {
             let rows = &state.rows;
             let gap = gap_at(
                 rows,
@@ -6044,7 +5865,7 @@ impl Renderer {
                 line: gap.line,
             }
         } else {
-            let index = self.list_indices.get(&list)?;
+            let index = self.list_indices.find(list)?;
             let gap = gap_at(index, geometry, content, index.len(), |rank| {
                 index.select(rank)
             })?;
@@ -6091,17 +5912,17 @@ impl Renderer {
     ) -> Option<NodeId> {
         let (geometry, content, _) = self.list_point(tree, list, position)?;
         let (_, row) = self.reorder_gap(tree, list, position)?;
-        let node = match self.windowed_lists.get(&list) {
+        let node = match self.lists.windowed.get(&list) {
             Some(state) => state
                 .binding
                 .slot(LogicalRow(row))
                 .and_then(|slot| state.binding.node(slot)),
             None => self
                 .list_indices
-                .get(&list)
+                .find(list)
                 .and_then(|index| index.logical_node(LogicalRow(row))),
         }?;
-        let index = self.list_indices.get(&list)?;
+        let index = self.list_indices.find(list)?;
         let start = self.mounted_row_start(list, node, index, geometry);
         let extent = self.mounted_row_extent(list, node, index, geometry);
         (start <= content && content < start + extent).then_some(node)
@@ -6110,11 +5931,11 @@ impl Renderer {
     /// Logical index of direct row `row` of `list`: its binding in a windowed list,
     /// its core position otherwise. `None` for a row the list does not mount.
     pub(super) fn list_row_index(&self, list: NodeId, row: NodeId) -> Option<u32> {
-        match self.windowed_lists.get(&list) {
+        match self.lists.windowed.get(&list) {
             Some(state) => state.identities.get(&row).map(|row| row.0),
             None => self
                 .list_indices
-                .get(&list)?
+                .find(list)?
                 .core_position(row)
                 .and_then(|position| u32::try_from(position).ok()),
         }

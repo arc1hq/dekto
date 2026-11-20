@@ -1573,7 +1573,7 @@ impl Renderer {
         let mut destination = from;
         let mut mounted_neighbor = row;
         loop {
-            destination = if let Some(windowed) = self.windowed_lists.get(&list) {
+            destination = if let Some(windowed) = self.lists.windowed.get(&list) {
                 windowed
                     .rows
                     .positive_neighbor(super::list_logical::LogicalRow(destination), after)
@@ -1582,7 +1582,7 @@ impl Renderer {
                     })?
                     .0
             } else {
-                let index = self.list_indices.get(&list)?;
+                let index = self.list_indices.find(list)?;
                 mounted_neighbor = index.positive_neighbor(mounted_neighbor, after)?;
                 self.list_row_index(list, mounted_neighbor)
                     .unwrap_or_else(|| unreachable!("index neighbors belong to the same list"))
