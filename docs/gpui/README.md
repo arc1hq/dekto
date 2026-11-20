@@ -298,6 +298,7 @@ crates/tansy-gpui/
   src/tests/support.rs           TestWindow, the window harness those tests share
   src/<module>/tests.rs          unit tests of <module> that need its private items
   src/<module>/<topic>_tests.rs  a second test topic of the same module
+  src/<module>/debug_tests.rs    test-only accessors of <module>'s state, no tests
   src/test_support/              compiled for the test-support feature and for tests
     headless.rs                  crate::headless: a whole app session (see below)
     shapes.rs                    crate::shapes: deterministic benchmark trees
@@ -340,11 +341,15 @@ The first three rules below hold in every crate of the workspace; the window tes
   the harnesses get them. Clippy does not read `cfg(any(test, …))` or
   `cfg(all(test, …))` as test code, so the harness files in `src/test_support/` and any
   helper fn outside a `#[test]` fn in the `cfg(all(test, feature = "test-support"))`
-  includes keep the full workspace lints, as examples do.
-- A test module that needs a feature is still declared with a bare `#[cfg(test)] mod
+  includes keep the full workspace lints, as examples do. Test code therefore never
+  suppresses `unwrap_used`, `expect_used`, `panic` or `indexing_slicing`
+  ([LINT-REASONS](../decisions/LINT-REASONS.md)).
+- A test module that needs a feature is declared with a bare `#[cfg(test)] mod
   name;`, and its file starts with the feature gate as an inner attribute
   (`#![cfg(feature = "serde")]`), so clippy reads it as test code. Without the feature
-  it compiles out as before (`tansy-core` `protocol/map_only_tests.rs`, `table/tests.rs`).
+  it compiles out. Every serde-gated test module in `tansy-core` has this shape
+  (`protocol/map_only_tests.rs`, `table/tests.rs`, `list/metadata_tests.rs`,
+  `split/tests.rs`, `stepper/tests.rs`, …).
 - An example's gate tests live inside the example's directory:
   `examples/render_timing/tests.rs`, mounted from `main.rs` with
   `#[cfg(test)] mod tests;`, and `examples/render_timing/<family>/tests.rs` for tests that
@@ -355,6 +360,38 @@ The first three rules below hold in every crate of the workspace; the window tes
 - The duplicate-test-helper report in `scripts/check-repo.mjs` (report-only) counts as
   test files `tests.rs`, `<topic>_tests.rs`, anything under a `tests/` or
   `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`.
+
+### Test hooks in production files
+
+tansy-gpui's production files reach their tests through three kinds of hook, each kept
+to one line where it sits:
+
+- **Work counters.** `test_count!(counter)` adds one and `test_count!(counter, amount)`
+  adds `amount`. `counter` is an integer place (`self.field`,
+  `*map.entry(key).or_default()`), a `Cell<usize>` (also behind `Rc`) or a
+  `thread_local!` `Cell<usize>`; the `Tally` trait beside the macro picks the shape by
+  method-call autoref. Outside `cfg(test)` the macro expands to nothing and its
+  arguments are never compiled, so the counter's field or thread-local stays
+  `#[cfg(test)]`. Both are defined at the top of `src/lib.rs`, before every `mod` line,
+  because `macro_rules!` scope is textual. A hand-written `#[cfg(test)]` block remains
+  only where it also asserts: `place_fixed_rows` counts `reused_admissions` and checks
+  the wanted set in one block. Counters gated `any(test, feature = "test-support")` or
+  `feature = "test-support"` are shared with the benchmarks and do not use the macro,
+  which is `cfg(test)` only.
+- **Differential oracles.** A production path calls a reference implementation or a
+  consistency check as one line under `#[cfg(test)]`; the body lives in the module's
+  test file. List layout's are in `retained/list/oracle_tests.rs`
+  (`measured_candidates_reference`, `verify_skipped_placement`,
+  `verify_skipped_measurement`, `verify_skipped_sticky`, `fast_admission_reference`,
+  `check_candidate_order`). The renderer's scene oracle, `tests::oracle`, is separate.
+- **State accessors.** A test-only accessor returns a named-field struct, never a
+  positional tuple. A module with many of them keeps them in `debug_tests.rs` beside
+  it. `retained/debug_tests.rs` holds the renderer-wide accessors and the values that
+  sibling modules' accessors return (`PaintOps`, `PreviewText`, `TableRegistry`,
+  `TableAccessibility`, `DraggedPanes`, `DateCursor`); `retained/list/debug_tests.rs`
+  holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
+  `LogicalRowState` and `LogicalWork`. Tests under `src/tests/` import them through
+  the `use crate::retained::{…}` line in `src/tests.rs`.
 
 ### TestWindow
 

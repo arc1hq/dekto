@@ -46,7 +46,7 @@ examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
-docs/decisions/       decision records named after the stage IDs code comments cite
+docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              bundler, benchmark, and the repository checks `pnpm check` runs
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
@@ -79,13 +79,13 @@ The bar is strict. Work that does not meet it is sent back.
   a file or the network can send may panic. Internal invariants are different: do not
   "handle" a broken invariant by silently skipping work (`if let Some(..)` with no
   else, `filter_map` that drops the impossible case) or by returning an unrelated error.
-  Put storage behind a small private type whose methods uphold the invariant, allow
-  indexing there with a narrow `#[allow]` and a comment that states the invariant, and
-  add `debug_assert!` where a check is cheap.
+  Put storage behind a small private type whose methods uphold the invariant, suppress
+  `indexing_slicing` there with a narrow `#[expect(.., reason = "…")]` whose reason
+  states the invariant, and add `debug_assert!` where a check is cheap.
 - **Test code may panic.** The root `clippy.toml` allows `unwrap`, `expect`, `panic!` and
   indexing inside `#[test]` fns and under a bare `#[cfg(test)]` item only. In tests write
   `.unwrap()`, `.expect("why")` and plain indexing, never `unwrap_or_else(|| unreachable!(..))`
-  or a per-test `#[allow]`. Still denied: production code, `cfg(feature = "test-support")`,
+  or an `#[allow]`/`#[expect]` of those lints. Still denied: production code, `cfg(feature = "test-support")`,
   `cfg(any(test, ..))` and `cfg(all(test, ..))` code, examples, benches, and helpers in a
   `tests/*.rs` crate whose root lacks `#![cfg(test)]`. A test module that needs a feature
   is declared with a bare `#[cfg(test)] mod name;` and carries the feature gate as its
@@ -102,9 +102,12 @@ The bar is strict. Work that does not meet it is sent back.
   applies them. The `tansy` entry exports components, hooks, host APIs and the types in
   their public signatures, never the wire protocol or a limit; `public-api.test.ts` pins
   the list ([docs/host-apis.md](docs/host-apis.md#what-the-tansy-entry-exports)).
-- **Lint suppressions** (`#[allow]`, `// biome-ignore` and the like) need a one-line
-  reason next to them and must be as narrow as possible. Never weaken a workspace-level
-  lint to make code pass.
+- **Lint suppressions** (`#[allow]`, `#[expect]`, `// biome-ignore` and the like) need a
+  one-line reason and must be as narrow as possible. In Rust the reason goes in the
+  attribute (`reason = "…"`), and `#[expect]` replaces `#[allow]` where the lint fires in
+  every build configuration ([LINT-REASONS](docs/decisions/LINT-REASONS.md); tansy-gpui's
+  existing suppressions are not converted yet). Never weaken a workspace-level lint to make
+  code pass.
 - **Tests:** every behaviour you add has a test that fails without it. Test invariants
   and error paths, not only the happy path. Tests must be deterministic: no sleeps as
   synchronisation, no reliance on wall-clock timing.
@@ -112,6 +115,10 @@ The bar is strict. Work that does not meet it is sent back.
     (`crates/tansy-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
     session, `crates/tansy-core/tests/integration/support.rs`, and `createRealm`
     (`packages/tansy/src/realm.test-helper.ts`).
+  - tansy-gpui production code reaches its tests through one-line hooks: work counters
+    through `test_count!`, oracle bodies in `<module>/oracle_tests.rs`, and test-only
+    accessors in `debug_tests.rs` that return named-field structs
+    ([Test hooks](docs/gpui/README.md#test-hooks-in-production-files)).
   - TS test helpers are `*.test-helper.ts` files beside the code they serve; nothing the
     package entry reaches imports one.
   - Test placement, in every crate: a test that needs a module's private items lives in
