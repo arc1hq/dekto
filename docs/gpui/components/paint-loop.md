@@ -57,16 +57,26 @@ copy is slower, not a fix.
 
 ## Codegen-unit sensitivity
 
-Release builds use the default 16 codegen units (no profile override). Code added
-anywhere in `tansy-gpui` can regroup the units and give `drain` a worse register
-allocation with no change to its source, as a spawned task once did
-(`selection_colors::caret_changes`). A change shows it left `drain` alone by building
-release before and after at 16 units and comparing `drain`'s disassembly: frame size and
-stack reloads (`ldr`/`ldur` from `[sp]`), with `emit` matching too. If they moved, time
-the focus, held-Stepper, siblings and `views_1000` rows of
-`crates/tansy-gpui/examples/render_timing/` interleaved against the base. A rise with
-no source change on the loop's path is codegen layout: find and move what regrouped the
-units rather than changing `drain`. Such a fix restores a draw, not a guarantee.
+Release builds split tansy-gpui into one codegen unit per module
+(`[profile.release.package.tansy-gpui] codegen-units` in the root `Cargo.toml`, set above
+the crate's module count), so rustc merges no units ([PF-4](../../decisions/PF-4.md)). At
+the default 16 units, code added anywhere regrouped them and moved GPUI's generic
+instances, which have no `#[inline]`, into or out of `drain`'s unit. That decided whether
+they were inlined before or after ThinLTO, and `drain` switched between 151 and 178 stack
+reloads with no change to its source. With no merging, only `paint.rs`, its callees'
+bodies and the toolchain can change `drain`'s and `emit`'s code.
+
+To show a change left them alone, build release before and after and run
+`crates/tansy-gpui/scripts/paint-codegen.sh AFTER_TARGET BEFORE_TARGET`. It prints frame
+size, stack reloads (`ldr`/`ldur` from `[sp]`) and instruction count for both functions,
+and whether each is identical. If they moved, time the focus, held-Stepper, siblings and
+`views_1000` rows of `crates/tansy-gpui/examples/render_timing/` interleaved against the
+base. Keep the unit setting above the module count, which the script also prints. Once
+modules outnumber it, rustc merges again and the draw returns.
+
+Translucent text paints through the out-of-line `translucent::paint`, so GPUI's
+generic `Interactivity::paint`, which has no `#[inline]`, is never inlined into `emit`.
+Inlined, it grew `emit`'s frame for a branch only translucent text takes.
 
 ## Redraw requests at native state changes
 
@@ -80,4 +90,4 @@ with no follow-up input. Recurring demand is coalesced per source per frame
 [FRAME-REQUEST](../../decisions/FRAME-REQUEST.md)). Headless draws prove nothing about
 compositor presentation; stale gallery captures need an on-screen re-check.
 
-Stage IDs: PF-1, PF-2, PF-3
+Stage IDs: PF-1, PF-2, PF-3, PF-4

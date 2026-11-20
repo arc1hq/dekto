@@ -36,6 +36,7 @@
 //! cannot loop; the next pointer event resolves it.
 #[path = "selection_paint.rs"]
 pub(super) mod selection_paint;
+mod translucent;
 
 use super::{
     Counters, Renderer,
@@ -2962,14 +2963,13 @@ fn emit(
                         paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);
                         return;
                     }
-                    #[cfg(test)]
-                    crate::tests::probe::record_text_opacity_scope();
-                    // Reuse the image scope only when text needs ancestor alpha.
-                    let adapter = &mut scratch.adapter;
-                    adapter.base_style.opacity = Some(*opacity);
-                    adapter.paint(None, None, *bounds, None, window, cx, |_, window, cx| {
-                        paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);
-                    });
+                    let text = translucent::Text {
+                        bounds: *bounds,
+                        wrap_width: *wrap_width,
+                        scale,
+                        opacity: *opacity,
+                    };
+                    translucent::paint(&mut scratch.adapter, paragraph, text, window, cx, counters);
                 });
             }
             PaintOp::Image {

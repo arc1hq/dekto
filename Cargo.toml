@@ -83,3 +83,11 @@ opt-level = 2
 
 [profile.test.package.serde_json]
 opt-level = 2
+
+# One codegen unit per tansy-gpui module (PF-4). At the default 16, rustc merges units by
+# size, so an edit anywhere in the crate could move GPUI's generic geometry instances into
+# paint::drain's unit, where they inline early and flip drain to a slower register
+# allocation. With more units allowed than the crate has modules (~250), nothing merges.
+# crates/tansy-gpui/scripts/paint-codegen.sh prints the unit count and drain's codegen.
+[profile.release.package.tansy-gpui]
+codegen-units = 4096
