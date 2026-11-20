@@ -218,11 +218,22 @@ impl StickyIndex {
 }
 
 fn partition<T>(entries: &[T], mut before: impl FnMut(&T) -> bool) -> usize {
-    entries.partition_point(|entry| {
+    // Counted locally and added once: core's `partition_point` instance for
+    // `[LogicalRow]` lives in list_logical's codegen unit, and with one unit per
+    // module (PF-4) a thread-local access inside the predicate became an
+    // out-of-line call per search, which the sticky edit path pays per header.
+    #[cfg(any(test, feature = "test-support"))]
+    let mut comparisons = 0;
+    let position = entries.partition_point(|entry| {
         #[cfg(any(test, feature = "test-support"))]
-        COMPARISONS.with(|count| count.set(count.get() + 1));
+        {
+            comparisons += 1;
+        }
         before(entry)
-    })
+    });
+    #[cfg(any(test, feature = "test-support"))]
+    COMPARISONS.with(|count| count.set(count.get() + comparisons));
+    position
 }
 
 /// Displayed main-axis origin relative to the leading padding edge, in f64.
