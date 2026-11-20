@@ -912,7 +912,7 @@ impl Renderer {
     /// the row, and then aligns it the same way. At most two placement evaluations,
     /// each O(log H + log N). A header that fills the viewport leaves the natural row
     /// start, with no claim that the row is visible.
-    #[allow(clippy::too_many_arguments)] // Each argument is a distinct alignment input.
+    #[expect(clippy::too_many_arguments, reason = "distinct alignment inputs")]
     fn sticky_aligned(
         &mut self,
         tree: &Tree,
@@ -2271,8 +2271,7 @@ impl Renderer {
     }
 
     /// Lays out `lists` as `layout_lists` does, plus any list realized inside their rows.
-    // Rotation slices are bounded by the current vector length and peer count.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "bounded by length and peer count")]
     pub(super) fn layout_list_set(
         &mut self,
         tree: &Tree,
@@ -2620,7 +2619,7 @@ impl Renderer {
     /// A target inside the pinned header keeps the offset (`Pinned`); a header that
     /// fills the viewport leaves the natural leading alignment, with no claim that the
     /// target becomes visible.
-    #[allow(clippy::too_many_arguments)] // Each argument is a distinct reveal input.
+    #[expect(clippy::too_many_arguments, reason = "distinct reveal inputs")]
     fn sticky_reveal(
         &mut self,
         tree: &Tree,
@@ -2967,7 +2966,7 @@ impl Renderer {
     /// releases it with the other rows outside the window. O(log k) over `desired`.
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)] // The placement's own inputs, passed through.
+    #[expect(clippy::too_many_arguments, reason = "the placement's own inputs")]
     fn keep_reorder_source(
         &mut self,
         list: NodeId,
@@ -3022,8 +3021,7 @@ impl Renderer {
     }
 
     /// Measures admitted rows in surface priority order, preserving the keyed anchor.
-    // Keep token acquisition, measurement, anchoring and publication in one ordered transaction.
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one ordered measurement transaction")]
     fn layout_measured_list(
         &mut self,
         tree: &Tree,
@@ -3236,8 +3234,7 @@ impl Renderer {
         self.measure_windowed_phase(tree, slot, geometry, window);
     }
 
-    // Keep token acquisition, measurement, anchoring and publication in one ordered transaction.
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one ordered measurement transaction")]
     fn measure_windowed_phase(
         &mut self,
         tree: &Tree,
@@ -4104,8 +4101,8 @@ impl Renderer {
             in_view.start.saturating_sub(1)..in_view.end.saturating_add(1).min(geometry.count)
         } else {
             let (first, last) = geometry.rank_span(offset, 0.0);
-            // Finite nonnegative ranks are bounded by the visible row count.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(clippy::cast_possible_truncation, reason = "bounded by the row count")]
+            #[expect(clippy::cast_sign_loss, reason = "finite nonnegative ranks")]
             let (first, last) = (first as usize, last as usize);
             first.saturating_sub(1)..last.saturating_add(1).min(geometry.count)
         };
@@ -5057,8 +5054,8 @@ impl Renderer {
             let (first, last) = geometry.rank_span(offset, overscan);
             let index = self.list_indices.get(id);
             let mut desired = Vec::new();
-            // Finite nonnegative ranks are bounded by the number of core children.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(clippy::cast_possible_truncation, reason = "at most the child count")]
+            #[expect(clippy::cast_sign_loss, reason = "finite nonnegative ranks")]
             for (rank_offset, id) in index
                 .range(
                     first as usize,
@@ -5758,9 +5755,11 @@ where
     } else {
         let last = visible.checked_sub(1)?;
         let steps = (content - f64::from(geometry.start)) / geometry.stride;
-        // A NaN (zero stride) or negative quotient lands on the first row.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        // Saturating float conversion; the result is clamped to the row count.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a NaN (zero stride) or negative quotient lands on the first row; the saturating result is clamped to the row count"
+        )]
         let rank = (steps.floor().max(0.0) as usize).min(last);
         (select(rank)?, Some(rank))
     };

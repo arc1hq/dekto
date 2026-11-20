@@ -306,8 +306,10 @@ fn quad_of(quads: &[gpui::Quad], color: [u8; 4]) -> Option<usize> {
 }
 
 /// The index and alpha of the backdrop: the full-window grey wash.
-// The wash's saturation is exactly zero and its bounds are whole device pixels.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the wash's saturation is exactly zero and its bounds are whole device pixels"
+)]
 fn backdrop_of(quads: &[gpui::Quad], viewport: gpui::Size<f32>) -> Option<(usize, f32)> {
     quads.iter().enumerate().find_map(|(index, quad)| {
         let color = quad.background.as_solid()?;
@@ -320,8 +322,10 @@ fn backdrop_of(quads: &[gpui::Quad], viewport: gpui::Size<f32>) -> Option<(usize
 }
 
 #[test]
-// The text origin is a whole device pixel, so equality is exact.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the text origin is a whole device pixel, so equality is exact"
+)]
 fn scene_orders_page_backdrop_panel_background_and_panel_text() -> TestResult {
     let _probe = probe::enable();
     let mut native = Headless::new()?;
@@ -444,8 +448,10 @@ fn viewport(cx: &mut gpui::VisualTestContext) -> gpui::Size<f32> {
 }
 
 #[test]
-// The placed origin is a whole device pixel, so equality is exact.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the placed origin is a whole device pixel, so equality is exact"
+)]
 fn fade_frames_follow_the_sample_with_no_layout_or_restyle() -> TestResult {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));

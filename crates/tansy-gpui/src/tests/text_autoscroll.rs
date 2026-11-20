@@ -1,8 +1,10 @@
 //! Selection-drag autoscroll and list cases through the production surface, on the
 //! fake executor clock: offsets move only on animation frames, by executor time, and
 //! nothing runs or is requested per frame once no drag autoscrolls.
-// An offset that must not move is compared exactly: any drift is the failure.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "an offset that must not move is compared exactly: any drift is the failure"
+)]
 use super::{
     fixtures::*,
     support::{TestWindow, test_window_harness},
@@ -173,7 +175,10 @@ fn below(
 
 /// Expected offset change for `overshoot` points over `milliseconds`, before the cap.
 fn travelled(overshoot: f64, milliseconds: u64) -> f64 {
-    #[allow(clippy::cast_precision_loss)] // A few hundred milliseconds are exact.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a few hundred milliseconds are exact"
+    )]
     let seconds = milliseconds as f64 / 1_000.0;
     (overshoot * 10.0).clamp(40.0, 2_400.0) * seconds
 }

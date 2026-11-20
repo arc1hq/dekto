@@ -722,8 +722,11 @@ impl Renderer {
         let mut rank = visible.max(((offset - start) / pitch).floor());
         let mut odd = rank % 2.0 >= 1.0;
         let height = crate::style::number(extent) * scale;
-        // Device-pixel heights are finite and nonnegative here.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "device-pixel heights are finite and nonnegative here"
+        )]
         let most = end.ceil() as usize + 1;
         for _ in 0..most {
             // The arithmetic placeholders use, so stripes continue them seamlessly.

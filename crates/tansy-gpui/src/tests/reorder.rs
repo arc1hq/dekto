@@ -2654,7 +2654,7 @@ fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
     // The preview's 0.75 over the unset value's label ink (v51).
     let ink = crate::selection_colors::TextInks::LIGHT.label.opacity(0.75);
     for (row, PreviewText { origin, color, .. }) in rows.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)] // Three rows.
+        #[expect(clippy::cast_precision_loss, reason = "three rows")]
         let below = px(20.0 * row as f32);
         assert_eq!(
             *origin,

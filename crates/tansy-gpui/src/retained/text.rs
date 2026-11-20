@@ -223,8 +223,11 @@ fn next_line_top(line_top: Pixels, line: &WrappedLineLayout, line_height: Pixels
 /// rounding can leave one row off, corrected against `row_top` itself.
 fn row_at(line_top: Pixels, line_height: Pixels, line: &WrappedLineLayout, y: Pixels) -> usize {
     let last = line.wrap_boundaries().len();
-    // y is finite and at or below the line top; truncation of a nonnegative is a floor.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "y is finite and at or below the line top; truncation of a nonnegative is a floor"
+    )]
     let mut row = (((y - line_top) / line_height).max(0.0) as usize).min(last);
     if row > 0 && row_top(line_top, line_height, row) > y {
         row -= 1;
@@ -449,8 +452,11 @@ impl TextHit {
             } else {
                 let mut local = position - line_origin;
                 // The row choice matches `WrappedLineLayout::index_for_position`.
-                // Positions are at or below the line origin, so truncation is a floor.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "positions are at or below the line origin, so truncation is a floor"
+                )]
                 let row = (local.y / self.line_height) as usize;
                 local.x -= row_shift(line, row, bounds.size.width, self.align);
                 return line
@@ -1571,21 +1577,21 @@ impl<'a> GraphemeBoundaries<'a> {
         Self { source, offsets }
     }
 
-    // Cluster counts come from the binary search bounded by this storage's length.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "cluster counts come from the binary search bounded by this storage's length"
+    )]
     fn at(&self, cluster: usize) -> usize {
         debug_assert!(cluster < self.offsets.len());
         self.offsets[cluster]
     }
 
     // `at` returns a valid source boundary maintained by the constructor.
-    #[allow(clippy::indexing_slicing)]
     fn prefix(&self, cluster: usize) -> &str {
         &self.source[..self.at(cluster)]
     }
 
     // `at` returns a valid source boundary maintained by the constructor.
-    #[allow(clippy::indexing_slicing)]
     fn suffix(&self, cluster: usize) -> &str {
         &self.source[self.at(cluster)..]
     }

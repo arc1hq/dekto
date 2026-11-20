@@ -517,8 +517,10 @@ fn modal_stays_above_sticky_paint_and_hits() -> TestResult {
 /// A List of 20-point rows inside a centred sheet: rows and a pinned header paint and
 /// take presses at the placed position, and the wheel there scrolls the list.
 #[test]
-// The placed origin is a whole device pixel, so equality is exact.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the placed origin is a whole device pixel, so equality is exact"
+)]
 fn list_and_sticky_header_inside_a_sheet_paint_and_hit_at_the_placed_position() -> TestResult {
     const SHEET: u64 = 500_000;
     for metadata in [false, true] {

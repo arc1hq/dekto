@@ -26,8 +26,10 @@
 //! workspace does not lock, so they are sent with `msg_send!`. objc2 checks each
 //! message's argument encodings against the runtime in debug builds.
 
-// Registering an Apple Event handler needs a defined class and two raw messages.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "registering an Apple Event handler needs a defined class and two raw messages"
+)]
 
 use objc2::{
     AllocAnyThread, DefinedClass, define_class, msg_send,

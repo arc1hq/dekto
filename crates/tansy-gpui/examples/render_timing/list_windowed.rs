@@ -291,7 +291,7 @@ fn fling_start(rows: u32, steps: usize) -> Result<f32> {
         .min(total - travel - 4.0 * f64::from(FLING_STEP))
         .max(0.0);
     // Offsets are below 2^25 points, which f32 holds to a quarter point at worst.
-    #[allow(clippy::cast_possible_truncation, reason = "offsets fit f32 as stated")]
+    #[expect(clippy::cast_possible_truncation, reason = "offsets fit f32 as stated")]
     Ok(start as f32)
 }
 
@@ -336,7 +336,7 @@ pub(crate) fn windowed_jump(rows: u32, measured: bool) -> Result<WindowedMetrics
             // Golden-ratio steps visit the whole list without repeating a region.
             let target = (f64::from(u32::try_from(jump)?) * 0.618_033_988_75).fract() * span;
             let delta = target - bench.offset(0)?;
-            #[allow(clippy::cast_possible_truncation, reason = "offsets fit f32")]
+            #[expect(clippy::cast_possible_truncation, reason = "offsets fit f32")]
             bench.step(0, delta as f32, "jump_frame", &mut metrics)?;
         }
         bench.finish(&mut metrics);

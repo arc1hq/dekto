@@ -95,8 +95,10 @@ impl<'a> IntoIterator for &'a Chunks {
 }
 
 impl Chunks {
-    // Indices originate from checked lookups or bounded traversal of the chunk storage.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "indices originate from checked lookups or bounded traversal of the chunk storage"
+    )]
     fn at(&self, position: usize) -> &Chunk {
         debug_assert!(position < self.parts.len());
         &self.parts[position]
@@ -121,8 +123,10 @@ impl Chunks {
             return false;
         }
         let right = self.parts.remove(position + 1);
-        // The left position survives removal of its successor.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "the left position survives removal of its successor"
+        )]
         let left = &mut self.parts[position];
         left.text.push_str(&right.text);
         left.paragraphs += right.paragraphs;
@@ -130,8 +134,10 @@ impl Chunks {
         true
     }
 
-    // `from` is the first replaced chunk; preceding prefixes already match their parts.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`from` is the first replaced chunk; preceding prefixes already match their parts"
+    )]
     fn prefixes(&mut self, from: usize) -> Totals {
         debug_assert!(!self.parts.is_empty() && from < self.parts.len());
         let mut prefix = if from == 0 {
@@ -161,7 +167,6 @@ struct Text<'a>(&'a str);
 
 impl<'a> Text<'a> {
     // Damage validation and wrapper boundaries establish ordered scalar-aligned ranges.
-    #[allow(clippy::indexing_slicing)]
     fn range(&self, range: impl std::slice::SliceIndex<str, Output = str> + Clone) -> &'a str {
         debug_assert!(self.0.get(range.clone()).is_some());
         &self.0[range]
@@ -172,15 +177,19 @@ impl<'a> Text<'a> {
 struct Rows<'a>(&'a [Row]);
 
 impl<'a> Rows<'a> {
-    // Row positions follow checked global lookups or bounded partition-point searches.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "row positions follow checked global lookups or bounded partition-point searches"
+    )]
     fn at(&self, position: usize) -> Row {
         debug_assert!(position < self.0.len());
         self.0[position]
     }
 
-    // Both endpoints come from partition points in this same ordered row storage.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "both endpoints come from partition points in this same ordered row storage"
+    )]
     fn range(&self, range: Range<usize>) -> &'a [Row] {
         debug_assert!(range.start <= range.end && range.end <= self.0.len());
         &self.0[range]
@@ -253,8 +262,10 @@ impl RowCache {
             self.remember(chunk, rows);
         }
         debug_assert!(!self.entries.is_empty());
-        // Both paths populate the front entry before returning its row storage.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "both paths populate the front entry before returning its row storage"
+        )]
         {
             &self.entries[0].rows
         }

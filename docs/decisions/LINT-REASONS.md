@@ -32,10 +32,12 @@ missing, and the suppression stays after the code that needed it has changed.
 
 ## Status
 
-The suppressions in tansy-core, tansy-js, tansy-runner and tansy-assets follow this
-record. tansy-gpui's do not yet carry `reason =`, and the workspace lint table does not
-deny `allow_attributes_without_reason`, so clippy enforces none of it today. New code
-follows it in every crate.
+Every suppression in the workspace follows this record. The workspace lint table denies
+`allow_attributes_without_reason`, so clippy rejects a suppression without `reason =`.
+Clippy sees only the attributes compiled on the host it runs on: the
+`cfg_attr(not(target_os = "macos"), allow(dead_code, reason = …))` attributes in
+tansy-gpui's `selection_colors` are inactive on macOS, so neither the deny nor
+`unfulfilled_lint_expectations` checks them there. They stay `#[allow]`.
 
 ## Consequences
 
@@ -48,3 +50,10 @@ follows it in every crate.
   `check-repo` size ceiling a reason must stay short enough to keep one line.
 - `cargo clippy -p <crate>` also lints the workspace crates it depends on (tansy-runner
   pulls in tansy-gpui). Add `--no-deps` to lint one crate alone.
+- tansy-gpui's lib tests need its `test-support` feature, so
+  `cargo clippy -p tansy-gpui --all-targets` without `--all-features` does not compile.
+  Its expectations are checked by the `--all-features` build (every target) and the plain
+  lib build, the two clippy runs in `pnpm check`.
+- Where a reason in a file at its `check-repo` ceiling cannot fit one line, a two-lint cast
+  suppression (`cast_possible_truncation` with `cast_sign_loss`) is split into one
+  attribute per lint, each with its own short reason, instead of growing the file.

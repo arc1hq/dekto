@@ -313,8 +313,10 @@ fn patch_outline(index: u64, value: Patch<OutlineRow>) -> Op {
 
 /// The disclosure slot centre of mounted row `index` at `level`.
 fn slot_centre(index: u32, level: u32) -> (f32, f32) {
-    // Small fixture levels and indices, exact in f32.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "small fixture levels and indices, exact in f32"
+    )]
     let (level, index) = (level as f32, index as f32);
     (
         (level - 1.0) * super::INDENT + super::MARKER / 2.0,

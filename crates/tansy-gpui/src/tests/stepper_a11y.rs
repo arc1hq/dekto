@@ -424,8 +424,10 @@ fn presented_bounds_match_clipped_arrow_geometry_in_scroll_and_sheet() -> TestRe
 }
 
 #[test]
-// The pinned header uses exact whole-point fixture geometry.
-#[allow(clippy::float_cmp)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the pinned header uses exact whole-point fixture geometry"
+)]
 fn sticky_header_stepper_refreshes_in_its_presented_box() -> TestResult {
     let mut app = TestAppContext::single();
     let list = 65_536;

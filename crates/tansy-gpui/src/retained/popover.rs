@@ -184,8 +184,10 @@ pub(super) fn drawn(popover: &State, node: &super::nodes::NodeState) -> bool {
 /// exactly where paint draws nothing: an invalid or hidden popover, or a node anchor
 /// that has never painted. A caller before this frame's paint sees the previous
 /// frame's anchor.
-// Wire coordinates are finite and bounded to 2^24 points.
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "wire coordinates are finite and bounded to 2^24 points"
+)]
 pub(super) fn placement(
     popover: &State,
     nodes: &super::nodes::Nodes,
@@ -263,8 +265,10 @@ pub(super) fn anchor_width(declaration: PopoverLayer, nodes: &super::nodes::Node
 }
 
 /// Mirrors pinned GPUI anchored.rs:186-285: strict overflow improvement, then snap.
-// Wire offsets are finite and bounded to 2^24 points.
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "wire offsets are finite and bounded to 2^24 points"
+)]
 pub(super) fn placed(
     declaration: PopoverLayer,
     anchor: Bounds<Pixels>,

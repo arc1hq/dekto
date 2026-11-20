@@ -30,8 +30,10 @@ const CHEVRON_STROKE: f32 = 1.5;
 /// The native leading gutter of a mounted outline row, in points. Finite: core caps
 /// levels at 4096.
 pub(super) fn gutter(row: OutlineRow) -> f32 {
-    // Levels are at most 4096, exact in f32.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "levels are at most 4096, exact in f32"
+    )]
     let indent = (row.level() - 1) as f32 * INDENT;
     indent + MARKER
 }
@@ -51,8 +53,10 @@ pub(super) fn disclosure_slot(
     level: u32,
     scale: f32,
 ) -> Bounds<Pixels> {
-    // Levels are at most 4096, exact in f32.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "levels are at most 4096, exact in f32"
+    )]
     let indent = (level - 1) as f32 * INDENT;
     let left = f32::from(row.left());
     let right = f32::from(row.right());
@@ -97,8 +101,10 @@ pub(super) fn chevron(slot: Bounds<Pixels>, expanded: bool, scale: f32) -> Path<
     let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
     let mut path = Path::new(outer[0]);
     for (from, to) in [(0, 1), (1, 2)] {
-        // `from` and `to` are 0..=2, inside both three-point arrays.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "`from` and `to` are 0..=2, inside both three-point arrays"
+        )]
         let (outer_from, outer_to, inner_from, inner_to) =
             (outer[from], outer[to], inner[from], inner[to]);
         path.push_triangle((outer_from, outer_to, inner_to), solid);

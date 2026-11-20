@@ -1,8 +1,10 @@
 use gpui::{FontWeight, Hsla, TextAlign, rgba};
 use tansy_core as core;
 
-// Core validates finiteness and magnitude before values reach the renderer.
-#[allow(clippy::cast_possible_truncation)] // f32 is GPUI's geometry representation.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "core validates finiteness and magnitude first; f32 is GPUI's geometry representation"
+)]
 pub(crate) fn number(value: f64) -> f32 {
     value as f32
 }

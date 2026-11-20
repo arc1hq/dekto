@@ -124,8 +124,7 @@ fn flip_snap_align_and_oversize_arithmetic() {
 }
 
 #[test]
-// Integer point geometry must be exact after snapping.
-#[allow(clippy::float_cmp)]
+#[expect(clippy::float_cmp, reason = "integer points are exact after snapping")]
 fn follows_anchor_and_translates_item_hits() -> TestResult {
     let mut native = Headless::new()?;
     let mut item = Props {
@@ -328,8 +327,7 @@ fn never_painted_anchor_does_not_draw() -> TestResult {
 }
 
 #[test]
-// Integer point geometry must be exact after snapping.
-#[allow(clippy::float_cmp)]
+#[expect(clippy::float_cmp, reason = "integer points are exact after snapping")]
 fn match_width_and_window_caps() -> TestResult {
     let mut native = Headless::new()?;
     let config = PopoverLayer {
@@ -539,8 +537,7 @@ fn anchor_loss_transitions_post_once_for_each_structural_cause() -> TestResult {
 }
 
 #[test]
-// Integer point geometry must be exact after snapping.
-#[allow(clippy::float_cmp)]
+#[expect(clippy::float_cmp, reason = "integer points are exact after snapping")]
 fn match_width_follows_resize_and_ignores_horizontal_sides() -> TestResult {
     for side in [
         PopoverSide::Top,

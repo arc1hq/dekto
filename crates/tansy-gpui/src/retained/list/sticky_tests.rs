@@ -1,5 +1,7 @@
-// Geometry expectations use exact dyadic/whole-point inputs.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "geometry expectations use exact dyadic/whole-point inputs"
+)]
 use super::*;
 use crate::application::Surface;
 use crate::tests::{OpenActive, id};

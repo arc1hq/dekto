@@ -93,7 +93,7 @@ fn tooltip_show_samples(native: &mut Headless, rounds: usize) -> Result<Vec<Dura
 /// Section 6 tooltip rows: a quiet frame with a shown tooltip over a 10k windowed
 /// List, the cold show of a 40-byte tooltip, the hostile 4,096-byte and 4,000-newline
 /// shows, and whether GPUI's `line_clamp` alone bounds hard lines.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one sequential benchmark script keeps setup outside the timed samples"
 )]

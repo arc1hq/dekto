@@ -1336,9 +1336,8 @@ impl Renderer {
         let input = self.nodes.get_mut(slot).input_mut()?;
         let multiline = input.multiline.as_mut()?;
         let line = f64::from(input.look.metrics.snapped_line_height(scale));
-        // A finite, non-negative layout height over a positive line height; `as`
-        // saturates, and the plan clamps the row anyway.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(clippy::cast_possible_truncation, reason = "the plan clamps the row")]
+        #[expect(clippy::cast_sign_loss, reason = "non-negative height, positive line")]
         let page_rows = if line > 0.0 {
             ((viewport.height / line).floor() as usize).saturating_sub(1)
         } else {
@@ -2015,8 +2014,7 @@ impl MultilineState {
             Some(width) => self.index(width, look, text).lines.rows(),
             None => self.paragraphs,
         };
-        // The input byte limit bounds rows to 1,048,577, exactly representable in f32.
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "rows <= 1,048,577 (byte limit)")]
         let content = rows as f32 * f32::from(look.metrics.snapped_line_height(scale));
         (content - viewport).max(0.0)
     }
@@ -2054,8 +2052,7 @@ impl MultilineState {
                 &mut wrapper,
             )
             .unwrap_or_else(|error| unreachable!("core selection is scalar-aligned: {error}"));
-        // Row numbers are bounded by the core byte limit, exact in f32.
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "byte-limited row, exact in f32")]
         let top = row.0 as f32 * f32::from(look.metrics.snapped_line_height(scale));
         self.reveal = Some((key, top));
         Some((top, true))
@@ -2227,8 +2224,7 @@ impl MultilineState {
             let line = self.row_line(edit, head_range.clone(), look, text);
             line.x_for_index(head - head_range.start)
         });
-        // Row counts are bounded by the core byte limit, exact in f32.
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "row count, byte-limited, exact")]
         let travel = if matches!(motion, Motion::PageUp | Motion::PageDown) {
             step as f32 * line_height
         } else {
@@ -2432,8 +2428,7 @@ impl MultilineState {
             .max(usize::from(self.config.min_lines()))
             .min(self.config.max_lines().map_or(usize::MAX, usize::from));
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
-        // The input byte limit bounds rows to 1,048,577, exactly representable in f32.
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "rows <= 1,048,577 (byte limit)")]
         let height = rows as f32 * f32::from(look.metrics.snapped_line_height(scale)) * scale;
         height
     }
@@ -2752,8 +2747,7 @@ impl MultilineState {
             let line = self.ime_line(edit, range.clone(), look, text);
             let left = line.x_for_index(start.0.saturating_sub(range.start).min(range.len()));
             let right = line.x_for_index(end.0.saturating_sub(range.start).min(range.len()));
-            // Core's byte limit bounds row counts to exactly representable f32 values.
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "byte-limited row, exact in f32")]
             let top = height * row as f32;
             fragments.push(Self::ime_to_window(
                 &frame,
@@ -2821,8 +2815,7 @@ impl MultilineState {
         let mut high = index.lines.rows();
         while low < high {
             let middle = low + (high - low) / 2;
-            // The core byte limit bounds every row index.
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "byte-limited row, exact in f32")]
             let top = origin.y + height * middle as f32;
             if top <= point.y {
                 low = middle + 1;
@@ -2874,20 +2867,25 @@ fn visible_rows(frame: &Frame, height: Pixels) -> Range<usize> {
     }
     // Row 0's top after the scroll offset; the clip lies within the content box.
     let top = frame.content.origin.y - frame.scroll;
-    // Layout coordinates and the clamped offset are finite and non-negative here;
-    // `as` saturates anything larger than the row count, which callers bound.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "finite, non-negative coordinates; `as` saturates past the row count, which callers bound"
+    )]
     let start = (f32::from((frame.clip.origin.y - top).max(Pixels::ZERO)) / f32::from(height))
         .floor() as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "finite, non-negative coordinates; `as` saturates past the row count, which callers bound"
+    )]
     let end = (f32::from((frame.clip.bottom() - top).max(Pixels::ZERO)) / f32::from(height)).ceil()
         as usize;
     start..end
 }
 
 fn row_origin(frame: &Frame, height: Pixels, row: usize) -> Point<Pixels> {
-    // The model bounds row numbers by the core byte limit.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "byte-limited row, exact in f32")]
     let top = frame.content.origin.y - frame.scroll + height * row as f32;
     let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
     gpui::point(snap(frame.content.origin.x), snap(top))

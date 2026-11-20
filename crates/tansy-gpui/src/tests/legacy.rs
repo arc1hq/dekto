@@ -134,8 +134,10 @@ pub(super) fn layout(style: &core::Style) -> StyleRefinement {
     result
 }
 
-// This exhaustive test oracle keeps each native leaf kind visible in one match.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this exhaustive test oracle keeps each native leaf kind visible in one match"
+)]
 fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
     // An explicit postorder stack keeps untrusted nesting off the Rust call stack.
     enum Work<'a> {

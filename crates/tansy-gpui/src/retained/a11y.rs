@@ -90,7 +90,10 @@ impl Cache {
 
 /// Changed frames own their nodes so publication can move them into GPUI. Only
 /// quiet frames share the renderer's reusable snapshot.
-#[allow(clippy::large_enum_variant)] // One per surface; boxing would allocate per rebuilt frame.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per surface; boxing would allocate per rebuilt frame"
+)]
 enum FrameSnapshot {
     Fresh(Snapshot),
     Cached(Rc<Snapshot>),
@@ -332,8 +335,10 @@ fn date_day(tree: &Tree, id: NodeId) -> Option<i32> {
                     && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY))
                         .contains(&value)
             );
-            // Integral and within the civil range, so the cast is exact.
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "integral and within the civil range, so the cast is exact"
+            )]
             Some(value as i32)
         }
         _ => None,
@@ -450,8 +455,10 @@ impl Snapshot {
         index
     }
 
-    // Index is issued by append and only references an already inserted entry.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "an `Index` is issued by `append` and only names an already inserted entry"
+    )]
     fn entry_mut(&mut self, index: Index) -> &mut Entry {
         debug_assert!(index.0 < self.entries.len());
         &mut self.entries[index.0]
@@ -738,8 +745,10 @@ impl Snapshot {
             .iter()
             .map(|entry| map(entry.target()))
             .collect();
-        // The index space is created exclusively by append, in lockstep with ids.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "the index space is created only by `append`, in lockstep with ids"
+        )]
         let resolve = |index: Index| ids[index.0];
         let roots = self.roots.iter().copied().map(resolve).collect();
         let focus = self.focus.map(resolve);
@@ -775,8 +784,10 @@ impl Snapshot {
 
     fn publish(self, map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId) -> Publication {
         let (mut publication, ids, controls) = self.publication(map);
-        // append creates both index spaces in lockstep; no external indices enter.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "`append` creates both index spaces in lockstep; no external indices enter"
+        )]
         let resolve = |index: Index| ids[index.0];
         publication.nodes = self
             .entries
@@ -799,8 +810,10 @@ impl Snapshot {
         map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId,
     ) -> Publication {
         let (mut publication, ids, controls) = self.publication(map);
-        // append creates both index spaces in lockstep; no external indices enter.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "`append` creates both index spaces in lockstep; no external indices enter"
+        )]
         let resolve = |index: Index| ids[index.0];
         publication.nodes = self
             .entries

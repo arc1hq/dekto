@@ -61,7 +61,7 @@ fn jump_row(rows: u32, jump: usize) -> Result<u32> {
     let span = f64::from(rows - 2 * margin - 1);
     let fraction = (f64::from(u32::try_from(jump)?) * 0.618_033_988_75).fract();
     // The product is in [0, span) with span below 2^24, so it fits u32 exactly.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a non-negative value below 2^24"
@@ -336,7 +336,7 @@ fn check_landing(
     if !shape.measured {
         let offset = bench.offset(0)?;
         let exact = f64::from(row) * WINDOWED_EXTENT - expected;
-        #[allow(
+        #[expect(
             clippy::float_cmp,
             reason = "fixed-list arithmetic promises exact logical offsets"
         )]
@@ -660,7 +660,7 @@ fn scroll_mounted() -> Result<(WindowedMetrics, ScrollCounters)> {
                 .ok_or("list does not scroll")?
                 .y;
             let exact = f64::from(row) * WINDOWED_EXTENT - position * (viewport - WINDOWED_EXTENT);
-            #[allow(
+            #[expect(
                 clippy::float_cmp,
                 reason = "fixed-list arithmetic promises exact logical offsets"
             )]

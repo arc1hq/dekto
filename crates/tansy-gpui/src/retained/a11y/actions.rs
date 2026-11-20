@@ -142,8 +142,10 @@ impl AccessibilityAction {
 
 /// The actions one published node advertises, fixed when its frame was built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// One independent flag per advertised action group, each read once by `listened`.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one independent flag per advertised action group, each read once by `listened`"
+)]
 pub(crate) struct Actions {
     click: bool,
     focus: bool,

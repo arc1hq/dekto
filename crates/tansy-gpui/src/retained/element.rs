@@ -97,8 +97,10 @@ impl Element for SurfaceElement {
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
-    // One registration per input kind keeps every handler next to the state it changes.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one registration per input kind keeps every handler next to the state it changes"
+    )]
     fn paint(
         &mut self,
         _: Option<&GlobalElementId>,

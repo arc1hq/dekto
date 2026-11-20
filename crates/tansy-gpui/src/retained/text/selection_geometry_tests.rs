@@ -7,7 +7,10 @@ fn line(source: &str, wraps: &[usize]) -> Arc<WrappedLineLayout> {
         .char_indices()
         .enumerate()
         .map(|(column, (index, _))| {
-            #[allow(clippy::cast_precision_loss)] // Test strings have fewer than 100 glyphs.
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "test strings have fewer than 100 glyphs"
+            )]
             ShapedGlyph {
                 id: GlyphId(0),
                 index,
@@ -16,7 +19,10 @@ fn line(source: &str, wraps: &[usize]) -> Arc<WrappedLineLayout> {
             }
         })
         .collect();
-    #[allow(clippy::cast_precision_loss)] // Test strings have fewer than 100 glyphs.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test strings have fewer than 100 glyphs"
+    )]
     let width = px(glyphs.len() as f32 * 10.0);
     Arc::new(WrappedLineLayout {
         unwrapped_layout: Arc::new(LineLayout {

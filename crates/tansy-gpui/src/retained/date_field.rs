@@ -641,7 +641,6 @@ fn decimal(number: i32, minimum: usize, buffer: &mut [u8; 4]) -> &[u8] {
     let mut start = width;
     for slot in buffer.iter_mut().rev() {
         // `rest % 10` is a single decimal digit.
-        #[allow(clippy::cast_possible_truncation)]
         let digit = (rest % 10) as u8;
         *slot = b'0' + digit;
         rest /= 10;
@@ -1708,8 +1707,7 @@ fn bound(value: f64) -> i32 {
         value.fract() == 0.0
             && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY)).contains(&value)
     );
-    // In range and integral by the invariant above, so the cast is exact.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(clippy::cast_possible_truncation, reason = "in range and integral")]
     let day = value as i32;
     day
 }

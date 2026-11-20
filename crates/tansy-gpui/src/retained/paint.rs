@@ -115,9 +115,10 @@ impl Clips {
         )
     }
 
-    // A `ClipId` is issued by `push` for this frame's vector, which is cleared only
-    // between frames, and stores its index plus one.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "a `ClipId` is issued by `push` for this frame's vector, cleared only between frames, and stores its index plus one"
+    )]
     fn get(&self, id: ClipId) -> Bounds<Pixels> {
         let index = id.0.get() as usize - 1;
         debug_assert!(index < self.0.len());
@@ -273,9 +274,10 @@ impl Scratch {
         })
     }
 
-    // Deferred ids are issued by `defer` in this frame and the vector is cleared only
-    // between frames.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "deferred ids are issued by `defer` in this frame and the vector is cleared only between frames"
+    )]
     fn replay(&mut self, id: DeferredId) {
         debug_assert!((id.0 as usize) < self.deferred.len());
         let quad = self.deferred[id.0 as usize].clone();
@@ -760,8 +762,7 @@ impl Renderer {
     /// throwaway index and its stamps are restored. A text input keeps one placement for
     /// painting and IME geometry, so the preview draws the text that input shows in place
     /// from the input's state without recording it (`record_preview_input`).
-    // One line per `Traversal` field: the literal grew past the limit with the date one.
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one line per `Traversal` field")]
     #[cold]
     #[inline(never)]
     fn paint_reorder_preview(
@@ -1114,8 +1115,10 @@ fn queue_reorder_line(
     clip: ClipId,
 ) {
     let (cross_start, cross_length) = gap.cross;
-    // Logical offsets inside one list's viewport; f32 is what GPUI's points hold.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "logical offsets inside one list's viewport; f32 is what GPUI's points hold"
+    )]
     let (line, cross_start, cross_length, thickness) = (
         gap.line as f32,
         cross_start as f32,
@@ -1227,8 +1230,7 @@ impl Traversal<'_> {
     }
 
     /// Reuses a generation-stamped split; scroll-only frames never inspect styles.
-    // The box is taken from and returned to the node, preserving its allocation each frame.
-    #[allow(clippy::unnecessary_box_returns)]
+    #[expect(clippy::unnecessary_box_returns, reason = "the node's box is reused")]
     fn child_order(&mut self, parent: Slot, children: &[Slot], row_root: bool) -> Box<ChildOrder> {
         let generation = self.layout.generation();
         let mut order = self.nodes.get_mut(parent).order.take().unwrap_or_else(|| {
@@ -1391,8 +1393,7 @@ fn record_preview(
 /// LLVM may point that argument straight into the loop's `Visited`, and then every
 /// node stores all of `Visited` to the stack: an unrelated change elsewhere once made
 /// quiet sibling frames about 10% slower that way.
-// The loop passes register-sized values it already holds, so none has to be stored.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "scalars the loop already holds")]
 #[inline(never)]
 fn record_native(
     traversal: &mut Traversal<'_>,
@@ -1806,8 +1807,7 @@ fn place_popover(
 /// The slider and split branches share one out-of-line `record_native` behind one flag
 /// test, called with scalars (see there). A split test of its own here, or a call taking
 /// `&Visited`, cost every node 5–25% whether or not the window had a split.
-// The single call site is `record`'s per-node loop; the doc comment above says why.
-#[allow(clippy::inline_always)]
+#[expect(clippy::inline_always, reason = "only `record`'s node loop calls it")]
 #[inline(always)]
 fn record_node(
     traversal: &mut Traversal<'_>,
@@ -2225,8 +2225,7 @@ fn record_chrome(
 /// selected segment's fill, then the field text, the fill and text clipped to the leaf
 /// inside the clip in effect.
 /// The fill shows only while the leaf is the emphasized focus target (A7).
-// Each argument is a value `record_stepper` already holds.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "values `record_stepper` holds")]
 #[inline(never)]
 fn record_date(
     traversal: &mut Traversal<'_>,
@@ -2899,8 +2898,7 @@ struct Marks<'a> {
 /// layer (see the module documentation for why that preserves GPUI's draw order). The
 /// selection owner's text op draws its selection first; other text ops pay one slot
 /// compare while a selection exists.
-// One arm per op kind keeps replay a single loop; the selection arm added the last lines.
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "one arm per op kind in one loop")]
 // Two callers, the frame and the reorder preview; one copy of the emit loop.
 #[inline(never)]
 fn emit(

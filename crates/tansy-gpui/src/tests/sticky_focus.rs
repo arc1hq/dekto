@@ -1,7 +1,9 @@
 //! Tab traversal and focus reveal in lists with sticky headers: windowed gaps beside
 //! a distant pinned header, and reveals that reserve the pinned header's length.
-// Rows, headers and offsets are whole points, so float equality is exact by design.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "rows, headers and offsets are whole points, so float equality is exact by design"
+)]
 use super::{fixtures::*, *};
 use std::collections::{BTreeSet, HashMap};
 use tansy_core::{

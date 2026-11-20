@@ -38,8 +38,10 @@ pub(super) struct EstimatedRow {
 
 /// Queues a list's published `rows` under the list's published ancestor `parent`, in
 /// visible order. Every row of a list can be revealed by the list itself.
-// The queue needs the list's coordinate system and clip as well as semantic ancestry.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the queue needs the list's coordinate system and clip as well as semantic ancestry"
+)]
 pub(super) fn queue_rows(
     tree: &Tree,
     renderer: &Renderer,
@@ -153,8 +155,10 @@ pub(super) fn queue_rows(
     }
 }
 
-// Geometry needs both the logical placement and the enclosing list coordinate system.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "geometry needs both the logical placement and the enclosing list coordinate system"
+)]
 fn pinned_geometry(
     tree: &Tree,
     renderer: &Renderer,
@@ -908,8 +912,10 @@ fn walk_summary<'tree>(
                 .take(MAX_SUMMARY_NODES - text.visits)
                 .map(|child| (child, inline || paragraph)),
         );
-        // `start` was the length before extending, so it remains a valid boundary.
-        #[allow(clippy::indexing_slicing)]
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "`start` was the length before extending, so it remains a valid boundary"
+        )]
         pending[start..].reverse();
     }
 }

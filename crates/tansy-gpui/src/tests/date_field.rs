@@ -487,7 +487,7 @@ fn pending_digits_paint_raw_and_an_empty_buffer_paints_a_blank_selected_segment(
         vec![(DATE, date_props(value, true, Style::default()))],
     )?;
     window.key("tab");
-    #[allow(clippy::cast_possible_truncation)] // A civil epoch day.
+    #[expect(clippy::cast_possible_truncation, reason = "a civil epoch day")]
     let epoch = value as i32;
     // One typed 1 in the month: unpadded, white, selected.
     let mut typed = PendingDigits::new(epoch, DateSegment::Month)?;

@@ -22,7 +22,7 @@ const STEPS: usize = scaled(120, 8);
 const STEP_WARMUP: usize = scaled(20, 2);
 
 /// JS Table's composition, with a bounded mounted reservoir and no JS responder.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one declarative fixture keeps the table and control differences auditable"
 )]

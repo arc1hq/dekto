@@ -149,8 +149,7 @@ impl Field {
 
     fn value(&mut self) -> i32 {
         let value = self.stepper_value(DATE).expect("the field is mounted");
-        // Core keeps date values integral and in range.
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(clippy::cast_possible_truncation, reason = "integral, in-range dates")]
         let value = value as i32;
         value
     }

@@ -72,6 +72,7 @@ panic = "deny"
 todo = "deny"
 unimplemented = "deny"
 indexing_slicing = "deny"
+allow_attributes_without_reason = "deny"
 
 # The model-based property test walks wide trees thousands of times; unoptimised it
 # takes 40 s. Optimise only the crates on that path so other test builds stay fast.

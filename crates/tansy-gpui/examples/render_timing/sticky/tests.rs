@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[allow(
+#[expect(
     clippy::float_cmp,
     reason = "integer-point rows at scale 1 paint at exact bounds"
 )]

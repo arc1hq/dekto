@@ -339,16 +339,14 @@ impl DenseRows {
         self.summary.unknown == self.summary.rows
     }
 
-    // Callers pass offsets below `len`, from a located row or a bounded scan.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "callers pass offsets below `len`")]
     fn row(&self, offset: u32) -> (RowState, f32) {
         let offset = offset as usize;
         debug_assert!(offset < self.states.len());
         (self.states[offset], self.extents[offset])
     }
 
-    // Same offset invariant as `row`.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "same offset invariant as `row`")]
     fn set(&mut self, offset: u32, state: RowState, extent: f32) {
         let offset = offset as usize;
         debug_assert!(offset < self.states.len());
@@ -357,8 +355,7 @@ impl DenseRows {
         self.summarize();
     }
 
-    // `0 < at < len`, so both halves keep at least one row.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "`0 < at < len`, halves nonempty")]
     fn split(&self, at: u32) -> (Self, Self) {
         let at = at as usize;
         debug_assert!(at > 0 && at < self.states.len());
@@ -619,8 +616,7 @@ impl ChunkStore {
         store
     }
 
-    // Cursors start at the root or a valid leaf and stay below 2 * capacity.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "cursors stay below 2 * capacity")]
     fn node(&self, cursor: usize) -> Summary {
         debug_assert!(cursor > 0 && cursor < self.nodes.len());
         #[cfg(any(test, feature = "test-support"))]
@@ -646,8 +642,7 @@ impl ChunkStore {
     }
 
     /// Recomputes every ancestor of tree node `cursor`.
-    // A node's ancestors are all in storage.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "a node's ancestors are in storage")]
     fn update_ancestors(&mut self, mut cursor: usize) {
         while cursor > 1 {
             cursor /= 2;
@@ -656,8 +651,10 @@ impl ChunkStore {
     }
 
     /// Changes one Dense chunk in place and recomputes its leaf-to-root path.
-    // Same position invariant as `chunk`; a leaf's node is in storage.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "same position invariant as `chunk`; a leaf's node is in storage"
+    )]
     fn update_dense(&mut self, position: ChunkPosition, edit: impl FnOnce(&mut DenseRows)) {
         let Some(Chunk::Dense(rows)) = &mut self.slots[position.0] else {
             unreachable!("callers densify before editing a row in place")
@@ -672,8 +669,7 @@ impl ChunkStore {
 
     /// Empties a leaf without touching the tree; callers refill or clear it, with
     /// [`Self::put`] or a window layout, before the store is read again.
-    // Positions come from descents, so they are leaves.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "descent positions are leaves")]
     fn take(&mut self, position: ChunkPosition) -> Option<Chunk> {
         let chunk = self.slots[position.0].take()?;
         self.occupied -= 1;
@@ -683,8 +679,7 @@ impl ChunkStore {
 
     /// Fills an empty leaf with `chunk`, or leaves it empty, and recomputes its
     /// leaf-to-root path.
-    // Same position invariant as `take`.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "same position invariant as `take`")]
     fn put(&mut self, position: ChunkPosition, chunk: Option<Chunk>) {
         test_count!(STORE_MOVES);
         debug_assert!(
@@ -703,8 +698,7 @@ impl ChunkStore {
 
     /// Spreads `chunks` evenly over an empty `window` and recomputes the window's
     /// nodes and their ancestors: O(window + log C).
-    // Window slots and their tree nodes lie inside storage; see `Window`.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "window slots and nodes in storage")]
     fn lay_out(&mut self, window: Window, chunks: Vec<Chunk>) {
         let placed = chunks.len();
         debug_assert!(placed <= window.size);
@@ -746,8 +740,6 @@ impl ChunkStore {
     /// Chunks of `window` in order, taken out, with `run` in place of the empty leaf
     /// `position` when it lies inside. The window's tree nodes are left stale for a
     /// following [`Self::lay_out`] or rebuild.
-    // Window slots lie inside storage.
-    #[allow(clippy::indexing_slicing)]
     fn drain(&mut self, window: Window, position: ChunkPosition, run: Vec<Chunk>) -> Vec<Chunk> {
         let mut chunks = Vec::with_capacity(window.size.min(self.occupied + run.len()));
         let mut run = Some(run);
@@ -2189,9 +2181,10 @@ impl SpliceMap {
         self.new_count
     }
 
-    // Callers pass indices below the hunk count: partition points they bounds-check
-    // first, or a neighbour of one.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "callers pass indices below the hunk count: partition points they bounds-check first, or a neighbour of one"
+    )]
     fn hunk(&self, index: usize) -> OldSplice {
         debug_assert!(index < self.hunks.len());
         test_count!(HUNK_PROBES);
@@ -2377,8 +2370,10 @@ fn valid_extent(extent: f64) -> Result<f64, LogicalRowsError> {
     }
 }
 
-// Validated to [0, 2^24] first; layout measures in f32, so rounding loses nothing it had.
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "validated to [0, 2^24] first; layout measures in f32, so rounding loses nothing it had"
+)]
 fn to_f32(extent: f64) -> f32 {
     extent as f32
 }
@@ -2399,8 +2394,11 @@ fn first_after(mut low: u32, mut high: u32, after: impl Fn(u32) -> bool) -> u32 
     low
 }
 
-// Clamped to [0, limit] before the cast, so it neither truncates nor wraps.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to [0, limit] before the cast, so it neither truncates nor wraps"
+)]
 fn floor_rows(value: f64, limit: u32) -> u32 {
     debug_assert!(value >= 0.0);
     value.floor().min(f64::from(limit)) as u32

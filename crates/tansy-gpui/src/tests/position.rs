@@ -1,8 +1,10 @@
 //! `position` and `inset`: absolute boxes against their parent's padding box, relative
 //! offsets after flow, tree paint and hit order, list rows, percentage growth and
 //! culling, through the production surface path.
-// Every expected edge is a whole point at the headless scale, so equality is exact.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "every expected edge is a whole point at the headless scale, so equality is exact"
+)]
 use super::{fixtures::*, *};
 use crate::headless::{Headless, PaintedBounds};
 use tansy_core::{

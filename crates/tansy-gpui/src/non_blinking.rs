@@ -15,8 +15,10 @@
 //! The observer does one thing, as `quit_event`'s handler does: it posts on a channel. A
 //! foreground task on the surface re-reads the setting outside the callback.
 
-// A C function looked up at run time, a data symbol and a notification observer class.
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "a C function looked up at run time, a data symbol and a notification observer class"
+)]
 
 use objc2::{
     AllocAnyThread, DefinedClass, define_class, msg_send,
@@ -107,7 +109,10 @@ fn resolve() -> Symbols {
 /// Whether the user turned on "Prefer non-blinking text insertion indicator". False
 /// before macOS 15, where the setting does not exist. Read only at the palette refresh
 /// points and on the change notification, never per frame.
-#[cfg_attr(test, allow(dead_code))] // Tests never read the user's real setting.
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "tests never read the user's real setting")
+)]
 pub(crate) fn prefers_non_blinking() -> bool {
     SYMBOLS.with(|symbols| {
         symbols.prefers.is_some_and(|prefers| {

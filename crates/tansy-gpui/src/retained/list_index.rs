@@ -321,9 +321,10 @@ impl RowIndex {
         })
     }
 
-    // Core bounds row count; capacity and all child slots fit usize. Leaves are
-    // initialized before the reverse pass, and every internal child is in storage.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "core bounds the row count, so capacity and all child slots fit usize; leaves are initialized before the reverse pass and every internal child is in storage"
+    )]
     fn build_rows(rows: impl Iterator<Item = Row>) -> Self {
         let rows: Vec<_> = rows.collect();
         let capacity = rows.len().max(1).next_power_of_two();
@@ -377,8 +378,10 @@ impl RowIndex {
         }
     }
 
-    // A branch is cached only from this complete tree's children during build/update.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "a branch is cached only from this complete tree's children during build/update"
+    )]
     fn branch(&self, cursor: usize) -> usize {
         debug_assert!(cursor > 0 && cursor < self.nodes.len());
         test_count!(self.cursor_visits);
@@ -399,29 +402,37 @@ impl RowIndex {
             .unwrap_or_else(|| unreachable!("queries name indexed rows"))
     }
 
-    // Positions originate in our identity map or a bounded tree descent.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "positions originate in our identity map or a bounded tree descent"
+    )]
     fn row(&self, position: RowPosition) -> &Row {
         debug_assert!(position.0 < self.rows.len());
         &self.rows[position.0]
     }
 
-    // Same row-position invariant as `row`; rows never change order after build.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "same row-position invariant as `row`; rows never change order after build"
+    )]
     fn row_mut(&mut self, position: RowPosition) -> &mut Row {
         debug_assert!(position.0 < self.rows.len());
         &mut self.rows[position.0]
     }
 
-    // All tree cursors start at root or a valid leaf and remain below 2*capacity.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "all tree cursors start at root or a valid leaf and remain below 2*capacity"
+    )]
     fn summary(&self, cursor: usize) -> Summary {
         debug_assert!(cursor > 0 && cursor < self.nodes.len());
         self.nodes[cursor].summary
     }
 
-    // A valid leaf's ancestors have both children in the complete tree allocation.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "a valid leaf's ancestors have both children in the complete tree allocation"
+    )]
     fn update(&mut self, position: RowPosition) {
         self.window = None;
         self.touch();

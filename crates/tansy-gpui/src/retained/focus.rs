@@ -116,8 +116,10 @@ pub(super) enum LastInput {
     Keyboard,
 }
 
-// Modality, activation and two target-kind caches vary independently; none is a state.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "modality, activation and two target-kind caches vary independently; none is a state"
+)]
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) last_input: LastInput,

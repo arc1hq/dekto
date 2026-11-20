@@ -1,10 +1,8 @@
-// Casts convert bounded test values, and float equality is exact by design: stream
-// values are short dyadic fractions.
-#![allow(
+#![expect(
     clippy::float_cmp,
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    clippy::cast_sign_loss
+    reason = "casts convert bounded test values, and float equality is exact by design: stream values are short dyadic fractions"
 )]
 use super::*;
 

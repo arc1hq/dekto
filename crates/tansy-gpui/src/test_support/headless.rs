@@ -1063,8 +1063,11 @@ impl Headless {
                 quad.bounds == bounds && quad.border_widths == gpui::Edges::default()
             })?;
             let rgba = gpui::Rgba::from(quad.background.as_solid()?);
-            // Channels are in 0..=1, so the rounded products fit in u8.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "channels are in 0..=1, so the rounded products fit in u8"
+            )]
             let channel = |value: f32| (value * 255.0).round() as u8;
             Some(tansy_core::Color::from([
                 channel(rgba.r),

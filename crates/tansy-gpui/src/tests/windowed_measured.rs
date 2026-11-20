@@ -1,7 +1,9 @@
 //! Measured (estimated-extent) windowed lists: remembered extents, anchoring, the
 //! shared measurement budgets, remembered-extent caps and range requests.
-// Rows and estimates are whole or dyadic points, so float equality is exact by design.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "rows and estimates are whole or dyadic points, so float equality is exact by design"
+)]
 use super::{fixtures::*, *};
 use tansy_core::{
     EstimatedItemExtent, ListAxis, ListConfig, ListExtent, Overscan, Patch, PropsPatch,

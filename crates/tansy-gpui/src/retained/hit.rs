@@ -171,9 +171,10 @@ struct Grid {
 
 impl Grid {
     /// Compressed-row construction in two passes, so no per-cell vectors are allocated.
-    // Every cell index from a `CellSpan` is below `columns * rows`, because `cell_of`
-    // clamps into the grid, and `starts` holds `columns * rows + 1` prefix offsets.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`cell_of` clamps every `CellSpan` cell below `columns * rows`, and `starts` holds `columns * rows + 1` prefix offsets"
+    )]
     fn new(columns: usize, rows: usize, spans: &[Option<CellSpan>]) -> Self {
         let cells = columns * rows;
         let mut starts = vec![0_usize; cells + 1];
@@ -208,8 +209,10 @@ impl Grid {
         }
     }
 
-    // Same invariant as `new`: callers clamp cell coordinates into the grid.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "same invariant as `new`: callers clamp cell coordinates into the grid"
+    )]
     fn cell(&self, cell: usize) -> &[RegionIndex] {
         debug_assert!(cell + 1 < self.starts.len());
         &self.entries[self.starts[cell]..self.starts[cell + 1]]
@@ -239,8 +242,11 @@ impl CellSpan {
     }
 }
 
-// Cell coordinates of finite, viewport-clipped geometry; negative values cannot occur.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "cell coordinates of finite, viewport-clipped geometry; negative values cannot occur"
+)]
 fn cell_of(offset: Pixels, limit: usize) -> usize {
     ((offset / CELL).floor().max(0.0) as usize).min(limit - 1)
 }
@@ -365,10 +371,11 @@ impl HitIndex {
     }
 
     /// The body of `push`, shared with `push_view` without a second call.
-    // Forced: under plain `#[inline]` LLVM kept it out of line, so `push_view` paid a
-    // second call and prologue per region, about 14% of a focus frame over 20,000
-    // siblings.
-    #[allow(clippy::inline_always)]
+    // The second call cost about 14% of a focus frame over 20,000 siblings.
+    #[expect(
+        clippy::inline_always,
+        reason = "under plain `#[inline]` LLVM kept it out of line, so `push_view` paid a second call and prologue per region"
+    )]
     #[inline(always)]
     fn push_region(
         &mut self,
@@ -391,8 +398,10 @@ impl HitIndex {
 
     /// Records a disabled node's border box above the regions recorded so far, its
     /// own included; `clip` is the frame's effective clip at the node.
-    // Only `push_view` calls it; forced for the same reason as `push_region`.
-    #[allow(clippy::inline_always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "only `push_view` calls it; forced for the same reason as `push_region`"
+    )]
     #[inline(always)]
     fn push_disabled(&mut self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
         let above = u32::try_from(self.regions.len())
@@ -871,8 +880,10 @@ impl HitIndex {
         Grid::new(columns, rows, &spans)
     }
 
-    // Region indices are issued by `push` for this frame's vector and never outlive it.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "region indices are issued by `push` for this frame's vector and never outlive it"
+    )]
     fn region(&self, index: RegionIndex) -> &Region {
         debug_assert!((index.0 as usize) < self.regions.len());
         &self.regions[index.0 as usize]
@@ -904,8 +915,11 @@ fn region_index(index: usize) -> RegionIndex {
     RegionIndex(u32::try_from(index).unwrap_or_else(|_| unreachable!("regions fit in u32")))
 }
 
-// Viewport extents are finite and at most a few thousand points.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "viewport extents are finite and at most a few thousand points"
+)]
 fn cell_count(extent: Pixels) -> usize {
     ((extent / CELL).ceil().max(1.0) as usize).max(1)
 }

@@ -305,8 +305,10 @@ fn untouched_selectable_list_does_no_index_work_and_twenty_thousand_row_insert_i
     Ok(())
 }
 
-// Keep the generated transaction cases beside the shared revision and oracle checks.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generated transaction cases stay beside the shared revision and oracle checks"
+)]
 #[test]
 fn deterministic_edits_match_full_rebuild_including_moves_visibility_and_metadata()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -525,8 +527,10 @@ fn deterministic_edits_match_full_rebuild_including_moves_visibility_and_metadat
     Ok(())
 }
 
-// Keep the mount/rebind lifecycle in one fixture so each transition is explicit.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the mount/rebind lifecycle stays in one fixture so each transition is explicit"
+)]
 #[test]
 fn windowed_placeholders_mount_rebinding_and_hidden_changes_match_rebuild()
 -> Result<(), Box<dyn std::error::Error>> {

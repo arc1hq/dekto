@@ -105,8 +105,8 @@ The bar is strict. Work that does not meet it is sent back.
 - **Lint suppressions** (`#[allow]`, `#[expect]`, `// biome-ignore` and the like) need a
   one-line reason and must be as narrow as possible. In Rust the reason goes in the
   attribute (`reason = "…"`), and `#[expect]` replaces `#[allow]` where the lint fires in
-  every build configuration ([LINT-REASONS](docs/decisions/LINT-REASONS.md); tansy-gpui's
-  existing suppressions are not converted yet). Never weaken a workspace-level lint to make
+  every build configuration ([LINT-REASONS](docs/decisions/LINT-REASONS.md)); clippy
+  denies a suppression without a reason (`allow_attributes_without_reason`). Never weaken a workspace-level lint to make
   code pass.
 - **Tests:** every behaviour you add has a test that fails without it. Test invariants
   and error paths, not only the happy path. Tests must be deterministic: no sleeps as

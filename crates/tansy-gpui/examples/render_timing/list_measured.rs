@@ -246,7 +246,7 @@ fn check_spacing(
 
 fn middle_offset(rows: usize, extent: shapes::RowExtent) -> Result<f32> {
     let middle = (0..rows / 2).map(extent).sum::<f64>();
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "list lengths are below 2^24"
     )]
@@ -260,7 +260,7 @@ fn middle_offset(rows: usize, extent: shapes::RowExtent) -> Result<f32> {
 
 /// Runs one measured shape: mount, jump, warmed scroll, window change, text edits
 /// for rich rows, structural edits and a hidden toggle, with convergence evidence.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one linear benchmark script per window"
 )]

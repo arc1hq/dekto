@@ -324,7 +324,10 @@ impl SelectionColors {
     }
 
     /// The Stepper focus ring from the platform, keeping the fallback when it failed.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only `AppKit` resolves one")
+    )]
     fn with_focus_ring(mut self, ring: Option<Hsla>) -> Self {
         if let Some(ring) = ring {
             self.stepper.ring = ring;
@@ -333,7 +336,10 @@ impl SelectionColors {
     }
 
     /// The system stripe pair, keeping the appearance's measured pair when it failed.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only `AppKit` resolves one")
+    )]
     fn with_stripes(mut self, stripes: Option<StripeColors>) -> Self {
         if let Some(stripes) = stripes {
             self.stripes = stripes;
@@ -343,7 +349,10 @@ impl SelectionColors {
 
     /// The system text inks, keeping the appearance's measured member for each one that
     /// failed to convert.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves them.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only `AppKit` resolves them")
+    )]
     fn with_text_inks(mut self, label: Option<Hsla>, placeholder: Option<Hsla>) -> Self {
         if let Some(label) = label {
             self.ink.label = label;
@@ -356,7 +365,10 @@ impl SelectionColors {
 
     /// The system insertion point colour, keeping the measured one when it failed to
     /// convert or the system predates it (macOS 14).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only `AppKit` resolves one")
+    )]
     fn with_insertion_point(mut self, insertion_point: Option<Hsla>) -> Self {
         if let Some(insertion_point) = insertion_point {
             self.insertion_point = insertion_point;
@@ -366,7 +378,10 @@ impl SelectionColors {
 
     /// The system window background, keeping the appearance's measured value when it
     /// failed to convert.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only `AppKit` resolves one")
+    )]
     fn with_window_background(mut self, background: Option<Hsla>) -> Self {
         if let Some(background) = background {
             self.window_background = background;
@@ -405,8 +420,10 @@ impl SelectionColors {
 /// An sRGB colour from platform components, alpha preserved. `None` when a component is
 /// not finite; finite components outside `[0, 1]` (extended-range colours) are clamped.
 fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Option<Hsla> {
-    // Clamped to [0, 1] first, where f32 loses only precision below what a display shows.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "clamped to [0, 1] first, where f32 loses only precision below what a display shows"
+    )]
     let channel = |value: f64| value.is_finite().then(|| value.clamp(0.0, 1.0) as f32);
     Some(
         gpui::Rgba {

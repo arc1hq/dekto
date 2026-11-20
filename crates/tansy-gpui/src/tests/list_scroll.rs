@@ -1,9 +1,10 @@
 //! Native application of `scroll_list` requests: exact fixed arithmetic, clamping,
 //! sticky headers, windowed placeholders and range requests, measured holds, and the
 //! intents a request supersedes. Every JS answer is a scripted commit.
-// Rows, viewports and alignments are whole or dyadic points, so float equality is
-// exact by design.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "rows, viewports and alignments are whole or dyadic points, so float equality is exact by design"
+)]
 use super::{fixtures::*, *};
 use tansy_core::{
     EstimatedItemExtent, IndexTarget, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata,

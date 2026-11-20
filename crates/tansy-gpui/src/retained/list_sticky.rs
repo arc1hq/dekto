@@ -210,8 +210,10 @@ impl StickyIndex {
     /// rows. Combine with native collapse ranks for visible accessibility counts.
     pub(super) fn non_item_rank(&self, row: LogicalRow) -> u32 {
         let rank = partition(&self.non_items, |non_item| *non_item < row);
-        // Core caps the entire table at 65,536 entries, so its prefix fits u32.
-        #[allow(clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "core caps the entire table at 65,536 entries, so its prefix fits u32"
+        )]
         let rank = rank as u32;
         rank
     }
@@ -407,8 +409,10 @@ impl CollapsedMarkers {
         }
     }
 
-    // Positions come only from non_items, with exactly one value and count leaf per marker.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "positions come only from `non_items`, with exactly one value and count leaf per marker"
+    )]
     fn set(&mut self, position: usize, collapsed: bool) {
         debug_assert!(position < self.values.len());
         if self.values[position] == collapsed {
@@ -426,8 +430,10 @@ impl CollapsedMarkers {
         }
     }
 
-    // Prefix ends are metadata partition results and cannot exceed the leaf count.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "prefix ends are metadata partition results and cannot exceed the leaf count"
+    )]
     fn prefix(&self, mut end: usize) -> u32 {
         debug_assert!(end <= self.values.len());
         let mut total = 0;

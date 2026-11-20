@@ -236,7 +236,7 @@ impl StickyFocusBench {
 
     fn scroll_to(&mut self, offset: f64) -> Result<()> {
         let delta = offset - self.offset()?;
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "fixture offsets are exact integer points below 2^24"
         )]

@@ -2,8 +2,10 @@
 //! clock: the trigger band inside the viewport, speed by depth, nearest scroll
 //! container first, every stop, windowed lists with no JS answer and the gap under a
 //! still pointer. Offsets move only on animation frames, by executor time.
-// An offset that must not move is compared exactly: any drift is the failure.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "an offset that must not move is compared exactly: any drift is the failure"
+)]
 use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use gpui::{Pixels, Point};
@@ -208,7 +210,10 @@ impl Window {
 
 /// Expected offset change for `depth` points into the band over `milliseconds`.
 fn travelled(depth: f64, milliseconds: u64) -> f64 {
-    #[allow(clippy::cast_precision_loss)] // A few hundred milliseconds are exact.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a few hundred milliseconds are exact"
+    )]
     let seconds = milliseconds as f64 / 1_000.0;
     (depth * 10.0).clamp(40.0, 2_400.0) * seconds
 }

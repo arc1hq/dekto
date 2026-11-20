@@ -1,5 +1,7 @@
-// Expected values are short dyadic sums, so float equality is exact by design.
-#![allow(clippy::float_cmp)]
+#![expect(
+    clippy::float_cmp,
+    reason = "expected values are short dyadic sums, so float equality is exact by design"
+)]
 use super::super::list_logical::{LogicalRow, LogicalRows, LogicalRowsError};
 use super::*;
 

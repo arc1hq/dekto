@@ -10,8 +10,10 @@ use tansy_core::{Cursor, Props, Style};
 
 /// Which interaction states a node is currently in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Independent states that hold at the same time; they are not states of one machine.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent states that hold at the same time, not states of one machine"
+)]
 pub(crate) struct Activity {
     /// The node's window is not key (v53): `inactive_style` applies.
     pub(crate) inactive: bool,
@@ -193,8 +195,10 @@ pub(crate) fn own_cursor(
 
 /// What setting a style's fields can change, by the work it takes to show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Independent consequences of one overlay; they are not states of one machine.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent consequences of one overlay, not states of one machine"
+)]
 pub(crate) struct Reach {
     /// Taffy styles or clipping: a relayout like an ordinary style update.
     pub(crate) layout: bool,

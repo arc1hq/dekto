@@ -491,8 +491,11 @@ fn window_fill(cx: &mut VisualTestContext) -> Option<[u8; 4]> {
             .filter(|quad| quad.bounds == viewport && quad.border_widths == gpui::Edges::default())
             .min_by_key(|quad| quad.order)?;
         let rgba = gpui::Rgba::from(quad.background.as_solid()?);
-        // Rounded channels in [0, 1] fit a byte.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "rounded channels in [0, 1] fit a byte"
+        )]
         let byte = |channel: f32| (channel * 255.0).round() as u8;
         Some([byte(rgba.r), byte(rgba.g), byte(rgba.b), byte(rgba.a)])
     })

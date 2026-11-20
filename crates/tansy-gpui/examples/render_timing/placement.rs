@@ -85,7 +85,7 @@ pub(crate) fn report_position() -> Result<()> {
 }
 
 /// Quiet popover frames and a conservative whole structural-frame validation probe.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one sequential benchmark script keeps setup outside the timed samples"
 )]

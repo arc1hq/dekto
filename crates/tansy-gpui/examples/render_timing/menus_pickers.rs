@@ -505,7 +505,7 @@ enum PickerShape {
 }
 
 /// Fifty visible controls: Picker hides value/chevron content from accessibility.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the paired controls stay one linear op script so their topology is reviewable"
 )]

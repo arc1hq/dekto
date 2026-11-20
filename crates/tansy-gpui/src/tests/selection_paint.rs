@@ -235,7 +235,11 @@ fn fragments_equal_s2_output_and_hit_boundaries_at_a_half_pixel_origin() -> Test
     let mut y = leaf.top() + px(0.5);
     while y < leaf.top() + line_height * 3.0 - px(0.5) {
         harness.press(point(leaf.left() + px(0.1), y));
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Within 3 rows.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "within 3 rows"
+        )]
         let row = ((y - leaf.top()) / line_height) as usize;
         assert_eq!(
             Some(harness.frame()?.range.start),
@@ -479,7 +483,10 @@ fn select_all_of_twenty_thousand_rows_draws_only_visible_rows() -> TestResult {
     assert_eq!(frame.expected.len(), 20_000);
     let line_height = frame.line_height;
     let rows = (f32::from(viewport.size.height) / f32::from(line_height)).ceil();
-    #[allow(clippy::cast_precision_loss)] // At most a few dozen visible rows.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "at most a few dozen visible rows"
+    )]
     let drawn = frame.drawn.len() as f32;
     assert!(drawn >= 1.0 && drawn <= rows + 1.0, "{drawn} of {rows}");
     assert!(frame.drawn.iter().all(|rect| meets(rect, &viewport)));

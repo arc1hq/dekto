@@ -262,8 +262,10 @@ pub(super) struct Painted {
 
 /// Deduplication marks for work collected while one commit is processed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Independent pending-work marks; they are not states of one machine.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent pending-work marks, not states of one machine"
+)]
 pub(super) struct Marks {
     /// Queued for style conversion at the next frame.
     pub(super) style: bool,
@@ -512,16 +514,17 @@ impl Nodes {
         self.ids.len()
     }
 
-    // Slots are created only by `insert` and never index past the entry vector.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "slots are created only by `insert` and never index past the entry vector"
+    )]
     #[inline]
     fn entry(&self, slot: Slot) -> &Entry {
         debug_assert!(slot.0 < self.entries.len());
         &self.entries[slot.0]
     }
 
-    // Same invariant as `entry`.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(clippy::indexing_slicing, reason = "same invariant as `entry`")]
     #[inline]
     fn entry_mut(&mut self, slot: Slot) -> &mut Entry {
         debug_assert!(slot.0 < self.entries.len());

@@ -219,7 +219,7 @@ pub(crate) fn report_drag() -> Result<()> {
             let after = window
                 .precise_scroll_offset(list)
                 .ok_or("the list does not scroll")?;
-            #[allow(clippy::float_cmp, reason = "a still list keeps its exact offset")]
+            #[expect(clippy::float_cmp, reason = "a still list keeps its exact offset")]
             let scrolled = after.y != before.y;
             if scrolled != (metric == "autoscroll_frame") {
                 return Err(format!("{shape}: {metric} scrolled {scrolled}").into());

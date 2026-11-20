@@ -196,8 +196,11 @@ fn a_failed_text_ink_keeps_the_measured_member_alone() {
 fn the_window_background_follows_the_appearance_and_keeps_it_on_a_failed_read() {
     let to_255 = |color: Hsla| {
         let rgb = rgba(color);
-        // Rounded channels in [0, 1] fit a byte.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "rounded channels in [0, 1] fit a byte"
+        )]
         [rgb.r, rgb.g, rgb.b, rgb.a].map(|channel| (channel * 255.0).round() as u8)
     };
     let light = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Light);

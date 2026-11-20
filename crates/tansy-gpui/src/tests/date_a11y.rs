@@ -36,8 +36,10 @@ fn epoch(year: i32, month: i32, day: i32) -> i32 {
 /// A date value as an epoch day: core keeps date values integral and in range.
 fn day(value: f64) -> i32 {
     assert!(value.fract().abs() < f64::EPSILON, "{value}");
-    // Integral and within the civil range, so the cast is exact.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "integral and within the civil range, so the cast is exact"
+    )]
     let day = value as i32;
     day
 }

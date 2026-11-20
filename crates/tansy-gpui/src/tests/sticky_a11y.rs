@@ -1,6 +1,4 @@
 //! Section accessibility publication through the native headless renderer.
-// Tests use exact whole-point geometry.
-#![allow(clippy::float_cmp)]
 use super::*;
 use crate::tests::{OpenActive, id};
 use crate::{
@@ -277,6 +275,7 @@ fn ranks_exclude_interleaved_markers_and_track_hidden_markers_and_items() -> Tes
 }
 
 #[test]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
 fn pin_is_unique_translated_with_descendants_in_both_axes_and_modes() -> TestResult {
     for horizontal in [false, true] {
         for measured in [false, true] {
@@ -586,6 +585,7 @@ fn unmounting_hidden_rows_restores_unknown_visibility_and_metadata_replacement_r
 }
 
 #[test]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
 fn pushed_header_bounds_and_descendants_share_the_occupied_clip() -> TestResult {
     for horizontal in [false, true] {
         let mut declaration = config(horizontal, false);

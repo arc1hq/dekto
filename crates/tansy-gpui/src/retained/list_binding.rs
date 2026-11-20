@@ -128,8 +128,10 @@ impl RunBinding {
     }
 
     /// Runs from the first one that ends after `row`, in O(log R).
-    // `partition_point` returns at most the run count, so the slice is in bounds.
-    #[allow(clippy::indexing_slicing)]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`partition_point` returns at most the run count, so the slice is in bounds"
+    )]
     fn runs_from(&self, row: u32) -> &[BoundRun] {
         let first = self.runs.partition_point(|run| {
             test_count!(SPAN_STEPS);

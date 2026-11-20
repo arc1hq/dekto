@@ -550,8 +550,11 @@ fn quiet_frames_reuse_prepared_stripes_until_scroll_or_commit_changes_them() -> 
 fn the_palette_keeps_measured_fallbacks_and_composites_the_system_pair() -> TestResult {
     let rgb = |color: Hsla| {
         let rgba = color.to_rgb();
-        // Converted channels lie in [0, 1].
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "converted channels lie in [0, 1]"
+        )]
         [rgba.r, rgba.g, rgba.b, rgba.a].map(|channel| (channel * 255.0).round() as u8)
     };
     // TB-0's inset captures at 2x.

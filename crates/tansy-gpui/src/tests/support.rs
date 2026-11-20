@@ -525,8 +525,11 @@ pub(crate) fn logical(bounds: Bounds<ScaledPixels>, scale: f32) -> Bounds<Pixels
 /// The 8-bit RGBA colour a painted GPUI colour rounds to.
 pub(crate) fn rgba8(color: Hsla) -> Color {
     let rgba = gpui::Rgba::from(color);
-    // Channels are in 0..=1, so the rounded products fit in u8.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "channels are in 0..=1, so the rounded products fit in u8"
+    )]
     let channel = |value: f32| (value * 255.0).round() as u8;
     Color::from([
         channel(rgba.r),

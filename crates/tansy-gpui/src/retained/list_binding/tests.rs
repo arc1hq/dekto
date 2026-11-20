@@ -1,5 +1,3 @@
-// Casts convert bounded test values.
-#![allow(clippy::cast_possible_truncation)]
 use super::*;
 use crate::retained::list_logical::{LogicalRows, LogicalRowsError};
 
@@ -16,6 +14,10 @@ impl Random {
     }
 
     /// Uniform in `[0, bound]`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the remainder is at most `bound`, a u32"
+    )]
     fn through(&mut self, bound: u32) -> u32 {
         (self.next() % (u64::from(bound) + 1)) as u32
     }
@@ -309,7 +311,7 @@ fn spans_reject_inverted_or_overlong_ranges() -> Result<(), LogicalRowsError> {
             count: 40
         })
     );
-    #[allow(clippy::reversed_empty_ranges)] // The inverted range is the input under test.
+    // The inverted range is the input under test.
     let inverted = LogicalRow(6)..LogicalRow(5);
     assert_eq!(
         rows.spans(&binding, inverted).err(),

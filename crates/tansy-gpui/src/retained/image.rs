@@ -47,8 +47,10 @@ impl ReadyImage {
             image::RgbaImage::from_raw(width, height, bgra).ok_or(ImageError::InvalidBitmap)?;
         Ok(Self {
             bitmap: Arc::new(RenderImage::new([image::Frame::new(buffer)])),
-            // Dimensions are bounded to 4096 and exactly representable as f32.
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "dimensions are bounded to 4096 and exactly representable as f32"
+            )]
             pixels: size(px(width as f32), px(height as f32)),
         })
     }
