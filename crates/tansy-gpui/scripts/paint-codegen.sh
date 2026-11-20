@@ -2,9 +2,11 @@
 # Prints the release codegen facts the paint loop's speed depends on, so a change can
 # show it left them alone (docs/gpui/components/paint-loop.md, "Codegen-unit
 # sensitivity"): for `paint::drain` and `paint::emit`, the stack frame, the stack
-# reloads and stores, and the instruction count; and the number of codegen units
-# tansy-gpui was split into. With a second target directory it also says whether each
-# function is instruction-identical to that build, addresses and symbol hashes aside.
+# reloads and stores, the instruction count and the start address modulo 64 (0 when the
+# function alignment of docs/decisions/PF-5.md is in effect); and the number of codegen
+# units tansy-gpui was split into. With a second target directory it also says whether
+# each function is instruction-identical to that build, addresses, symbol hashes and
+# trailing alignment padding aside.
 #
 # Build first, in each target directory:
 #   cargo build --release -p tansy-gpui --features test-support --example render_timing
@@ -32,7 +34,8 @@ binary_of() {
 }
 
 # Writes the disassembly of the function whose v0 symbol ends in `suffix` to `out`,
-# normalised so that two builds compare equal when only addresses or hashes differ.
+# normalised so that two builds compare equal when only addresses, hashes or trailing
+# alignment nops differ, and the function's start address modulo 64 to `out.start`.
 disassemble() {
   local binary=$1 suffix=$2 out=$3
   local address next
@@ -47,7 +50,11 @@ disassemble() {
     2>/dev/null >"$out.raw"
   sed -E '1,2d; s/^[^:]*: +//; s/0x[0-9a-f]+//g; s/<\+[0-9]+>//g;
     s/adrp +(x[0-9]+), [0-9]+/adrp \1/; s/anon\.[0-9a-f]+(\.[0-9]+)?( \+ [0-9]+)?/anon/;
-    s/\.llvm\.[0-9]+//g; s/ +/ /g' "$out.raw" >"$out"
+    s/\.llvm\.[0-9]+//g; s/ +/ /g' "$out.raw" >"$out.padded"
+  # Function alignment pads with nops after the last instruction; they never run.
+  awk '{lines[NR] = $0} END {last = NR; while (last > 0 && lines[last] ~ /^ *nop *$/) last--;
+    for (i = 1; i <= last; i++) print lines[i]}' "$out.padded" >"$out"
+  echo $((16#$address % 64)) >"$out.start"
 }
 
 # The codegen-unit count of the newest tansy-gpui rlib beside the binary.
@@ -75,6 +82,7 @@ for function in drain emit; do
   stores=$(grep -cE 'stu?r[a-z]* .*\[sp' "$scratch/$function.raw" || true)
   lines=$(wc -l <"$scratch/$function" | tr -d ' ')
   line="$function frame ${frame:-none} ldr-sp $reloads str-sp $stores instructions $lines"
+  line="$line start-mod-64 $(cat "$scratch/$function.start")"
   if [[ -n $reference ]]; then
     disassemble "$reference" "$suffix" "$scratch/$function.reference"
     if diff -q "$scratch/$function" "$scratch/$function.reference" >/dev/null; then

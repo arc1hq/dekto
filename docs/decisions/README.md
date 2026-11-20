@@ -17,6 +17,7 @@ records explain why it is that way.
 | [PF-2](PF-2.md)                         | Borrow the scroll state in `record_input`                                     |
 | [PF-3](PF-3.md)                         | Spawn the caret-settings task from its own module                             |
 | [PF-4](PF-4.md)                         | One codegen unit per module for tansy-gpui release builds                     |
+| [PF-5](PF-5.md)                         | Every function starts on a 64-byte boundary                                   |
 | [TL-5](TL-5.md)                         | Inactive-window style is a declared overlay, merged just above `style`        |
 | [QUIT-1](QUIT-1.md)                     | Replace AppKit's quit Apple Event handler                                     |
 | [MENU-FIX2](MENU-FIX2.md)               | Consume presses while the painted popover scope is stale                      |
@@ -121,6 +122,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | PF-2          | [ADR PF-2](PF-2.md), [paint-loop](../gpui/components/paint-loop.md)                                                                                                                                             |
 | PF-3          | [ADR PF-3](PF-3.md), [paint-loop](../gpui/components/paint-loop.md)                                                                                                                                             |
 | PF-4          | [ADR PF-4](PF-4.md), [paint-loop](../gpui/components/paint-loop.md)                                                                                                                                             |
+| PF-5          | [ADR PF-5](PF-5.md), [paint-loop](../gpui/components/paint-loop.md)                                                                                                                                             |
 | PICK-P3a      | [picker](../gpui/components/picker.md)                                                                                                                                                                          |
 | PICK-P3b      | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
 | PICKER-DARK   | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |

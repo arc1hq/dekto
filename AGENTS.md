@@ -64,7 +64,9 @@ The bar is strict. Work that does not meet it is sent back.
   docs/code consistency, invariants 4 and 5 by name and a 2,000-line file-size ratchet.
   Its allowlist, `scripts/check-repo.allow.json`, may only shrink; only the manager raises
   an entry. It also reports test helpers copied between test files (report-only).
-- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. `cargo fmt`. Clippy
+- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. Builds take their
+  flags from `.cargo/config.toml` (64-byte function alignment,
+  [PF-5](docs/decisions/PF-5.md)); never set `RUSTFLAGS`, which replaces them. `cargo fmt`. Clippy
   with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
   `panic!` or indexing that can panic outside test code (see "Test code may panic"), and
   no `todo!` or `unimplemented!` anywhere. Errors are

@@ -74,6 +74,15 @@ and whether each is identical. If they moved, time the focus, held-Stepper, sibl
 base. Keep the unit setting above the module count, which the script also prints. Once
 modules outnumber it, rustc merges again and the draw returns.
 
+Where `drain` lands matters as well as what it contains. Two builds with an
+instruction-identical `drain` ran the focus frames about 9 % apart because its start
+address modulo 64 differed, and an unrelated edit could draw the slow residue. Every
+function is therefore aligned to 64 bytes ([PF-5](../../decisions/PF-5.md),
+`.cargo/config.toml`), and `paint-codegen.sh` prints each function's `start-mod-64`
+(expected 0) and compares instructions with trailing alignment padding ignored. A single
+slow focus round in an A/B can still come from the ASLR slide, which varies per process;
+judge focus rows over many processes, not one.
+
 Translucent text paints through the out-of-line `translucent::paint`, so GPUI's
 generic `Interactivity::paint`, which has no `#[inline]`, is never inlined into `emit`.
 Inlined, it grew `emit`'s frame for a branch only translucent text takes.
