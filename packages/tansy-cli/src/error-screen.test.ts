@@ -8,6 +8,8 @@ import {
   type RealmOptions,
 } from "../../tansy/src/realm.test-helper.js";
 import type { ScreenData } from "./error-screen/data.js";
+import { sourceWidth } from "./error-screen/excerpt-fit.js";
+import { LAYOUT } from "./error-screen/layout.js";
 import { ErrorScreen, screenFailure } from "./error-screen.js";
 import { buildFailure, type MappedError } from "./mapped-error.js";
 import { screenData } from "./screen-data.js";
@@ -78,6 +80,15 @@ function drawn(created: object): Drawn {
 /** Every node below `node`, in order. */
 function below(node: Drawn): Drawn[] {
   return node.children.flatMap((child) => [child, ...below(child)]);
+}
+
+/** The node of `root` that holds `node`. */
+function parentOf(root: Drawn, node: Drawn): Drawn {
+  const parent = [root, ...below(root)].find(({ children }) =>
+    children.includes(node),
+  );
+  if (parent === undefined) throw new Error("no parent");
+  return parent;
 }
 
 /** The text a paragraph draws, with that of its spans. */
@@ -159,11 +170,11 @@ describe("the screen shows", () => {
       "src/app.tsx:2:5",
       "1",
       "2",
-      " ",
       "3",
       "function Row() {",
+      "  ",
+      "throw",
       "  throw new TypeError();",
-      "  ^",
       " ",
       "at Row (src/app.tsx:2:5)",
       "… 1 framework frame",
@@ -272,7 +283,7 @@ describe("the screen", () => {
     expect(footer && content(footer)).toBe(FOOTER);
   });
 
-  test("lets every text but the numbers and the caret be selected and read out", async () => {
+  test("lets every text but the numbers and the mark be selected and read out", async () => {
     const { root } = await shown([thrown]);
     const selectable = paragraphs(root)
       .filter(({ props }) => props.selectable === true)
@@ -290,30 +301,163 @@ describe("the screen", () => {
     const silent = below(root)
       .filter(({ props }) => JSON.stringify(props).includes('"hidden":true'))
       .flatMap((node) => paragraphs(node).map(content));
-    expect(silent).toEqual(["1", "2", " ", "3", "  ^"]);
+    expect(silent).toEqual(["1", "2", "3", "  ", "throw"]);
   });
 
-  test("puts the caret after the same text as in the line, drawn in no colour", async () => {
-    const { find } = await shown([thrown]);
-    const caret = find("  ^");
+  test("underlines what is marked, behind its line and in no more space", async () => {
+    const { root, find } = await shown([thrown]);
     const line = find("  throw new TypeError();");
-    const { font_size, font_weight } = line.style;
-    expect(caret.style).toMatchObject({ font_size, color: [0, 0, 0, 0] });
-    expect(caret.style.font_weight).toBe(font_weight);
-    const [before, mark] = caret.children;
-    expect(before?.text).toBe("  ");
-    expect(mark?.style.color).toEqual([196, 0, 26, 255]);
+    const row = parentOf(root, line);
+    const [mark] = row.children;
+    expect(row.children).toEqual([mark, line]);
+    expect(row.style).toEqual(parentOf(root, find("function Row() {")).style);
+    expect(mark?.style).toMatchObject({
+      position: "absolute",
+      inset: [{ points: 0 }, "auto", { points: 0 }, { points: 0 }],
+      direction: "row",
+    });
+    // The texts that push the underline into place and give it its width are those of the line.
+    const [before, underlined] = mark?.children ?? [];
+    const [marked, underline] = underlined?.children ?? [];
+    for (const part of [before, marked]) {
+      expect(part?.style).toMatchObject({
+        font_size: line.style.font_size,
+        line_height: line.style.line_height,
+        color: [0, 0, 0, 0],
+        shrink: 0,
+      });
+      expect(part?.style.font_weight).toBe(line.style.font_weight);
+    }
+    expect(before && content(before)).toBe("  ");
+    expect(marked && content(marked)).toBe("throw");
+    expect(underlined?.style).toMatchObject({
+      shrink: 0,
+      min_width: { points: LAYOUT.markWidth },
+    });
+    expect(underline?.style).toMatchObject({
+      position: "absolute",
+      inset: ["auto", { points: 0 }, { points: 0 }, { points: 0 }],
+      height: { points: 2 },
+      background: [196, 0, 26, 255],
+    });
   });
 
-  test("scrolls long source lines sideways in their own box", async () => {
+  test("has its lines as far apart as their numbers, and no row for the mark", async () => {
+    const { root, find } = await shown([thrown]);
+    const heights = (node: Drawn) =>
+      paragraphs(node).map(({ style }) => style.line_height);
+    const numbers = parentOf(root, find("2"));
+    expect(heights(numbers)).toEqual([18, 18, 18]);
+    expect(numbers.children.map(({ kind }) => kind)).toEqual([
+      "text",
+      "text",
+      "text",
+    ]);
+    const lines = parentOf(root, parentOf(root, find("function Row() {")));
+    expect(lines.children).toHaveLength(3);
+    for (const column of [numbers, lines])
+      expect(column.style.gap).toBeUndefined();
+  });
+
+  test("scrolls long source lines sideways in their own box, beside the numbers", async () => {
     const { root, find } = await shown([thrown]);
     const box = below(root).find(
       (node) =>
         node.props.scroll === "horizontal" &&
         below(node).includes(find("function Row() {")),
     );
-    expect(box).toBeDefined();
-    expect(box && below(box).includes(find("TypeError: row 2"))).toBe(false);
+    if (box === undefined) throw new Error("no box");
+    const inside = below(box);
+    expect(inside.includes(find("TypeError: row 2"))).toBe(false);
+    const code = parentOf(root, box);
+    expect(code.style.direction).toBe("row");
+    expect(code.children).toEqual([parentOf(root, find("1")), box]);
+    expect(code.children[0]?.style.shrink).toBe(0);
+    expect(box.style).toMatchObject({ grow: 1, min_width: { points: 0 } });
+    // A mark after the longest line is in view at the end of the way.
+    expect(box.children[0]?.style.padding).toEqual([0, LAYOUT.markWidth, 0, 0]);
+  });
+
+  test("cuts the line of the place to the window, also after a resize", async () => {
+    const text =
+      "  const total = orders.reduce((sum, order) => sum + order.lines.length, 0;";
+    const excerpt = {
+      location: { ...location, line: 12 },
+      firstLine: 11,
+      lines: ["function App() {", text, "  return <Text>{total}</Text>;"],
+      caret: text.length - 1,
+    };
+    const window = (width: number) => ({
+      window: { width, height: 300, scale: 2, font_scale: 1 as const },
+    });
+    const { texts, realm } = await shown([{ ...thrown, excerpt }], window(400));
+    const cutText = "…((sum, order) => sum + order.lines.length, 0";
+    expect(texts).toContain(`${cutText};`);
+    expect(texts).toContain(cutText);
+    expect(texts).toContain("  return <Text>{total}</Text>;");
+    expect(texts).not.toContain(text);
+
+    const changes = () =>
+      (realm.batches.at(-1)?.ops ?? []).map((op) =>
+        op.op === "text" ? op.text : op.op,
+      );
+    realm.publish(window(640));
+    expect(realm.batches).toHaveLength(2);
+    expect(changes().sort()).toEqual([text.slice(0, -1), text].sort());
+    // Nothing more of it is cut or shown.
+    realm.publish(window(1000));
+    expect(realm.batches).toHaveLength(2);
+    realm.publish(window(400));
+    expect(changes().sort()).toEqual([cutText, `${cutText};`].sort());
+  });
+
+  test("leaves the source the width that it is cut to", async () => {
+    const { root, find } = await shown([thrown]);
+    const [page] = root.children;
+    const [scroll] = page?.children ?? [];
+    const code = parentOf(root, parentOf(root, find("1")));
+    const box = parentOf(root, code);
+    expect(scroll?.children[0]?.style.padding).toEqual([16, 16, 16, 16]);
+    expect(box.style.padding).toEqual([10, 10, 10, 10]);
+    expect(code.style.gap).toBe(10);
+    const padded = 2 * 16 + 2 * 10 + 10;
+    // A digit, bold in the line of the place, is at most 8.33 points wide.
+    expect(sourceWidth(400, 1)).toBeLessThanOrEqual(400 - padded - 8.34);
+    expect(sourceWidth(400, 1)).toBeGreaterThan(400 - padded - 9);
+    expect(find("2").style).toMatchObject({
+      font_size: 12,
+      font_weight: "bold",
+      color: [196, 0, 26, 255],
+    });
+    expect(find("function Row() {").style.font_size).toBe(12);
+  });
+
+  test("shows the first line of a message bold and what follows regular", async () => {
+    const text = 'Expected ")"\nSuggested: )\na note';
+    const { find } = await shown([buildFailure(text), buildFailure("one")]);
+    const message = find(text);
+    expect(message.props.selectable).toBe(true);
+    expect(message.style.font_weight).toBeUndefined();
+    const [first, rest, ...others] = message.children;
+    expect(first?.style.font_weight).toBe("semibold");
+    expect(first && content(first)).toBe('Expected ")"');
+    expect(rest).toMatchObject({ kind: "raw", text: "\nSuggested: )\na note" });
+    expect(others).toEqual([]);
+    const [only] = find("one").children;
+    expect(only?.style.font_weight).toBe("semibold");
+    expect(only && content(only)).toBe("one");
+    expect((await shown([buildFailure("\nsecond")])).texts).toContain(
+      "\nsecond",
+    );
+  });
+
+  test("has room below its last line at the end of the way", async () => {
+    const { root } = await shown([thrown]);
+    const scrolled = root.children[0]?.children[0]?.children[0];
+    expect(scrolled?.style).toMatchObject({
+      padding: [16, 16, 16, 16],
+      shrink: 0,
+    });
   });
 
   test("leaves room for a titlebar it draws under", async () => {
@@ -400,6 +544,7 @@ describe("a bundle of the screen", () => {
       "tansy/index.js": `
         export const ScrollView = "ours", Text = "ours", View = "ours";
         export const StyleSheet = {}, useColorScheme = null, useTitlebar = null;
+        export const useWindowDimensions = null;
         export function render() { console.log("the app's tansy") }`,
       "react/index.js": "",
       "react/jsx-runtime.js":
@@ -421,6 +566,7 @@ describe("a bundle of the screen", () => {
       "tansy/index.js": `
         export const ScrollView = "ours", Text = "ours", View = "ours";
         export const StyleSheet = {}, useColorScheme = null, useTitlebar = null;
+        export const useWindowDimensions = null;
         export function render() { console.log("the member's tansy") }`,
       "react/jsx-runtime.js": 'export const jsx = "", jsxs = "";',
     });

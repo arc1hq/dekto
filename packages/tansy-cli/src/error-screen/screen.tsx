@@ -5,14 +5,18 @@ import {
   Text,
   useColorScheme,
   useTitlebar,
+  useWindowDimensions,
   View,
 } from "tansy";
 import type {
   ScreenData,
   ScreenExcerpt,
+  ScreenMark,
   ScreenProblem,
   ScreenStack,
 } from "./data.js";
+import { fitExcerpt } from "./excerpt-fit.js";
+import { LAYOUT } from "./layout.js";
 
 const light = {
   background: "#ffffff",
@@ -41,17 +45,40 @@ function useColors(): typeof light {
 const styles = StyleSheet.create({
   page: { flex: 1, minHeight: 0 },
   scroll: { flex: 1, minHeight: 0 },
-  content: { padding: 16, gap: 24 },
+  content: { padding: LAYOUT.contentPadding, gap: 24 },
   problem: { gap: 10, minWidth: 0 },
   title: { fontSize: 12, lineHeight: 16, fontWeight: "semibold" },
-  message: { fontSize: 15, lineHeight: 20, fontWeight: "semibold" },
-  excerpt: { borderRadius: 6, padding: 10, gap: 6, minWidth: 0 },
-  code: { flexDirection: "row", gap: 10 },
-  numbers: { alignItems: "flex-end" },
-  small: { fontSize: 12, lineHeight: 18 },
-  marked: { fontSize: 12, lineHeight: 18, fontWeight: "bold" },
-  caretRow: { fontSize: 12, lineHeight: 12 },
-  caret: { fontWeight: "bold" },
+  message: { fontSize: 15, lineHeight: 20 },
+  messageStart: { fontWeight: "semibold" },
+  excerpt: {
+    borderRadius: 6,
+    padding: LAYOUT.excerptPadding,
+    gap: 6,
+    minWidth: 0,
+  },
+  code: { flexDirection: "row", gap: LAYOUT.numberGap },
+  numbers: { alignItems: "flex-end", flexShrink: 0 },
+  source: { flex: 1, minWidth: 0 },
+  // A mark at the end of the longest line is in view too.
+  sourceContent: { paddingRight: LAYOUT.markWidth },
+  small: { fontSize: LAYOUT.codeFontSize, lineHeight: 18 },
+  marked: { fontWeight: "bold" },
+  mark: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    flexDirection: "row",
+  },
+  markPart: { flexShrink: 0 },
+  underlined: { flexShrink: 0, minWidth: LAYOUT.markWidth },
+  underline: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+  },
   stack: { gap: 2, minWidth: 0 },
   footer: { paddingHorizontal: 16, paddingVertical: 10, gap: 10 },
   rule: { height: 1 },
@@ -96,11 +123,7 @@ function Problem({ problem }: { problem: ScreenProblem }): ReactNode {
       <Text selectable style={[styles.title, { color: colors.failure }]}>
         {title}
       </Text>
-      {message !== "" && (
-        <Text selectable style={[styles.message, { color: colors.text }]}>
-          {message}
-        </Text>
-      )}
+      {message !== "" && <Message text={message} />}
       {note !== null && <Muted>{note}</Muted>}
       {excerpt !== null && <Excerpt excerpt={excerpt} />}
       {stack !== null && <Stack stack={stack} />}
@@ -111,63 +134,78 @@ function Problem({ problem }: { problem: ScreenProblem }): ReactNode {
   );
 }
 
+/** The first line says what is wrong; the others explain it. */
+function Message({ text }: { text: string }): ReactNode {
+  const end = text.indexOf("\n");
+  const start = end === -1 ? text : text.slice(0, end);
+  return (
+    <Text selectable style={[styles.message, { color: useColors().text }]}>
+      <Text style={styles.messageStart}>{start}</Text>
+      {text.slice(start.length)}
+    </Text>
+  );
+}
+
 function Excerpt({ excerpt }: { excerpt: ScreenExcerpt }): ReactNode {
   const colors = useColors();
+  const lines = fitExcerpt(excerpt.lines, useWindowDimensions().width);
   return (
     <View style={[styles.excerpt, { backgroundColor: colors.code }]}>
       <Text selectable style={[styles.small, { color: colors.muted }]}>
         {excerpt.place}
       </Text>
-      <ScrollView horizontal>
-        <View style={styles.code}>
-          <View style={styles.numbers} accessibilityElementsHidden>
-            {excerpt.lines.map(({ number, beforePlace }) =>
-              beforePlace === null ? (
-                <Text
-                  key={number}
-                  style={[styles.small, { color: colors.muted }]}
-                >
-                  {number}
-                </Text>
-              ) : (
-                <View key={number}>
-                  <Text style={[styles.marked, { color: colors.failure }]}>
-                    {number}
-                  </Text>
-                  <Text style={styles.caretRow}> </Text>
-                </View>
-              ),
-            )}
-          </View>
+      <View style={styles.code}>
+        <View style={styles.numbers} accessibilityElementsHidden>
+          {lines.map(({ number, mark }) => (
+            <Text
+              key={number}
+              style={[
+                styles.small,
+                mark === null
+                  ? { color: colors.muted }
+                  : [styles.marked, { color: colors.failure }],
+              ]}
+            >
+              {number}
+            </Text>
+          ))}
+        </View>
+        <ScrollView
+          horizontal
+          style={styles.source}
+          contentContainerStyle={styles.sourceContent}
+        >
           <View>
-            {excerpt.lines.map(({ number, text, beforePlace }) => (
+            {lines.map(({ number, text, mark }) => (
               <View key={number}>
+                {mark !== null && <Mark mark={mark} color={colors.failure} />}
                 <Text selectable style={[styles.small, { color: colors.text }]}>
                   {text === "" ? " " : text}
                 </Text>
-                {beforePlace !== null && (
-                  <Caret beforePlace={beforePlace} color={colors.failure} />
-                )}
               </View>
             ))}
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </View>
     </View>
   );
 }
 
 /**
- * Tansy has no monospaced font, so the caret is pushed into place by the same text as in the
- * line above it, drawn in no colour.
+ * Underlines what is marked of the line it lies behind. Tansy has no underlined and no
+ * monospaced text, so the line's own text, drawn in no colour, puts the underline in its place
+ * and gives it its width.
  */
-function Caret(props: { beforePlace: string; color: string }): ReactNode {
+function Mark(props: { mark: ScreenMark; color: string }): ReactNode {
+  const { before, marked } = props.mark;
+  const text = [styles.small, styles.markPart, { color: NOTHING }];
   return (
-    <View accessibilityElementsHidden>
-      <Text style={[styles.caretRow, { color: NOTHING }]}>
-        {props.beforePlace}
-        <Text style={[styles.caret, { color: props.color }]}>^</Text>
-      </Text>
+    <View style={styles.mark} accessibilityElementsHidden>
+      <Text style={text}>{before}</Text>
+      <View style={styles.underlined}>
+        <Text style={text}>{marked}</Text>
+        <View style={[styles.underline, { backgroundColor: props.color }]} />
+      </View>
     </View>
   );
 }

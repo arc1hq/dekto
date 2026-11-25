@@ -8,6 +8,7 @@ import {
   sources,
 } from "./engine-stacks.test-helper.js";
 import { formatError, formatLines } from "./error-text.js";
+import { excerptOf } from "./excerpt.js";
 import {
   buildFailure,
   COMPONENT_STACK_HEADING,
@@ -110,9 +111,27 @@ Uncaught exception: no mapping
       |           ^
 
     at src/module.cjs (src/module.cjs:1:11)
-    at __require (node_modules/.cache/tansy/dev/run-7/app.1.js:6:88)
     at no mapping (src/index.ts:34:23)
-    … 2 framework frames`);
+    … 3 framework frames`);
+  });
+
+  test("a place far to the right, between lines that are cut", () => {
+    const location = { file: "a.ts", line: 2, column: 301 };
+    const text = [
+      "short",
+      `${"a".repeat(300)}X${"b".repeat(300)}`,
+      "",
+      "not shown",
+    ].join("\n");
+    const excerpt = excerptOf(text, location);
+    expect(formatError({ ...base, excerpt }, plain)).toBe(`\
+Build error: no
+
+  a.ts:2:301
+    1 | …
+  > 2 | …${"a".repeat(80)}X${"b".repeat(79)}…
+      |  ${" ".repeat(80)}^
+    3 |`);
   });
 
   test("an uncaught React error cut by the runner", () => {

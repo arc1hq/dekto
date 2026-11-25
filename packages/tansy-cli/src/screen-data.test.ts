@@ -68,9 +68,13 @@ describe("what the screen is told", () => {
       excerpt: {
         place: "src/app.tsx:2:3",
         lines: [
-          { number: "1", text: "first", beforePlace: null },
-          { number: "2", text: "    throw x", beforePlace: "    " },
-          { number: "3", text: "", beforePlace: null },
+          { number: "1", text: "first", mark: null },
+          {
+            number: "2",
+            text: "    throw x",
+            mark: { before: "    ", marked: "throw" },
+          },
+          { number: "3", text: "", mark: null },
         ],
       },
       stack: {
@@ -98,6 +102,76 @@ describe("what the screen is told", () => {
     expect(problem({}).componentStack).toBeNull();
   });
 
+  test("is the whole lines of the source, with what is marked", () => {
+    const lines = problem({
+      excerpt: excerpt({
+        lines: ["\tif (a)", "\t\tcall(\t\u{1F600}, thing)", "\t}"],
+        caret: 12,
+      }),
+    }).excerpt?.lines;
+    expect(lines).toEqual([
+      { number: "1", text: "    if (a)", mark: null },
+      {
+        number: "2",
+        text: "        call(    😀, thing)",
+        mark: { before: "        call(    😀, ", marked: "thing" },
+      },
+      { number: "3", text: "    }", mark: null },
+    ]);
+  });
+
+  test("is the part around a place that is further away than a line may be long", () => {
+    const { line } = SCREEN_LIMITS;
+    const at = (source: string, caret: number) =>
+      problem({
+        excerpt: excerpt({ lines: ["first", source], caret }),
+      }).excerpt?.lines[1];
+    const far = at(`${"x".repeat(line)}; ${"y".repeat(line)}`, line);
+    expect(far).toEqual({
+      number: "2",
+      text: `…${"x".repeat(line / 2)}; ${"y".repeat(line / 2 - 3)}…`,
+      mark: { before: `…${"x".repeat(line / 2)}`, marked: ";" },
+    });
+    // The last that is whole, and the first that is not.
+    const name = (length: number) => at(`${" ".repeat(length)}name`, length);
+    expect(name(line - 4)).toMatchObject({
+      text: `${" ".repeat(line - 4)}name`,
+      mark: { before: " ".repeat(line - 4), marked: "name" },
+    });
+    expect(name(line - 3)).toMatchObject({
+      text: `…${" ".repeat(line / 2)}name`,
+      mark: { before: `…${" ".repeat(line / 2)}`, marked: "name" },
+    });
+    // Tabs count as what they are drawn as.
+    expect(at(`${"\t".repeat(159)}name`, 159)?.mark).toEqual({
+      before: `…${" ".repeat(line / 2)}`,
+      marked: "name",
+    });
+    const long = at(`${"x".repeat(200)} ${"y".repeat(line)}`, 201);
+    expect(long).toEqual({
+      number: "2",
+      text: `${"x".repeat(200)} ${"y".repeat(line - 201)}…`,
+      mark: {
+        before: `${"x".repeat(200)} `,
+        marked: `${"y".repeat(line - 201)}…`,
+      },
+    });
+    expect(at("😀".repeat(line), line + 1)?.mark?.before.isWellFormed()).toBe(
+      true,
+    );
+  });
+
+  test("marks a place that is inside a character from the next one", () => {
+    const { lines } =
+      problem({ excerpt: excerpt({ lines: ["", "a😀b"], caret: 2 }) })
+        .excerpt ?? {};
+    expect(lines?.[1]).toEqual({
+      number: "2",
+      text: "a😀b",
+      mark: { before: "a😀", marked: "b" },
+    });
+  });
+
   test("says when the runner cut a text", () => {
     expect(problem({ truncated: true }).note).toBe("… (cut by the runner)");
   });
@@ -109,7 +183,7 @@ describe("limits", () => {
       title: "t".repeat(1000),
       message: "m".repeat(1 << 20),
       truncated: true,
-      excerpt: excerpt({ lines: ["l".repeat(1000), "x"] }),
+      excerpt: excerpt({ lines: ["l".repeat(1000), "x".repeat(1000)] }),
       frames: [frame("f".repeat(1000))],
     });
     expect(long.title).toBe(`${"t".repeat(SCREEN_LIMITS.line)}…`);
@@ -118,6 +192,19 @@ describe("limits", () => {
     expect(long.excerpt?.lines[0]?.text).toBe(
       `${"l".repeat(SCREEN_LIMITS.line)}…`,
     );
+    const cutLine = `${"x".repeat(SCREEN_LIMITS.line)}…`;
+    expect(long.excerpt?.lines[1]).toEqual({
+      number: "2",
+      text: cutLine,
+      mark: { before: "x", marked: "x" },
+    });
+    const name = problem({
+      excerpt: excerpt({ lines: ["", "x".repeat(1000)], caret: 0 }),
+    });
+    expect(name.excerpt?.lines[1]?.mark).toEqual({
+      before: "",
+      marked: cutLine,
+    });
     expect(long.stack?.frames).toBe(
       `at ${"f".repeat(SCREEN_LIMITS.line - 3)}…`,
     );
@@ -237,8 +324,12 @@ describe("hostile text", () => {
       excerpt: {
         place: `${harmless}:2:3`,
         lines: [
-          { number: "1", text: harmless, beforePlace: null },
-          { number: "2", text: harmless, beforePlace: "a\uFFFDb" },
+          { number: "1", text: harmless, mark: null },
+          {
+            number: "2",
+            text: harmless,
+            mark: { before: "a\uFFFDb", marked: "\uFFFD" },
+          },
         ],
       },
       stack: { frames: `at ${harmless} (src/app.tsx:2:3)`, more: null },

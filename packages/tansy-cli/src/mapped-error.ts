@@ -15,7 +15,7 @@ export interface MappedFrame {
   readonly location: SourceLocation | null;
   /** What the engine said instead of a location: `native`, or a line that is no frame. */
   readonly note: string | null;
-  /** Whether it belongs to React, Tansy or the host rather than to the app. */
+  /** Whether it belongs to React, Tansy, the host or the bundler rather than to the app. */
   readonly framework: boolean;
 }
 
@@ -247,16 +247,16 @@ function mapFrames(
   return frames
     .toReversed()
     .map(({ name, position, note }) => {
-      const origin =
-        position !== null && position.file === bundle?.path
-          ? bundle.locate(position)
-          : null;
-      // A native function belongs to whoever called it.
+      const inBundle = position !== null && position.file === bundle?.path;
+      const origin = inBundle ? bundle.locate(position) : null;
+      // A native function belongs to whoever called it, and what the bundler put into the
+      // bundle has no source.
       const framework =
         note === "native"
           ? callerIsFramework
-          : position?.file === HOST_SCRIPT ||
-            (origin !== null && sources.isFramework(origin.file));
+          : origin === null
+            ? inBundle || position?.file === HOST_SCRIPT
+            : sources.isFramework(origin.file);
       callerIsFramework = framework;
       const place = origin ?? position;
       const location =

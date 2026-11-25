@@ -10,9 +10,17 @@ export interface ScreenExcerpt {
 
 export interface ScreenSourceLine {
   readonly number: string;
+  /** The line as it is, up to a limit; the screen shows as much of it as fits. */
   readonly text: string;
-  /** In the line of the place, the part of `text` before it. */
-  readonly beforePlace: string | null;
+  /** What is marked of `text`, in the line of the place. */
+  readonly mark: ScreenMark | null;
+}
+
+export interface ScreenMark {
+  /** The part of the line before the place. */
+  readonly before: string;
+  /** What follows it and is underlined; empty at the end of the line. */
+  readonly marked: string;
 }
 
 export interface ScreenStack {

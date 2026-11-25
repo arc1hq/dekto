@@ -4,7 +4,12 @@ import type {
   ScreenProblem,
   ScreenStack,
 } from "./error-screen/data.js";
-import type { Excerpt } from "./excerpt.js";
+import {
+  characterStart,
+  type Excerpt,
+  markedAt,
+  withoutStart,
+} from "./excerpt.js";
 import {
   describeFrame,
   describeHidden,
@@ -61,18 +66,38 @@ function problemOf(error: MappedError): ScreenProblem {
 }
 
 function excerptData(excerpt: Excerpt): ScreenExcerpt {
-  const { location, firstLine, lines, caret } = excerpt;
+  const { location, firstLine, caret } = excerpt;
+  const lines = excerpt.lines.slice(0, SCREEN_LIMITS.sourceLines);
   return {
     place: line(describeLocation(location)),
-    lines: lines.slice(0, SCREEN_LIMITS.sourceLines).map((text, index) => {
-      const number = firstLine + index;
-      return {
-        number: `${number}`,
-        text: line(text),
-        beforePlace:
-          number === location.line ? line(text.slice(0, caret)) : null,
-      };
-    }),
+    lines: lines.map((source, index) => ({
+      number: `${firstLine + index}`,
+      ...(firstLine + index === location.line
+        ? markedLine(source, caret)
+        : { text: line(source), mark: null }),
+    })),
+  };
+}
+
+/** The line of the place, which is at `caret` in it. */
+function markedLine(source: string, caret: number) {
+  const whole = singleLine(source);
+  const before = singleLine(source.slice(0, characterStart(source, caret)));
+  const marked = markedAt(whole, before.length);
+  const after = whole.length - before.length;
+  // The end of a line is what is cut, unless the place is there.
+  const limit = SCREEN_LIMITS.line;
+  const isFar = before.length + marked.length > limit;
+  const skipped = isFar ? Math.max(0, before.length - limit / 2) : 0;
+  const kept = withoutStart(whole, skipped);
+  const start = kept.length - after;
+  const text = cut(kept, limit);
+  return {
+    text,
+    mark: {
+      before: text.slice(0, start),
+      marked: text.slice(start, start + marked.length),
+    },
   };
 }
 
@@ -93,7 +118,12 @@ function stackData(frames: readonly MappedFrame[]): ScreenStack | null {
 
 /** `text` as one short line. */
 function line(text: string): string {
-  return cut(cleaned(text).replaceAll("\n", " "), SCREEN_LIMITS.line);
+  return cut(singleLine(text), SCREEN_LIMITS.line);
+}
+
+/** `text` as one line. */
+function singleLine(text: string): string {
+  return cleaned(text).replaceAll("\n", " ");
 }
 
 /** `text` cut to `limit` UTF-16 units, never inside a character. */

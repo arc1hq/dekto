@@ -1,13 +1,17 @@
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
+import { bundleOptions } from "./bundler.js";
 import {
   DevRun,
   type InstalledCli,
   installCli,
   tansyFiles,
 } from "./dev-run.test-helper.js";
+import type { ScreenSourceLine } from "./error-screen/data.js";
+import { fitExcerpt } from "./error-screen/excerpt-fit.js";
 import { ErrorScreen } from "./error-screen.js";
 import type { MappedError } from "./mapped-error.js";
 import { startRunner } from "./runner-process.js";
@@ -127,6 +131,7 @@ test("no data makes the real runner refuse the error screen", async ({
     excerpt: {
       location,
       firstLine: 1,
+      // The second is that of the place, which is cut.
       lines: Array.from({ length: 100 }, () => wide),
       caret: 4_000,
     },
@@ -165,6 +170,90 @@ test("no data makes the real runner refuse the error screen", async ({
     "applied",
     "bye",
   ]);
+});
+
+test("the real engine cuts a source line as Node does, without Intl", async ({
+  skip,
+}) => {
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const places = [
+    "const total = orders.reduce((sum, order) => sum + order.lines.length, 0«;",
+    `${" ".repeat(90)}return «thing;`,
+    `${" ".repeat(60)}${"MWmw%@&Zz;'[]{}".repeat(8)}«name = \\;`,
+    `${"日本語é\u{1F600}Ж".repeat(30)}«x`,
+    `…${"\u{1F600}".repeat(60)}«`,
+    "«",
+  ];
+  const excerpts = places.map((source): ScreenSourceLine[] => {
+    const before = source.slice(0, source.indexOf("«"));
+    const marked = source.slice(before.length + 1);
+    const line = (text: string, mark: ScreenSourceLine["mark"]) => ({
+      number: "1234",
+      text,
+      mark,
+    });
+    return [
+      line(" ".repeat(60), null),
+      line(before + marked, { before, marked: marked.slice(0, 4) }),
+      line(`${" ".repeat(62)}}`, null),
+    ];
+  });
+  const cases = [0, 320, 400, 640].flatMap((window) =>
+    excerpts.map((lines) => ({ lines, window })),
+  );
+  const bundle = join(temporaryDirectory(), "app.1.js");
+  const screenSource = fileURLToPath(
+    new URL("./error-screen/excerpt-fit.ts", import.meta.url),
+  );
+  const { outputFiles } = await build({
+    ...bundleOptions({
+      entry: screenSource,
+      outfile: bundle,
+      production: false,
+      write: false,
+    }),
+    entryPoints: [],
+    stdin: {
+      contents: `
+import { fitExcerpt } from ${JSON.stringify(screenSource)};
+console.log(typeof Intl);
+for (const { lines, window } of ${JSON.stringify(cases)})
+  console.log(JSON.stringify(fitExcerpt(lines, window)));
+setTimeout(() => console.log("end"), 0);`,
+      resolveDir: temporaryDirectory(),
+    },
+    sourcemap: false,
+  });
+  writeFileSync(bundle, outputFiles?.[0]?.contents ?? "");
+
+  const texts: string[] = [];
+  const problems: unknown[] = [];
+  const ended = Promise.withResolvers<SessionInput>();
+  const runner = startRunner(RUNNER, ["--dev"], (input) => {
+    if (input.type !== "runner_line") return ended.resolve(input);
+    const line = JSON.parse(input.line);
+    if (line.type === "console") texts.push(line.text);
+    if (line.type === "exception" || line.type === "stopped")
+      problems.push(line);
+    if (line.text === "end" || problems.length > 0)
+      runner.send({ type: "quit" });
+  });
+  onTestFinished(() => runner.kill());
+  runner.send({ type: "load", session: 1, bundle });
+  await ended.promise;
+  expect(problems).toEqual([]);
+  expect(texts).toEqual([
+    "undefined",
+    ...cases.map(({ lines, window }) =>
+      JSON.stringify(fitExcerpt(lines, window)),
+    ),
+    "end",
+  ]);
+  // Some were cut and some were not, so both were compared.
+  const whole = cases.map(
+    ({ lines, window }) => fitExcerpt(lines, window) === lines,
+  );
+  expect(new Set(whole)).toEqual(new Set([true, false]));
 });
 
 test("tansy dev drives the real runner", async ({ skip }) => {

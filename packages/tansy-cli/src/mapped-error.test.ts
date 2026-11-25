@@ -82,13 +82,39 @@ describe("exceptions", () => {
     ]);
   });
 
-  test("a frame with no mapping keeps its place in the bundle", () => {
+  test("a frame of the bundle with no mapping is folded, with what it calls natively", () => {
     const error = mapFailure(failure("no mapping"), context);
     expect(shown(visibleFrames(error.frames).shown)).toEqual([
       "at src/module.cjs (src/module.cjs:1:11)",
-      "at __require (node_modules/.cache/tansy/dev/run-7/app.1.js:6:88)",
       "at no mapping (src/index.ts:34:23)",
     ]);
+    expect(shown(error.frames)).toContain(
+      "at __require (node_modules/.cache/tansy/dev/run-7/app.1.js:6:88)",
+    );
+    const helper = `    at <eval> (${bundlePath}:6:88)`;
+    const stack = `    at f (${bundlePath}:22:21)\n    at call (native)\n${helper}`;
+    expect(visibleFrames(mapFailure(exception(stack), context).frames)) //
+      .toMatchObject({ shown: [{ name: "f" }], hidden: 2 });
+    expect(mapText(stack, context)).toEqual([
+      { text: "    at f (src/odd (name)/fail.ts:2:19)", dimmed: false },
+      { text: "    … 2 framework frames", dimmed: true },
+    ]);
+    // There is nothing else to show.
+    const alone = mapFailure(exception(helper), context);
+    expect(shown(visibleFrames(alone.frames).shown)).toEqual([
+      "at <eval> (node_modules/.cache/tansy/dev/run-7/app.1.js:6:88)",
+    ]);
+    expect(alone.excerpt).toBeNull();
+  });
+
+  test("an unmapped frame of another file stays", () => {
+    const stack = [
+      `    at f (${bundlePath}:22:21)`,
+      "    at <eval> (/other/app.1.js:1:1)",
+      "    at <input>:1:5",
+    ].join("\n");
+    const { frames } = mapFailure(exception(stack), context);
+    expect(visibleFrames(frames).hidden).toBe(0);
   });
 
   test("evaluated code keeps the engine's name, and the excerpt is of its caller", () => {

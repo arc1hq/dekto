@@ -341,7 +341,8 @@ console.log("second", boom);
     run.order({ order: "write", line: `${evil} free text` });
     run.order({ order: "write", line: "\u001bend" });
     await run.printed("end\n");
-    expect(run.output.split("]0;title2J").length).toBeGreaterThan(9);
+    // What went to stderr may arrive after it.
+    await run.printed("]0;title2J", 9);
     expect(run.output).not.toMatch(/(?![\n\t])\p{Cc}/u);
     run.write(entry, "broken(");
     await run.printed("The build failed.");
