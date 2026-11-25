@@ -14,7 +14,7 @@ __tansy.alert({root:0,title:"Delete?",message:"Gone.",
 #[test]
 fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_queue() -> TestResult
 {
-    let session = Rc::new(RefCell::new(Session::new(None, false)));
+    let session = Rc::new(RefCell::new(single_session()));
     let completions = session.clone();
     let mut native = Headless::with_alerts(move |id, result| {
         completions.borrow_mut().alert_result(id, result);
@@ -24,7 +24,7 @@ fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_q
     // Dropping `resume` (also on a failed assertion) releases JS, so a failure
     // cannot leave the runtime join waiting forever.
     let (resume, blocked) = mpsc::channel::<()>();
-    let failure = session.borrow().failed.clone();
+    let received = session.borrow().outputs.clone();
     let sink = native.handle();
     let mut config = options(SOURCE);
     config.limits.message_capacity = 1;
@@ -36,7 +36,7 @@ fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_q
                 Output::Console { text, .. } => Some(text.clone()),
                 _ => None,
             };
-            output_received(output, &sink, &failure, None, false);
+            received.received(output, &sink);
             if alert {
                 let _ = sender.send("alert submitted".to_owned());
                 // Hold JS inside its sink so the ordered event queue stays full.
@@ -76,7 +76,8 @@ fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_q
 #[test]
 fn a_failed_session_submits_no_alert() -> TestResult {
     let mut native = Headless::new()?;
-    let failure = Arc::new(AtomicBool::new(true));
+    let outputs = single_session().outputs;
+    outputs.failed.store(true, Ordering::Release);
     let request = tansy_core::AlertRequest {
         id: tansy_core::AlertRequestId::FIRST,
         root: native.root(),
@@ -88,13 +89,7 @@ fn a_failed_session_submits_no_alert() -> TestResult {
         }],
         level: tansy_core::AlertLevel::Info,
     };
-    output_received(
-        Output::AlertRequest(request),
-        &native.handle(),
-        &failure,
-        None,
-        false,
-    );
+    outputs.received(Output::AlertRequest(request), &native.handle());
     native.apply_pending()?;
     assert_eq!(native.pending_alert(), None);
     Ok(())

@@ -1,8 +1,53 @@
 use super::*;
-use std::sync::mpsc;
+use crate::{
+    observer::{Line, console_level, stop_reason},
+    session::{Overflow, Phase, Session, forward_event},
+};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Mutex, atomic::Ordering, mpsc},
+};
 use tansy_core::{ApplyError, Batch, PROTOCOL_VERSION, Reason, Startup};
 use tansy_gpui::headless::Headless;
+use tansy_js::{ConsoleLevel, Output, StopReason};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Keeps the lines [`Terminal`] would print.
+#[derive(Default)]
+struct Printed(Mutex<Vec<Line>>);
+
+impl Observer for Printed {
+    fn observe(&self, observation: Observation) {
+        if let Some(line) = Line::of(&observation) {
+            self.0.lock().unwrap().push(line);
+        }
+    }
+}
+
+/// The session of a process that runs one, as the command line starts it.
+fn single_session() -> Session {
+    observed_session(Arc::new(Terminal))
+}
+
+impl Bundle {
+    /// `source` as a process's one bundle, with no assets.
+    fn of(source: &str) -> Self {
+        Self::new(
+            SessionNumber::FIRST,
+            session::Script {
+                source: source.into(),
+                name: "app.js".into(),
+            },
+            image_roots(None).expect("no assets directory to open"),
+        )
+    }
+}
+
+fn observed_session(observer: Arc<dyn Observer>) -> Session {
+    let settings = Settings::of(observer, false, Scope::Single);
+    Session::new(SessionNumber::FIRST, &settings, None)
+}
 
 fn options(source: &str) -> tansy_js::Options {
     tansy_js::Options {
@@ -90,17 +135,17 @@ fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult 
         })?;
         renderer.apply_pending()?;
         let before = renderer.inspect(|tree| (tree.revision(), tree.nodes().count()));
-        let failed = Arc::new(AtomicBool::new(false));
-        let failure = failed.clone();
-        let (sender, outputs) = mpsc::channel();
+        let outputs = single_session().outputs;
+        let failed = outputs.failed.clone();
+        let (sender, stops) = mpsc::channel();
         let runtime = tansy_js::spawn(options(source), move |output| {
             let ready = matches!(output, Output::Ready | Output::Stopped(_));
-            output_received(output, &native, &failure, None, false);
+            outputs.received(output, &native);
             if ready {
                 let _ = sender.send(());
             }
         })?;
-        outputs.recv()?;
+        stops.recv()?;
         assert!(failed.load(Ordering::Acquire));
         renderer.apply_pending()?;
         assert_eq!(
@@ -136,9 +181,9 @@ fn heap_exhaustion_marks_failure_and_preserves_frame() -> TestResult {
     })?;
     renderer.apply_pending()?;
     let before = renderer.inspect(|tree| (tree.revision(), tree.nodes().count()));
-    let failed = Arc::new(AtomicBool::new(false));
-    let failure = failed.clone();
-    let (sender, outputs) = mpsc::channel();
+    let outputs = single_session().outputs;
+    let failed = outputs.failed.clone();
+    let (sender, stops) = mpsc::channel();
     let mut config = options("setTimeout(() => { const hog = []; for (;;) hog.push({}); })");
     config.limits.memory_bytes = 8 * 1024 * 1024;
     let runtime = tansy_js::spawn(config, move |output| {
@@ -146,13 +191,13 @@ fn heap_exhaustion_marks_failure_and_preserves_frame() -> TestResult {
             Output::Stopped(reason) => Some(reason.clone()),
             _ => None,
         };
-        output_received(output, &native, &failure, None, false);
+        outputs.received(output, &native);
         if let Some(reason) = stopped {
             let _ = sender.send(reason);
         }
     })?;
     assert_eq!(
-        outputs.recv_timeout(std::time::Duration::from_secs(60))?,
+        stops.recv_timeout(std::time::Duration::from_secs(60))?,
         StopReason::OutOfMemory {
             limit_bytes: 8 * 1024 * 1024
         }
@@ -288,7 +333,7 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
 #[test]
 fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
     let renderer = Headless::new()?;
-    let mut session = Session::new(None, false);
+    let mut session = single_session();
     assert!(matches!(session.phase, Phase::Starting));
     let mut invalid = options("");
     invalid.limits.memory_bytes = 0;
@@ -298,7 +343,7 @@ fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
     assert!(matches!(session.phase, Phase::Finished(Outcome::Failed)));
 
     let renderer = Headless::new()?;
-    let mut session = Session::new(None, false);
+    let mut session = single_session();
     session.start(options("while(true){}"), renderer.handle());
     assert!(matches!(session.phase, Phase::Running(_)));
     assert_eq!(session.finish(Ok(())), Outcome::Success);
@@ -308,26 +353,42 @@ fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
 
 #[test]
 fn render_diagnostics_are_warnings_that_leave_the_session_running() -> TestResult {
+    let printed = Arc::new(Printed::default());
+    let bundle = Bundle::of("while(true){}");
+    let settings = Settings::of(printed.clone(), false, Scope::Single);
+    let wiring = Wiring::single(
+        settings,
+        tansy_gpui::Options::default(),
+        bundle,
+        None,
+        Box::new(|_| {}),
+    );
     let renderer = Headless::new()?;
-    let mut session = Session::new(None, false);
-    session.start(options("while(true){}"), renderer.handle());
-    let mut lines = Vec::new();
-    render_diagnostic(
-        tansy_gpui::RenderDiagnostic::InvalidExtent {
-            list: tansy_core::NodeId::new(65_536)?,
-            row: tansy_core::NodeId::new(65_537)?,
-        },
-        |line| lines.push(line.to_owned()),
+    (wiring.first.ready)(
+        renderer.root(),
+        renderer.handle(),
+        crate::initial_environment(renderer.root(), 640.0, 480.0),
     );
+    (wiring.first.callbacks.diagnostic)(tansy_gpui::RenderDiagnostic::InvalidExtent {
+        list: tansy_core::NodeId::new(65_536)?,
+        row: tansy_core::NodeId::new(65_537)?,
+    });
     assert_eq!(
-        lines,
-        [
+        *printed.0.lock().unwrap(),
+        [Line::Error(
             "[warn] render: list 65536 row 65537 measured an invalid extent; keeping its previous extent"
-        ]
+                .into()
+        )]
     );
-    assert!(matches!(session.phase, Phase::Running(_)));
-    assert!(!session.failed.load(Ordering::Acquire));
-    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    let session = wiring
+        .sessions
+        .borrow()
+        .current
+        .clone()
+        .expect("a single session is current from the start");
+    assert!(matches!(session.borrow().phase, Phase::Running(_)));
+    assert!(!session.borrow().outputs.failed.load(Ordering::Acquire));
+    assert_eq!(session.borrow_mut().finish(Ok(())), Outcome::Success);
     Ok(())
 }
 
@@ -353,7 +414,7 @@ fn output_labels_are_stable_lowercase() {
 #[test]
 #[cfg(debug_assertions)]
 fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
-    let session = Rc::new(RefCell::new(Session::new(None, false)));
+    let session = Rc::new(RefCell::new(single_session()));
     let events = session.clone();
     let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
     let (entered, blocked) = mpsc::channel();
@@ -409,6 +470,12 @@ mod alert;
 
 mod counter;
 
+mod reports;
+
+mod sessions;
+
+mod stage;
+
 mod stall;
 
 mod test_app;
@@ -418,7 +485,7 @@ mod windowed;
 #[test]
 fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
     let native = Headless::new()?;
-    let mut session = Session::new(None, false);
+    let mut session = single_session();
     session.start(
         options("__tansy.acknowledge({version:__tansy.startup.version})"),
         native.handle(),
@@ -507,7 +574,7 @@ fn text_event(
 fn latest_routing_and_session_retirement_free_pending_text_budget() -> TestResult {
     use tansy_core::{Event, EventKind};
     let native = Headless::new()?;
-    let mut session = Session::new(None, false);
+    let mut session = single_session();
     let (entered, paused) = mpsc::channel();
     let (release, resume) = mpsc::channel();
     session.start_with_output(
@@ -593,15 +660,7 @@ fn image_roots_grant_only_assets_subdirectory_and_no_files() -> TestResult {
     let directory = ImageTestDirectory::new()?;
     let path = &directory.0;
     std::fs::create_dir_all(path.join("assets"))?;
-    std::fs::write(
-        path.join("assets/red.png"),
-        [
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
-            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207,
-            192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
-            96, 130,
-        ],
-    )?;
+    std::fs::write(path.join("assets/red.png"), RED_PNG)?;
     let roots = bundle_image_roots(&path.join("app.js"))?;
     let decoded = tansy_assets::load(
         &tansy_assets::Source::Bundle {
@@ -638,6 +697,13 @@ fn image_roots_grant_only_assets_subdirectory_and_no_files() -> TestResult {
     ));
     Ok(())
 }
+
+/// One red pixel.
+const RED_PNG: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0,
+    5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
 
 static NEXT_IMAGE_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -701,8 +767,8 @@ fn development_flag_selects_only_the_development_heap() -> TestResult {
     let development = Arguments::parse(["bundle.js", "--development"].map(Into::into))?;
     assert!(!production.development);
     assert!(development.development);
-    let production = production.limits();
-    let development = development.limits();
+    let production = args::limits(production.development);
+    let development = args::limits(development.development);
     assert_eq!(production.memory_bytes, 128 * 1024 * 1024);
     assert_eq!(development.memory_bytes, 256 * 1024 * 1024);
     assert_eq!(production.stack_bytes, development.stack_bytes);
@@ -775,18 +841,11 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
         revision,
         ..crate::initial_environment(root, 800.0, 600.0)
     };
-    let mut warnings = Vec::new();
-    let mut session = Session::new(None, false);
-    assert_eq!(
-        session
-            .environment(sample(1), |error| warnings.push(error.to_string()))
-            .map(|retained| retained.revision),
-        Some(1)
-    );
+    let printed = Arc::new(Printed::default());
     // `latched` forwards outputs to the real handler; `silent` drops them, so the
     // session stays Running after the engine has closed its environment slot.
     for latched in [true, false] {
-        let mut session = Session::new(None, false);
+        let mut session = observed_session(printed.clone());
         let handler = session.output_handler(native.handle());
         let (sender, stops) = mpsc::channel();
         session.start_with_output(
@@ -806,13 +865,14 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
         );
         stops.recv()?;
         for revision in 1..=20 {
-            assert!(
-                session
-                    .environment(sample(revision), |error| warnings.push(error.to_string()))
-                    .is_none()
-            );
+            session.environment(sample(revision));
         }
-        assert_eq!(warnings, Vec::<String>::new(), "latched={latched}");
+        let lines = std::mem::take(&mut *printed.0.lock().unwrap());
+        let warnings = lines
+            .iter()
+            .filter(|line| matches!(line, Line::Error(text) if text.starts_with("[warn]")))
+            .count();
+        assert_eq!(warnings, 0, "latched={latched}: {lines:?}");
         assert_eq!(matches!(session.phase, Phase::Failed(Some(_))), latched);
         let outcome = if latched {
             Outcome::Failed
@@ -822,7 +882,7 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
         assert_eq!(session.finish(Ok(())), outcome);
     }
     // A sample a running engine refuses for a reason other than a stop still warns.
-    let mut session = Session::new(None, false);
+    let mut session = observed_session(printed.clone());
     session.start(
         options("__tansy.acknowledge({version:__tansy.startup.version})"),
         native.handle(),
@@ -831,12 +891,11 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
         revision: 1,
         ..crate::initial_environment(tansy_core::NodeId::new(1)?, 800.0, 600.0)
     };
-    assert!(
-        session
-            .environment(foreign, |error| warnings.push(error.to_string()))
-            .is_none()
-    );
-    assert_eq!(warnings.len(), 1);
+    session.environment(foreign);
+    assert!(matches!(
+        printed.0.lock().unwrap().as_slice(),
+        [Line::Error(text)] if text.starts_with("[warn] environment discarded: ")
+    ));
     assert_eq!(session.finish(Ok(())), Outcome::Success);
     Ok(())
 }

@@ -1,8 +1,9 @@
 //! M1 acceptance: while the JS thread is blocked, the window keeps scrolling and its
 //! hover and pressed styles keep responding. A real React bundle runs in the real
 //! engine; the JS thread is held inside a console call by this test, not by a clock.
+use super::single_session;
 use super::test_app;
-use crate::{Outcome, Output, Session};
+use crate::Outcome;
 use std::{
     cell::RefCell,
     error::Error,
@@ -17,6 +18,7 @@ use std::{
 };
 use tansy_core::{Color, Kind, Modifiers, NodeId, NodeKind, NodeRef, Scroll, Tree};
 use tansy_gpui::headless::Headless;
+use tansy_js::Output;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -103,7 +105,7 @@ struct Frozen {
 )]
 fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     let source = test_app::bundle("hover_stall.js")?;
-    let session = Rc::new(RefCell::new(Session::new(None, false)));
+    let session = Rc::new(RefCell::new(single_session()));
     let events = session.clone();
     let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
     let (submitted, batches) = mpsc::channel::<ThreadId>();

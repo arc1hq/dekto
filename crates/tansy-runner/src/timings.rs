@@ -74,24 +74,36 @@ impl Timings {
     }
 
     pub(crate) fn report(&self) {
+        for line in self.lines() {
+            eprintln!("{line}");
+        }
+    }
+
+    /// The report, one milestone or summary per line.
+    pub(crate) fn lines(&self) -> Vec<String> {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (name, elapsed) in &state.marks {
-            eprintln!("[timings] {name}: {:.3} ms", elapsed.as_secs_f64() * 1000.0);
-        }
-        if let Some(summary) = summarize(&mut state.latencies) {
-            eprintln!(
+        let mut lines: Vec<_> = state
+            .marks
+            .iter()
+            .map(|(name, elapsed)| {
+                format!("[timings] {name}: {:.3} ms", elapsed.as_secs_f64() * 1000.0)
+            })
+            .collect();
+        lines.push(if let Some(summary) = summarize(&mut state.latencies) {
+            format!(
                 "[timings] later commits: count={} median={:.3} p95={:.3} max={:.3} ms",
                 summary.count,
                 summary.median.as_secs_f64() * 1000.0,
                 summary.p95.as_secs_f64() * 1000.0,
                 summary.max.as_secs_f64() * 1000.0
-            );
+            )
         } else {
-            eprintln!("[timings] later commits: count=0");
-        }
+            "[timings] later commits: count=0".to_owned()
+        });
+        lines
     }
 }
 

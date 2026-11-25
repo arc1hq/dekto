@@ -27,6 +27,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
     time::Duration,
 };
 use tansy_core::{
@@ -35,7 +36,7 @@ use tansy_core::{
 };
 
 /// Commands one session can queue before its submitters wait.
-const QUEUED_COMMANDS: usize = 64;
+pub(crate) const QUEUED_COMMANDS: usize = 64;
 
 /// How long a replaced session's last frame waits for the next session's first commit.
 pub(crate) const HOLD: Duration = Duration::from_secs(2);
@@ -513,8 +514,16 @@ impl Commands {
     /// after every earlier commit applied. Alerts never touch the tree. After the window
     /// goes, the remaining queue still drains so each queued alert resolves `window_closed`.
     pub(crate) async fn run(self, cx: &mut AsyncApp) {
+        let mut executed = 0;
         while let Ok(command) = self.receiver.recv().await {
             self.execute(command, cx);
+            executed += 1;
+            // JS can refill the queue as fast as this drains it, and `recv` is then always
+            // ready: input, a quit and a replacement must still get their turns.
+            if executed == QUEUED_COMMANDS {
+                executed = 0;
+                yield_to_main_thread().await;
+            }
         }
         let _ = self
             .window
@@ -571,6 +580,20 @@ impl Commands {
             None => self.submissions.end(),
         }
     }
+}
+
+/// Lets the main thread do its other pending work before the calling task goes on.
+async fn yield_to_main_thread() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if yielded {
+            return Poll::Ready(());
+        }
+        yielded = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 /// Ends the session `surface` draws and leaves the frame it drew last, and nothing that

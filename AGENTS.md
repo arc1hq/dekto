@@ -120,7 +120,8 @@ The bar is strict. Work that does not meet it is sent back.
   synchronisation, no reliance on wall-clock timing.
   - Reuse the shared harnesses instead of copying helpers: `TestWindow`
     (`crates/tansy-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
-    session, `crates/tansy-core/tests/integration/support.rs`, `createRealm`
+    session, `headless::Sessions` for replacing one, tansy-runner's `tests/stage.rs` for whole
+    processes, `crates/tansy-core/tests/integration/support.rs`, `createRealm`
     (`packages/tansy/src/realm.test-helper.ts`), and for fixtures, whose batches state no
     version, `fixture::parse` (`crates/tansy-core/tests/integration/support/fixture.rs`)
     and `readFixture` / `expectGolden` (`packages/tansy/src/fixture.test-helper.ts`).

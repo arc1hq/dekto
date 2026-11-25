@@ -1,0 +1,592 @@
+//! One app session: its JS runtime, its failure and what it reports. The main thread
+//! owns it; its JS thread holds only the latches and the reporter in [`Outputs`].
+use crate::{
+    Outcome,
+    observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
+    timings::Timings,
+};
+use std::{
+    rc::Rc,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tansy_core::EnvironmentSnapshot;
+use tansy_js::{Output, StopReason};
+
+/// Starts a JS thread; [`tansy_js::spawn`] outside tests.
+pub(crate) type Spawn = dyn Fn(
+    tansy_js::Options,
+    Box<dyn Fn(Output) + Send>,
+) -> Result<tansy_js::Handle, tansy_js::Error>;
+
+/// Whether a process runs one session for its whole life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// One: its failure decides the exit status.
+    Single,
+    /// Each load replaces the session, and a failed one is only reported.
+    Replaceable,
+}
+
+/// What every session of a process is started with.
+#[derive(Clone)]
+pub(crate) struct Settings {
+    pub(crate) observer: Arc<dyn Observer>,
+    pub(crate) spawn: Rc<Spawn>,
+    pub(crate) limits: tansy_js::Limits,
+    /// Whether `limits` are the development budgets, which a stop's text depends on.
+    pub(crate) development: bool,
+    pub(crate) scope: Scope,
+}
+
+/// What a session's JS thread starts from, apart from the window's side of it.
+pub(crate) struct Script {
+    pub(crate) source: String,
+    /// The script's name in stacks.
+    pub(crate) name: String,
+}
+
+pub(crate) enum Phase {
+    Starting,
+    Running(LiveSession),
+    Failed(Option<LiveSession>),
+    ShuttingDown,
+    Finished(Outcome),
+}
+
+pub(crate) struct LiveSession {
+    pub(crate) runtime: tansy_js::Handle,
+    renderer: tansy_gpui::Handle,
+}
+
+pub(crate) struct Session {
+    pub(crate) phase: Phase,
+    pub(crate) outputs: Outputs,
+    pub(crate) overflow: Overflow,
+    spawn: Rc<Spawn>,
+    limits: tansy_js::Limits,
+    /// The newest environment sample taken before the engine was attached.
+    retained: Option<EnvironmentSnapshot>,
+}
+
+impl Session {
+    /// A session that has not started. Only a process's first session is measured: the
+    /// measurement counts batches from its own start.
+    pub(crate) fn new(
+        number: SessionNumber,
+        settings: &Settings,
+        measurement: Option<Timings>,
+    ) -> Self {
+        Self {
+            phase: Phase::Starting,
+            outputs: Outputs {
+                reporter: Arc::new(Reporter::new(number, settings.observer.clone())),
+                failed: Arc::default(),
+                stopping: Arc::default(),
+                measurement,
+                development: settings.development,
+            },
+            overflow: Overflow::default(),
+            spawn: settings.spawn.clone(),
+            limits: settings.limits.clone(),
+            retained: None,
+        }
+    }
+
+    /// Starts `script` on a JS thread of its own, with `root` and the window's
+    /// `environment`, or fails the session.
+    pub(crate) fn launch(
+        &mut self,
+        script: Script,
+        root: tansy_core::NodeId,
+        environment: EnvironmentSnapshot,
+        renderer: tansy_gpui::Handle,
+    ) {
+        let options = tansy_js::Options {
+            source: script.source,
+            name: script.name,
+            startup: tansy_core::Startup {
+                version: tansy_core::PROTOCOL_VERSION,
+                roots: vec![root],
+                environment,
+            },
+            limits: self.limits.clone(),
+        };
+        self.start(options, renderer);
+    }
+
+    pub(crate) fn start(&mut self, options: tansy_js::Options, renderer: tansy_gpui::Handle) {
+        let output = self.output_handler(renderer.clone());
+        self.start_with_output(options, renderer, output);
+    }
+
+    /// Receives the JS thread's outputs, until the session is ending.
+    pub(crate) fn output_handler(
+        &self,
+        sink: tansy_gpui::Handle,
+    ) -> impl Fn(Output) + Send + 'static {
+        let outputs = self.outputs.clone();
+        move |output| {
+            // Teardown interruptions must not turn a successful session into failure.
+            if !outputs.stopping.load(Ordering::Acquire) {
+                outputs.received(output, &sink);
+            }
+        }
+    }
+
+    pub(crate) fn start_with_output(
+        &mut self,
+        options: tansy_js::Options,
+        renderer: tansy_gpui::Handle,
+        output: impl Fn(Output) + Send + 'static,
+    ) {
+        debug_assert!(matches!(self.phase, Phase::Starting));
+        let spawn = self.spawn.clone();
+        match self
+            .outputs
+            .reporter
+            .started(|| spawn(options, Box::new(output)))
+        {
+            Ok(runtime) => self.phase = Phase::Running(LiveSession { runtime, renderer }),
+            Err(error) => {
+                renderer.close_submissions();
+                self.outputs.failed.store(true, Ordering::Release);
+                self.phase = Phase::Failed(None);
+                self.stopped(Stop::NotStarted(error));
+            }
+        }
+        if let Some(snapshot) = self.retained.take() {
+            self.environment(snapshot);
+        }
+    }
+
+    fn stopped(&self, stop: Stop) {
+        self.outputs.reporter.report_main(Report::Stopped(stop));
+    }
+
+    fn warn(&self, text: String) {
+        self.outputs.reporter.report_main(Report::Warning(text));
+    }
+
+    fn refresh_failure(&mut self) {
+        // Worker failures are owned data in an atomic latch. Only the main thread
+        // transitions resource ownership; every callback reconciles that latch.
+        if self.outputs.failed.load(Ordering::Acquire) && matches!(self.phase, Phase::Running(_)) {
+            let previous = std::mem::replace(&mut self.phase, Phase::ShuttingDown);
+            let Phase::Running(live) = previous else {
+                unreachable!("running state was checked without intervening callbacks")
+            };
+            self.phase = Phase::Failed(Some(live));
+        }
+    }
+
+    pub(crate) fn event(&mut self, event: tansy_core::Event) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            forward_event(&live.runtime, event, &self.overflow, |warning| {
+                self.warn(warning.to_owned());
+            });
+        }
+    }
+
+    pub(crate) fn retired(&mut self, nodes: &[tansy_core::NodeId]) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            // Retirement touches only the transport log, never the engine.
+            let _ = live.runtime.retire(nodes);
+        }
+    }
+
+    /// Forwards one native alert completion to the reliable JS completion slot.
+    /// A stopped or failed runtime has discarded its resolvers, so there is nothing to
+    /// settle and the completion is dropped.
+    pub(crate) fn alert_result(
+        &mut self,
+        id: tansy_core::AlertRequestId,
+        result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+    ) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            match live.runtime.alert_result(id, result) {
+                Ok(()) | Err(tansy_js::Error::Stopped) => {}
+                Err(error) => self.warn(format!("alert completion: {error}")),
+            }
+        }
+    }
+
+    /// Forwards one environment sample to a running engine. One captured before the
+    /// engine starts is retained for it, the newest replacing an older one. Once JS has
+    /// stopped, samples are dropped without a warning: the stop is the reported failure.
+    /// Between the engine closing its environment slot and its `Stopped` output setting
+    /// the failure latch, the engine refuses with `Stopped`, which is dropped the same way.
+    pub(crate) fn environment(&mut self, snapshot: EnvironmentSnapshot) {
+        self.refresh_failure();
+        match &self.phase {
+            Phase::Starting => self.retained = Some(snapshot),
+            Phase::Running(live) => match live.runtime.environment(snapshot) {
+                Ok(()) | Err(tansy_js::Error::Stopped) => {}
+                Err(error) => self.warn(format!("environment discarded: {error}")),
+            },
+            Phase::Failed(_) | Phase::ShuttingDown | Phase::Finished(_) => {}
+        }
+    }
+
+    pub(crate) fn apply_error(&mut self, error: tansy_core::ApplyError) {
+        self.outputs.failed.store(true, Ordering::Release);
+        self.stopped(Stop::Rejected(error.clone()));
+        self.refresh_failure();
+        if let Phase::Failed(Some(live)) = &self.phase {
+            // Stopped means JS already failed; the retained native frame stays frozen.
+            if let Err(failure) = live.runtime.apply_error(error) {
+                self.warn(format!("fatal delivery: {failure}"));
+            }
+        }
+    }
+
+    /// Makes the JS thread's reports wait while another session is tried in the window:
+    /// the replacement closes this one's transport before it retires it, and what that
+    /// makes JS report is noise. `resume` ends it if the other session was refused.
+    pub(crate) fn pause(&self) {
+        self.outputs.reporter.pause();
+    }
+
+    pub(crate) fn resume(&self) {
+        self.outputs.reporter.resume();
+    }
+
+    /// Ends this session because another takes its window: from here on it reports and
+    /// delivers nothing, and its engine is interrupted. Returns the runtime, which the
+    /// caller must not join or drop on the main thread; `None` when none was started.
+    /// Waits at most for an [`Observer`] call in progress.
+    pub(crate) fn retire(&mut self) -> Option<Retired> {
+        self.outputs.stopping.store(true, Ordering::Release);
+        self.outputs.reporter.silence();
+        match std::mem::replace(&mut self.phase, Phase::ShuttingDown) {
+            Phase::Running(live) | Phase::Failed(Some(live)) => {
+                // The window closed its transport first, so an engine that waited for
+                // queue space is awake.
+                live.runtime.shutdown();
+                Some(Retired {
+                    runtime: live.runtime,
+                    reporter: self.outputs.reporter.clone(),
+                })
+            }
+            Phase::Starting | Phase::Failed(None) | Phase::ShuttingDown | Phase::Finished(_) => {
+                None
+            }
+        }
+    }
+
+    pub(crate) fn finish(&mut self, result: Result<(), tansy_gpui::RunError>) -> Outcome {
+        if let Phase::Finished(outcome) = self.phase {
+            return outcome;
+        }
+        let outputs = &self.outputs;
+        if let Err(error) = result {
+            outputs
+                .reporter
+                .observer
+                .observe(Observation::Failed(error));
+            outputs.failed.store(true, Ordering::Release);
+        }
+        if let Some(timings) = &outputs.measurement {
+            timings.mark("shutdown requested");
+        }
+        outputs.stopping.store(true, Ordering::Release);
+        // The join below must not wait for a report that waits for this thread.
+        outputs.reporter.resume();
+        let previous = std::mem::replace(&mut self.phase, Phase::ShuttingDown);
+        if let Phase::Running(LiveSession { runtime, renderer })
+        | Phase::Failed(Some(LiveSession { runtime, renderer })) = previous
+        {
+            // Release backpressure before interrupting and joining the engine.
+            renderer.close_submissions();
+            runtime.shutdown();
+            if let Err(error) = runtime.join() {
+                outputs.failed.store(true, Ordering::Release);
+                outputs
+                    .reporter
+                    .report_main(Report::JoinFailed(JoinError::Thread(error)));
+            }
+        }
+        let outcome = if outputs.failed.load(Ordering::Acquire) {
+            Outcome::Failed
+        } else {
+            Outcome::Success
+        };
+        self.phase = Phase::Finished(outcome);
+        if let Some(timings) = &outputs.measurement {
+            timings.mark("JS joined");
+            timings.report();
+        }
+        outcome
+    }
+}
+
+/// The interrupted runtime of a session that another has replaced. Dropping it can join
+/// its JS thread.
+pub(crate) struct Retired {
+    pub(crate) runtime: tansy_js::Handle,
+    reporter: Arc<Reporter>,
+}
+
+impl Retired {
+    /// Reports that the JS thread was not seen to end, whatever was silenced.
+    pub(crate) fn join_failed(&self, error: JoinError) {
+        self.reporter.report_main(Report::JoinFailed(error));
+    }
+}
+
+/// A session's latches and reporter, shared with its JS thread.
+#[derive(Clone)]
+pub(crate) struct Outputs {
+    pub(crate) reporter: Arc<Reporter>,
+    /// The session failed: it sends no more batches and starts no more native effects.
+    pub(crate) failed: Arc<AtomicBool>,
+    /// The session is ending: later outputs are dropped.
+    pub(crate) stopping: Arc<AtomicBool>,
+    measurement: Option<Timings>,
+    development: bool,
+}
+
+impl Outputs {
+    /// Handles one output on the JS thread; `handle` is the session's own renderer.
+    pub(crate) fn received(&self, output: Output, handle: &tansy_gpui::Handle) {
+        match output {
+            Output::Batch(batch) => {
+                if !self.failed.load(Ordering::Acquire) {
+                    if let Some(timings) = &self.measurement {
+                        timings.submitted();
+                    }
+                    // Closure means shutdown has closed transport and preserved the last frame.
+                    if let Err(error) = handle.submit_blocking(batch) {
+                        self.reporter
+                            .report(Report::Warning(format!("commit discarded: {error}")));
+                    }
+                }
+            }
+            Output::Console { level, text } => {
+                self.reporter.report(Report::Console { level, text });
+            }
+            Output::Exception {
+                message,
+                stack,
+                rejection,
+            } => {
+                self.failed.store(true, Ordering::Release);
+                self.reporter.report(Report::Exception {
+                    message,
+                    stack,
+                    rejection,
+                });
+            }
+            Output::Stopped(reason) if reason != StopReason::Shutdown => {
+                self.failed.store(true, Ordering::Release);
+                self.reporter.report(Report::Stopped(Stop::Ended {
+                    reason,
+                    development: self.development,
+                }));
+            }
+            Output::Ready => {
+                if let Some(timings) = &self.measurement {
+                    timings.mark("bundle evaluated");
+                }
+                self.reporter.report(Report::Loaded);
+            }
+            Output::AlertRequest(request) => {
+                // A failed session shows a frozen frame and its runtime discards resolvers.
+                if !self.failed.load(Ordering::Acquire) {
+                    // Same queue as commits: the sheet opens only after earlier commits apply.
+                    // Closure means teardown, whose runtime shutdown discards the resolver.
+                    if let Err(error) = handle.alert_blocking(request) {
+                        self.reporter
+                            .report(Report::Warning(format!("alert discarded: {error}")));
+                    }
+                }
+            }
+            Output::ClipboardRequest { command, reply } => {
+                handle.clipboard(command, self.failed.clone(), move |result| {
+                    let _ = reply.complete(result);
+                });
+            }
+            Output::LinkRequest { command, reply } => {
+                handle.linking(command, self.failed.clone(), move |result| {
+                    let _ = reply.complete(result);
+                });
+            }
+            Output::Acknowledged(_) | Output::Stopped(_) => {}
+        }
+    }
+
+    /// The first milestones and timings of applied batches, for the main thread.
+    pub(crate) fn applied(&self) -> impl Fn(u64) + 'static {
+        let reporter = self.reporter.clone();
+        let measurement = self.measurement.clone();
+        let first = std::cell::Cell::new(true);
+        move |revision| {
+            if let Some(timings) = &measurement {
+                timings.applied(revision);
+            }
+            if first.replace(false) {
+                reporter.report_main(Report::Applied);
+            }
+        }
+    }
+
+    pub(crate) fn measurement(&self) -> Option<&Timings> {
+        self.measurement.as_ref()
+    }
+}
+
+/// Reports for one session until it is silenced. Nothing its JS thread reports is
+/// observed before [`Report::Started`], or after [`Reporter::silence`] returns.
+pub(crate) struct Reporter {
+    session: SessionNumber,
+    observer: Arc<dyn Observer>,
+    /// Held only to read or change it, so the main thread never queues behind a busy
+    /// JS thread for it.
+    gate: Mutex<Gate>,
+    opened: Condvar,
+    /// Held across one observer call, taken while the gate that admits it is held, and
+    /// across the start of the JS thread; never across a renderer call.
+    delivering: Mutex<()>,
+}
+
+/// What becomes of a report from the JS thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    Open,
+    /// It waits for the main thread to resume or silence the session.
+    Paused,
+    /// It is dropped.
+    Silenced,
+}
+
+impl Reporter {
+    pub(crate) fn new(session: SessionNumber, observer: Arc<dyn Observer>) -> Self {
+        Self {
+            session,
+            observer,
+            gate: Mutex::new(Gate::Open),
+            opened: Condvar::new(),
+            delivering: Mutex::new(()),
+        }
+    }
+
+    fn deliver(&self, report: Report) {
+        self.observer.observe(Observation::Session {
+            session: self.session,
+            report,
+        });
+    }
+
+    /// Starts the JS thread and reports that it did, before anything it reports.
+    pub(crate) fn started<T, E>(&self, spawn: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let _delivering = lock(&self.delivering);
+        let started = spawn()?;
+        self.deliver(Report::Started);
+        Ok(started)
+    }
+
+    /// Reports from the JS thread.
+    pub(crate) fn report(&self, report: Report) {
+        let gate = lock(&self.gate);
+        let gate = self
+            .opened
+            .wait_while(gate, |gate| *gate == Gate::Paused)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *gate == Gate::Open {
+            let _delivering = lock(&self.delivering);
+            drop(gate);
+            self.deliver(report);
+        }
+    }
+
+    /// Reports from the main thread, which silences and so needs no gate, or from the
+    /// thread that joins.
+    pub(crate) fn report_main(&self, report: Report) {
+        self.deliver(report);
+    }
+
+    /// Makes the JS thread's later reports wait, until [`Reporter::resume`] or
+    /// [`Reporter::silence`]. Waits for one in progress.
+    pub(crate) fn pause(&self) {
+        self.set(Gate::Paused);
+        drop(lock(&self.delivering));
+    }
+
+    /// Lets the reports of a paused session through.
+    pub(crate) fn resume(&self) {
+        self.set(Gate::Open);
+    }
+
+    /// Drops the JS thread's later reports. Waits for one in progress.
+    pub(crate) fn silence(&self) {
+        self.set(Gate::Silenced);
+        drop(lock(&self.delivering));
+    }
+
+    fn set(&self, next: Gate) {
+        let mut gate = lock(&self.gate);
+        debug_assert!(*gate != Gate::Silenced, "a silenced session stays silent");
+        *gate = next;
+        drop(gate);
+        self.opened.notify_all();
+    }
+}
+
+/// A gate that outlives an observer's panic is still whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Default)]
+pub(crate) struct Overflow {
+    pub(crate) capacity: AtomicBool,
+    pub(crate) state_budget: AtomicBool,
+    state_full: AtomicBool,
+}
+
+impl Overflow {
+    pub(crate) fn observe(&self, result: &Result<(), tansy_js::Error>) -> Option<&'static str> {
+        let (latch, warning) = match result {
+            Ok(()) => {
+                self.capacity.store(false, Ordering::Relaxed);
+                self.state_budget.store(false, Ordering::Relaxed);
+                self.state_full.store(false, Ordering::Relaxed);
+                return None;
+            }
+            Err(tansy_js::Error::QueueFull {
+                reason: tansy_js::QueueFullReason::Capacity,
+            }) => (
+                &self.capacity,
+                "JS ordered event capacity reached; dropping input",
+            ),
+            Err(tansy_js::Error::QueueFull {
+                reason: tansy_js::QueueFullReason::StateBudget,
+            }) => (
+                &self.state_budget,
+                "JS sealed state budget reached; dropping ordered input",
+            ),
+            Err(tansy_js::Error::StateFull { .. }) => (
+                &self.state_full,
+                "JS latest state backstop reached; dropping state",
+            ),
+            Err(_) => return None,
+        };
+        (!latch.swap(true, Ordering::Relaxed)).then_some(warning)
+    }
+}
+
+pub(crate) fn forward_event(
+    handle: &tansy_js::Handle,
+    event: tansy_core::Event,
+    overflow: &Overflow,
+    mut report: impl FnMut(&str),
+) {
+    if let Some(warning) = overflow.observe(&handle.event(event)) {
+        report(warning);
+    }
+}

@@ -1,8 +1,10 @@
 //! Real React bundles, real engine, retained tree, layout and pointer hit testing.
-use crate::{Outcome, Output, Session};
+use super::single_session;
+use crate::Outcome;
 use std::sync::mpsc;
 use tansy_core::{Kind, NodeKind};
 use tansy_gpui::headless::Headless;
+use tansy_js::Output;
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
@@ -18,7 +20,7 @@ fn production_and_development_counter() -> Result {
             let _ = events.send(event);
         })?;
         let (submitted, batches) = mpsc::channel();
-        let mut session = Session::new(None, false);
+        let mut session = single_session();
         let handler = session.output_handler(renderer.handle());
         let output = move |output| {
             let batch = matches!(output, Output::Batch(_));

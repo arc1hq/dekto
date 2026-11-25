@@ -350,6 +350,8 @@ crates/tansy-gpui/
   src/<module>/debug_tests.rs    test-only accessors of <module>'s state, no tests
   src/test_support/              compiled for the test-support feature and for tests
     headless.rs                  crate::headless: a whole app session (see below)
+    sessions.rs                  headless::Sessions: run_sessions's wiring on a test window; it repeats the
+                                 non-platform half of session::run_process, so it changes with it
     shapes.rs                    crate::shapes: deterministic benchmark trees
     shapes_tests.rs              its tests
     a11y_measurement.rs          retained::a11y::measurement: headless accessibility

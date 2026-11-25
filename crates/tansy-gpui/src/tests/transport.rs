@@ -117,6 +117,65 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     assert!(visual.update(|_, cx| view.read(cx).renderer.frames()) > frames);
 }
 
+#[gpui::test]
+fn a_flood_of_commits_leaves_other_main_thread_work_its_turns(cx: &mut TestAppContext) {
+    // Without a turn in between, the other work would run only after the whole flood.
+    let flood = 64 * crate::session::QUEUED_COMMANDS as u64;
+    let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let (sender, receiver) = async_channel::bounded(crate::session::QUEUED_COMMANDS);
+    let (wake, woken) = async_channel::bounded::<()>(1);
+    let commits = Rc::new(std::cell::Cell::new(0_u64));
+    let counted = commits.clone();
+    let refill = sender.clone();
+    let ran_after = Rc::new(std::cell::Cell::new(None));
+    let ran = ran_after.clone();
+    let seen = commits.clone();
+    cx.update(|cx| {
+        let alerts = crate::prompt::Controller::install(
+            cx,
+            window,
+            id(0),
+            crate::prompt::native(),
+            Rc::new(|_, _| unreachable!("no alert is submitted")),
+        );
+        cx.spawn(async move |_| {
+            woken.recv().await.unwrap();
+            ran.set(Some(seen.get()));
+        })
+        .detach();
+        support::receive_commands(
+            cx,
+            window,
+            Submissions::of(receiver),
+            alerts,
+            Box::new(|error| panic!("{error}")),
+            Some(Box::new(move |_| {
+                counted.set(counted.get() + 1);
+                if counted.get() == 1 {
+                    wake.try_send(()).unwrap();
+                }
+                // As JS in an endless commit loop does: the queue is never empty.
+                if counted.get() < flood {
+                    refill
+                        .try_send(crate::Command::Commit(batch(vec![])))
+                        .unwrap();
+                }
+            })),
+        )
+        .detach();
+    });
+    sender
+        .try_send(crate::Command::Commit(batch(vec![])))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(commits.get(), flood);
+    let ran_after = ran_after.get().expect("the other work ran");
+    assert!(
+        ran_after < flood,
+        "ran after {ran_after} of {flood} commits"
+    );
+}
+
 #[::core::prelude::v1::test]
 fn blocking_submission_wakes_on_space_and_close() -> TestResult {
     for close in [false, true] {

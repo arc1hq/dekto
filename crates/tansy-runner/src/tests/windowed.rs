@@ -3,8 +3,9 @@
 //! thread is held inside a console call this test controls, never by a clock: while
 //! it is held the window keeps scrolling over placeholders, and once it is released
 //! the newest range request is the only one JS acts on.
+use super::single_session;
 use super::test_app;
-use crate::{Outcome, Output, Session};
+use crate::{Outcome, session::Session};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -15,6 +16,7 @@ use std::{
 };
 use tansy_core::{Event, EventKind, Kind, ListRange, NodeId, NodeKind, NodeRef, Op, Tree};
 use tansy_gpui::headless::Headless;
+use tansy_js::Output;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -213,7 +215,7 @@ impl Harness {
             config.prelude(),
             test_app::bundle("windowed_list.js")?
         );
-        let session = Rc::new(RefCell::new(Session::new(None, false)));
+        let session = Rc::new(RefCell::new(single_session()));
         let events = session.clone();
         let native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
         let (sender, seen) = mpsc::channel();

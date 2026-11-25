@@ -13,6 +13,15 @@ pub struct Arguments {
     pub development: bool,
 }
 
+/// Selects only the explicitly requested heap budget.
+pub(crate) fn limits(development: bool) -> tansy_js::Limits {
+    if development {
+        tansy_js::Limits::development()
+    } else {
+        tansy_js::Limits::default()
+    }
+}
+
 /// Parse failures and help requests, distinguished for conventional exit statuses.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum UsageError {
@@ -35,15 +44,6 @@ pub enum UsageError {
 }
 
 impl Arguments {
-    /// Selects only the explicitly requested heap budget.
-    pub(crate) fn limits(&self) -> tansy_js::Limits {
-        if self.development {
-            tansy_js::Limits::development()
-        } else {
-            tansy_js::Limits::default()
-        }
-    }
-
     /// Parses arguments excluding the executable name, preserving non-UTF-8 bundle paths.
     ///
     /// # Errors

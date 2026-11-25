@@ -355,6 +355,27 @@ for larger development apps without changing production limits or disabling Reac
 diagnostics. This is a finite budget, not a guarantee that every development app
 fits; exhaustion remains fatal in both modes.
 
+## Sessions in the runner
+
+The runner keeps one `session::Session` per app session: its failure latch, retained
+environment sample, timings and engine. Clipboard and Linking requests are gated by the
+latch of the session that made them, and nothing of a replaced session reaches another.
+
+- `sessions::host` gives a `Loader` (any thread) and a `Host` (main thread).
+  `Loader::load` reads the bundle (at most 32 MiB) and opens its assets directory on the
+  calling thread; a failure is returned and the running session goes on. Otherwise the
+  newest unserved load replaces the running session.
+- Replacement happens in one main-thread turn: the old session's reports wait, its
+  transport stops, its engine is interrupted and a helper thread joins it, then the new
+  engine starts and `Started` precedes everything it reports. A load the window refuses
+  lets the waiting reports through.
+- A JS thread that never ends delays neither a replacement nor a quit. Quit waits only for
+  the running session's thread; an older one ends with the process.
+- `Observer::observe` is called on the main thread and on JS threads and must return
+  promptly.
+- `tansy-runner <bundle.js>` exits 1 if its session failed. A `Host` process exits 1 only
+  if the process itself could not run.
+
 ## Environment
 
 | Global                                                | Contract                                                                                                                                                                                        |

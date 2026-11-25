@@ -1,4 +1,6 @@
 //! Optional deterministic harness for measuring protocol-driven render passes.
+mod sessions;
+
 use super::{Command, Handle, application::Surface};
 use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
 use std::{
@@ -6,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tansy_core::{NodeId, Tree};
+
+pub use sessions::Sessions;
 
 /// Makes a test window key through the platform path and delivers the change before it
 /// returns, so the activation lands here and not at an arbitrary later park. GPUI's
