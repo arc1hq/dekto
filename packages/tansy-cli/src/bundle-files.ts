@@ -62,6 +62,13 @@ export class BundleFiles {
     return path;
   }
 
+  /** Writes the bundle of error screen number `screen` and returns its path. */
+  writeScreen(screen: number, script: Uint8Array): string {
+    const path = join(this.directory, `error.${screen}.js`);
+    writeFileSync(path, script);
+    return path;
+  }
+
   /** The source map of a bundle that has not been removed, or only recently. */
   mapOf(path: string): BundleMap | undefined {
     return this.#maps.get(path);

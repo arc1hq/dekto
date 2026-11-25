@@ -2,14 +2,17 @@ import { join, relative } from "node:path";
 import { AppSources } from "./app-sources.js";
 import { BundleFiles } from "./bundle-files.js";
 import { type DevSettings, runnerArguments } from "./config.js";
+import { ErrorScreen, screenFailure } from "./error-screen.js";
 import { formatError, formatLines } from "./error-text.js";
 import { isInteractive, listenForKeys } from "./keys.js";
 import { type MappingContext, mapFailure, mapText } from "./mapped-error.js";
 import { startRunner } from "./runner-process.js";
+import { screenData } from "./screen-data.js";
 import {
   advance,
   type EndSignal,
   initialState,
+  type Problem,
   type SessionInput,
   type SessionOutput,
 } from "./session.js";
@@ -37,6 +40,7 @@ export async function dev(
     join(settings.app, "node_modules/.cache/tansy/dev"),
   );
   const sources = new AppSources(settings.app);
+  const errorScreen = new ErrorScreen(settings);
   const contextOf = (bundle: string | null): MappingContext => ({
     bundle: (bundle === null ? undefined : files.mapOf(bundle)) ?? null,
     sources,
@@ -86,6 +90,12 @@ export async function dev(
         );
         break;
       }
+      case "prepare_screen":
+        void errorScreen.prepare();
+        break;
+      case "build_screen":
+        void buildScreen(output.screen, output.problem);
+        break;
       case "remove":
         files.remove(output.bundle);
         break;
@@ -103,6 +113,22 @@ export async function dev(
         finished.resolve(output.code);
         break;
     }
+  };
+  const buildScreen = async (screen: number, problem: Problem) => {
+    const errors =
+      problem.type === "build"
+        ? problem.errors
+        : [mapFailure(problem.line, contextOf(problem.bundle))];
+    let built: SessionInput;
+    try {
+      const script = await errorScreen.build(screenData(errors));
+      const bundle = files.writeScreen(screen, script);
+      built = { type: "screen_built", screen, bundle };
+    } catch (error) {
+      const message = screenFailure(error);
+      built = { type: "screen_failed", screen, message };
+    }
+    dispatch(built);
   };
   const runner = startRunner(runnerPath, runnerArguments(settings), dispatch);
   const signalListeners = END_SIGNALS.map((signal) => {
@@ -127,6 +153,7 @@ export async function dev(
     stopKeys();
     for (const { signal, listener } of signalListeners)
       process.off(signal, listener);
+    await errorScreen.dispose();
     files.clear();
   }
 }

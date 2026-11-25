@@ -96,7 +96,14 @@ export interface DevRunOptions {
   readonly manual?: boolean;
   /** Runs this instead of the fake runner. */
   readonly runner?: string;
+  /** Links this repository's `tansy` and its `react` into the app. */
+  readonly tansy?: boolean;
 }
+
+/** An app of this repository, whose dependencies a run can link. */
+const COUNTER = fileURLToPath(
+  new URL("../../../examples/counter/node_modules", import.meta.url),
+);
 
 /**
  * One real `tansy dev` process with the fake runner under it, in a temporary app. Every wait
@@ -158,6 +165,14 @@ export class DevRun {
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(app, path)), { recursive: true });
       writeFileSync(join(app, path), text);
+    }
+    if (options.tansy === true) {
+      mkdirSync(join(app, "node_modules"), { recursive: true });
+      for (const name of ["tansy", "react"])
+        symlinkSync(
+          realpathSync(join(COUNTER, name)),
+          join(app, "node_modules", name),
+        );
     }
     const socketPath = join(root, "runner.sock");
     const server = createServer();

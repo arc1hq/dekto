@@ -211,6 +211,9 @@ pub(super) struct Stage {
     pub(super) sessions: Rc<RefCell<Sessions>>,
     /// The outcomes the process exited with.
     pub(super) exits: Rc<RefCell<Vec<Outcome>>>,
+    /// How many nodes the window's tree had after each turn a wait gave the main thread,
+    /// without repetitions; `None` while it shows the last frame of an ended session.
+    pub(super) shown: Vec<Option<usize>>,
     nudged: mpsc::Receiver<()>,
     directory: ImageTestDirectory,
     next: u64,
@@ -292,6 +295,7 @@ impl Stage {
             recorder,
             sessions,
             exits,
+            shown: Vec::new(),
             nudged,
             directory,
             next: 1 + u64::from(early.is_some()),
@@ -370,6 +374,10 @@ impl Stage {
             let _ = self.nudged.try_recv();
             if turns {
                 self.native.settle();
+                let nodes = self.nodes();
+                if self.shown.last() != Some(&nodes) {
+                    self.shown.push(nodes);
+                }
             }
             let reported = self
                 .recorder
@@ -385,6 +393,12 @@ impl Stage {
                 self.all()
             );
         }
+    }
+
+    /// How many nodes the window's tree has; `None` while it shows the last frame of an
+    /// ended session.
+    pub(super) fn nodes(&mut self) -> Option<usize> {
+        self.native.inspect(|tree| tree.nodes().count())
     }
 
     /// Ends the app and returns its outcome.

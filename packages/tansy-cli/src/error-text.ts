@@ -6,6 +6,7 @@ import {
   type MappedError,
   type MappedFrame,
   type MappedLine,
+  repeatsExcerpt,
   visibleFrames,
 } from "./mapped-error.js";
 import { printable, printableLine, type Style } from "./terminal.js";
@@ -24,7 +25,8 @@ export function formatError(error: MappedError, style: Style): string {
       : `${heading}: ${printable(error.message).trimEnd()}`,
   ];
   if (excerpt !== null) blocks.push(formatExcerpt(excerpt, style));
-  if (!isOnly(frames, excerpt)) blocks.push(formatFrames(frames, style));
+  if (!repeatsExcerpt(frames, excerpt))
+    blocks.push(formatFrames(frames, style));
   if (componentStack.length > 0)
     blocks.push(
       `  React component stack:\n${formatFrames(componentStack, style)}`,
@@ -43,20 +45,6 @@ export function formatLines(
       dimmed ? style.dim(printable(text)) : printable(text),
     )
     .join("\n");
-}
-
-/** Whether `frames` would only repeat the excerpt's heading. */
-function isOnly(
-  frames: readonly MappedFrame[],
-  excerpt: Excerpt | null,
-): boolean {
-  const [first] = frames;
-  return (
-    excerpt !== null &&
-    frames.length === 1 &&
-    first?.name === null &&
-    first.location === excerpt.location
-  );
 }
 
 function formatFrames(frames: readonly MappedFrame[], style: Style): string {

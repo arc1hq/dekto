@@ -36,6 +36,17 @@ export type SessionInput =
       /** Errors, then warnings. */
       readonly errors: readonly MappedError[];
     }
+  | {
+      readonly type: "screen_built";
+      readonly screen: number;
+      /** Absolute path of the written bundle. */
+      readonly bundle: string;
+    }
+  | {
+      readonly type: "screen_failed";
+      readonly screen: number;
+      readonly message: string;
+    }
   | { readonly type: "runner_line"; readonly line: string }
   | { readonly type: "runner_failed"; readonly message: string }
   | {
@@ -69,6 +80,14 @@ export type SessionOutput =
       readonly text: string;
       readonly bundle: string | null;
     }
+  /** Get ready to build error screens; nothing depends on it. */
+  | { readonly type: "prepare_screen" }
+  /** Build the error screen that shows `problem` and report `screen_built` or `screen_failed`. */
+  | {
+      readonly type: "build_screen";
+      readonly screen: number;
+      readonly problem: Problem;
+    }
   /** The runner will not read the bundle file again. */
   | { readonly type: "remove"; readonly bundle: string }
   /** Close the runner's stdin and report `grace_expired` if it stays alive. */
@@ -80,10 +99,26 @@ export type SessionOutput =
 /** How many sessions back a late failure still finds its bundle. */
 const RECENT_SESSIONS = 4;
 
-/** A bundle sent to the runner under a session number. */
-interface Load {
-  readonly session: number;
+/** A failure of a session, with its bundle if that is still known. */
+export interface SessionFailure {
+  readonly line: FailureLine;
+  readonly bundle: string | null;
+}
+
+/** What an error screen shows. */
+export type Problem =
+  | { readonly type: "build"; readonly errors: readonly MappedError[] }
+  | ({ readonly type: "failure" } & SessionFailure);
+
+/** A bundle of the app, or of an error screen. */
+interface Target {
+  readonly kind: "app" | "screen";
   readonly bundle: string;
+}
+
+/** A bundle sent to the runner under a session number. */
+interface Load extends Target {
+  readonly session: number;
 }
 
 /** Where one `tansy dev` run stands. */
@@ -105,8 +140,20 @@ export interface SessionState {
   /** The bundle of the newest build that succeeded. */
   readonly newest: string | null;
   readonly assets: string | null;
-  /** `newest` still has to be sent. */
-  readonly wanted: boolean;
+  /** The bundle that still has to be sent. */
+  readonly wanted: Target | null;
+  /** The number of the newest error screen that was asked for. */
+  readonly newestScreen: number;
+  /** The error screen that is being built, unless it is no longer of use. */
+  readonly screen: number | null;
+  /** Whether it was said that error screens cannot be built, and none was since. */
+  readonly screenless: boolean;
+  /** The newest session of a screen that failed itself. */
+  readonly brokenScreen: number;
+  /** The first failure of the newest session of the app that failed while it ran. */
+  readonly failure: (SessionFailure & { readonly screened: boolean }) | null;
+  /** Whether the app has been loaded. */
+  readonly loadedOnce: boolean;
   readonly lastSession: number;
   /** Loads the runner has not answered, oldest first. */
   readonly unanswered: readonly Load[];
@@ -140,7 +187,13 @@ export function initialState(options: {
     failing: false,
     newest: null,
     assets: null,
-    wanted: false,
+    wanted: null,
+    newestScreen: 0,
+    screen: null,
+    screenless: false,
+    brokenScreen: 0,
+    failure: null,
+    loadedOnce: false,
     lastSession: 0,
     unanswered: [],
     running: null,
@@ -161,6 +214,10 @@ export function advance(state: SessionState, input: SessionInput): Step {
       return buildSucceeded(state, input);
     case "build_failed":
       return buildFailed(state, input);
+    case "screen_built":
+      return screenBuilt(state, input);
+    case "screen_failed":
+      return screenFailed(state, input);
     case "runner_line":
       return runnerLine(state, input.line);
     case "runner_failed":
@@ -201,7 +258,8 @@ function buildSucceeded(
       failing: false,
       newest: input.bundle,
       assets: input.assets,
-      wanted: true,
+      wanted: { kind: "app", bundle: input.bundle },
+      screen: null,
     },
     print(`Built ${state.entry} in ${Math.round(input.milliseconds)} ms.`),
     ...input.warnings.map(show),
@@ -214,14 +272,71 @@ function buildFailed(
 ): Step {
   if (input.build < state.newestBuild || state.closing !== null)
     return only(state);
-  return only(
-    { ...state, failing: true },
+  const errors = input.errors.filter(({ kind }) => kind !== "warning");
+  const failing = { ...state, failing: true };
+  const outputs = [
     ...input.errors.map(show),
-    printError(
-      state.newest === null
-        ? "The build failed. Waiting for a fix."
-        : "The build failed. The window keeps the last working version.",
-    ),
+    printError("The build failed. Waiting for a fix."),
+  ];
+  return errors.length === 0
+    ? only(failing, ...outputs)
+    : askForScreen(state, failing, { type: "build", errors }, ...outputs);
+}
+
+/** Has the error screen that shows `problem` built, in place of any that waits. */
+function askForScreen(
+  before: SessionState,
+  state: SessionState,
+  problem: Problem,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  const screen = state.newestScreen + 1;
+  const after: SessionState = {
+    ...state,
+    newestScreen: screen,
+    screen,
+    // A newer bundle of the app is still sent first: it is what `r` reloads.
+    wanted: state.wanted?.kind === "screen" ? null : state.wanted,
+  };
+  return only(
+    after,
+    ...outputs,
+    { type: "build_screen", screen, problem },
+    ...removals(before, after),
+  );
+}
+
+function screenBuilt(
+  state: SessionState,
+  input: Extract<SessionInput, { type: "screen_built" }>,
+): Step {
+  // The app was rebuilt or reloaded meanwhile, or failed again, or the command is ending.
+  if (input.screen !== state.screen || state.closing !== null)
+    return only(state, { type: "remove", bundle: input.bundle });
+  return flush(state, {
+    ...state,
+    screen: null,
+    screenless: false,
+    wanted: { kind: "screen", bundle: input.bundle },
+  });
+}
+
+function screenFailed(
+  state: SessionState,
+  input: Extract<SessionInput, { type: "screen_failed" }>,
+): Step {
+  if (input.screen !== state.screen || state.closing !== null)
+    return only(state);
+  return flush(
+    state,
+    { ...state, screen: null, screenless: true },
+    ...(state.screenless
+      ? []
+      : [
+          printError(
+            `The error screen cannot be built (${input.message}); errors are shown in the terminal only.`,
+          ),
+        ]),
   );
 }
 
@@ -246,17 +361,13 @@ function runnerLine(state: SessionState, text: string): Step {
     case "bye":
       return flush(state, answered);
     case "loaded":
-      return flush(
-        state,
-        answered,
-        print(`${line.session === 1 ? "Loaded" : "Reloaded"} ${state.entry}.`),
-      );
+      return sessionLoaded(state, answered, line.session);
     case "load_failed":
       return flush(
         state,
         answered,
         printError(
-          `The runner could not load the bundle: ${shown(line.message, line.truncated)}`,
+          `The runner could not load the ${kindOf(state, line.session) === "screen" ? "error screen" : "bundle"}: ${shown(line.message, line.truncated)}`,
         ),
       );
     case "console":
@@ -268,11 +379,7 @@ function runnerLine(state: SessionState, text: string): Step {
       });
     case "exception":
     case "stopped":
-      return flush(state, answered, {
-        type: "show_failure",
-        line,
-        bundle: bundleOf(answered, line.session),
-      });
+      return sessionFailed(state, answered, line);
     case "diagnostic":
       return only(
         state,
@@ -340,8 +447,71 @@ function answer(
 
 /** The bundle of a session that runs, ran a short while ago or is about to run. */
 function bundleOf(state: SessionState, session: number): string | null {
+  return loadOf(state, session)?.bundle ?? null;
+}
+
+/** Whether a session is the app's or an error screen's, by the same memory. */
+function kindOf(state: SessionState, session: number): Target["kind"] {
+  return loadOf(state, session)?.kind ?? "app";
+}
+
+function loadOf(state: SessionState, session: number): Load | null {
   const loads = [state.running, state.previous, ...state.recent];
-  return loads.find((load) => load?.session === session)?.bundle ?? null;
+  return loads.find((load) => load?.session === session) ?? null;
+}
+
+function sessionLoaded(
+  before: SessionState,
+  state: SessionState,
+  session: number,
+): Step {
+  // A script that throws has completed too.
+  if (
+    kindOf(state, session) === "screen" ||
+    state.failure?.line.session === session
+  )
+    return flush(before, state);
+  return flush(
+    before,
+    { ...state, loadedOnce: true },
+    print(`${state.loadedOnce ? "Reloaded" : "Loaded"} ${state.entry}.`),
+    ...(state.loadedOnce || state.newestScreen > 0
+      ? []
+      : [{ type: "prepare_screen" } as const]),
+  );
+}
+
+function sessionFailed(
+  before: SessionState,
+  state: SessionState,
+  line: FailureLine,
+): Step {
+  const { session } = line;
+  if (kindOf(state, session) === "screen")
+    return session <= state.brokenScreen
+      ? flush(before, state)
+      : flush(
+          before,
+          { ...state, brokenScreen: session },
+          printError(
+            `The error screen failed (${failureText(line)}); errors are shown in the terminal only.`,
+          ),
+        );
+  const bundle = bundleOf(state, session);
+  const isFirst =
+    state.running?.session === session &&
+    state.failure?.line.session !== session;
+  return flush(
+    before,
+    isFirst ? { ...state, failure: { line, bundle, screened: false } } : state,
+    { type: "show_failure", line, bundle },
+  );
+}
+
+/** The first line of what `line` says. */
+function failureText(line: FailureLine): string {
+  const text = line.type === "stopped" ? line.detail : line.message;
+  return text.trim().split("\n", 1)[0] || line.type;
 }
 
 function runnerExited(
@@ -387,7 +557,8 @@ function reload(state: SessionState): Step {
   // A person asked, so a load the runner has not answered does not hold this one back.
   return send(
     state,
-    state,
+    { ...state, screen: null },
+    { kind: "app", bundle: state.newest },
     ...(state.failing
       ? [print("The build is failing; reloading the last working version.")]
       : []),
@@ -411,35 +582,51 @@ function close(
 }
 
 /**
- * Sends the newest bundle if it is wanted, the runner accepts loads and it has answered the
- * last one, so saves that arrive meanwhile become one load.
+ * Sends the bundle that is wanted if the runner accepts loads and has answered the last one,
+ * so saves that arrive meanwhile become one load. With nothing on the way to the window, has
+ * an error screen built for the failure of the session that runs there.
  */
 function flush(
   before: SessionState,
   state: SessionState,
   ...outputs: readonly SessionOutput[]
 ): Step {
-  return state.wanted &&
+  const { wanted, failure } = state;
+  const isIdle =
     state.runner === "ready" &&
     state.unanswered.length === 0 &&
-    state.closing === null
-    ? send(before, state, ...outputs)
-    : only(state, ...outputs, ...removals(before, state));
+    state.closing === null;
+  if (isIdle && wanted !== null) return send(before, state, wanted, ...outputs);
+  if (
+    isIdle &&
+    state.screen === null &&
+    failure !== null &&
+    !failure.screened &&
+    failure.line.session === state.running?.session
+  )
+    return askForScreen(
+      before,
+      { ...state, failure: { ...failure, screened: true } },
+      { type: "failure", line: failure.line, bundle: failure.bundle },
+      ...outputs,
+    );
+  return only(state, ...outputs, ...removals(before, state));
 }
 
-/** Sends the newest bundle under the next session number. */
+/** Sends `target` under the next session number. */
 function send(
   before: SessionState,
   state: SessionState,
+  target: Target,
   ...outputs: readonly SessionOutput[]
 ): Step {
-  const { newest, assets } = state;
-  if (newest === null) return only(state, ...outputs);
+  const { kind, bundle } = target;
+  const { assets } = state;
   const session = state.lastSession + 1;
-  const load: Load = { session, bundle: newest };
+  const load: Load = { session, kind, bundle };
   const after: SessionState = {
     ...state,
-    wanted: false,
+    wanted: null,
     lastSession: session,
     unanswered: [...state.unanswered, load],
     recent: [...state.recent, load].slice(-RECENT_SESSIONS),
@@ -452,8 +639,8 @@ function send(
       command: {
         type: "load",
         session,
-        bundle: newest,
-        ...(assets === null ? {} : { assets }),
+        bundle,
+        ...(kind === "screen" || assets === null ? {} : { assets }),
       },
     },
     ...removals(before, after),
@@ -473,6 +660,7 @@ function needed(state: SessionState): Set<string> {
   const bundles = new Set(state.unanswered.map((load) => load.bundle));
   for (const bundle of [
     state.newest,
+    state.wanted?.bundle,
     state.running?.bundle,
     state.previous?.bundle,
   ])

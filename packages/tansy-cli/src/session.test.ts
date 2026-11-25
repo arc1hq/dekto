@@ -3,6 +3,7 @@ import { buildFailure, type MappedError } from "./mapped-error.js";
 import {
   advance,
   initialState,
+  type Problem,
   type SessionInput,
   type SessionOutput,
   type SessionState,
@@ -87,6 +88,33 @@ const printError = (text: string): SessionOutput => ({
   text,
 });
 const builtText = print("Built src/index.tsx in 42 ms.");
+const waiting = printError("The build failed. Waiting for a fix.");
+const prepare: SessionOutput = { type: "prepare_screen" };
+const buildScreen = (screen: number, problem: Problem): SessionOutput => ({
+  type: "build_screen",
+  screen,
+  problem,
+});
+const problems: Problem = { type: "build", errors: [problem] };
+const screenBundle = (screen: number) => `/app/error.${screen}.js`;
+const screenBuilt = (screen: number): SessionInput => ({
+  type: "screen_built",
+  screen,
+  bundle: screenBundle(screen),
+});
+const screenFailed = (screen: number): SessionInput => ({
+  type: "screen_failed",
+  screen,
+  message: 'Could not resolve "tansy"',
+});
+const loadScreen = (session: number, screen: number): SessionOutput => ({
+  type: "send",
+  command: { type: "load", session, bundle: screenBundle(screen) },
+});
+const removedScreen = (screen: number): SessionOutput => ({
+  type: "remove",
+  bundle: screenBundle(screen),
+});
 const quitting: readonly SessionOutput[] = [
   { type: "send", command: { type: "quit" } },
   { type: "stop_runner" },
@@ -118,7 +146,10 @@ describe("loading", () => {
   test("says what loaded, first and again", () => {
     const machine = new Machine();
     machine.feed(hello, windowOpened, ...built(1), started(1));
-    expect(machine.feed(loaded(1))).toEqual([print("Loaded src/index.tsx.")]);
+    expect(machine.feed(loaded(1))).toEqual([
+      print("Loaded src/index.tsx."),
+      prepare,
+    ]);
     expect(machine.feed(line({ type: "applied", session: 1 }))).toEqual([]);
     machine.feed(...built(2), started(2));
     expect(machine.feed(loaded(2))).toEqual([print("Reloaded src/index.tsx.")]);
@@ -201,7 +232,11 @@ describe("loading", () => {
     expect(
       machine.feed(line({ type: "load_failed", session: 2, message: "gone" })),
     ).toEqual([printError("The runner could not load the bundle: gone")]);
-    expect(machine.state.running).toEqual({ session: 1, bundle: bundleOf(1) });
+    expect(machine.state.running).toEqual({
+      session: 1,
+      kind: "app",
+      bundle: bundleOf(1),
+    });
     expect(machine.feed(press("r"))).toEqual([load(3, 2)]);
   });
 });
@@ -211,10 +246,7 @@ describe("builds", () => {
     const machine = new Machine();
     expect(
       machine.feed(hello, windowOpened, buildStarted(1), buildFailed(1)),
-    ).toEqual([
-      show(problem),
-      printError("The build failed. Waiting for a fix."),
-    ]);
+    ).toEqual([show(problem), waiting, buildScreen(1, problems)]);
     expect(machine.feed(...built(2))).toEqual([builtText, load(1, 2)]);
   });
 
@@ -222,9 +254,8 @@ describe("builds", () => {
     const machine = running();
     expect(machine.feed(buildStarted(2), buildFailed(2))).toEqual([
       show(problem),
-      printError(
-        "The build failed. The window keeps the last working version.",
-      ),
+      waiting,
+      buildScreen(1, problems),
     ]);
     expect(machine.state.running?.session).toBe(1);
     expect(machine.feed(...built(3))).toEqual([builtText, load(2, 3)]);
@@ -308,9 +339,11 @@ describe("runner lines", () => {
       truncated: false,
     },
   ])("%j is shown with the bundle it comes from", (message) => {
-    expect(running().feed(line(message))).toEqual([
-      { type: "show_failure", line: message, bundle: bundleOf(1) },
-    ]);
+    expect(running().feed(line(message))[0]).toEqual({
+      type: "show_failure",
+      line: message,
+      bundle: bundleOf(1),
+    });
   });
 
   test("a diagnostic is shown and a goodbye is not", () => {
@@ -349,8 +382,8 @@ describe("runner lines", () => {
         rejection: false,
       });
     const bundle = (outputs: readonly SessionOutput[]) =>
-      outputs.map((output) =>
-        output.type === "show_failure" ? output.bundle : output.type,
+      outputs.flatMap((output) =>
+        output.type === "show_failure" ? [output.bundle] : [],
       );
     const machine = running();
     machine.feed(...built(2));
@@ -394,6 +427,413 @@ describe("runner lines", () => {
       machine.feed(...Array.from({ length: 6 }, () => press("r")));
       expect(machine.feed(input)[0]).toMatchObject({ bundle: bundleOf(1) });
     }
+  });
+});
+
+describe("the error screen", () => {
+  const exception = (session: number, message = "no") =>
+    ({
+      type: "exception",
+      session,
+      message,
+      stack: "",
+      rejection: false,
+      truncated: false,
+    }) as const;
+  const showFailure = (
+    failure: ReturnType<typeof exception>,
+    build: number,
+  ): SessionOutput => ({
+    type: "show_failure",
+    line: failure,
+    bundle: bundleOf(build),
+  });
+  /** The problem of `failure` in the bundle of `build`. */
+  const failed = (
+    failure: ReturnType<typeof exception>,
+    build: number,
+  ): Problem => ({ type: "failure", line: failure, bundle: bundleOf(build) });
+
+  /** A machine whose first session has failed and whose window shows the screen of that. */
+  function screened(): Machine {
+    const machine = running();
+    machine.feed(
+      line(exception(1)),
+      screenBuilt(1),
+      started(2),
+      loaded(2),
+      line({ type: "applied", session: 2 }),
+    );
+    return machine;
+  }
+
+  test("replaces an app that failed, and a good build replaces it", () => {
+    const machine = running();
+    expect(machine.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+      buildScreen(1, failed(exception(1), 1)),
+    ]);
+    expect(machine.feed(screenBuilt(1))).toEqual([loadScreen(2, 1)]);
+    // It is not the app, so nothing says that the app was loaded.
+    expect(machine.feed(started(2), loaded(2))).toEqual([]);
+    expect(machine.state.running?.kind).toBe("screen");
+    expect(machine.feed(...built(2))).toEqual([builtText, load(3, 2)]);
+    // The failed app and its bundle are two sessions back now.
+    expect(machine.feed(started(3))).toEqual([removed(1)]);
+    expect(machine.feed(loaded(3))).toEqual([print("Reloaded src/index.tsx.")]);
+    expect(machine.feed(...built(3), started(4))).toEqual([
+      builtText,
+      load(4, 3),
+      removedScreen(1),
+    ]);
+  });
+
+  test.each([
+    { type: "exception", message: "no", stack: "", rejection: true },
+    { type: "stopped", reason: "engine", detail: "no" },
+    { type: "stopped", reason: "out_of_memory", detail: "no" },
+  ])("shows %j", (failure) => {
+    const told = { ...failure, session: 1, truncated: false };
+    expect(running().feed(line(told))).toEqual([
+      { type: "show_failure", line: told, bundle: bundleOf(1) },
+      {
+        type: "build_screen",
+        screen: 1,
+        problem: { type: "failure", line: told, bundle: bundleOf(1) },
+      },
+    ]);
+  });
+
+  test("shows an app that fails as it loads, and no success", () => {
+    const machine = new Machine();
+    machine.feed(hello, windowOpened, ...built(1));
+    expect(machine.feed(started(1), line(exception(1)), loaded(1))).toEqual([
+      showFailure(exception(1), 1),
+      buildScreen(1, failed(exception(1), 1)),
+    ]);
+    machine.feed(screenBuilt(1), started(2), ...built(2), started(3));
+    expect(machine.feed(loaded(3))).toEqual([print("Loaded src/index.tsx.")]);
+  });
+
+  test("replaces an app that runs when a build fails", () => {
+    const machine = running();
+    machine.feed(buildStarted(2), buildFailed(2));
+    expect(machine.feed(screenBuilt(1))).toEqual([loadScreen(2, 1)]);
+    machine.feed(started(2));
+    expect(machine.feed(...built(3))).toEqual([builtText, load(3, 3)]);
+  });
+
+  test("is shown for a first build that fails, once the window is open", () => {
+    const machine = new Machine();
+    machine.feed(hello, buildStarted(1), buildFailed(1));
+    expect(machine.feed(screenBuilt(1))).toEqual([]);
+    expect(machine.feed(windowOpened)).toEqual([loadScreen(1, 1)]);
+    expect(machine.feed(started(1), press("r"))).toEqual([
+      print("Nothing to reload yet."),
+    ]);
+    machine.feed(...built(2), started(2));
+    // Screens have been built already, so none is prepared.
+    expect(machine.feed(loaded(2))).toEqual([print("Loaded src/index.tsx.")]);
+  });
+
+  test("shows the errors of a build and never its warnings", () => {
+    const warning: MappedError = { ...problem, kind: "warning" };
+    const failing = (errors: readonly MappedError[]): SessionInput => ({
+      type: "build_failed",
+      build: 2,
+      errors,
+    });
+    expect(
+      running().feed(buildStarted(2), failing([problem, warning])),
+    ).toEqual([
+      show(problem),
+      show(warning),
+      waiting,
+      buildScreen(1, problems),
+    ]);
+    expect(running().feed(buildStarted(2), failing([warning]))).toEqual([
+      show(warning),
+      waiting,
+    ]);
+    const machine = running();
+    const outputs = machine.feed(
+      buildStarted(2),
+      buildSucceeded(2, { warnings: [warning] }),
+      started(2),
+      loaded(2),
+    );
+    expect(outputs).not.toContainEqual(
+      expect.objectContaining({ type: "build_screen" }),
+    );
+  });
+
+  test("shows the first failure of a session and no later one", () => {
+    const machine = running();
+    machine.feed(line(exception(1)));
+    const later = exception(1, "later");
+    expect(machine.feed(line(later))).toEqual([showFailure(later, 1)]);
+    machine.feed(screenBuilt(1));
+    expect(machine.feed(line(later))).toEqual([showFailure(later, 1)]);
+    machine.feed(started(2));
+    expect(machine.feed(line(later))).toEqual([showFailure(later, 1)]);
+  });
+
+  test("a late failure of an older session replaces no newer app", () => {
+    const machine = running();
+    machine.feed(...built(2));
+    // Session 2 is on its way to the window.
+    expect(machine.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+    ]);
+    expect(machine.feed(started(2), loaded(2))).toEqual([
+      print("Reloaded src/index.tsx."),
+    ]);
+    const late = exception(1, "late");
+    expect(machine.feed(line(late))).toEqual([showFailure(late, 1)]);
+    // Its own failures are shown.
+    expect(machine.feed(line(exception(2)))).toContainEqual(
+      buildScreen(1, failed(exception(2), 2)),
+    );
+  });
+
+  test("a failure is shown after all if the app on its way cannot be loaded", () => {
+    const machine = running();
+    machine.feed(...built(2), line(exception(1)));
+    expect(
+      machine.feed(line({ type: "load_failed", session: 2, message: "gone" })),
+    ).toEqual([
+      printError("The runner could not load the bundle: gone"),
+      buildScreen(1, failed(exception(1), 1)),
+    ]);
+  });
+
+  test("a bundle that waits goes before the failure of the running app", () => {
+    const machine = new Machine();
+    machine.feed(hello, windowOpened, ...built(1), ...built(2));
+    expect(machine.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+      load(2, 2),
+    ]);
+  });
+
+  test("a screen that is built too late is dropped", () => {
+    const rebuilt = running();
+    rebuilt.feed(line(exception(1)), ...built(2));
+    expect(rebuilt.feed(screenBuilt(1))).toEqual([removedScreen(1)]);
+    expect(rebuilt.feed(screenFailed(1))).toEqual([]);
+
+    const reloaded = running();
+    reloaded.feed(line(exception(1)));
+    expect(reloaded.feed(press("r"))).toEqual([load(2, 1)]);
+    expect(reloaded.feed(screenBuilt(1))).toEqual([removedScreen(1)]);
+
+    const ending = running();
+    ending.feed(line(exception(1)), press("q"));
+    expect(ending.feed(screenBuilt(1))).toEqual([removedScreen(1)]);
+    const unscreened = running();
+    unscreened.feed(line(exception(1)), press("q"));
+    expect(unscreened.feed(screenFailed(1))).toEqual([]);
+  });
+
+  test("no screen is asked for while the command is ending", () => {
+    const machine = running();
+    machine.feed(press("q"));
+    expect(machine.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+    ]);
+  });
+
+  test("a screen that waits is dropped by what comes after it", () => {
+    const waitingScreen = () => {
+      const machine = running();
+      machine.feed(...built(2), buildStarted(3), buildFailed(3));
+      expect(machine.feed(screenBuilt(1))).toEqual([]);
+      return machine;
+    };
+    expect(waitingScreen().feed(started(2))).toEqual([loadScreen(3, 1)]);
+    expect(waitingScreen().feed(...built(4))).toEqual([
+      builtText,
+      removedScreen(1),
+    ]);
+    expect(waitingScreen().feed(press("r"))).toEqual([
+      print("The build is failing; reloading the last working version."),
+      load(3, 2),
+      removedScreen(1),
+    ]);
+    const again = waitingScreen();
+    expect(again.feed(buildStarted(4), buildFailed(4))).toEqual([
+      show(problem),
+      waiting,
+      buildScreen(2, problems),
+      removedScreen(1),
+    ]);
+    expect(again.feed(started(2))).toEqual([]);
+    expect(again.feed(screenBuilt(2))).toEqual([loadScreen(3, 2)]);
+  });
+
+  test("a bundle that waits goes before the screen of a later build that fails", () => {
+    const machine = new Machine();
+    machine.feed(hello, windowOpened, ...built(1), ...built(2));
+    machine.feed(buildStarted(3), buildFailed(3));
+    // `r` reloads it, and it is shown if the screen cannot be.
+    expect(machine.feed(started(1))).toEqual([load(2, 2)]);
+    expect(machine.feed(screenBuilt(1))).toEqual([]);
+    expect(machine.feed(started(2))).toEqual([loadScreen(3, 1)]);
+    expect(machine.feed(press("r"))).toContainEqual(load(4, 2));
+  });
+
+  test("a failure after a screen that never was is shown", () => {
+    const unbuilt = running();
+    unbuilt.feed(buildStarted(2), buildFailed(2), screenFailed(1));
+    const unloaded = running();
+    unloaded.feed(
+      buildStarted(2),
+      buildFailed(2),
+      screenBuilt(1),
+      line({ type: "load_failed", session: 2, message: "gone" }),
+    );
+    for (const machine of [unbuilt, unloaded])
+      expect(machine.feed(line(exception(1)))).toEqual([
+        showFailure(exception(1), 1),
+        buildScreen(2, failed(exception(1), 1)),
+      ]);
+  });
+
+  test("a newer failure takes the place of a screen that is being built", () => {
+    const machine = running();
+    machine.feed(line(exception(1)), buildStarted(2), buildFailed(2));
+    expect(machine.feed(screenBuilt(1))).toEqual([removedScreen(1)]);
+    expect(machine.feed(screenBuilt(2))).toEqual([loadScreen(2, 2)]);
+    // The other way round, the app's failure comes from what the build replaces.
+    const other = running();
+    other.feed(buildStarted(2), buildFailed(2));
+    expect(other.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+    ]);
+    expect(other.feed(screenBuilt(1))).toEqual([loadScreen(2, 1)]);
+  });
+
+  test("a build that fails replaces a screen", () => {
+    const machine = screened();
+    expect(machine.feed(buildStarted(2), buildFailed(2))).toContainEqual(
+      buildScreen(2, problems),
+    );
+    expect(machine.feed(screenBuilt(2), started(3))).toEqual([
+      loadScreen(3, 2),
+      // `previous` is the first screen; the app stays what `r` reloads.
+    ]);
+    expect(machine.feed(...built(3), started(4))).toEqual([
+      builtText,
+      load(4, 3),
+      removed(1),
+      removedScreen(1),
+    ]);
+  });
+
+  test("r on a screen reloads the app", () => {
+    const machine = screened();
+    expect(machine.feed(press("r"))).toEqual([load(3, 1)]);
+    expect(machine.feed(started(3), loaded(3))).toEqual([
+      print("Reloaded src/index.tsx."),
+    ]);
+    // It fails again: a new session has a first failure of its own.
+    expect(machine.feed(line(exception(3)))).toContainEqual(
+      buildScreen(2, failed(exception(3), 1)),
+    );
+  });
+
+  test("assets belong to the app and not to the screen", () => {
+    const machine = new Machine();
+    machine.feed(
+      hello,
+      windowOpened,
+      buildSucceeded(1, { assets: "/app/assets" }),
+      started(1),
+      line(exception(1)),
+    );
+    expect(machine.feed(screenBuilt(1))).toEqual([loadScreen(2, 1)]);
+    expect(machine.feed(started(2), press("r"))).toMatchObject([
+      { command: { assets: "/app/assets" } },
+    ]);
+  });
+
+  test.each([
+    [exception(2, "Error: odd\nmore"), "Error: odd"],
+    [exception(2, ""), "exception"],
+    [
+      {
+        type: "stopped",
+        session: 2,
+        reason: "apply",
+        detail: "op 3",
+        truncated: false,
+      },
+      "op 3",
+    ],
+  ])("a failure of the screen itself is one sentence", (failure, text) => {
+    const machine = screened();
+    const sentence = printError(
+      `The error screen failed (${text}); errors are shown in the terminal only.`,
+    );
+    expect(machine.feed(line(failure))).toEqual([sentence]);
+    expect(machine.feed(line(failure), line(exception(2)))).toEqual([]);
+    // The next screen is a new one.
+    machine.feed(buildStarted(2), buildFailed(2), screenBuilt(2), started(3));
+    expect(machine.feed(line({ ...failure, session: 3 }))).toEqual([sentence]);
+    // A late one of the first says nothing more.
+    expect(machine.feed(line(failure))).toEqual([]);
+  });
+
+  test("a screen that fails before it has answered is a screen too", () => {
+    const machine = running();
+    machine.feed(line(exception(1)), screenBuilt(1));
+    expect(machine.feed(line(exception(2)))).toEqual([
+      printError(
+        "The error screen failed (no); errors are shown in the terminal only.",
+      ),
+    ]);
+  });
+
+  test("a screen that cannot be loaded says so", () => {
+    const machine = running();
+    machine.feed(line(exception(1)), screenBuilt(1));
+    expect(
+      machine.feed(line({ type: "load_failed", session: 2, message: "gone" })),
+    ).toEqual([
+      printError("The runner could not load the error screen: gone"),
+      removedScreen(1),
+    ]);
+    expect(machine.feed(press("r"))).toEqual([load(3, 1)]);
+  });
+
+  test("a screen that cannot be built says so until one can", () => {
+    const machine = running();
+    const sentence = printError(
+      'The error screen cannot be built (Could not resolve "tansy"); errors are shown in the terminal only.',
+    );
+    machine.feed(line(exception(1)));
+    expect(machine.feed(screenFailed(1))).toEqual([sentence]);
+    // Not asked for again by itself.
+    expect(machine.feed(line(exception(1)))).toEqual([
+      showFailure(exception(1), 1),
+    ]);
+    machine.feed(buildStarted(2), buildFailed(2));
+    expect(machine.feed(screenFailed(2))).toEqual([]);
+    machine.feed(buildStarted(3), buildFailed(3), screenBuilt(3), started(2));
+    machine.feed(buildStarted(4), buildFailed(4));
+    expect(machine.feed(screenFailed(4))).toEqual([sentence]);
+  });
+
+  test("console text of a screen is shown and maps through nothing", () => {
+    const text = { type: "console", session: 2, level: "warn", text: "hm" };
+    expect(screened().feed(line(text))).toEqual([
+      {
+        type: "show_console",
+        level: "warn",
+        text: "hm",
+        bundle: screenBundle(1),
+      },
+    ]);
   });
 });
 
@@ -663,6 +1103,12 @@ test("advance changes neither the state nor the input it is given", () => {
     press("r"),
     ...built(3),
     started(3),
+    line({ type: "stopped", session: 3, reason: "engine", detail: "" }),
+    screenBuilt(1),
+    started(4),
+    buildStarted(4),
+    buildFailed(4),
+    screenFailed(2),
     press("q"),
     exited(0),
   ]) {

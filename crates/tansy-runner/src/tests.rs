@@ -393,38 +393,16 @@ fn render_diagnostics_are_warnings_that_leave_the_session_running() -> TestResul
 }
 
 #[test]
-fn only_a_session_that_replaces_another_stops_taking_commits_when_it_fails() -> TestResult {
-    let commit = || {
-        Output::Batch(Batch {
-            version: PROTOCOL_VERSION,
-            ops: Vec::new(),
-        })
+fn a_failed_session_s_queue_stays_open_and_its_engine_is_not_heard() -> TestResult {
+    let batch = || Batch {
+        version: PROTOCOL_VERSION,
+        ops: Vec::new(),
     };
-    let alert = || {
-        Output::AlertRequest(tansy_core::AlertRequest {
-            id: tansy_core::AlertRequestId::FIRST,
-            root: tansy_core::NodeId::new(0).unwrap(),
-            title: "Shown".into(),
-            message: None,
-            buttons: Vec::new(),
-            level: tansy_core::AlertLevel::Info,
-        })
-    };
-    for (scope, shown, open) in [
-        (Scope::Single, None, true),
-        (Scope::Replaceable, None, false),
-        // It has given the window something to show, so nothing waits for it.
-        (Scope::Replaceable, Some(commit()), true),
-        (Scope::Replaceable, Some(alert()), true),
-    ] {
-        let native = Headless::new()?;
+    for scope in [Scope::Single, Scope::Replaceable] {
+        let mut native = Headless::new()?;
         let settings = Settings::of(Arc::new(Terminal), false, scope);
         let session = Session::new(SessionNumber::FIRST, &settings, None);
         let handler = session.output_handler(native.handle());
-        let case = format!("{scope:?} {shown:?}");
-        if let Some(shown) = shown {
-            handler(shown);
-        }
         handler(Output::Exception {
             name: None,
             message: "expected by the test".into(),
@@ -432,12 +410,11 @@ fn only_a_session_that_replaces_another_stops_taking_commits_when_it_fails() -> 
             rejection: false,
         });
         assert!(session.outputs.failed.load(Ordering::Acquire));
-        let batch = Batch {
-            version: PROTOCOL_VERSION,
-            ops: Vec::new(),
-        };
-        let taken = native.handle().submit_blocking(batch).is_ok();
-        assert_eq!(taken, open, "{case}");
+        let revision = native.inspect(tansy_core::Tree::revision);
+        handler(Output::Batch(batch()));
+        native.handle().submit_blocking(batch())?;
+        native.apply_pending()?;
+        assert_eq!(native.inspect(tansy_core::Tree::revision), revision + 1);
     }
     Ok(())
 }
@@ -546,7 +523,7 @@ fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish()
     session.apply_error(ApplyError::Batch {
         reason: Reason::Revision,
     });
-    assert!(matches!(session.phase, Phase::Failed(Some(_))));
+    assert!(matches!(session.phase, Phase::Failed(_)));
     session.event(tansy_core::Event {
         node: native.root(),
         kind: tansy_core::EventKind::Press,
@@ -926,7 +903,7 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
             .filter(|line| matches!(line, Line::Error(text) if text.starts_with("[warn]")))
             .count();
         assert_eq!(warnings, 0, "latched={latched}: {lines:?}");
-        assert_eq!(matches!(session.phase, Phase::Failed(Some(_))), latched);
+        assert_eq!(matches!(session.phase, Phase::Failed(_)), latched);
         let outcome = if latched {
             Outcome::Failed
         } else {

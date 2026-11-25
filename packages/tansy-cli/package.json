@@ -9,12 +9,11 @@
   },
   "files": [
     "bin",
-    "dist",
-    "src/error-screen/**/!(*.test|*.test-helper).{ts,tsx}"
+    "dist"
   ],
   "scripts": {
     "build": "node build.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.screen.json"
   },
   "dependencies": {
     "esbuild": "0.28.2"

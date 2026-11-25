@@ -106,19 +106,90 @@ describe.skipIf(process.platform === "win32")("tansy dev", () => {
     expect((await run.loadWith('"fixed"')).session).toBe(1);
   });
 
-  test("a later failure and a missing entry leave the window alone until they are fixed", async () => {
+  test("without a tansy for the error screen, errors are shown in the terminal only", async () => {
     const run = await start({ files: { [ENTRY]: 'console.log("one");' } });
     await run.loadWith('"one"');
     run.write(ENTRY, "console.log(");
-    await run.printed(
-      "The build failed. The window keeps the last working version.",
-    );
+    await run.printed("The build failed. Waiting for a fix.");
+    await run.printed("The error screen cannot be built (Could not resolve");
+    await run.printed("; errors are shown in the terminal only.");
     run.write(ENTRY, 'console.log("two");');
     expect((await run.loadWith('"two"')).session).toBe(2);
     rmSync(join(run.app, ENTRY));
-    await run.printed("Could not resolve");
+    await run.printed("The build failed. Waiting for a fix.", 2);
     run.write(ENTRY, 'console.log("three");');
     expect((await run.loadWith('"three"')).session).toBe(3);
+    expect(run.output.split("The error screen")).toHaveLength(2);
+  });
+
+  test("the error screen replaces the app until a fix, for a build and for a failure", async () => {
+    const run = await start({
+      files: { [ENTRY]: 'console.log("one");' },
+      tansy: true,
+    });
+    await run.loadWith('"one"');
+    await run.printed(`Loaded ${ENTRY}.`);
+
+    run.write(ENTRY, "const broken: number = ;\n");
+    const build = await run.loadWith("Build error");
+    expect(build).toMatchObject({
+      session: 2,
+      bundle: join(run.app, CACHE, `run-${run.pid}`, "error.1.js"),
+      assets: null,
+    });
+    expect(build.source.includes('Unexpected ";"')).toBe(true);
+    expect(build.source.includes("src/index.tsx:1:24")).toBe(true);
+    expect(build.source.includes('"one"')).toBe(false);
+    run.write(ENTRY, 'console.log("two");');
+    const fixed = await run.loadWith('"two"');
+    expect(fixed.session).toBe(3);
+    await run.printed(`Reloaded ${ENTRY}.`);
+
+    const fail = (session: number, message: string) =>
+      run.order({
+        order: "write",
+        line: JSON.stringify({
+          type: "exception",
+          session,
+          message,
+          stack: `    at global code (${fixed.bundle}:3:11)\n`,
+          rejection: false,
+        }),
+      });
+    fail(3, "Error: first");
+    fail(3, "Error: second");
+    const failure = await run.loadWith("Uncaught exception");
+    expect(failure).toMatchObject({
+      session: 4,
+      bundle: join(run.app, CACHE, `run-${run.pid}`, "error.2.js"),
+    });
+    expect(failure.source.includes("Error: first")).toBe(true);
+    expect(failure.source.includes("Error: second")).toBe(false);
+    expect(failure.source.includes("src/index.tsx:1")).toBe(true);
+    await run.printed("Error: second");
+
+    // A screen that fails is one sentence, and no screen follows.
+    fail(4, "Error: of the screen");
+    await run.printed(
+      "The error screen failed (Error: of the screen); errors are shown in the terminal only.\n",
+    );
+    run.write(ENTRY, 'console.log("three");');
+    expect((await run.loadWith('"three"')).session).toBe(5);
+    expect(existsSync(build.bundle)).toBe(false);
+    run.signal("SIGTERM");
+    expect(await run.ended).toEqual({ code: 143, signal: null });
+    expect(readdirSync(join(run.app, CACHE))).toEqual([]);
+  });
+
+  test("a first build that fails is on the error screen too", async () => {
+    const run = await start({
+      files: { [ENTRY]: "console.log(" },
+      tansy: true,
+    });
+    expect((await run.loadWith("Build error")).session).toBe(1);
+    run.write(ENTRY, 'console.log("fixed");');
+    expect((await run.loadWith('"fixed"')).session).toBe(2);
+    await run.printed(`Loaded ${ENTRY}.`);
   });
 
   test("removes the bundles of an earlier run and nothing else", async () => {

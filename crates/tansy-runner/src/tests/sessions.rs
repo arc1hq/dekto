@@ -424,29 +424,87 @@ fn an_engine_that_cannot_start_is_reported_and_replaceable() -> TestResult {
     Ok(())
 }
 
+/// Scripts that fail their session before it shows anything, and how each is reported.
+const EARLY_FAILURES: [(&str, &str); 3] = [
+    (
+        "throw Error('early');",
+        "exception: early (rejection false)",
+    ),
+    (
+        "Promise.reject(Error('early'));",
+        "exception: early (rejection true)",
+    ),
+    // Caught, so that only the stop fails the session.
+    ("try{__tansy.commit(null)}catch{}", "stopped: invalid batch"),
+];
+
 #[test]
-fn a_session_that_fails_before_it_shows_anything_frees_the_window() -> TestResult {
-    for (source, failure) in [
-        (
-            "throw Error('early');",
-            "exception: early (rejection false)",
-        ),
-        // Caught, so that only the stop fails the session.
-        ("try{__tansy.commit(null)}catch{}", "stopped: invalid batch"),
-    ] {
+fn a_session_that_fails_before_it_shows_anything_keeps_the_window_waiting() -> TestResult {
+    for (source, failure) in EARLY_FAILURES {
         let mut stage = Stage::open()?;
         let shown = stage.load(MOUNT);
         stage.wait(shown, "applied");
-        assert!(stage.native.inspect(|_| ()).is_some());
         let failed = stage.load(source);
         stage.wait(failed, failure);
-        stage.native.settle();
-        // Its own empty tree, at once: the executor's clock has not moved.
-        assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(1));
+        stage.native.advance_clock(1999);
+        assert_eq!(stage.nodes(), None, "{failure}");
+        stage.native.advance_clock(1);
+        assert_eq!(stage.nodes(), Some(1), "its own empty tree, {failure}");
         let good = stage.load(MOUNT);
         stage.wait(good, "applied");
         assert_eq!(stage.quit(), Outcome::Success);
     }
+    Ok(())
+}
+
+#[test]
+fn nothing_empty_is_shown_between_a_session_that_fails_at_once_and_the_next() -> TestResult {
+    for (source, failure) in EARLY_FAILURES {
+        let mut stage = Stage::open()?;
+        let app = stage.load(MOUNT);
+        stage.wait(app, "applied");
+        stage.shown.clear();
+        let broken = stage.load(source);
+        stage.wait(broken, failure);
+        stage.native.advance_clock(1500);
+        let held = stage.engines.hold_next();
+        let screen = stage.load(&format!("console.log('hold');{MOUNT}"));
+        held.wait();
+        stage.native.advance_clock(1500);
+        assert_eq!(
+            stage.nodes(),
+            None,
+            "the bound starts again with the screen"
+        );
+        held.release();
+        stage.wait(screen, "applied");
+        assert!(
+            stage
+                .shown
+                .iter()
+                .all(|nodes| matches!(nodes, None | Some(2))),
+            "{failure}: {:?}",
+            stage.shown
+        );
+        assert_eq!(stage.nodes(), Some(2));
+        assert_eq!(stage.quit(), Outcome::Success);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_engine_that_cannot_start_keeps_the_window_waiting() -> TestResult {
+    let mut stage = Stage::open()?;
+    let shown = stage.load(MOUNT);
+    stage.wait(shown, "applied");
+    stage.engines.refuse.set(true);
+    let failed = stage.load("");
+    assert_eq!(stage.of(failed).len(), 1);
+    assert_eq!(stage.nodes(), None);
+    let good = stage.load(MOUNT);
+    stage.wait(good, "applied");
+    assert_eq!(stage.nodes(), Some(2));
+    assert_eq!(stage.quit(), Outcome::Success);
     Ok(())
 }
 
@@ -481,7 +539,7 @@ fn what_a_session_queued_before_it_failed_is_still_shown() -> TestResult {
 }
 
 #[test]
-fn an_engine_goes_on_after_the_exception_that_freed_its_window() -> TestResult {
+fn the_engine_of_a_failed_session_goes_on_and_reaches_nothing() -> TestResult {
     let mut stage = Stage::open()?;
     let failed = stage.load(&format!(
         "setTimeout(()=>{{{MOUNT}__tansy.alert({{root:0,title:'t',buttons:[{{text:'b'}}],level:'info'}});
@@ -490,8 +548,8 @@ fn an_engine_goes_on_after_the_exception_that_freed_its_window() -> TestResult {
     ));
     stage.wait(failed, "log: committed");
     stage.wait(failed, "log: refused stopped");
-    // Nothing of it reaches the window, which shows the session's empty tree.
-    assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(1));
+    // Nothing of it reaches the window, which waits for the next session.
+    assert_eq!(stage.nodes(), None);
     assert_eq!(stage.native.pending_alert(), None);
     assert_eq!(stage.native.clipboard(), None);
     assert!(

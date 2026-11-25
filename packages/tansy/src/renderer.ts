@@ -397,25 +397,72 @@ export function Pressable(props: PressableProps): ReactNode {
 
 type OnError = (error: unknown, info: unknown) => void;
 
+/** What `read` returns, or `fallback` if code of the value it reads throws. */
+function attempt<Result>(read: () => Result, fallback: Result): Result {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+/** A thrown value as texts, whatever its getters do. */
+function describeThrown(error: unknown) {
+  if (!attempt(() => error instanceof Error, false))
+    return {
+      // Only an Error has a name to put before its message.
+      name: "",
+      message: attempt(() => String(error), "a value without a text"),
+      stack: "",
+    };
+  const read = (key: "name" | "message" | "stack", fallback: string) =>
+    attempt(() => {
+      const value: unknown = (error as Error)[key];
+      return value === undefined ? fallback : String(value);
+    }, fallback);
+  return {
+    name: read("name", "Error"),
+    message: read("message", ""),
+    stack: read("stack", ""),
+  };
+}
+
+/** Prints the uncaught errors whose tasks have not run; each is here until it has. */
+const unreported = /* @__PURE__ */ new Set<() => void>();
+
 /**
- * Development only: `report`, and then the error once more from a task of its own, where
- * native reports it, unless the session has stopped by then. React's component stack
- * follows the error's own under a heading `tansy dev` looks for.
+ * Development only: an uncaught error is thrown once more from a task of its own, where
+ * native reports it, with React's component stack after its own under a heading `tansy dev`
+ * looks for. That report takes the place of the console line of `report`, unless the session
+ * stops before the task runs.
  */
-function reportUncaught(report: OnError, isStopped: () => boolean): OnError {
+function reportUncaught(
+  host: Host,
+  report: OnError,
+  isStopped: () => boolean,
+): OnError {
   return (error, info) => {
-    report(error, info);
     // The engine's heap-exhaustion signal, not an error of the app.
-    if (error === null) return;
+    if (error === null) {
+      report(error, info);
+      return;
+    }
+    host.caught(error);
+    const print = () => console.error("Tansy React error", error, info);
+    if (isStopped()) {
+      print();
+      return;
+    }
+    unreported.add(print);
     // React calls this inside its commit, which must finish first.
     setImmediate(() => {
-      if (isStopped()) return;
-      const { message, stack } =
-        error instanceof Error ? error : { message: String(error), stack: "" };
+      if (!unreported.delete(print)) return;
+      const { name, message, stack } = describeThrown(error);
       const { componentStack } = info as { componentStack: string | null };
       // A fresh Error: the app may hold, freeze or rethrow its own, and a thrown string has
       // no stack to extend.
       throw Object.assign(Error(message), {
+        name,
         stack: `${stack}\ncomponent stack:${componentStack ?? ""}`,
       });
     });
@@ -449,6 +496,11 @@ function session(host: Host) {
   function fatal(error: unknown): void {
     if (stopped) return;
     stopped = true;
+    if (process.env.NODE_ENV !== "production") {
+      // No task runs any more.
+      for (const print of unreported) print();
+      unreported.clear();
+    }
     console.error(fatalMessage(error));
   }
   const config = createHostConfig(emitter, priority);
@@ -802,7 +854,7 @@ function session(host: Host) {
       "",
       process.env.NODE_ENV === "production"
         ? report
-        : reportUncaught(report, () => stopped),
+        : reportUncaught(host, report, () => stopped),
       report,
       report,
       null,

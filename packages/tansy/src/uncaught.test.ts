@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { Fatal } from "./host.js";
 import {
   compile,
   createRealm,
@@ -31,7 +32,21 @@ globalThis.api = {
   fail(value) { state.thrown = value; setFailing(true) },
   text(value) { render(h(Text, null, value)) },
   frozen() { return Object.freeze(Error("frozen")) },
+  hostile(keys) {
+    const error = new TypeError("hostile");
+    // V8 makes it of the other two when it is first read.
+    void error.stack;
+    for (const key of keys)
+      Object.defineProperty(error, key, { get() { throw Error("from a getter") } });
+    return error;
+  },
+  unreadable() {
+    return new Proxy({ toString() { throw Error("no text") } }, {
+      getPrototypeOf() { throw Error("no prototype") },
+    });
+  },
   Error,
+  RangeError,
 };`;
 const [development, production] = await Promise.all([
   compile(source),
@@ -47,12 +62,29 @@ interface Api {
   fail(value: unknown): void;
   text(value: string): void;
   frozen(): Error;
+  /** A `TypeError` whose named properties throw when they are read. */
+  hostile(keys: readonly string[]): Error;
+  /** A value whose prototype and text cannot be read. */
+  unreadable(): unknown;
   Error: ErrorConstructor;
+  RangeError: RangeErrorConstructor;
 }
 
+/** A realm, and the arguments of every `console.error` in it and of nothing else. */
 function start(code = development, options: RealmOptions = {}) {
-  const realm = createRealm(code, options);
-  return { realm, api: realm.globals.api as Api };
+  const logged: unknown[][] = [];
+  const realm = createRealm(code, {
+    ...options,
+    globals: {
+      console: {
+        warn() {},
+        error(...args: unknown[]) {
+          logged.push(args);
+        },
+      },
+    },
+  });
+  return { realm, logged, api: realm.globals.api as Api };
 }
 
 describe("an uncaught React error in development", () => {
@@ -72,32 +104,87 @@ describe("an uncaught React error in development", () => {
     expect(error.stack).toBe(stack);
   });
 
-  test("still reaches native and the console exactly as in production, and first", () => {
+  test("reaches native at once as in production, and the console not at all", () => {
     const seen = [development, production].map((code) => {
-      const order: string[] = [];
-      const { realm, api } = start(code, {
-        services: ({ errors }) => ({
-          caught: (value) => order.push(`caught ${value} ${errors.length}`),
-        }),
-      });
-      api.error(new api.Error("broken row"));
-      realm.drain();
-      return {
-        order,
-        logged: realm.errors.map(([text, error, info]) => [
-          text,
-          `${error}`,
-          Object.keys(info as object),
-        ]),
-        batches: realm.batches,
+      const { realm, logged, api } = start(code);
+      const error = new api.Error("broken row");
+      let reported = 0;
+      const caught = Array.prototype.push.bind(realm.caught);
+      realm.host.caught = (value) => {
+        reported = realm.uncaught.length;
+        caught(value);
       };
+      api.error(error);
+      realm.drain();
+      expect(realm.caught).toEqual([error]);
+      expect(reported).toBe(0);
+      return { logged, uncaught: realm.uncaught, batches: realm.batches };
     });
-    expect(seen[0]).toEqual({
-      order: ["caught Error: broken row 0"],
-      logged: [["Tansy React error", "Error: broken row", ["componentStack"]]],
-      batches: [],
-    });
-    expect(seen[1]).toEqual(seen[0]);
+    expect(seen).toEqual([
+      { logged: [], uncaught: [expect.anything()], batches: [] },
+      {
+        logged: [
+          [
+            "Tansy React error",
+            expect.objectContaining({ message: "broken row" }),
+            { componentStack: expect.any(String) },
+          ],
+        ],
+        uncaught: [],
+        batches: [],
+      },
+    ]);
+  });
+
+  test("keeps the name of its error", () => {
+    const { realm, api } = start();
+    const named = new api.Error("named");
+    named.name = "RowError";
+    for (const error of [new api.RangeError("range"), named]) {
+      api.error(error);
+      realm.drain();
+    }
+    expect(realm.uncaught.map(({ name, message }) => [name, message])).toEqual([
+      ["RangeError", "range"],
+      ["RowError", "named"],
+    ]);
+  });
+
+  test.each([
+    [["name"], "Error", "hostile"],
+    [["message"], "TypeError", ""],
+    [["stack"], "TypeError", "hostile"],
+    [["name", "message", "stack"], "Error", ""],
+  ])("whose %j cannot be read is still reported", (keys, name, message) => {
+    const { realm, api } = start();
+    api.error(api.hostile(keys));
+    realm.drain();
+    expect(realm.uncaught).toHaveLength(1);
+    expect(realm.uncaught[0]).toMatchObject({ name, message });
+    expect(realm.uncaught[0]?.stack).toMatch(
+      keys.includes("stack")
+        ? /^\ncomponent stack:\n/
+        : /\n {4}at .*\ncomponent stack:\n +at Thrower/s,
+    );
+  });
+
+  test("without a name, a message and a stack is still reported", () => {
+    const { realm, api } = start();
+    const keys = ["name", "message", "stack"];
+    const absent = Object.fromEntries(keys.map((key) => [key, undefined]));
+    api.error(Object.assign(new api.Error("absent"), absent));
+    realm.drain();
+    expect(realm.uncaught).toMatchObject([{ name: "Error", message: "" }]);
+    expect(realm.uncaught[0]?.stack).toMatch(/^\ncomponent stack:\n/);
+  });
+
+  test("that is nothing anyone can read is still reported", () => {
+    const { realm, api } = start();
+    api.error(api.unreadable());
+    realm.drain();
+    expect(realm.uncaught).toMatchObject([
+      { name: "", message: "a value without a text" },
+    ]);
   });
 
   test("leaves React and the session working", () => {
@@ -144,7 +231,7 @@ describe("an uncaught React error in development", () => {
       api.error(value);
       realm.drain();
       expect(realm.uncaught).toHaveLength(1);
-      expect(realm.uncaught[0]?.message).toBe(message);
+      expect(realm.uncaught[0]).toMatchObject({ name: "", message });
       expect(realm.uncaught[0]?.stack).toMatch(
         /^\ncomponent stack:\n +at Thrower/,
       );
@@ -161,59 +248,87 @@ describe("an uncaught React error in development", () => {
 
 describe("nothing is rethrown for", () => {
   test("an error a boundary catches", () => {
-    const { realm, api } = start();
+    const { realm, logged, api } = start();
     api.bounded(new api.Error("bounded"));
     realm.drain();
     expect(realm.uncaught).toEqual([]);
     expect(realm.caught).toHaveLength(1);
-    expect(realm.errors).toHaveLength(1);
+    expect(logged).toHaveLength(1);
     expect(realm.batches).toHaveLength(1);
   });
 
   test("an error React recovers from", () => {
-    const { realm, api } = start();
+    const { realm, logged, api } = start();
     api.flaky(1);
     realm.drain();
     expect(realm.uncaught).toEqual([]);
     expect(realm.caught).toHaveLength(1);
-    expect(realm.errors).toHaveLength(1);
+    expect(logged).toHaveLength(1);
     expect(realm.batches).toHaveLength(1);
   });
 
   test("null, the engine's heap-exhaustion signal", () => {
-    const { realm, api } = start();
+    const { realm, logged, api } = start();
     api.error(null);
     realm.drain();
     expect(realm.uncaught).toEqual([]);
     expect(realm.caught).toEqual([null]);
-    expect(realm.errors).toHaveLength(1);
+    expect(logged).toEqual([
+      [
+        "Tansy React error: out of memory (JS heap exhausted; engine threw null)",
+      ],
+    ]);
   });
 
-  test("a session that stops after the commit but before the task runs", () => {
-    const { realm, api } = start(development, {
-      services: ({ globals }) => ({
-        // Queued ahead of the renderer's own task.
-        caught: () =>
-          (globals.setImmediate as typeof setImmediate)(() =>
-            realm.fatal({ kind: "decode", message: "ops[0]" }),
-          ),
-      }),
+  const stop: Fatal = { kind: "decode", message: "ops[0]" };
+  const line = (message: string) => [
+    "Tansy React error",
+    expect.objectContaining({ message }),
+    { componentStack: expect.stringContaining("at Thrower") },
+  ];
+  const fatal = [expect.stringContaining("malformed commit at ops[0]")];
+
+  test("errors of a session that stops before their tasks run; they are console lines", () => {
+    const { realm, logged, api } = start();
+    // Only the task the renderer queues after each `caught` waits, as behind a busy loop.
+    const rethrows: (() => void)[] = [];
+    const { setImmediate } = realm.globals;
+    realm.host.caught = () => {
+      realm.globals.setImmediate = (task: () => void) => {
+        rethrows.push(task);
+        realm.globals.setImmediate = setImmediate;
+      };
+    };
+    for (const message of ["first", "second"]) {
+      api.error(new api.Error(message));
+      realm.drain();
+    }
+    expect(rethrows).toHaveLength(2);
+    expect(logged).toEqual([]);
+    realm.fatal(stop);
+    expect(logged).toEqual([line("first"), line("second"), fatal]);
+    for (const task of rethrows) task();
+    expect(logged).toHaveLength(3);
+  });
+
+  test("an error that itself stops the session; it is a console line", () => {
+    const { realm, logged, api } = start(development, {
+      services: () => ({ caught: () => realm.fatal(stop) }),
     });
     api.error(new api.Error("broken row"));
     realm.drain();
-    expect(realm.errors).toHaveLength(2);
+    expect(logged).toEqual([fatal, line("broken row")]);
     expect(realm.uncaught).toEqual([]);
   });
 
-  test("a session that stops before the task runs", () => {
-    const { realm, api } = start(development, {
-      services: () => ({
-        caught: () => realm.fatal({ kind: "decode", message: "ops[0]" }),
-      }),
-    });
-    api.error(new api.Error("broken row"));
+  test("an error of a session that has stopped; it is a console line", () => {
+    const { realm, logged, api } = start();
+    api.switch();
     realm.drain();
-    expect(realm.errors).toHaveLength(2);
+    api.fail(new api.Error("too late"));
+    realm.fatal(stop);
+    realm.drain();
+    expect(logged).toEqual([fatal, line("too late")]);
     expect(realm.uncaught).toEqual([]);
   });
 

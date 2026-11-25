@@ -256,10 +256,13 @@ fatal line reports the stop.
   to `caught` before logging it. Exhaustion interrupts the engine: a bundle that
   swallowed the failure runs only until QuickJS next checks for interrupts, and the
   resulting interrupt is not reported as an exception.
-- In development bundles the renderer also throws an uncaught React error again from an
-  immediate, so native reports it as an ordinary exception: a fresh `Error` whose stack is
-  the original's, a `component stack:` line and React's component stack. Errors a boundary
-  catches or React recovers from, `null` and stopped sessions are not thrown again.
+- In development bundles the renderer hands an uncaught React error to `caught` at once and
+  throws it again from an immediate instead of logging it, so native reports it once, as an
+  ordinary exception: a fresh `Error` with the original's name and message (none but a
+  message for a value that is no `Error`) whose stack is the original's, a `component stack:`
+  line and React's component stack. If the session stops before that task runs, the bundle's
+  `fatal` handler logs the error. Errors a boundary catches or React recovers from, `null`
+  and stopped sessions are not thrown again.
 - A bundle that keeps running on a full heap without letting a failure reach native
   (it catches failures and never hands them to `caught`, QuickJS absorbs them, or
   React retries its own error handling) is stopped by a watchdog. QuickJS checks for
@@ -369,6 +372,10 @@ latch of the session that made them, and nothing of a replaced session reaches a
   transport stops, its engine is interrupted and a helper thread joins it, then the new
   engine starts and `Started` precedes everything it reports. A load the window refuses
   lets the waiting reports through.
+- A session that fails, or whose engine cannot start, keeps its queue open, so the window
+  goes on holding the last frame of the session before (the renderer's 2 s bound starts
+  again with each replacement). The failed engine's commits and alerts are dropped and its
+  host requests rejected. A first batch that native rejects shows its empty tree at once.
 - A JS thread that never ends delays neither a replacement nor a quit. Quit waits only for
   the running session's thread; an older one ends with the process.
 - `Observer::observe` is called on the main thread and on JS threads and must return

@@ -51,7 +51,10 @@ pub(crate) struct Script {
 pub(crate) enum Phase {
     Starting,
     Running(LiveSession),
-    Failed(Option<LiveSession>),
+    Failed(LiveSession),
+    /// No engine started. The handle keeps the session's queue open, as a failed engine's
+    /// does, so that the window goes on waiting for the next session.
+    NotStarted(tansy_gpui::Handle),
     ShuttingDown,
     Finished(Outcome),
 }
@@ -87,7 +90,6 @@ impl Session {
                 stopping: Arc::default(),
                 measurement,
                 development: settings.development,
-                awaited: Arc::new(AtomicBool::new(settings.scope == Scope::Replaceable)),
             },
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
@@ -152,9 +154,8 @@ impl Session {
         {
             Ok(runtime) => self.phase = Phase::Running(LiveSession { runtime, renderer }),
             Err(error) => {
-                renderer.close_submissions();
                 self.outputs.failed.store(true, Ordering::Release);
-                self.phase = Phase::Failed(None);
+                self.phase = Phase::NotStarted(renderer);
                 self.stopped(Stop::NotStarted(error));
             }
         }
@@ -179,7 +180,7 @@ impl Session {
             let Phase::Running(live) = previous else {
                 unreachable!("running state was checked without intervening callbacks")
             };
-            self.phase = Phase::Failed(Some(live));
+            self.phase = Phase::Failed(live);
         }
     }
 
@@ -230,7 +231,7 @@ impl Session {
                 Ok(()) | Err(tansy_js::Error::Stopped) => {}
                 Err(error) => self.warn(format!("environment discarded: {error}")),
             },
-            Phase::Failed(_) | Phase::ShuttingDown | Phase::Finished(_) => {}
+            Phase::Failed(_) | Phase::NotStarted(_) | Phase::ShuttingDown | Phase::Finished(_) => {}
         }
     }
 
@@ -238,7 +239,7 @@ impl Session {
         self.outputs.failed.store(true, Ordering::Release);
         self.stopped(Stop::Rejected(error.clone()));
         self.refresh_failure();
-        if let Phase::Failed(Some(live)) = &self.phase {
+        if let Phase::Failed(live) = &self.phase {
             // Stopped means JS already failed; the retained native frame stays frozen.
             if let Err(failure) = live.runtime.apply_error(error) {
                 self.warn(format!("fatal delivery: {failure}"));
@@ -265,7 +266,7 @@ impl Session {
         self.outputs.stopping.store(true, Ordering::Release);
         self.outputs.reporter.silence();
         match std::mem::replace(&mut self.phase, Phase::ShuttingDown) {
-            Phase::Running(live) | Phase::Failed(Some(live)) => {
+            Phase::Running(live) | Phase::Failed(live) => {
                 // The window closed its transport first, so an engine that waited for
                 // queue space is awake.
                 live.runtime.shutdown();
@@ -274,7 +275,7 @@ impl Session {
                     reporter: self.outputs.reporter.clone(),
                 })
             }
-            Phase::Starting | Phase::Failed(None) | Phase::ShuttingDown | Phase::Finished(_) => {
+            Phase::Starting | Phase::NotStarted(_) | Phase::ShuttingDown | Phase::Finished(_) => {
                 None
             }
         }
@@ -298,19 +299,21 @@ impl Session {
         outputs.stopping.store(true, Ordering::Release);
         // The join below must not wait for a report that waits for this thread.
         outputs.reporter.resume();
-        let previous = std::mem::replace(&mut self.phase, Phase::ShuttingDown);
-        if let Phase::Running(LiveSession { runtime, renderer })
-        | Phase::Failed(Some(LiveSession { runtime, renderer })) = previous
-        {
-            // Release backpressure before interrupting and joining the engine.
-            renderer.close_submissions();
-            runtime.shutdown();
-            if let Err(error) = runtime.join() {
-                outputs.failed.store(true, Ordering::Release);
-                outputs
-                    .reporter
-                    .report_main(Report::JoinFailed(JoinError::Thread(error)));
+        match std::mem::replace(&mut self.phase, Phase::ShuttingDown) {
+            Phase::Running(LiveSession { runtime, renderer })
+            | Phase::Failed(LiveSession { runtime, renderer }) => {
+                // Release backpressure before interrupting and joining the engine.
+                renderer.close_submissions();
+                runtime.shutdown();
+                if let Err(error) = runtime.join() {
+                    outputs.failed.store(true, Ordering::Release);
+                    outputs
+                        .reporter
+                        .report_main(Report::JoinFailed(JoinError::Thread(error)));
+                }
             }
+            Phase::NotStarted(renderer) => renderer.close_submissions(),
+            Phase::Starting | Phase::ShuttingDown | Phase::Finished(_) => {}
         }
         let outcome = if outputs.failed.load(Ordering::Acquire) {
             Outcome::Failed
@@ -350,9 +353,6 @@ pub(crate) struct Outputs {
     pub(crate) stopping: Arc<AtomicBool>,
     measurement: Option<Timings>,
     development: bool,
-    /// The session replaces another, whose last frame the window may keep until this one
-    /// gives it something to show, and it has not. Only its JS thread changes it.
-    awaited: Arc<AtomicBool>,
 }
 
 impl Outputs {
@@ -364,7 +364,6 @@ impl Outputs {
                     if let Some(timings) = &self.measurement {
                         timings.submitted();
                     }
-                    self.awaited.store(false, Ordering::Relaxed);
                     // Closure means shutdown has closed transport and preserved the last frame.
                     if let Err(error) = handle.submit_blocking(batch) {
                         self.reporter
@@ -381,7 +380,7 @@ impl Outputs {
                 stack,
                 rejection,
             } => {
-                self.fail(handle);
+                self.fail();
                 self.reporter.report(Report::Exception {
                     name,
                     message,
@@ -390,7 +389,7 @@ impl Outputs {
                 });
             }
             Output::Stopped(reason) if reason != StopReason::Shutdown => {
-                self.fail(handle);
+                self.fail();
                 self.reporter.report(Report::Stopped(Stop::Ended {
                     reason,
                     development: self.development,
@@ -405,7 +404,6 @@ impl Outputs {
             Output::AlertRequest(request) => {
                 // A failed session shows a frozen frame and its runtime discards resolvers.
                 if !self.failed.load(Ordering::Acquire) {
-                    self.awaited.store(false, Ordering::Relaxed);
                     // Same queue as commits: the sheet opens only after earlier commits apply.
                     // Closure means teardown, whose runtime shutdown discards the resolver.
                     if let Err(error) = handle.alert_blocking(request) {
@@ -428,14 +426,12 @@ impl Outputs {
         }
     }
 
-    /// Fails the session. One that has shown nothing yet never will, so its window must
-    /// stop waiting for it. Its engine may go on: its commits and alerts are discarded by
-    /// the failure, and its host requests are refused by the closed queue.
-    fn fail(&self, handle: &tansy_gpui::Handle) {
+    /// Fails the session. Its engine may go on: its commits and alerts are discarded and
+    /// its host requests refused. Its queue stays open, so a window that still shows the
+    /// last frame of the session before goes on waiting, for the session that follows or
+    /// until the renderer's bound, instead of showing nothing.
+    fn fail(&self) {
         self.failed.store(true, Ordering::Release);
-        if self.awaited.swap(false, Ordering::Relaxed) {
-            handle.close_submissions();
-        }
     }
 
     /// The first milestones and timings of applied batches, for the main thread.

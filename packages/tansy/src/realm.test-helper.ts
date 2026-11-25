@@ -141,6 +141,7 @@ export interface DelayedTimer {
 
 /** An uncaught React error as native would report it. */
 export interface UncaughtReport {
+  readonly name: string;
   readonly message: string;
   readonly stack: string;
 }
@@ -152,7 +153,10 @@ export interface RealmRecords {
    * `services` replaces `commit`.
    */
   readonly batches: Batch[];
-  /** `console.error` arguments, plus `[value]` per `caught` value in "errors" mode. */
+  /**
+   * What a developer is told: `console.error` arguments, an uncaught React error's report as
+   * `["Tansy React error", report]`, and `[value]` per `caught` value in "errors" mode.
+   */
   readonly errors: unknown[][];
   /** `console.warn` arguments. */
   readonly warnings: unknown[][];
@@ -248,6 +252,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
       } catch (error) {
         if (!isUncaughtReport(error)) throw error;
         uncaught.push(error);
+        errors.push(["Tansy React error", error]);
       }
     }
   }

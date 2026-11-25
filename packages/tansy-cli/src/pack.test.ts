@@ -37,23 +37,19 @@ function packed(name: string, files: readonly string[]) {
     .sort();
 }
 
-test("a packed CLI is its build and the error screen's sources, without tests", () => {
+test("a packed CLI is its build, which holds the error screen's sources", () => {
   expect(
     packed("tansy-cli", [
       "bin/tansy.mjs",
       "dist/main.js",
+      "dist/error-screen/index.tsx",
       "src/main.ts",
       "src/error-screen/index.tsx",
-      "src/error-screen/index.test.tsx",
-      "src/error-screen/parts/frame.ts",
-      "src/error-screen/parts/frame.test.ts",
-      "src/error-screen/parts/frame.test-helper.tsx",
     ]),
   ).toEqual([
+    "-rw-r--r-- dist/error-screen/index.tsx",
     "-rw-r--r-- dist/main.js",
     "-rw-r--r-- package.json",
-    "-rw-r--r-- src/error-screen/index.tsx",
-    "-rw-r--r-- src/error-screen/parts/frame.ts",
     "-rwxr-xr-x bin/tansy.mjs",
   ]);
 });

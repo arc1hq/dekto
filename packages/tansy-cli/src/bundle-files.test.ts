@@ -33,6 +33,16 @@ describe("bundles", () => {
     expect(files.mapOf(other)).toBeUndefined();
   });
 
+  test("an error screen is a file without a map until it is removed", () => {
+    const files = new BundleFiles(temporaryDirectory(), 7);
+    const path = files.writeScreen(3, Buffer.from("screen 3"));
+    expect(path).toBe(join(files.directory, "error.3.js"));
+    expect(readFileSync(path, "utf8")).toBe("screen 3");
+    expect(files.mapOf(path)).toBeUndefined();
+    files.remove(path);
+    expect(existsSync(path)).toBe(false);
+  });
+
   test("the maps of the last few removed bundles are kept", () => {
     const files = new BundleFiles(temporaryDirectory(), 7);
     const paths = [1, 2, 3, 4, 5, 6].map((build) => write(files, build));

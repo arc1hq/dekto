@@ -168,28 +168,15 @@ fn an_uncaught_error_is_one_exception_with_both_stacks() -> TestResult {
     let run = Run::development(THROWS_ERROR)?;
     let thrown = run.exception();
     assert_eq!(thrown.message, "row 2");
-    // The renderer rethrows a fresh `Error`; the console line has the `TypeError`.
-    assert_eq!(thrown.name.as_deref(), Some("Error"));
+    assert_eq!(thrown.name.as_deref(), Some("TypeError"));
     assert!(!thrown.rejection);
     let (own, components) = thrown.stack.split_once(HEADING).unwrap();
     assert!(own.starts_with("    at Row ("), "{own}");
     assert!(own.contains("    at renderWithHooks ("), "{own}");
     assert!(components.starts_with("    at Row ("), "{components}");
     assert!(components.contains("    at App "), "{components}");
-    // After the console line, which is still there once.
-    let exception = run
-        .outputs
-        .iter()
-        .position(|output| matches!(output, Output::Exception { .. }));
-    let console = run.outputs.iter().position(
-        |output| matches!(output, Output::Console { text, .. } if text.starts_with("Tansy React error TypeError: row 2\n")),
-    );
-    assert!(
-        console.is_some() && console < exception,
-        "{:?}",
-        run.outputs
-    );
-    assert_eq!(run.console().len(), 1);
+    // Reported once.
+    assert!(run.console().is_empty(), "{:?}", run.outputs);
     Ok(())
 }
 
@@ -214,10 +201,10 @@ fn what_react_itself_does_is_the_same_with_and_without_the_exception() -> TestRe
             .map(|text| text.lines().next().unwrap().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(messages(&development), ["Tansy React error Error: update"]);
-    assert_eq!(messages(&development), messages(&production));
-    assert_eq!(development.exceptions().len(), 1);
+    assert_eq!(messages(&production), ["Tansy React error Error: update"]);
+    assert_eq!(messages(&development), [""; 0]);
     assert_eq!(production.exceptions().len(), 0);
+    assert_eq!(development.exception().message, "update");
     Ok(())
 }
 
@@ -238,19 +225,55 @@ fn caught_and_recovered_errors_are_console_lines_only() -> TestResult {
 
 #[test]
 fn values_that_are_no_errors_are_one_exception_with_a_component_stack() -> TestResult {
-    for (thrown, expected) in [
-        ("'text'", "text"),
-        ("undefined", "undefined"),
-        ("Object.freeze(Error('frozen'))", "frozen"),
+    for (thrown, expected_name, expected) in [
+        ("'text'", "", "text"),
+        ("undefined", "", "undefined"),
+        ("{ toString() { throw 1; } }", "", "a value without a text"),
+        ("Object.freeze(Error('frozen'))", "Error", "frozen"),
+        (
+            "Object.defineProperty(Error('odd'), 'name', { get() { throw 1; } })",
+            "Error",
+            "odd",
+        ),
     ] {
         let run = Run::development(&format!("return <Row value={{{thrown}}} />;"))?;
-        let Thrown { message, stack, .. } = run.exception();
+        let Thrown {
+            name,
+            message,
+            stack,
+            ..
+        } = run.exception();
+        assert_eq!(name.as_deref(), Some(expected_name), "{thrown}");
         assert_eq!(message, expected);
         assert!(
             stack.contains("\ncomponent stack:\n    at Row ("),
             "{stack}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_error_of_a_session_that_stops_first_is_a_console_line() -> TestResult {
+    // The batch that cannot be decoded ends the loop before the rethrowing task.
+    let run = Run::development(
+        "queueMicrotask(() => { try { globalThis.__tansy.commit(null); } catch {} });
+         throw new TypeError('first');",
+    )?;
+    assert!(run.exceptions().is_empty(), "{:?}", run.outputs);
+    assert!(
+        matches!(run.reason, StopReason::Decode { .. }),
+        "{:?}",
+        run.reason
+    );
+    let console = run.console();
+    let messages: Vec<_> = console
+        .iter()
+        .filter_map(|text| text.lines().next())
+        .collect();
+    assert_eq!(messages.len(), 2, "{console:?}");
+    assert_eq!(messages[0], "Tansy React error TypeError: first");
+    assert!(messages[1].starts_with("Tansy rejected a malformed commit"));
     Ok(())
 }
 
@@ -277,11 +300,13 @@ fn production_reports_no_exception() -> TestResult {
 /// The CLI's text for the exception of `run`.
 fn printed_by_the_cli(run: &Run) -> Result<String, Box<dyn StdError>> {
     let Thrown {
+        name,
         message,
         stack,
         rejection,
-        ..
     } = run.exception();
+    // As the runner does.
+    let message = format!("{}: {message}", name.unwrap());
     node(
         "packages/tansy-cli",
         r"
@@ -322,7 +347,7 @@ fn the_cli_maps_a_real_react_error_to_the_app() -> TestResult {
     assert_eq!(
         printed,
         "\
-Uncaught exception: row 2
+Uncaught exception: TypeError: row 2
 
   src/app.tsx:9:47
      8 | function Row({ value }: { value: unknown }) {

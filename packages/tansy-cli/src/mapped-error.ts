@@ -183,6 +183,20 @@ export function visibleFrames(frames: readonly MappedFrame[]): {
     : { shown, hidden: frames.length - shown.length };
 }
 
+/** Whether `frames` would only repeat the excerpt's heading. */
+export function repeatsExcerpt(
+  frames: readonly MappedFrame[],
+  excerpt: Excerpt | null,
+): boolean {
+  const [first] = frames;
+  return (
+    excerpt !== null &&
+    frames.length === 1 &&
+    first?.name === null &&
+    first.location === excerpt.location
+  );
+}
+
 /** The line that stands for `count` frames left out. */
 export function describeHidden(count: number): string {
   return `… ${count} framework ${count === 1 ? "frame" : "frames"}`;
