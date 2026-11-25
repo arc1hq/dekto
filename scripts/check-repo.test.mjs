@@ -15,14 +15,18 @@ import {
   checkCrateBoundaries,
   checkDuplicateHelpers,
   checkFileSizes,
+  checkGpuiFreeModules,
   checkHeadingStageIds,
   checkLineCitations,
   checkLinks,
   checkProtocolVersion,
   checkStageIdsResolve,
+  checkTestCrateRoots,
+  checkTestHooks,
   countStageTags,
   DUPLICATES_FAIL,
   FILE_SIZE_LIMIT,
+  GPUI_FREE_MODULES,
   lexRust,
   lineCount,
   runChecks,
@@ -55,10 +59,16 @@ const GOOD = {
     '[package]\nname = "tansy-core"\n\n[dependencies]\nserde.workspace = true\n',
   "crates/tansy-core/src/lib.rs":
     "//! The core (CUA-4).\npub const PROTOCOL_VERSION: u32 = 3;\n",
-  "crates/tansy-core/tests/tree.rs": "#[test]\nfn builds() {}\n",
+  "crates/tansy-core/tests/tree.rs": "#![cfg(test)]\n#[test]\nfn builds() {}\n",
   "crates/tansy-gpui/Cargo.toml":
     '[package]\nname = "tansy-gpui"\n\n[dependencies]\ngpui.workspace = true\n',
   "crates/tansy-gpui/src/lib.rs": "use gpui::Window;\n",
+  ...Object.fromEntries(
+    GPUI_FREE_MODULES.map((module) => [
+      `${module}.rs`,
+      "use tansy_core::NodeId;\n",
+    ]),
+  ),
   "crates/tansy-js/Cargo.toml":
     '[package]\nname = "tansy-js"\n\n[dependencies]\nrquickjs.workspace = true\n',
   "crates/tansy-js/src/lib.rs": "use rquickjs::Runtime;\n",
@@ -83,6 +93,7 @@ const ALLOW = {
   duplicates: [],
   notStageIds: ["UTF-8"],
   layoutPending: [],
+  gpuiTestHooks: { cfgTest: 0, testCount: 0 },
 };
 
 function repoOf(files) {
@@ -123,7 +134,10 @@ describe("the good tree", () => {
       "stage IDs resolve",
       "AGENTS.md layout",
       "crate boundaries",
+      "GPUI-free list modules",
       "file sizes",
+      "tansy-gpui test hooks",
+      "test crate roots",
       "duplicate test helpers",
     ]);
   });
@@ -389,6 +403,40 @@ describe("crate boundaries", () => {
   });
 });
 
+describe("GPUI-free list modules", () => {
+  const index = "crates/tansy-gpui/src/retained/list_index.rs";
+
+  it("fails when a list module or a file in its directory names GPUI", () => {
+    const repo = withFiles({
+      [index]: "use tansy_core::NodeId;\nuse gpui::Pixels;\n",
+      "crates/tansy-gpui/src/retained/list_anchor/tests.rs":
+        "fn edge(_: gpui::Bounds<f32>) {}\n",
+    });
+    expect(checkGpuiFreeModules(repo).errors).toEqual([
+      "crates/tansy-gpui/src/retained/list_anchor/tests.rs:1: gpui:: names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs",
+      `${index}:2: use gpui names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs`,
+    ]);
+  });
+
+  it("allows GPUI in comments, strings and the other list modules", () => {
+    const repo = withFiles({
+      [index]:
+        '// Unlike gpui::Pixels, rows are plain numbers.\nconst NOTE: &str = "use gpui::px";\n',
+      "crates/tansy-gpui/src/retained/list.rs": "use gpui::Pixels;\n",
+      "crates/tansy-gpui/src/retained/list_indexes.rs": "use gpui::Pixels;\n",
+    });
+    expect(checkGpuiFreeModules(repo).errors).toEqual([]);
+  });
+
+  it("fails when a listed module is gone", () => {
+    const files = { ...GOOD };
+    delete files[index];
+    expect(checkGpuiFreeModules(repoOf(files)).errors).toEqual([
+      `${index}: missing; update GPUI_FREE_MODULES in scripts/check-repo.mjs if the module moved`,
+    ]);
+  });
+});
+
 describe("file sizes", () => {
   const limit = FILE_SIZE_LIMIT;
 
@@ -444,6 +492,92 @@ describe("file sizes", () => {
       lineCount("a\n"),
       lineCount("a\nb"),
     ]).toEqual([0, 1, 1, 2]);
+  });
+});
+
+describe("tansy-gpui test hooks", () => {
+  const hooks = (cfgTest, testCount) => ({
+    ...ALLOW,
+    gpuiTestHooks: { cfgTest, testCount },
+  });
+
+  it("fails over a ceiling and names the files with the most hooks", () => {
+    const repo = withFiles({
+      "crates/tansy-gpui/src/a.rs":
+        "#[cfg(test)]\nmod x;\n#[cfg(\n    test\n)]\nfn y() { test_count!(self.y); }\n",
+      "crates/tansy-gpui/src/b.rs": "#[cfg(test)]\nuse z;\n",
+    });
+    expect(checkTestHooks(repo, hooks(2, 0)).errors).toEqual([
+      'crates/tansy-gpui/src: 3 #[cfg(test)] attributes in production files, over the ceiling of 2 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/tansy-gpui/src/a.rs 2, crates/tansy-gpui/src/b.rs 1',
+      'crates/tansy-gpui/src: 1 test_count! call sites in production files, over the ceiling of 0 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/tansy-gpui/src/a.rs 1',
+    ]);
+  });
+
+  it("skips comments, strings, macro bodies, any(test) gates and test files", () => {
+    const hooked = "#[cfg(test)]\nfn f() { test_count!(self.f); }\n";
+    const repo = withFiles({
+      "crates/tansy-gpui/src/lib.rs": [
+        "// #[cfg(test)] and test_count!(x) in a comment",
+        'const A: &str = "#[cfg(test)] test_count!(x)";',
+        '#[cfg(any(test, feature = "test-support"))]',
+        "macro_rules! test_count {",
+        "    ($counter:expr) => { test_count!($counter, 1) };",
+        "}",
+        "",
+      ].join("\n"),
+      "crates/tansy-gpui/src/tests/a.rs": hooked,
+      "crates/tansy-gpui/src/retained/tests.rs": hooked,
+      "crates/tansy-gpui/src/retained/list/oracle_tests.rs": hooked,
+      "crates/tansy-gpui/src/test_support/headless.rs": hooked,
+      "crates/tansy-core/src/tree.rs": hooked,
+    });
+    const result = checkTestHooks(repo, ALLOW);
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toBe(
+      "0 #[cfg(test)] attributes, 0 test_count! call sites in 6 production files",
+    );
+  });
+
+  it("only notes a count under its ceiling, and fails without ceilings", () => {
+    const result = checkTestHooks(repoOf(GOOD), hooks(4, 0));
+    expect(result.errors).toEqual([]);
+    expect(result.notices).toEqual([
+      "crates/tansy-gpui/src: 0 #[cfg(test)] attributes in production files; lower gpuiTestHooks.cfgTest in scripts/check-repo.allow.json from 4",
+    ]);
+    const { gpuiTestHooks: _, ...unlisted } = ALLOW;
+    expect(checkTestHooks(repoOf(GOOD), unlisted).errors).toEqual([
+      "scripts/check-repo.allow.json: gpuiTestHooks.cfgTest must be the ceiling for #[cfg(test)] attributes in tansy-gpui production files (0 today)",
+      "scripts/check-repo.allow.json: gpuiTestHooks.testCount must be the ceiling for test_count! call sites in tansy-gpui production files (0 today)",
+    ]);
+  });
+});
+
+describe("test crate roots", () => {
+  it("fails on a crate root whose inner attributes lack #![cfg(test)]", () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/tree.rs":
+        '//! Tree tests.\n#![cfg(feature = "serde")]\nuse tansy_core::Tree;\n',
+      "crates/tansy-gpui/tests/memory/main.rs":
+        "/* #![cfg(test)] */\n#[test]\nfn bounded() {}\n",
+    });
+    expect(checkTestCrateRoots(repo).errors).toEqual([
+      "crates/tansy-core/tests/tree.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
+      "crates/tansy-gpui/tests/memory/main.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
+    ]);
+  });
+
+  it("reads past comments and a feature gate, and skips files that are not roots", () => {
+    const repo = withFiles({
+      "crates/tansy-core/tests/tree.rs":
+        '// Licence.\n//! Tree tests.\n\n#![cfg(feature = "serde")]\n// Clippy reads the crate as test code.\n#! [ cfg( test ) ]\nuse tansy_core::Tree;\n',
+      "crates/tansy-core/tests/integration/main.rs":
+        "#![cfg(test)]\nmod support;\n",
+      "crates/tansy-core/tests/integration/support.rs": "pub fn id() {}\n",
+      "crates/tansy-gpui/src/tests/list.rs": "#[test]\nfn rows() {}\n",
+    });
+    const result = checkTestCrateRoots(repo);
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toBe("2 crate roots");
   });
 });
 

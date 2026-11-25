@@ -7,9 +7,9 @@ it). The recursive div renderer in `tansy_gpui::tests::legacy` is a test oracle 
 
 This directory is the reference for that crate:
 
-- this file: the pin and citation convention, the API inventory, the crate's test layout,
-  the ordered pin-upgrade checklist and the verification limits. Read it before a GPUI
-  pin upgrade.
+- this file: which struct owns the retained renderer's state, the pin and citation
+  convention, the API inventory, the crate's test layout, the ordered pin-upgrade
+  checklist and the verification limits. Read it before a GPUI pin upgrade.
 - [workarounds.md](workarounds.md): the numbered GPUI workarounds and private behaviour
   Tansy depends on. Code and docs cite them as "§N"; the numbers are stable.
 - [components/](components/): one file per component or topic, stating current
@@ -56,6 +56,54 @@ This directory is the reference for that crate:
 | Tabs                                                                        | [tabs.md](components/tabs.md)                         |
 | Chevron mark                                                                | [chevron.md](components/chevron.md)                   |
 | Paint loop, redraw requests and codegen sensitivity                         | [paint-loop.md](components/paint-loop.md)             |
+
+## Renderer state
+
+`retained::Renderer` (`retained/mod.rs`) holds one window's derived state. Its fields
+are cross-feature state plus one field per feature, whose struct lives in that
+feature's module and owns all of that feature's state:
+
+| Field          | Type (module)              | Owns                                                                                                                                                                                                                                                                                                                                                | Read and written by                                                                                                                                                                                                                                                                                                      |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `layers`       | `popover::Layers`          | The root's popover, modal and sheet layers: `open`, `order`, `popovers`, `passive`, `sheets` (`sheet::Sheets`), `topmost_blocking`, `painted_blocking`, `root` (the painted layers in child order) and `pending_show`                                                                                                                               | `refresh_layers` rebuilds the committed maps and `topmost_blocking` from one root-child scan per relevant commit; `validate_popovers`, `order_root_layers` (`root`), element paint (`painted_blocking`) and `post_shown` (`pending_show`) between commits. Read by paint, presses, focus, sheet layout and accessibility |
+| `lists`        | `list::Lists`              | Every list map only list code writes: the declared set, windowed state and configs, presented geometry, restores, pending `scroll_list` requests, the estimated set, the placement memo, the row-work budget and phase; `lists.measurement` (`list::Measurement`) holds the measurement frame, retry, pending flag, continuation and resized images | List code. `measurement` is also written by `Renderer::layout`, `rehover`, image extents and resource retirement                                                                                                                                                                                                         |
+| `list_indices` | `list::ListIndices`        | Row order and visibility of each declared list; `get` holds the invariant that every declared list has an index, `find` serves ids that may not be lists                                                                                                                                                                                            | List code writes it; paint borrows it by this field name through a read-only `Deref`, which is why it is not in `lists`                                                                                                                                                                                                  |
+| `splits`       | `split::Splits`            | Split containers, `split_layouts` (named like paint's binding for it), pins, the viewport and the frame's pass budget                                                                                                                                                                                                                               | Split layout; paint (`split_layouts`); accessibility dividers                                                                                                                                                                                                                                                            |
+| `comboboxes`   | `combobox::Comboboxes`     | The focused input's resolved popup link, the button registry and the paths that revalidate the link                                                                                                                                                                                                                                                 | Combobox, focus, interaction and list selection                                                                                                                                                                                                                                                                          |
+| `steppers`     | `stepper::Steppers`        | The held press, the press generation and refused-edit diagnostics                                                                                                                                                                                                                                                                                   | Stepper and interaction                                                                                                                                                                                                                                                                                                  |
+| `inputs`       | `input_caret::Inputs`      | The held caret press, the multiline inputs and the focused caret's blink                                                                                                                                                                                                                                                                            | Input, caret, combobox, drag and interaction                                                                                                                                                                                                                                                                             |
+| `tables`       | `table::Tables`            | Registered tables and their active cells                                                                                                                                                                                                                                                                                                            | Table, layout, paint and accessibility                                                                                                                                                                                                                                                                                   |
+| `date_fields`  | `date_field::DateFields`   | The parsed locale pattern, the widest-text measurement per font and one entry per date leaf (cursor, pending buffer, shaping)                                                                                                                                                                                                                       | Date field, stepper, focus, paint and accessibility                                                                                                                                                                                                                                                                      |
+| `focus`        | `focus::Focus`             | The focus target and its modality, reveals, pending traversal, scroll holds and return targets                                                                                                                                                                                                                                                      | Most input paths, layout and paint                                                                                                                                                                                                                                                                                       |
+| `interaction`  | `interaction::Interaction` | Pointer position, hover and pressed chains, cursor and tooltip owner                                                                                                                                                                                                                                                                                | Pointer handling and paint                                                                                                                                                                                                                                                                                               |
+| `animation`    | `animation::Animations`    | Running transitions, modal motion and the recording state                                                                                                                                                                                                                                                                                           | Commit, layout, paint and the element                                                                                                                                                                                                                                                                                    |
+| `hits`         | `hit::HitIndex`            | The painted frame's press regions and the presses awaiting release                                                                                                                                                                                                                                                                                  | Paint records it; pointer handling queries it                                                                                                                                                                                                                                                                            |
+| `paint`        | `paint::Scratch`           | Per-frame paint buffers kept between frames                                                                                                                                                                                                                                                                                                         | Paint and selection paint                                                                                                                                                                                                                                                                                                |
+| `a11y_cache`   | `a11y::Cache`              | The last accessibility snapshot and its key                                                                                                                                                                                                                                                                                                         | Accessibility publication                                                                                                                                                                                                                                                                                                |
+
+Left on `Renderer` on purpose:
+
+- **Pointer gestures:** `pointer_consumed`, `window_drag`, `file_drag`, `reorder` and
+  `slider_drag`, each the state of at most one gesture in flight; paint destructures
+  `reorder`.
+- **Cross-feature state:** `nodes`, `layout`, `root`, `frame`, `scale`, `restyle`,
+  `counters`, `scrollers`, `dormant_scroll`, `a11y_dirty`, `inactive_styled`,
+  `ready_images`, `selection_look`, `text_selection`, `pointer_selection` and
+  `outline_rows`.
+- **`tooltip` and `tooltip_clock`:** the caret blink (`Renderer::caret_frame`) reads the
+  clock too, and `application.rs` sets it, so a tooltip struct would own a clock that
+  is not only the tooltip's.
+
+New state for a feature goes into that feature's struct, never a new `Renderer` field;
+a new feature gets one `#[derive(Default)]` struct in its module and one field. The
+struct's doc comment states what its emptiness test costs on an ordinary path: a
+window without the feature pays one container `is_empty` or one `Option::is_none`.
+Its fields are private to the module unless another module reads or writes them
+(then `pub(super)`, or `pub(in crate::retained)` for a struct in a submodule such as
+`list/state.rs`). Add a method only when it removes duplicated logic or holds an
+invariant. `paint.rs` destructures `Renderer` in `record_frame` and
+`paint_reorder_preview`; a field paint needs keeps its binding name through a nested
+pattern (`splits: super::split::Splits { split_layouts, .. }`).
 
 ## Pin and citation convention
 
@@ -307,7 +355,7 @@ crates/tansy-gpui/
                                  publication harness
     a11y_measurement_cache_tests.rs  its cache tests
   tests/*.rs                     integration test binaries (test-support feature); each
-                                 root starts with #![cfg(test)]
+                                 root's inner attributes include #![cfg(test)]
   examples/render_timing/        the timing benchmark, a directory example with test = true
     main.rs                      flag dispatch; lists every mode
     <family>.rs                  one mode family each; its //! header names its gates
@@ -392,6 +440,15 @@ to one line where it sits:
   holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
   `LogicalRowState` and `LogicalWork`. Tests under `src/tests/` import them through
   the `use crate::retained::{…}` line in `src/tests.rs`.
+
+`pnpm check:repo` ratchets both kinds of hook in the production files (every
+`src/**/*.rs` that the duplicate-test-helper report above does not count as a test
+file): the exact `#[cfg(test)]` attributes, multi-line ones included, and separately
+the `test_count!` call sites, so a hook folded into the macro still counts. Comments,
+strings, `macro_rules!` bodies and `cfg(any(test, …))` gates are not counted. The
+ceilings are `gpuiTestHooks` in `scripts/check-repo.allow.json`: a count above its
+ceiling fails and names the files with the most hooks, and a count below it asks for
+the ceiling to be lowered.
 
 ### TestWindow
 

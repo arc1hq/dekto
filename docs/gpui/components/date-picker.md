@@ -5,11 +5,12 @@ natively, plus an optional calendar overlay. `DateCalendar` is the inline month
 calendar. The field lives in `retained/date_field.rs` (`DateFields`, `DateRow`, the
 date keys and commit rules) and in the date branch of `paint::record_stepper`; it
 shares the hold, chrome and colours of the [stepper](stepper.md). Core owns the value
-and the edit buffer (`tansy_core::civil`: `PendingDigits`, `date_step`;
-`Tree::step_stepper_date`, `Tree::set_stepper_date`). The calendar and the overlay are
-JS compositions in `packages/tansy/src/date-calendar.ts` and
-`packages/tansy/src/date-picker.ts`. Grid navigation and declared entry are the shared
-[focus](focus.md) mechanism.
+and the edit buffer's digit rules (`tansy_core::civil`: `PendingDigits`, `date_step`;
+`Tree::step_stepper_date`, `Tree::set_stepper_date`); the renderer holds each leaf's
+pending buffer and segment cursor (`DateFields`), and the surface the buffer's commit
+timer (`Surface::date_timer`). The calendar and the overlay are JS compositions in
+`packages/tansy/src/date-calendar.ts` and `packages/tansy/src/date-picker.ts`. Grid
+navigation and declared entry are the shared [focus](focus.md) mechanism.
 
 Nothing changes for a numeric Stepper or any other node. Style conversion reaches the
 date code only from the Stepper kind match, paint only from `nodes::Interest::STEPPER`

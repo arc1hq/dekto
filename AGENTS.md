@@ -61,9 +61,13 @@ The bar is strict. Work that does not meet it is sent back.
   type checks and every test for both languages. Paste its real final output in your
   report. Never report a check you did not run.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
-  docs/code consistency, invariants 4 and 5 by name and a 2,000-line file-size ratchet.
-  Its allowlist, `scripts/check-repo.allow.json`, may only shrink; only the manager raises
-  an entry. It also reports test helpers copied between test files (report-only).
+  docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
+  `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), a 2,000-line
+  file-size ratchet, a ratchet on tansy-gpui's production test hooks (`#[cfg(test)]`
+  attributes and `test_count!` call sites, each under its own ceiling) and `#![cfg(test)]`
+  on every `tests/*.rs` crate root. Its allowlist, `scripts/check-repo.allow.json`, may only
+  shrink; only the manager raises an entry. It also reports test helpers copied between
+  test files (report-only).
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. Builds take their
   flags from `.cargo/config.toml` (64-byte function alignment,
   [PF-5](docs/decisions/PF-5.md)); never set `RUSTFLAGS`, which replaces them. `cargo fmt`. Clippy
@@ -106,8 +110,8 @@ The bar is strict. Work that does not meet it is sent back.
   one-line reason and must be as narrow as possible. In Rust the reason goes in the
   attribute (`reason = "…"`), and `#[expect]` replaces `#[allow]` where the lint fires in
   every build configuration ([LINT-REASONS](docs/decisions/LINT-REASONS.md)); clippy
-  denies a suppression without a reason (`allow_attributes_without_reason`). Never weaken a workspace-level lint to make
-  code pass.
+  denies a suppression without a reason (`allow_attributes_without_reason`). Never weaken
+  a workspace-level lint to make code pass.
 - **Tests:** every behaviour you add has a test that fails without it. Test invariants
   and error paths, not only the happy path. Tests must be deterministic: no sleeps as
   synchronisation, no reliance on wall-clock timing.
@@ -123,8 +127,9 @@ The bar is strict. Work that does not meet it is sent back.
     package entry reaches imports one.
   - Test placement, in every crate: a test that needs a module's private items lives in
     `<module>/tests.rs` or `<module>/<topic>_tests.rs`, and a production file holds no
-    inline test module over about 150 lines. Every `tests/*.rs` crate root starts with
-    `#![cfg(test)]`. Layout: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
+    inline test module over about 150 lines. Every `tests/*.rs` crate root has
+    `#![cfg(test)]` among its leading inner attributes (a feature gate may come first).
+    Layout: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
     tansy-core has one integration test binary, `tests/integration/main.rs`; a new core
     integration test is a module there, not a new file in `tests/`.
   - A TS limit or wire default that mirrors a Rust constant gets a row in

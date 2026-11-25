@@ -29,5 +29,9 @@
     "UTF-8",
     "YYYY-MM-DD"
   ],
-  "layoutPending": []
+  "layoutPending": [],
+  "gpuiTestHooks": {
+    "cfgTest": 309,
+    "testCount": 73
+  }
 }

@@ -51,7 +51,7 @@ changed, restoring the memo and work counters afterwards; release builds return 
 ## Programmatic scrolling
 
 `Renderer::prepare_list_scrolls` keeps the latest `ChangeSet::list_scrolls` target per
-list (`Renderer::list_scrolls`), across commits while the list is hidden. A request
+list (`list::Lists::scrolls`), across commits while the list is hidden. A request
 cancels its own list's pending or settling focus reveal and any Tab waiting on one of its
 rows. It never moves focus and posts no event. A scroll-only change set names no live
 node, so apply sets `a11y_dirty` itself. Destroying the list or removing its `list`
@@ -99,8 +99,8 @@ exact 10,000,000-point offset.
 ## Node-keyed hashing
 
 The list commit path keys its tables with `tansy_core::NodeMap` / `NodeSet`
-(`NodeIdState`): `RowIndex` positions, the renderer's `list_indices`, `windowed_lists`,
-`list_restores` and `estimated_lists`, a windowed list's `identities`, and the arena maps
+(`NodeIdState`): `RowIndex` positions, the renderer's `list_indices`, `lists.windowed`,
+`lists.restores` and `lists.estimated`, a windowed list's `identities`, and the arena maps
 (`tansy_core::tree::Tree` and `retained::nodes::Nodes` field `ids`). Keys stay random per
 table because bundles choose node ids. std's SipHash is fast only when LLVM inlines it
 into each lookup, which unrelated code can flip; `NodeIdState` hashes the one word with
@@ -183,5 +183,10 @@ estimate patch and splices.
 - Range requests use a coarse travel threshold, and a `tansy-js` test (`windowed_heap`)
   bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
+- The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,
+  `list_sticky`, with their test directories) names no GPUI item, so it is tested
+  without a window; `pnpm check:repo` enforces it. Moving it into its own crate was
+  priced and declined (R-GPUI-10): its `cfg(test)` counters would need a feature, and
+  cross-crate inlining would change the list hot paths.
 
 Stage IDs: SC2, SC5, SCROLL-DESIGN, LBP-4, GPUI-NODEHASH, LC-6, LC-12

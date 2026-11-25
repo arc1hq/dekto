@@ -14,10 +14,10 @@ Every frame-demand source decides once per drawn frame, from frame-level state, 
 at most once: native animation demand at the end of `Renderer::paint`
 (`Animations::request_frame`: the final recording drew motion and reduce motion is off),
 measured-list continuation at the end of `Renderer::layout` (guarded by
-`continuation_frame`, once per measurement frame), and the bounded layout completions
-(table first mirror, capped split resolution per container, popover placement retry,
-text and reorder autoscroll). Only the final recording of a frame decides animation
-demand; idle storage reads no clock and requests nothing.
+`list::Measurement::continuation`, once per measurement frame), and the bounded layout
+completions (table first mirror, capped split resolution per container, popover
+placement retry, text and reorder autoscroll). Only the final recording of a frame
+decides animation demand; idle storage reads no clock and requests nothing.
 
 ## Why
 

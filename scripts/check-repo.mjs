@@ -6,17 +6,22 @@ import ts from "typescript";
 
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
-// invariants 4 and 5), large files may only shrink, and copied test helpers stay
-// visible. Every check is a pure function over a `Repo`, so the tests can feed it
-// small in-memory trees.
+// invariants 4 and 5) and tansy-gpui's list math names neither, large files may
+// only shrink, tansy-gpui's production files gain no test hooks (`#[cfg(test)]`
+// attributes and `test_count!` call sites, each count under its own ceiling),
+// every integration test crate root is `#![cfg(test)]`, and copied test helpers
+// stay visible. Every check is a pure function over a `Repo`, so the tests can
+// feed it small in-memory trees.
 
 /**
  * @typedef {{ paths: string[], read: (path: string) => string }} Repo
+ * @typedef {{ cfgTest: number, testCount: number }} HookCeilings
  * @typedef {{
  *   fileSize: Record<string, number>,
  *   duplicates: string[],
  *   notStageIds: string[],
  *   layoutPending: string[],
+ *   gpuiTestHooks: HookCeilings,
  * }} Allowlist
  * @typedef {{ name: string, errors: string[], notices: string[], summary: string }} CheckResult
  */
@@ -227,6 +232,16 @@ export function lexRust(text) {
   }
   flush(text.length);
   return spans;
+}
+
+/** `text` with every comment and literal blanked to spaces, newlines kept, so offsets and lines still match. */
+export function rustCode(text) {
+  return lexRust(text)
+    .map((span) => {
+      const slice = text.slice(span.start, span.end);
+      return span.kind === "code" ? slice : slice.replace(/[^\n]/g, " ");
+    })
+    .join("");
 }
 
 /** The offset of a raw string's opening quote when `r"`, `r#"`, `br"` or `cr"` starts at `index`, else -1. */
@@ -787,6 +802,53 @@ export function checkCrateBoundaries(repo) {
   return result;
 }
 
+// tansy-gpui's list math is engine-free, so it stays testable without a window and
+// could move to its own crate. That crate was priced and declined (R-GPUI-10): its
+// cfg(test) counters would need a feature and cross-crate inlining would change the
+// list hot paths. These modules, with their directories, name no GPUI item instead.
+export const GPUI_FREE_MODULES = [
+  "list_anchor",
+  "list_binding",
+  "list_index",
+  "list_logical",
+  "list_sticky",
+].map((name) => `crates/tansy-gpui/src/retained/${name}`);
+
+// E4's own matcher, so both checks agree on what naming GPUI means.
+const GPUI_IN_SOURCE = ENGINES[0].inSource;
+
+/** The GPUI-free list modules and their test files name no GPUI item outside comments and strings. */
+export function checkGpuiFreeModules(repo) {
+  const result = {
+    name: "GPUI-free list modules",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  let files = 0;
+  for (const module of GPUI_FREE_MODULES) {
+    if (!repo.paths.includes(`${module}.rs`)) {
+      result.errors.push(
+        `${module}.rs: missing; update GPUI_FREE_MODULES in scripts/check-repo.mjs if the module moved`,
+      );
+      continue;
+    }
+    for (const path of repo.paths) {
+      if (path !== `${module}.rs` && !path.startsWith(`${module}/`)) continue;
+      if (!path.endsWith(".rs")) continue;
+      files++;
+      const code = rustCode(repo.read(path));
+      for (const match of code.matchAll(GPUI_IN_SOURCE)) {
+        result.errors.push(
+          `${path}:${lineAt(code, match.index)}: ${match[0].trim()} names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs`,
+        );
+      }
+    }
+  }
+  result.summary = `${GPUI_FREE_MODULES.length} modules, ${files} Rust files`;
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // E5: file-size ratchet.
 
@@ -834,6 +896,165 @@ export function checkFileSizes(repo, allow) {
       "no .rs/.ts/.tsx files found; is --root the repository?",
     );
   result.summary = `${checked} files, ${listed.size} allowlisted`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Test-hook ratchet: tansy-gpui production files reach their tests through one-line
+// hooks (docs/gpui/README.md "Test hooks in production files"); both counts may only
+// fall. `#[cfg(test)]` is the exact attribute, so `any(test, ..)` gates, shared with
+// the benchmarks, are not counted.
+
+const GPUI_SOURCE = /^crates\/tansy-gpui\/src\/.*\.rs$/;
+const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
+const TEST_COUNT_CALL = /(?<![\w$])test_count\s*!/g;
+const MACRO_RULES = /\bmacro_rules\s*!\s*\w+\s*[({[]/g;
+const CLOSING = { "(": ")", "[": "]", "{": "}" };
+
+/** `code` with every `macro_rules!` body blanked, so a macro calling itself is no call site. */
+function withoutMacroBodies(code) {
+  let out = code;
+  for (const match of code.matchAll(MACRO_RULES)) {
+    const open = match.index + match[0].length - 1;
+    const opener = code[open] ?? "";
+    let depth = 0;
+    let close = open;
+    for (; close < code.length; close++) {
+      if (code[close] === opener) depth++;
+      else if (code[close] === CLOSING[opener] && --depth === 0) break;
+    }
+    out =
+      out.slice(0, open) +
+      out.slice(open, close + 1).replace(/[^\n]/g, " ") +
+      out.slice(close + 1);
+  }
+  return out;
+}
+
+const HOOKS = [
+  {
+    key: "cfgTest",
+    what: "#[cfg(test)] attributes",
+    count: (code) => [...code.matchAll(CFG_TEST)].length,
+  },
+  {
+    key: "testCount",
+    what: "test_count! call sites",
+    count: (code) =>
+      [...withoutMacroBodies(code).matchAll(TEST_COUNT_CALL)].length,
+  },
+];
+
+export function checkTestHooks(repo, allow) {
+  const result = {
+    name: "tansy-gpui test hooks",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const ceilings = allow.gpuiTestHooks;
+  const files = repo.paths.filter(
+    (path) =>
+      GPUI_SOURCE.test(path) && !TEST_FILE.test(path) && !isSkipped(path),
+  );
+  if (files.length === 0) {
+    result.errors.push(
+      "no tansy-gpui production files found; is --root the repository?",
+    );
+    return result;
+  }
+  const perFile = files.map((path) => {
+    const code = rustCode(repo.read(path));
+    return { path, counts: HOOKS.map((hook) => hook.count(code)) };
+  });
+  const totals = [];
+  HOOKS.forEach((hook, index) => {
+    const total = perFile.reduce(
+      (sum, file) => sum + (file.counts[index] ?? 0),
+      0,
+    );
+    totals.push(`${total} ${hook.what}`);
+    const ceiling = ceilings?.[hook.key];
+    if (typeof ceiling !== "number") {
+      result.errors.push(
+        `scripts/check-repo.allow.json: gpuiTestHooks.${hook.key} must be the ceiling for ${hook.what} in tansy-gpui production files (${total} today)`,
+      );
+    } else if (total > ceiling) {
+      const largest = perFile
+        .filter((file) => (file.counts[index] ?? 0) > 0)
+        .sort(
+          (left, right) =>
+            (right.counts[index] ?? 0) - (left.counts[index] ?? 0) ||
+            left.path.localeCompare(right.path),
+        )
+        .slice(0, 5)
+        .map((file) => `${file.path} ${file.counts[index]}`)
+        .join(", ");
+      result.errors.push(
+        `crates/tansy-gpui/src: ${total} ${hook.what} in production files, over the ceiling of ${ceiling} in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: ${largest}`,
+      );
+    } else if (total < ceiling) {
+      result.notices.push(
+        `crates/tansy-gpui/src: ${total} ${hook.what} in production files; lower gpuiTestHooks.${hook.key} in scripts/check-repo.allow.json from ${ceiling}`,
+      );
+    }
+  });
+  result.summary = `${totals.join(", ")} in ${files.length} production files`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Integration test crate roots are test code (AGENTS.md "Test code may panic").
+
+const TEST_CRATE_ROOT = /^crates\/[^/]+\/tests\/(?:[^/]+\.rs|[^/]+\/main\.rs)$/;
+
+/**
+ * The inner attributes a Rust crate root opens with, whitespace removed, read past
+ * comments and blank lines.
+ */
+function leadingInnerAttributes(text) {
+  const code = rustCode(text);
+  const found = [];
+  let index = 0;
+  for (;;) {
+    while (/\s/.test(code[index] ?? "")) index++;
+    const open = /^#\s*!\s*\[/.exec(code.slice(index, index + 64));
+    if (!open) return found;
+    let depth = 0;
+    let close = index + open[0].length - 1;
+    for (; close < code.length; close++) {
+      if (code[close] === "[") depth++;
+      else if (code[close] === "]" && --depth === 0) break;
+    }
+    found.push(code.slice(index, close + 1).replace(/\s+/g, ""));
+    index = close + 1;
+  }
+}
+
+// Clippy reads the crate as test code from the attribute wherever it sits among the
+// crate's inner attributes, so a feature gate may come first.
+export function checkTestCrateRoots(repo) {
+  const result = {
+    name: "test crate roots",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const roots = repo.paths.filter(
+    (path) => TEST_CRATE_ROOT.test(path) && !isSkipped(path),
+  );
+  for (const path of roots) {
+    if (!leadingInnerAttributes(repo.read(path)).includes("#![cfg(test)]")) {
+      result.errors.push(
+        `${path}: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code`,
+      );
+    }
+  }
+  if (roots.length === 0)
+    result.errors.push(
+      "no crates/*/tests/*.rs crate roots found; is --root the repository?",
+    );
+  result.summary = `${roots.length} crate roots`;
   return result;
 }
 
@@ -1062,7 +1283,10 @@ export const CHECKS = [
   checkStageIdsResolve,
   checkAgentsLayout,
   checkCrateBoundaries,
+  checkGpuiFreeModules,
   checkFileSizes,
+  checkTestHooks,
+  checkTestCrateRoots,
   checkDuplicateHelpers,
   countStageTags,
 ];

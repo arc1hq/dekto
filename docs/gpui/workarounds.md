@@ -227,9 +227,9 @@ whatever the number of rows, spinners or rehover recordings.
   (`Animations::request_frame`): one request when the final recording drew motion and
   reduce motion is off.
 - **Measured-list continuation**, at the end of `Renderer::layout`: one request per
-  measurement frame (`continuation_frame`) while a measured or windowed estimated list
-  still has rows to measure under the shared budget. It is independent of reduce motion,
-  because it completes layout rather than decorative motion.
+  measurement frame (`list::Measurement::continuation`) while a measured or windowed
+  estimated list still has rows to measure under the shared budget. It is independent of
+  reduce motion, because it completes layout rather than decorative motion.
 - **Other layout completions**: a table whose first column mirror needs another frame
   (`Tables::take_unresolved`, in `Renderer::layout`); a split container whose
   capped resolution continues (`SplitLayout::continuing`, one request per such
