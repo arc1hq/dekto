@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { expectWithinBudget, measure } from "./bundle.test-helper.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import type { MenuBarSpec } from "./menu-bar.js";
 import { type Batch, type MenuItem, PROTOCOL_VERSION } from "./protocol.js";
@@ -168,13 +168,7 @@ test("menu-only commits, canonical equality, latest callback and golden", () => 
   result.drain();
   result.unmount();
   result.drain();
-  const path = new URL(
-    "../../../fixtures/reconciler/window-hooks.json",
-    import.meta.url,
-  );
-  const actual = `${JSON.stringify({ scenario: "window-hooks", roots: [0], batches: result.batches }, null, 2)}\n`;
-  if (process.env.UPDATE_GOLDENS === "1") writeFileSync(path, actual);
-  expect(JSON.parse(actual)).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("window-hooks", result.batches);
 });
 
 test("checkmark and host update share one batch; stale tokens drop", () => {

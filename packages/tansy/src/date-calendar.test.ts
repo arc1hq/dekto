@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import { isoToDays } from "./date-iso.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import { enUSLocale } from "./locale.test-helper.js";
 import type {
   Batch,
@@ -2022,18 +2022,7 @@ test("golden date-picker-overlay", () => {
   // the overlay stays open (R5) until the unmount removes it.
   runtime.press(runtime.cell(spoken("2026-11-24")));
   runtime.render("picker", {}, "unmount");
-  const golden = {
-    scenario: "date-picker-overlay",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/date-picker-overlay.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("date-picker-overlay", runtime.batches);
   expectClean(runtime);
 });
 
@@ -2050,18 +2039,7 @@ test("golden date-calendar-edge-page", () => {
   // October 27, which core replays as a remove and an insert.
   runtime.key(focused, "up");
   runtime.arrow(focused, "right", runtime.cell(spoken("2026-10-28")));
-  const golden = {
-    scenario: "date-calendar-edge-page",
-    roots: [0],
-    batches: runtime.batches,
-  };
   expect(opsOf(runtime.batches[1], "insert").length).toBeGreaterThan(0);
-  const path = new URL(
-    "../../../fixtures/reconciler/date-calendar-edge-page.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("date-calendar-edge-page", runtime.batches);
   expectClean(runtime);
 });

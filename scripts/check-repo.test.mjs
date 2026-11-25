@@ -15,6 +15,7 @@ import {
   checkCrateBoundaries,
   checkDuplicateHelpers,
   checkFileSizes,
+  checkFixtureVersions,
   checkGpuiFreeModules,
   checkHeadingStageIds,
   checkLineCitations,
@@ -26,6 +27,7 @@ import {
   countStageTags,
   DUPLICATES_FAIL,
   FILE_SIZE_LIMIT,
+  FIXTURE_VERSIONS,
   GPUI_FREE_MODULES,
   lexRust,
   lineCount,
@@ -86,6 +88,12 @@ const GOOD = {
     "| 3       | b    |",
     "",
   ].join("\n"),
+  ...Object.fromEntries(
+    Object.entries(FIXTURE_VERSIONS).map(([path, count]) => [
+      path,
+      JSON.stringify({ steps: Array(count).fill({ batch: { version: 1 } }) }),
+    ]),
+  ),
 };
 
 const ALLOW = {
@@ -138,6 +146,7 @@ describe("the good tree", () => {
       "file sizes",
       "tansy-gpui test hooks",
       "test crate roots",
+      "fixture versions",
       "duplicate test helpers",
     ]);
   });
@@ -578,6 +587,71 @@ describe("test crate roots", () => {
     const result = checkTestCrateRoots(repo);
     expect(result.errors).toEqual([]);
     expect(result.summary).toBe("2 crate roots");
+  });
+});
+
+describe("fixture versions", () => {
+  const ordinary = "fixtures/protocol/lifecycle.json";
+  const versionTest = "fixtures/protocol/stepper.json";
+  const batch = { version: 3, ops: [] };
+
+  it("fails on a version in an ordinary fixture, in a step or a golden batch", () => {
+    const repo = withFiles({
+      [ordinary]: JSON.stringify({
+        steps: [{ batch: { ops: [] } }, { batch }],
+      }),
+      "fixtures/reconciler/image.json": JSON.stringify({
+        batches: Array(5).fill(batch),
+      }),
+    });
+    expect(checkFixtureVersions(repo).errors).toEqual([
+      `${ordinary}: version members: 1 (steps[1].batch), but FIXTURE_VERSIONS in scripts/check-repo.mjs allows 0; remove the version, the fixture loaders add the current one`,
+      "fixtures/reconciler/image.json: version members: 5 (batches[0], batches[1], batches[2], …), but FIXTURE_VERSIONS in scripts/check-repo.mjs allows 0; remove the version, the fixture loaders add the current one",
+    ]);
+  });
+
+  it("holds a version-test fixture to its count and to existing", () => {
+    const stated = (count) =>
+      checkFixtureVersions(
+        withFiles({
+          [versionTest]: JSON.stringify({
+            steps: Array(count).fill({ batch }),
+          }),
+        }),
+      ).errors;
+    expect(stated(2)).toEqual([
+      `${versionTest}: version members: 2 (steps[0].batch, steps[1].batch), but FIXTURE_VERSIONS in scripts/check-repo.mjs allows 1; remove the version, the fixture loaders add the current one`,
+    ]);
+    expect(stated(0)).toEqual([
+      `${versionTest}: version members: 0, but FIXTURE_VERSIONS in scripts/check-repo.mjs lists 1; lower or remove its entry`,
+    ]);
+    const { [versionTest]: _, ...unlisted } = GOOD;
+    expect(checkFixtureVersions(repoOf(unlisted)).errors).toEqual([
+      `${versionTest}: missing; update FIXTURE_VERSIONS in scripts/check-repo.mjs if the fixture moved`,
+    ]);
+  });
+
+  it("accepts unversioned batches, listed versions and the word as a value", () => {
+    const repo = withFiles({
+      [ordinary]: JSON.stringify({
+        steps: [
+          { batch: { ops: [] }, error: { reason: { code: "version" } } },
+          { batch: [34, []], decode_error: true },
+        ],
+      }),
+      "fixtures/protocol/README.md": '`{ "batch": { "version": 3 } }`\n',
+      "packages/tansy/package.json": '{ "version": "0.0.0" }\n',
+    });
+    const result = checkFixtureVersions(repo);
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toBe("7 fixtures, 6 test versions");
+  });
+
+  it("reports a fixture that is not JSON", () => {
+    const [error] = checkFixtureVersions(
+      withFiles({ [ordinary]: '{ "steps": [' }),
+    ).errors;
+    expect(error).toMatch(/^fixtures\/protocol\/lifecycle\.json: not JSON: ./);
   });
 });
 

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, test } from "vitest";
@@ -8,6 +8,7 @@ import {
   measure,
 } from "./bundle.test-helper.js";
 import type { ComboBoxProps } from "./combo-box.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Event, Op, TextSelection } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -1368,18 +1369,7 @@ test("golden: combobox-open-commit", () => {
   runtime.events(runtime.highlight(list, 1, 2));
   runtime.events(action(runtime, list, 2));
   expect(runtime.batches).toHaveLength(3);
-  const golden = {
-    scenario: "combobox-open-commit",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/combobox-open-commit.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("combobox-open-commit", runtime.batches);
   expect(runtime.errors).toEqual([]);
 });
 

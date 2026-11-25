@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
 import {
@@ -776,18 +776,7 @@ test("golden: list-selection", () => {
   runtime.render("marked", { ...props, data: ["c", "a", "b"] });
   runtime.render("marked", { data: ["c", "a", "b"] });
   runtime.render("marked", { ...props, data: ["c", "a", "b", "d"] });
-  const golden = {
-    scenario: "list-selection",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/list-selection.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("list-selection", runtime.batches);
 });
 
 test("a controlled key array scans once per identity and data version, not per render", () => {

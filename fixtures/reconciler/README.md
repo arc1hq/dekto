@@ -2,8 +2,10 @@
 
 Each JSON file is an independent session: `{ scenario, roots, batches }`.
 Register the native roots in order, then apply the batches in order to one Tree.
-IDs start again at 65536 in each session. Files contain exactly the emitted batches,
-including intermediate hidden states; mutation-free commits have no entry.
+IDs start again at 65536 in each session. Files contain exactly the emitted batches
+without their `version`, including intermediate hidden states; mutation-free commits
+have no entry. The loaders add the current version back, so the tests compare and apply
+complete batches ([Versions](../protocol/README.md#versions)).
 
 `packages/tansy/src/renderer.test.ts` regenerates scenarios in memory using the real
 pinned reconciler and compares the exact operations with these files. Every fake-host
@@ -23,7 +25,7 @@ Review every changed golden; successful native application alone does not prove 
 an intended UI order is correct. The ordinary test run never writes files.
 
 Version numbers below are history: each names the protocol version its entry was
-written for, and every file carries the current version. The wire the goldens
+written for, and every file holds for the current version. The wire the goldens
 exercise is specified by topic in `docs/protocol.md`, whose Versions table lists what
 each version added.
 

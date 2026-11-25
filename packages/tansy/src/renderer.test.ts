@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { bundle, hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
@@ -221,14 +222,7 @@ function scenario(
   test(name, () => {
     const runtime = realm(script);
     run(runtime);
-    const golden = { scenario: name, roots: [0], batches: runtime.batches };
-    const path = new URL(
-      `../../../fixtures/reconciler/${name}.json`,
-      import.meta.url,
-    );
-    if (process.env.TANSY_UPDATE_GOLDENS === "1")
-      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+    expectGolden(name, runtime.batches);
   });
 }
 scenario("image", (runtime) => {

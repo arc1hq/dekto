@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import type { SectionListHandle as ListHandle } from "./list.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
@@ -175,18 +175,7 @@ test("scroll-only commit is one op, unchanged render sends nothing (golden)", ()
   result.call("scrollToEnd");
   result.drain();
   expect(result.batches).toHaveLength(committed);
-  const golden = {
-    scenario: "list-scroll",
-    roots: [0],
-    batches: result.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/list-scroll.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("list-scroll", result.batches);
 });
 
 test("latest call wins without rendering any of 10,000 rows, including repeated requests", () => {

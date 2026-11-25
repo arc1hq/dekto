@@ -4,7 +4,6 @@
   "steps": [
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -111,7 +110,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -184,7 +182,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -255,7 +252,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -288,7 +284,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -310,7 +305,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -380,7 +374,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -397,7 +390,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -414,7 +406,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -431,7 +422,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -448,7 +438,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -465,7 +454,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -482,7 +470,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -499,7 +486,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -516,7 +502,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -533,7 +518,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -550,7 +534,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -567,7 +550,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -584,7 +566,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -601,7 +582,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -618,7 +598,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -635,7 +614,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -652,7 +630,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -669,7 +646,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -692,7 +668,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -707,7 +682,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -722,7 +696,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -737,7 +710,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",

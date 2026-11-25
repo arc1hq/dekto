@@ -3,7 +3,6 @@
   "roots": [0],
   "batches": [
     {
-      "version": 53,
       "ops": [
         {
           "op": "menu_bar",
@@ -48,7 +47,6 @@
       ]
     },
     {
-      "version": 53,
       "ops": [
         {
           "op": "menu_bar",
@@ -93,7 +91,6 @@
       ]
     },
     {
-      "version": 53,
       "ops": [
         {
           "op": "menu_bar",
@@ -109,7 +106,6 @@
       ]
     },
     {
-      "version": 53,
       "ops": [
         {
           "op": "window",

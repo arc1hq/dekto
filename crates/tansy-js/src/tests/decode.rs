@@ -14,7 +14,7 @@ fn fixtures_agree_with_core_serde() -> TestResult {
         if path.extension().and_then(|value| value.to_str()) != Some("json") {
             continue;
         }
-        let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        let fixture = fixture::parse(&std::fs::read_to_string(&path)?)?;
         if let Some(steps) = fixture.get("steps").and_then(serde_json::Value::as_array) {
             for step in steps {
                 let Some(batch) = step.get("batch") else {
@@ -2239,7 +2239,7 @@ fn drag_drop_events_encode_like_the_shared_wire_fixture() -> TestResult {
 
 #[test]
 fn overlay_values_and_set_patches_require_maps() -> TestResult {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+    let fixture = fixture::parse(include_str!(
         "../../../../fixtures/protocol/overlay-map-only.json"
     ))?;
     for step in fixture

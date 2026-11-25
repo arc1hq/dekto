@@ -3,9 +3,35 @@
 Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
+Batches state no `version`: see [Versions](#versions).
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
 An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 17 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
+
+## Versions
+
+Batches are stored without `version`, and the loaders add the current one, so a protocol
+bump rewrites no ordinary fixture. Rust tests load fixtures with `fixture::parse`
+(`crates/tansy-core/tests/integration/support/fixture.rs`, which tansy-core's unit tests
+and tansy-js's tests also compile), TypeScript tests with `readFixture`
+(`packages/tansy/src/fixture.test-helper.ts`). Both fill in `steps[].batch` and
+`batches[]` where the batch is an object without a `version`, and touch nothing else. A
+test that decodes a batch must load it this way: a missing `version` is itself a decode
+error, so a raw batch that expects a decode error passes for the wrong reason.
+
+A file that tests versions states them and is listed, with the count, in
+`FIXTURE_VERSIONS` (`scripts/check-repo.mjs`), which `pnpm check:repo` enforces:
+
+- `stepper.json`, `style-boundaries.json` and `table.json` each hold one batch at an old
+  version that apply refuses with the `version` error. The error's `expected` is the
+  current version, so a bump updates it.
+- `startup.json`, `host-api.json` and `root-map-only.json` hold Startup and
+  Acknowledgement messages, which are not batches, so the loaders leave them alone.
+  Startup decoding checks the version. A bump updates the ones at the current version.
+
+A batch with a missing `version` cannot be written here, since the loaders fill it in.
+
+## Snapshots
 
 Snapshots include every retained node in ascending ID order, including detached
 subtrees. A snapshot node is `{id, kind, parent, children}`. Root kind and detached

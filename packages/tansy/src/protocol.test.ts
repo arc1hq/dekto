@@ -3,6 +3,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import { readFixture } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
 import {
@@ -53,12 +54,12 @@ const files = readdirSync(directory).filter((name) => name.endsWith(".json"));
 describe("shared decode outcomes", () => {
   test("discovers fixtures", () => expect(files.length).toBeGreaterThan(0));
   for (const name of files) {
-    const fixture: {
+    const fixture = readFixture<{
       steps: { batch: unknown; decode_error?: boolean; error?: unknown }[];
       events?: { event: unknown; decode_error?: boolean }[];
       startup?: unknown;
       acknowledgement?: unknown;
-    } = JSON.parse(readFileSync(new URL(name, directory), "utf8"));
+    }>(`protocol/${name}`);
     for (const [index, step] of fixture.steps.entries()) {
       if (step.error)
         test(`${name} error ${index}`, () =>
@@ -406,10 +407,9 @@ describe("set_input_state schema", () => {
 });
 
 test("indicator fixture batches round trip through the TypeScript schema", () => {
-  const fixture: { steps: { batch: unknown; decode_error?: boolean }[] } =
-    JSON.parse(
-      readFileSync(new URL("activity-indicator.json", directory), "utf8"),
-    );
+  const fixture = readFixture<{
+    steps: { batch: unknown; decode_error?: boolean }[];
+  }>("protocol/activity-indicator.json");
   for (const step of fixture.steps) {
     if (!step.decode_error)
       expect(batchSchema.parse(step.batch)).toEqual(step.batch);

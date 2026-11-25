@@ -542,7 +542,7 @@ mod storage_tests {
     #[cfg(feature = "serde")]
     #[test]
     fn overlay_values_and_set_patches_require_maps() -> Result<(), Box<dyn std::error::Error>> {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        let fixture = crate::fixture::parse(include_str!(
             "../../../fixtures/protocol/overlay-map-only.json"
         ))?;
         for step in fixture
@@ -551,6 +551,8 @@ mod storage_tests {
             .ok_or("missing fixture steps")?
         {
             let batch = step.get("batch").ok_or("missing fixture batch")?;
+            // Otherwise a batch could be refused for its version, not for its overlay.
+            assert_eq!(batch["version"], crate::PROTOCOL_VERSION);
             assert!(
                 serde_json::from_value::<crate::Batch>(batch.clone()).is_err(),
                 "accepted malformed overlay: {batch}"

@@ -1,5 +1,6 @@
 import { isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import {
   type ListProps,
   IndexedList as PublicIndexedList,
@@ -14,7 +15,7 @@ import {
   sectionMetadata,
   sectionSource,
 } from "./section-list.js";
-import { expectGolden, runtime } from "./section-list.test-helper.js";
+import { runtime } from "./section-list.test-helper.js";
 
 function declaration(boundary: ReactNode): ReactNode {
   if (!isValidElement<Parameters<typeof renderIndexedList>[0]>(boundary))

@@ -9,9 +9,9 @@ import ts from "typescript";
 // invariants 4 and 5) and tansy-gpui's list math names neither, large files may
 // only shrink, tansy-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
-// every integration test crate root is `#![cfg(test)]`, and copied test helpers
-// stay visible. Every check is a pure function over a `Repo`, so the tests can
-// feed it small in-memory trees.
+// every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
+// version, and copied test helpers stay visible. Every check is a pure function over
+// a `Repo`, so the tests can feed it small in-memory trees.
 
 /**
  * @typedef {{ paths: string[], read: (path: string) => string }} Repo
@@ -1059,6 +1059,87 @@ export function checkTestCrateRoots(repo) {
 }
 
 // ---------------------------------------------------------------------------
+// E6: a protocol bump rewrites only the fixtures that test versions. The loaders give
+// every other batch the current version (fixtures/protocol/README.md "Versions").
+
+/**
+ * How many `version` members each fixture that tests versions states. A count, not a
+ * free pass: an ordinary batch in these files carries no version either.
+ */
+export const FIXTURE_VERSIONS = {
+  // Each holds one batch at an old version that apply refuses with the `version` error.
+  "fixtures/protocol/stepper.json": 1,
+  "fixtures/protocol/style-boundaries.json": 1,
+  "fixtures/protocol/table.json": 1,
+  // Startup messages, whose decoding checks the version, and Acknowledgements: the
+  // loaders fill in batches only.
+  "fixtures/protocol/host-api.json": 9,
+  "fixtures/protocol/root-map-only.json": 3,
+  "fixtures/protocol/startup.json": 2,
+};
+
+const FIXTURE = /^fixtures\/.+\.json$/;
+
+/** The path (`steps[0].batch`) of every object inside `value` that has a `version` member. */
+function versionedObjects(value, path = "") {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry, index) =>
+      versionedObjects(entry, `${path}[${index}]`),
+    );
+  }
+  if (typeof value !== "object" || value === null) return [];
+  const found = Object.hasOwn(value, "version") ? [path || "the root"] : [];
+  for (const [key, entry] of Object.entries(value)) {
+    found.push(
+      ...versionedObjects(entry, path === "" ? key : `${path}.${key}`),
+    );
+  }
+  return found;
+}
+
+/** A fixture states no `version`, except the counted ones in FIXTURE_VERSIONS. */
+export function checkFixtureVersions(repo) {
+  const result = {
+    name: "fixture versions",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const allowed = new Map(Object.entries(FIXTURE_VERSIONS));
+  const files = repo.paths.filter((path) => FIXTURE.test(path));
+  for (const path of files) {
+    let fixture;
+    try {
+      fixture = JSON.parse(repo.read(path));
+    } catch (error) {
+      result.errors.push(`${path}: not JSON: ${error.message}`);
+      continue;
+    }
+    const found = versionedObjects(fixture);
+    const expected = allowed.get(path) ?? 0;
+    if (found.length > expected) {
+      const shown = found.length > 4 ? [...found.slice(0, 3), "…"] : found;
+      result.errors.push(
+        `${path}: version members: ${found.length} (${shown.join(", ")}), but FIXTURE_VERSIONS in scripts/check-repo.mjs allows ${expected}; remove the version, the fixture loaders add the current one`,
+      );
+    } else if (found.length < expected) {
+      result.errors.push(
+        `${path}: version members: ${found.length}, but FIXTURE_VERSIONS in scripts/check-repo.mjs lists ${expected}; lower or remove its entry`,
+      );
+    }
+  }
+  for (const path of allowed.keys()) {
+    if (!files.includes(path)) {
+      result.errors.push(
+        `${path}: missing; update FIXTURE_VERSIONS in scripts/check-repo.mjs if the fixture moved`,
+      );
+    }
+  }
+  result.summary = `${files.length} fixtures, ${allowed.size} test versions`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // E7′: the same helper copied into several test files.
 
 function rustFunctions(text) {
@@ -1287,6 +1368,7 @@ export const CHECKS = [
   checkFileSizes,
   checkTestHooks,
   checkTestCrateRoots,
+  checkFixtureVersions,
   checkDuplicateHelpers,
   countStageTags,
 ];

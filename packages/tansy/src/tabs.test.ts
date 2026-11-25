@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -295,16 +295,5 @@ test("golden tabs-switch", () => {
   runtime.page({});
   expect(runtime.batches).toHaveLength(3);
   expect(runtime.errors).toEqual([]);
-  const golden = {
-    scenario: "tabs-switch",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/tabs-switch.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("tabs-switch", runtime.batches);
 });

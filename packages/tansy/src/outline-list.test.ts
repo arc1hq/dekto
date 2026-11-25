@@ -1,6 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type {
   Batch,
   Disclosure,
@@ -936,18 +936,7 @@ test("golden: outline-list mount, expand and collapse", () => {
   const runtime = realm();
   goldenScenario(runtime);
   expect(runtime.batches).toHaveLength(3);
-  const golden = {
-    scenario: "outline-list",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/outline-list.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("outline-list", runtime.batches);
 });
 
 test("100k descendant collapse remaps selection in one bounded commit", () => {

@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Event, Op, Props, SplitPaneSnapshot } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -895,16 +895,5 @@ test("golden split-view", () => {
   runtime.render(spec(true, 160));
   expect(runtime.batches).toHaveLength(4);
   expect(runtime.errors).toEqual([]);
-  const golden = {
-    scenario: "split-view",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/split-view.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("split-view", runtime.batches);
 });

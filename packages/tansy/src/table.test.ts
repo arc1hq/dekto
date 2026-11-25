@@ -1,10 +1,10 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event, Op, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { nextSortDescriptors, type SortDescriptor } from "./table.js";
@@ -1153,28 +1153,13 @@ function goldenScenario(runtime: Runtime) {
   runtime.command((handle) => handle.setColumnWidth("date", 160));
 }
 
-function golden(name: string, runtime: Runtime, from: number, to?: number) {
-  const contents = {
-    scenario: name,
-    roots: [0],
-    batches: runtime.batches.slice(from, to),
-  };
-  const path = new URL(
-    `../../../fixtures/reconciler/${name}.json`,
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(contents, null, 2)}\n`);
-  expect(contents).toEqual(JSON.parse(readFileSync(path, "utf8")));
-}
-
 test("golden: table-mount and table-sort-resize", () => {
   const runtime = realm();
   goldenScenario(runtime);
   expect(runtime.batches).toHaveLength(4);
-  golden("table-mount", runtime, 0, 1);
+  expectGolden("table-mount", runtime.batches.slice(0, 1));
   // A session file must start from an empty tree, so it repeats the mount.
-  golden("table-sort-resize", runtime, 0);
+  expectGolden("table-sort-resize", runtime.batches);
   expect(runtime.errors).toEqual([]);
 });
 

@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { PickerProps } from "./picker.js";
 import type { Batch, Event, Modifiers, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -647,18 +647,9 @@ test.each(["controlled", "stableControlled"] as const)(
       child: layer.id,
     });
     expect(runtime.errors).toEqual([]);
-    const golden = {
-      scenario: "picker-open-choose",
-      roots: [0],
-      batches: runtime.batches,
-    };
-    const path = new URL(
-      "../../../fixtures/reconciler/picker-open-choose.json",
-      import.meta.url,
-    );
-    if (process.env.TANSY_UPDATE_GOLDENS === "1" && variant === "controlled")
-      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+    expectGolden("picker-open-choose", runtime.batches, {
+      update: variant === "controlled",
+    });
   },
 );
 

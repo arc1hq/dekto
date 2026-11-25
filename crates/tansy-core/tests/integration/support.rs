@@ -2,6 +2,8 @@
 //! version, typed or decoded from the wire.
 use tansy_core::{Batch, NodeId, Op, PROTOCOL_VERSION};
 
+pub mod fixture;
+
 /// The node id `value`. Panics if `value` is not a valid id, which is a broken fixture.
 pub fn id(value: u64) -> NodeId {
     NodeId::new(value).unwrap()

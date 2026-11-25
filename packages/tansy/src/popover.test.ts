@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
@@ -897,15 +897,3 @@ test("golden popover-nested-open", () => {
   expect(runtime.errors).toEqual([]);
   expectGolden("popover-nested-open", runtime.batches);
 });
-
-/** Compares `batches` with the reconciler golden `name`, written only on request. */
-function expectGolden(name: string, batches: Batch[]): void {
-  const golden = { scenario: name, roots: [0], batches };
-  const path = new URL(
-    `../../../fixtures/reconciler/${name}.json`,
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
-}

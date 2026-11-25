@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import { expectGolden, readFixture } from "./fixture.test-helper.js";
 import type { Batch, Event, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { clampStepper } from "./shadow-tree.js";
@@ -584,11 +585,8 @@ interface ProtocolStep {
 }
 
 test("JS requests and reply handling replay the shared stepper protocol fixture", () => {
-  const fixture: { steps: ProtocolStep[] } = JSON.parse(
-    readFileSync(
-      new URL("../../../fixtures/protocol/stepper.json", import.meta.url),
-      "utf8",
-    ),
+  const fixture = readFixture<{ steps: ProtocolStep[] }>(
+    "protocol/stepper.json",
   );
   const step = (match: (op: Op) => boolean) => {
     const found = fixture.steps.find(
@@ -665,14 +663,7 @@ test("golden stepper", () => {
   runtime.render("stepper", { ...LABEL, value: 8, maximumValue: 9 });
   runtime.render("stepper", {}, "unmount");
   expect(runtime.batches).toHaveLength(4);
-  const golden = { scenario: "stepper", roots: [0], batches: runtime.batches };
-  const path = new URL(
-    "../../../fixtures/reconciler/stepper.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("stepper", runtime.batches);
   expect(runtime.errors).toEqual([]);
 });
 

@@ -47,6 +47,12 @@ mod tree;
 
 mod values;
 
+// The integration tests' fixture loader. Gated here because tansy-js, which compiles the
+// same file, has no `serde` feature.
+#[cfg(all(test, feature = "serde"))]
+#[path = "../tests/integration/support/fixture.rs"]
+mod fixture;
+
 pub use accessibility::*;
 
 pub use alert::*;

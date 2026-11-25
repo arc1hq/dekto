@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::fixture;
 use tansy_core::SliderReply;
 
 #[test]
@@ -10,7 +11,7 @@ fn shared_fixture_outcomes() {
         if path.extension().is_none_or(|value| value != "json") {
             continue;
         }
-        let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let fixture = fixture::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut tree = Tree::new();
         if let Some(value) = fixture.get("startup") {
             let value: Startup = serde_json::from_value(value.clone()).unwrap();

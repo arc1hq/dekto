@@ -17,8 +17,8 @@
     "crates/tansy-js/src/decode.rs": 4509,
     "crates/tansy-js/src/tests/decode.rs": 2437,
     "packages/tansy/src/controls.test.ts": 2783,
-    "packages/tansy/src/date-calendar.test.ts": 2067,
-    "packages/tansy/src/renderer.test.ts": 3853
+    "packages/tansy/src/date-calendar.test.ts": 2045,
+    "packages/tansy/src/renderer.test.ts": 3847
   },
   "duplicates": [],
   "notStageIds": [

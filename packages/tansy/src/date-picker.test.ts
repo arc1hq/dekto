@@ -1,4 +1,3 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import {
@@ -7,6 +6,7 @@ import {
   measure,
 } from "./bundle.test-helper.js";
 import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Event, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -432,18 +432,7 @@ test("golden date-picker", () => {
   });
   runtime.render("picker", {}, "unmount");
   expect(runtime.batches).toHaveLength(4);
-  const golden = {
-    scenario: "date-picker",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/date-picker.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("date-picker", runtime.batches);
   expect(runtime.errors).toEqual([]);
 });
 

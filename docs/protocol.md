@@ -3549,7 +3549,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ## Versions
 
-- Every wire change increments the version and updates both mirrors, schema, spec and fixtures. No implicit negotiation/fallback.
+- Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
 - Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3.

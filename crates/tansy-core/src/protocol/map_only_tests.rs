@@ -13,11 +13,16 @@ fn entries<'a>(fixture: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> 
 
 #[test]
 fn struct_shaped_values_require_maps() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture: Value = serde_json::from_str(include_str!(
+    let fixture = crate::fixture::parse(include_str!(
         "../../../../fixtures/protocol/struct-map-only.json"
     ))?;
     for step in entries(&fixture, "steps")? {
         let batch = step.get("batch").ok_or("missing fixture batch")?;
+        // Otherwise a batch could be refused for its version, not for its shape.
+        assert!(
+            batch.is_array() || batch["version"] == crate::PROTOCOL_VERSION,
+            "not at the current version: {batch}"
+        );
         assert!(
             serde_json::from_value::<super::Batch>(batch.clone()).is_err(),
             "accepted array for an object: {batch}"

@@ -1,12 +1,9 @@
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import { governingStickyRow, stickyBoundaries } from "./list.js";
 import type { ListRowMetadata } from "./protocol.js";
 import { type Section, sectionIndex, sectionMetadata } from "./section-list.js";
-import {
-  expectGolden,
-  mountedRuns,
-  runtime,
-} from "./section-list.test-helper.js";
+import { mountedRuns, runtime } from "./section-list.test-helper.js";
 
 // Headers and items only: a header at 0, 5 and 10, items between, 15 rows.
 const plain = {

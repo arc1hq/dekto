@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { Plugin } from "esbuild";
 import { expect, test } from "vitest";
 import {
@@ -6,6 +6,7 @@ import {
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, EnvironmentSnapshot, Event, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -359,14 +360,7 @@ test("toolbar reconciler golden", () => {
     { label: "Bold", disabled: true },
   );
   expect(runtime.errors).toEqual([]);
-  const golden = { scenario: "toolbar", roots: [0], batches: runtime.batches };
-  const path = new URL(
-    "../../../fixtures/reconciler/toolbar.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("toolbar", runtime.batches);
 });
 
 test("toolbar forced bundle stays within its gzip budget, leaves 0 B when unused, and imports no new runtime dependency", async () => {

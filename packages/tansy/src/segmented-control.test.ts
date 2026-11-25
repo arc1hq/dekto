@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -473,16 +473,5 @@ test("segmented-control reconciler golden", () => {
   });
   expect(runtime.errors).toEqual([]);
   expect(runtime.batches).toHaveLength(2);
-  const golden = {
-    scenario: "segmented-control",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/segmented-control.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  expectGolden("segmented-control", runtime.batches);
 });

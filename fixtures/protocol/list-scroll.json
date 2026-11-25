@@ -3,7 +3,6 @@
   "steps": [
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -123,7 +122,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -202,7 +200,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -282,7 +279,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -363,7 +359,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -444,7 +439,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -524,7 +518,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -603,7 +596,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -682,7 +674,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -761,7 +752,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -854,7 +844,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "list_rows",
@@ -940,7 +929,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -952,7 +940,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -966,7 +953,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -980,7 +966,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -994,7 +979,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1007,7 +991,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1020,7 +1003,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1033,7 +1015,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1047,7 +1028,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1061,7 +1041,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1074,7 +1053,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1087,7 +1065,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1100,7 +1077,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1113,7 +1089,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1126,7 +1101,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1140,7 +1114,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1154,7 +1127,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1167,7 +1139,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1180,7 +1151,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1193,7 +1163,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1207,7 +1176,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1220,7 +1188,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1234,7 +1201,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1248,7 +1214,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1261,7 +1226,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1274,7 +1238,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1288,14 +1251,12 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [null]
       },
       "decode_error": true
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1315,7 +1276,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1340,7 +1300,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1359,7 +1318,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1378,7 +1336,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1397,7 +1354,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -1423,7 +1379,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -1451,7 +1406,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1477,7 +1431,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1500,7 +1453,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "create",
@@ -1530,7 +1482,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",
@@ -1554,7 +1505,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "patch",
@@ -1584,7 +1534,6 @@
     },
     {
       "batch": {
-        "version": 53,
         "ops": [
           {
             "op": "scroll_list",

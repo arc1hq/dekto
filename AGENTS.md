@@ -64,10 +64,11 @@ The bar is strict. Work that does not meet it is sent back.
   docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
   `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), a 2,000-line
   file-size ratchet, a ratchet on tansy-gpui's production test hooks (`#[cfg(test)]`
-  attributes and `test_count!` call sites, each under its own ceiling) and `#![cfg(test)]`
-  on every `tests/*.rs` crate root. Its allowlist, `scripts/check-repo.allow.json`, may only
-  shrink; only the manager raises an entry. It also reports test helpers copied between
-  test files (report-only).
+  attributes and `test_count!` call sites, each under its own ceiling), `#![cfg(test)]` on
+  every `tests/*.rs` crate root, and that fixtures state no protocol version except the
+  counted version-test files (`FIXTURE_VERSIONS`). Its allowlist,
+  `scripts/check-repo.allow.json`, may only shrink; only the manager raises an entry. It
+  also reports test helpers copied between test files (report-only).
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. Builds take their
   flags from `.cargo/config.toml` (64-byte function alignment,
   [PF-5](docs/decisions/PF-5.md)); never set `RUSTFLAGS`, which replaces them. `cargo fmt`. Clippy
@@ -117,8 +118,10 @@ The bar is strict. Work that does not meet it is sent back.
   synchronisation, no reliance on wall-clock timing.
   - Reuse the shared harnesses instead of copying helpers: `TestWindow`
     (`crates/tansy-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
-    session, `crates/tansy-core/tests/integration/support.rs`, and `createRealm`
-    (`packages/tansy/src/realm.test-helper.ts`).
+    session, `crates/tansy-core/tests/integration/support.rs`, `createRealm`
+    (`packages/tansy/src/realm.test-helper.ts`), and for fixtures, whose batches state no
+    version, `fixture::parse` (`crates/tansy-core/tests/integration/support/fixture.rs`)
+    and `readFixture` / `expectGolden` (`packages/tansy/src/fixture.test-helper.ts`).
   - tansy-gpui production code reaches its tests through one-line hooks: work counters
     through `test_count!`, oracle bodies in `<module>/oracle_tests.rs`, and test-only
     accessors in `debug_tests.rs` that return named-field structs

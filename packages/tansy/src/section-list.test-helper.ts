@@ -1,7 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
-import { expect } from "vitest";
 import type { Host } from "./host.js";
 import {
   type Batch,
@@ -181,16 +179,4 @@ export function runtime() {
 export function mountedRuns(batch: Batch | undefined) {
   const rows = batch?.ops.find((op) => op.op === "list_rows");
   return rows?.op === "list_rows" ? rows.mounted : undefined;
-}
-
-/** Compares batches with a reconciler golden, rewriting it on request. */
-export function expectGolden(name: string, batches: readonly Batch[]): void {
-  const golden = { scenario: name, roots: [0], batches };
-  const path = new URL(
-    `../../../fixtures/reconciler/${name}.json`,
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 }

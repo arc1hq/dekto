@@ -104,8 +104,7 @@
             "op": "append",
             "parent": 0
           }
-        ],
-        "version": 53
+        ]
       },
       "tree": [
         {
@@ -280,8 +279,7 @@
               "layer": "keep"
             }
           }
-        ],
-        "version": 53
+        ]
       },
       "tree": [
         {
@@ -422,8 +420,7 @@
               "layer": "reset"
             }
           }
-        ],
-        "version": 53
+        ]
       },
       "tree": [
         {
@@ -561,8 +558,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -586,8 +582,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -611,8 +606,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -636,8 +630,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -661,8 +654,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -686,8 +678,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -711,8 +702,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -736,8 +726,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -761,8 +750,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -786,8 +774,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -811,8 +798,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -836,8 +822,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -861,8 +846,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -888,8 +872,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -912,8 +895,7 @@
               }
             }
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -936,8 +918,7 @@
               }
             }
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -960,8 +941,7 @@
               }
             }
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -984,8 +964,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     },
@@ -1005,8 +984,7 @@
             },
             "op": "create"
           }
-        ],
-        "version": 53
+        ]
       },
       "decode_error": true
     }

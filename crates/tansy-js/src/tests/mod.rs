@@ -1,5 +1,6 @@
 use super::*;
 use std::error::Error as StdError;
+use tansy_core::PROTOCOL_VERSION;
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
@@ -179,6 +180,9 @@ fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
     }
     Ok(String::from_utf8(bundle.stdout)?)
 }
+
+#[path = "../../../tansy-core/tests/integration/support/fixture.rs"]
+mod fixture;
 
 mod decode;
 mod delivery;

@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { expectGolden } from "./fixture.test-helper.js";
 import type { Host, ServiceHost } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
@@ -519,14 +519,7 @@ function scenario(
   test(`golden ${name}`, () => {
     const runtime = realm();
     run(runtime);
-    const golden = { scenario: name, roots: [0], batches: runtime.batches };
-    const path = new URL(
-      `../../../fixtures/reconciler/${name}.json`,
-      import.meta.url,
-    );
-    if (process.env.TANSY_UPDATE_GOLDENS === "1")
-      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+    expectGolden(name, runtime.batches);
   });
 }
 

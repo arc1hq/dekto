@@ -1,4 +1,5 @@
 //! Applies the exact batches emitted by the pinned React reconciler.
+use crate::support::fixture;
 use std::{error::Error, fs, path::Path};
 use tansy_core::{Batch, NodeId, Tree};
 
@@ -18,7 +19,8 @@ fn reconciler_goldens_apply() -> Result<(), Box<dyn Error>> {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        let fixture: GoldenSession = serde_json::from_slice(&fs::read(&path)?)?;
+        let fixture: GoldenSession =
+            serde_json::from_value(fixture::parse(&fs::read_to_string(&path)?)?)?;
         let mut tree = Tree::new();
         for root in fixture.roots {
             tree.add_root(root)?;
