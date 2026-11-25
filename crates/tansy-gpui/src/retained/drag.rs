@@ -273,7 +273,7 @@ impl Renderer {
         let source = ReorderSource {
             list,
             row,
-            blocking: self.topmost_blocking,
+            blocking: self.layers.topmost_blocking,
         };
         if self.reorder_from(tree, source).is_some() {
             self.reorder = Some(Box::new(ReorderSession::Armed {
@@ -285,7 +285,7 @@ impl Renderer {
 
     /// The source's logical index while the gesture may go on, else `None`.
     fn reorder_from(&self, tree: &Tree, source: ReorderSource) -> Option<u32> {
-        if self.focus.inactive || self.topmost_blocking != source.blocking {
+        if self.focus.inactive || self.layers.topmost_blocking != source.blocking {
             return None;
         }
         let config = tree

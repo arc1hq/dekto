@@ -242,7 +242,7 @@ The protocol's paint order (a root's ordinary children in child order, then its 
 in child order, later layers on top) is produced at commit.
 `Renderer::order_root_layers` moves the root's layer slots, in child order, to the end
 of the root's painted child slot list (Taffy keeps core order) and records the tail as
-`root_layers`, one `paint::RootLayer` per layer (its slot, and whether it is a popover
+`layers.root` (`popover::Layers`), one `paint::RootLayer` per layer (its slot, and whether it is a popover
 or sheet that `place_layer` places, or a modal that enters like a child).
 
 It runs whenever the root's child slot list is rebuilt: every commit that changes the

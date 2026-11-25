@@ -391,30 +391,14 @@ pub(crate) struct Renderer {
     nodes: Nodes,
     layout: LayoutTree,
     root: Slot,
-    /// Root layer count and last committed open state, independent of visibility.
-    layers: HashMap<NodeId, bool>,
-    /// Last shown open layer in root child order, refreshed only by relevant commits.
-    topmost_blocking: Option<NodeId>,
-    /// Scope represented by the last completed paint, independent of later commits.
-    painted_blocking: Option<NodeId>,
+    /// The root's popover, modal and sheet layers: their committed state and order, the
+    /// blocking scope and the openings awaiting their first drawn frame.
+    layers: popover::Layers,
     pointer_consumed: bool,
     /// A press that claimed a window move, until its move, release or disarm.
     window_drag: Option<window_drag::DragArm>,
-    /// Root child order of popover layers, rebuilt only on relevant commits.
-    layer_order: HashMap<NodeId, usize>,
-    /// The root's painted layers in child order: the tail of the root's child slot list,
-    /// rebuilt whenever that list is. Empty exactly when the root paints no layer, so a
-    /// frame without layers tests only that.
-    root_layers: Vec<paint::RootLayer>,
-    popovers: HashMap<NodeId, popover::State>,
-    /// Root order, rebuilt on commits; empty windows add no press ancestry work.
-    passive_popovers: Vec<NodeId>,
     /// The focused combobox link, its declared buttons and the paths that revalidate it.
     comboboxes: combobox::Comboboxes,
-    /// Rooted sheet layers and the window size their caps were converted for.
-    sheets: sheet::Sheets,
-    /// Openings awaiting their first drawn frame, in commit/root order.
-    pending_show: Vec<NodeId>,
     /// Nodes whose Taffy style must be converted at the next frame, which knows the scale.
     restyle: Vec<Ticket>,
     /// Scale the stored Taffy styles were converted at; `None` before the first frame.
@@ -492,18 +476,10 @@ impl Renderer {
             nodes,
             layout,
             root: root_slot,
-            layers: HashMap::new(),
-            topmost_blocking: None,
-            painted_blocking: None,
+            layers: popover::Layers::default(),
             pointer_consumed: false,
             window_drag: None,
-            layer_order: HashMap::new(),
-            root_layers: Vec::new(),
-            popovers: HashMap::new(),
-            passive_popovers: Vec::new(),
             comboboxes: combobox::Comboboxes::default(),
-            sheets: sheet::Sheets::default(),
-            pending_show: Vec::new(),
             restyle: Vec::new(),
             scale: None,
             frame: 0,
@@ -614,13 +590,13 @@ impl Renderer {
 
     /// Root-only declarations bound this scan to root children once per relevant commit.
     fn refresh_layers(&mut self, tree: &Tree) {
-        let previous_modal = self.topmost_blocking;
-        let previous = std::mem::take(&mut self.layers);
-        let previous_popovers = std::mem::take(&mut self.popovers);
-        self.topmost_blocking = None;
-        self.layer_order.clear();
-        self.passive_popovers.clear();
-        self.sheets.clear();
+        let previous_modal = self.layers.topmost_blocking;
+        let previous = std::mem::take(&mut self.layers.open);
+        let previous_popovers = std::mem::take(&mut self.layers.popovers);
+        self.layers.topmost_blocking = None;
+        self.layers.order.clear();
+        self.layers.passive.clear();
+        self.layers.sheets.clear();
         for (order, child) in live(tree, self.nodes.get(self.root).id)
             .children()
             .enumerate()
@@ -628,7 +604,7 @@ impl Renderer {
             if props(child).is_some_and(|props| {
                 matches!(props.layer.as_deref(), Some(tansy_core::Layer::Popover(_)))
             }) {
-                self.layer_order.insert(child.id(), order);
+                self.layers.order.insert(child.id(), order);
             }
         }
         for child in live(tree, self.nodes.get(self.root).id).children() {
@@ -656,12 +632,12 @@ impl Renderer {
                 let state =
                     popover::State::new(*declaration, valid, previous_popovers.get(&child.id()));
                 let drawn = valid && !props.hidden && !state.dismissed;
-                self.popovers.insert(child.id(), state);
-                self.layers.insert(child.id(), true);
+                self.layers.popovers.insert(child.id(), state);
+                self.layers.open.insert(child.id(), true);
                 if declaration.navigation == tansy_core::PopoverNavigation::None {
-                    self.passive_popovers.push(child.id());
+                    self.layers.passive.push(child.id());
                 } else if drawn {
-                    self.topmost_blocking = Some(child.id());
+                    self.layers.topmost_blocking = Some(child.id());
                 }
                 continue;
             }
@@ -670,7 +646,7 @@ impl Renderer {
                     (modal.open, self.animation.refresh_modal(child.id(), *modal))
                 }
                 Some(tansy_core::Layer::Sheet(sheet)) => {
-                    self.sheets.insert(child.id());
+                    self.layers.sheets.insert(child.id());
                     (
                         sheet.open,
                         self.animation.refresh_sheet(child.id(), sheet.open),
@@ -678,15 +654,15 @@ impl Renderer {
                 }
                 _ => continue,
             };
-            self.layers.insert(child.id(), open);
+            self.layers.open.insert(child.id(), open);
             if open && !props.hidden {
-                self.topmost_blocking = Some(child.id());
+                self.layers.topmost_blocking = Some(child.id());
             }
             if open
                 && (previous.get(&child.id()) != Some(&true)
                     || previous_popovers.contains_key(&child.id()))
             {
-                self.pending_show.push(child.id());
+                self.layers.pending_show.push(child.id());
             }
             if dismissed {
                 self.focus.post(tansy_core::Event {
@@ -695,22 +671,24 @@ impl Renderer {
                 });
             }
         }
-        if self.popovers.is_empty() {
-            self.animation.retain_modals(&self.layers);
+        if self.layers.popovers.is_empty() {
+            self.animation.retain_modals(&self.layers.open);
         } else {
             // A declaration can change variants without changing node identity.
             let modals = self
                 .layers
+                .open
                 .iter()
-                .filter(|(id, _)| !self.popovers.contains_key(id))
+                .filter(|(id, _)| !self.layers.popovers.contains_key(id))
                 .map(|(id, open)| (*id, *open))
                 .collect();
             self.animation.retain_modals(&modals);
         }
-        self.a11y_dirty |= previous_modal != self.topmost_blocking;
+        self.a11y_dirty |= previous_modal != self.layers.topmost_blocking;
         self.prepare_modal_focus(tree, previous_modal);
-        self.pending_show
-            .retain(|id| self.layers.get(id) == Some(&true) && !self.popovers.contains_key(id));
+        self.layers.pending_show.retain(|id| {
+            self.layers.open.get(id) == Some(&true) && !self.layers.popovers.contains_key(id)
+        });
     }
 
     /// Takes the consumed-down marker so its matching release cannot activate.
@@ -731,9 +709,10 @@ impl Renderer {
         live(tree, self.nodes.get(self.root).id)
             .children()
             .rev()
-            .take_while(|child| Some(child.id()) != self.topmost_blocking)
+            .take_while(|child| Some(child.id()) != self.layers.topmost_blocking)
             .any(|child| {
-                self.popovers
+                self.layers
+                    .popovers
                     .get(&child.id())
                     .is_some_and(|state| state.passive() && state.valid && !state.dismissed)
                     && focus::descendant_of(node, child.id())
@@ -753,15 +732,19 @@ impl Renderer {
         position: gpui::Point<gpui::Pixels>,
     ) -> Option<LayerPress> {
         self.passive_outside_press(position);
-        if self.topmost_blocking.is_some() && self.topmost_blocking != self.painted_blocking {
+        if self.layers.topmost_blocking.is_some()
+            && self.layers.topmost_blocking != self.layers.painted_blocking
+        {
             self.pointer_consumed = true;
             return Some(LayerPress::Absorbed);
         }
-        if self.popovers.is_empty() {
+        if self.layers.popovers.is_empty() {
             return None;
         }
         match self.hits.popover_press(position) {
-            Some(hit::PopoverPress::Dismiss(node)) if self.topmost_blocking == Some(node) => {
+            Some(hit::PopoverPress::Dismiss(node))
+                if self.layers.topmost_blocking == Some(node) =>
+            {
                 self.focus.post(tansy_core::Event {
                     node,
                     kind: tansy_core::EventKind::RequestClose,
@@ -787,9 +770,9 @@ impl Renderer {
     /// popover alone never makes it `true`. A GPUI-side read of committed layer state
     /// and the motion clock's deadlines, with no JS: O(root layers).
     pub(crate) fn sheet_presented(&self, tree: &Tree) -> bool {
-        !self.sheets.is_empty()
-            && self.layers.iter().any(|(&id, &open)| {
-                self.sheets.contains(id)
+        !self.layers.sheets.is_empty()
+            && self.layers.open.iter().any(|(&id, &open)| {
+                self.layers.sheets.contains(id)
                     && (open || self.animation.closing(id))
                     && props(live(tree, id)).is_some_and(|props| !props.hidden)
             })
@@ -836,11 +819,11 @@ impl Renderer {
                     && (live(tree, change.id)
                         .parent()
                         .is_some_and(|parent| parent.id() == root_id)
-                        || self.layers.contains_key(&change.id)))
+                        || self.layers.open.contains_key(&change.id)))
         }) {
             self.refresh_layers(tree);
             self.queue_resync(self.root, pending);
-        } else if !self.popovers.is_empty()
+        } else if !self.layers.popovers.is_empty()
             && (!changes.destroyed.is_empty()
                 || changes
                     .live
@@ -1539,27 +1522,27 @@ impl Renderer {
 
     /// Moves the root's layers, in child order, behind its ordinary children in the
     /// painted slot list `visible`, and records them with their visit kind in
-    /// `root_layers`; Taffy keeps core child order. Every change to the root's children
+    /// `layers.root`; Taffy keeps core child order. Every change to the root's children
     /// or to its set or kinds of layers resyncs the root (`prepare_layers`), so this runs
     /// at each such commit, after `refresh_layers`, and a frame only splits the tail off.
     fn order_root_layers(&mut self, visible: &mut Vec<Slot>) {
-        self.root_layers.clear();
-        if self.layers.is_empty() {
+        self.layers.root.clear();
+        if self.layers.open.is_empty() {
             return;
         }
-        let mut layers = std::mem::take(&mut self.root_layers);
+        let mut layers = std::mem::take(&mut self.layers.root);
         visible.retain(|&slot| {
             self.counters.layer_order_reads += 1;
             let id = self.nodes.get(slot).id;
-            if !self.layers.contains_key(&id) {
+            if !self.layers.open.contains_key(&id) {
                 return true;
             }
-            let placed = self.popovers.contains_key(&id) || self.sheets.contains(id);
+            let placed = self.layers.popovers.contains_key(&id) || self.layers.sheets.contains(id);
             layers.push(paint::RootLayer::new(slot, placed));
             false
         });
         visible.extend(layers.iter().map(|layer| layer.slot()));
-        self.root_layers = layers;
+        self.layers.root = layers;
     }
 
     /// Frees derived state whose children, if any, were already detached. A scroll
@@ -1916,7 +1899,7 @@ impl Renderer {
             match props(node).and_then(|props| props.layer.as_deref()) {
                 Some(tansy_core::Layer::Modal(_)) => layout::layer_style(&mut style),
                 Some(tansy_core::Layer::Popover(_)) => {
-                    let popover = self.popovers.get(&id);
+                    let popover = self.layers.popovers.get(&id);
                     layout::popover_style(
                         &mut style,
                         popover.map_or(gpui::Size::default(), |state| state.window),
@@ -1924,7 +1907,7 @@ impl Renderer {
                     );
                 }
                 Some(tansy_core::Layer::Sheet(_)) => {
-                    layout::sheet_style(&mut style, self.sheets.window(), scale);
+                    layout::sheet_style(&mut style, self.layers.sheets.window(), scale);
                 }
                 None => {}
             }

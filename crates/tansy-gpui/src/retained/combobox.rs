@@ -121,7 +121,8 @@ impl Renderer {
             }
         }
         let anchor = self.comboboxes.path.iter().find_map(|id| {
-            self.popovers
+            self.layers
+                .popovers
                 .get(id)
                 .filter(|state| state.passive())
                 .and_then(|state| match state.declaration.anchor {
@@ -163,7 +164,7 @@ impl Renderer {
         for _ in 0..256 {
             let parent = node.parent()?;
             if parent.id() == self.nodes.get(self.root).id {
-                let state = self.popovers.get(&node.id())?;
+                let state = self.layers.popovers.get(&node.id())?;
                 return (state.passive() && state.valid && !state.dismissed).then_some(Resolved {
                     input,
                     list,
@@ -219,7 +220,8 @@ impl Renderer {
     /// A cached identity can outlive a native outside press or deactivation.
     pub(super) fn combobox_shown(&self) -> Option<Resolved> {
         self.comboboxes.link.filter(|popup| {
-            self.popovers
+            self.layers
+                .popovers
                 .get(&popup.popover)
                 .is_some_and(|state| state.valid && !state.dismissed)
         })
@@ -246,7 +248,7 @@ impl Renderer {
                 previous,
                 "the popup belongs to the old focus target"
             );
-            if self.popovers.contains_key(&popup.popover) {
+            if self.layers.popovers.contains_key(&popup.popover) {
                 self.dismiss_passive(popup.popover);
             }
         }

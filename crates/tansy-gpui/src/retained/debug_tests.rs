@@ -57,6 +57,11 @@ impl Renderer {
             .map(list::Restore::visibility_edits)
     }
 
+    /// The committed state of rooted popover `id`; `None` when `id` is not one.
+    pub(super) fn popover_state(&self, id: NodeId) -> Option<&popover::State> {
+        self.layers.popovers.get(&id)
+    }
+
     /// Hit regions registered by the latest frame.
     pub(crate) fn hit_regions(&self) -> usize {
         self.hits.region_count()

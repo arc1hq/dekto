@@ -511,8 +511,7 @@ fn anchor_loss_transitions_post_once_for_each_structural_cause() -> TestResult {
         }
         assert!(
             !renderer
-                .popovers
-                .get(&id(65538))
+                .popover_state(id(65538))
                 .ok_or("popover absent")?
                 .valid,
             "{cause}"
@@ -1554,8 +1553,7 @@ fn menu_type_ahead_space_activates_after_expiry_but_extends_at_boundary() -> Tes
         assert_eq!(renderer.focus.target, focused);
         assert_eq!(
             renderer
-                .popovers
-                .get(&id(70000))
+                .popover_state(id(70000))
                 .map(|state| state.type_ahead.prefix.as_str()),
             Some(expected_prefix)
         );
@@ -1815,7 +1813,7 @@ fn menu_anchor_inside_closed_modal_is_invalid() -> TestResult {
     renderer.apply(&tree, &changes);
     assert!(!renderer.shown(&tree, id(65537)), "anchor is not shown");
     assert_eq!(
-        renderer.topmost_blocking, None,
+        renderer.layers.topmost_blocking, None,
         "a popover anchored inside a closed modal still blocks"
     );
     assert_eq!(
@@ -1828,8 +1826,7 @@ fn menu_anchor_inside_closed_modal_is_invalid() -> TestResult {
     );
     assert!(
         !renderer
-            .popovers
-            .get(&id(70000))
+            .popover_state(id(70000))
             .ok_or("missing popover")?
             .valid
     );
@@ -2426,7 +2423,7 @@ fn menu_anchor_inside_closed_sheet_is_invalid() -> TestResult {
     renderer.apply(&tree, &changes);
     assert!(!renderer.shown(&tree, id(65537)), "anchor is not shown");
     assert_eq!(
-        renderer.topmost_blocking, None,
+        renderer.layers.topmost_blocking, None,
         "a popover anchored inside a closed sheet still blocks"
     );
     assert_eq!(
@@ -2439,8 +2436,7 @@ fn menu_anchor_inside_closed_sheet_is_invalid() -> TestResult {
     );
     assert!(
         !renderer
-            .popovers
-            .get(&id(70000))
+            .popover_state(id(70000))
             .ok_or("missing popover")?
             .valid
     );
@@ -2799,8 +2795,7 @@ fn passive_deactivation_dismisses_once_and_pointer_resolution_keeps_visible_focu
     renderer.window_active(&tree, false);
     assert!(
         renderer
-            .popovers
-            .get(&id(70000))
+            .popover_state(id(70000))
             .ok_or("popover")?
             .dismissed
     );
@@ -2835,8 +2830,7 @@ fn passive_deactivation_skips_a_hidden_layer() -> TestResult {
     renderer.window_active(&tree, false);
     assert!(
         !renderer
-            .popovers
-            .get(&id(70000))
+            .popover_state(id(70000))
             .ok_or("popover")?
             .dismissed
     );

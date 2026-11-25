@@ -973,7 +973,9 @@ impl Snapshot {
     ) {
         let children = &renderer.nodes.get(work.slot).children;
         let root = work.slot == renderer.root;
-        if !root || (renderer.topmost_blocking.is_none() && renderer.popovers.is_empty()) {
+        if !root
+            || (renderer.layers.topmost_blocking.is_none() && renderer.layers.popovers.is_empty())
+        {
             // These links contain only realized nodes, including when there are no layers.
             pending.extend(
                 children
@@ -983,7 +985,7 @@ impl Snapshot {
             );
             return;
         }
-        let start = renderer.topmost_blocking.map_or(0, |topmost| {
+        let start = renderer.layers.topmost_blocking.map_or(0, |topmost| {
             children
                 .iter()
                 .position(|&child| renderer.nodes.get(child).id == topmost)
@@ -992,10 +994,13 @@ impl Snapshot {
                 })
         });
         for &child in children.iter().skip(start).rev() {
-            let layer = renderer.layers.contains_key(&renderer.nodes.get(child).id);
+            let layer = renderer
+                .layers
+                .open
+                .contains_key(&renderer.nodes.get(child).id);
             if layer {
                 self.queue_layer(renderer, child, work, scale, pending);
-            } else if renderer.topmost_blocking.is_none() {
+            } else if renderer.layers.topmost_blocking.is_none() {
                 pending.push(Work::Realized(Realized {
                     slot: child,
                     ..work

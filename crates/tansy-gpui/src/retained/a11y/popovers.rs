@@ -80,11 +80,11 @@ impl Snapshot {
         pending: &mut Vec<Work>,
     ) {
         let id = renderer.nodes.get(slot).id;
-        if renderer.sheets.contains(id) {
+        if renderer.layers.sheets.contains(id) {
             pending.push(Work::Realized(placed_sheet(renderer, slot, work, scale)));
             return;
         }
-        if !renderer.popovers.contains_key(&id) {
+        if !renderer.layers.popovers.contains_key(&id) {
             pending.push(Work::Realized(Realized { slot, ..work }));
             return;
         }
@@ -113,7 +113,7 @@ fn placed_sheet(renderer: &Renderer, slot: Slot, work: Realized, scale: f32) -> 
     let placement = renderer
         .layout
         .placed(renderer.nodes.get(slot).layout, false);
-    let window = renderer.sheets.window();
+    let window = renderer.layers.sheets.window();
     let offset = sheet::place(gpui::size(placement.width, placement.height), window, scale);
     let area = Bounds {
         origin: gpui::point(px(work.origin.x / scale), px(work.origin.y / scale)),

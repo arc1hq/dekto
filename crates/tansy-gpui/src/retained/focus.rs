@@ -282,8 +282,9 @@ impl Renderer {
         }
         if !active
             && let Some(node) = self
+                .layers
                 .topmost_blocking
-                .filter(|node| self.popovers.contains_key(node))
+                .filter(|node| self.layers.popovers.contains_key(node))
         {
             self.focus.post(Event {
                 node,
@@ -315,8 +316,9 @@ impl Renderer {
 
     /// The common no-layer path must not add an ancestor walk to traversal.
     pub(super) fn in_focus_scope(&self, tree: &Tree, id: NodeId) -> bool {
-        self.layers.is_empty()
+        self.layers.open.is_empty()
             || self
+                .layers
                 .topmost_blocking
                 .is_none_or(|modal| tree.get(id).is_some_and(|node| descendant_of(node, modal)))
     }
@@ -330,9 +332,13 @@ impl Renderer {
             .keys()
             .copied()
             .filter(|id| {
-                self.layers.get(id) != Some(&true)
+                self.layers.open.get(id) != Some(&true)
                     || !self.shown(tree, *id)
-                    || self.popovers.get(id).is_some_and(|popover| !popover.valid)
+                    || self
+                        .layers
+                        .popovers
+                        .get(id)
+                        .is_some_and(|popover| !popover.valid)
             })
             .collect();
         let mut closed = HashMap::with_capacity(closing.len());
@@ -352,12 +358,12 @@ impl Renderer {
         for returned in self.focus.returns.values_mut() {
             *returned = resolve_return(*returned, &closed, &mut resolved);
         }
-        if previous == self.topmost_blocking {
+        if previous == self.layers.topmost_blocking {
             return;
         }
         self.focus.traversal = None;
         self.focus.cancel_reveal();
-        let target = if let Some(modal) = self.topmost_blocking {
+        let target = if let Some(modal) = self.layers.topmost_blocking {
             // A newly exposed lower modal inherits the closing scope's return
             // chain, rather than retaining focus inside that closed scope.
             let returned = if previous.is_some_and(|id| !self.focus.returns.contains_key(&id)) {
@@ -405,7 +411,7 @@ impl Renderer {
             return;
         }
         let target = returned.filter(|id| self.eligible(tree, *id)).or_else(|| {
-            let root = tree.get(self.topmost_blocking?)?;
+            let root = tree.get(self.layers.topmost_blocking?)?;
             let mut cursor = root;
             loop {
                 if let Some(target) = self.stop_target(cursor, false) {
@@ -420,8 +426,9 @@ impl Renderer {
         // A sheet's initial text field is an editing destination, like pointer
         // focus on TextInput, even when the opener did not use the keyboard.
         let sheet_input = self
+            .layers
             .topmost_blocking
-            .is_some_and(|id| self.sheets.contains(id))
+            .is_some_and(|id| self.layers.sheets.contains(id))
             && target.and_then(|id| tree.get(id)).is_some_and(|node| {
                 matches!(
                     node.kind(),
@@ -434,8 +441,8 @@ impl Renderer {
 
     /// Only the topmost menu can move the native highlight.
     pub(super) fn menu_scope(&self) -> Option<NodeId> {
-        self.topmost_blocking.filter(|id| {
-            self.popovers.get(id).is_some_and(|state| {
+        self.layers.topmost_blocking.filter(|id| {
+            self.layers.popovers.get(id).is_some_and(|state| {
                 state.declaration.navigation == tansy_core::PopoverNavigation::Menu
             })
         })
@@ -489,6 +496,7 @@ impl Renderer {
             return false;
         }
         let scope = self
+            .layers
             .topmost_blocking
             .unwrap_or(self.nodes.get(self.root).id);
         let mut ancestor = target;
@@ -713,7 +721,7 @@ impl Renderer {
             return false;
         };
         let now = executor.now();
-        let Some(state) = self.popovers.get_mut(&menu) else {
+        let Some(state) = self.layers.popovers.get_mut(&menu) else {
             return false;
         };
         state.type_ahead.expire(now);
@@ -773,7 +781,7 @@ impl Renderer {
     /// match and allocates nothing. The layer itself is not an item, as for arrows.
     fn checked_item(&self, tree: &Tree, menu: NodeId) -> Option<NodeId> {
         let root = super::live(tree, menu);
-        let Some(state) = self.popovers.get(&menu) else {
+        let Some(state) = self.layers.popovers.get(&menu) else {
             unreachable!("`menu_scope` names a registered popover");
         };
         if state.declaration.initial_focus != tansy_core::PopoverInitialFocus::Checked {
@@ -921,7 +929,7 @@ impl Renderer {
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
         // Selectable text and split dividers can explicitly clear focus after the
         // ordinary pointer resolver. A passive press must preserve that responder too.
-        if !self.passive_popovers.is_empty()
+        if !self.layers.passive.is_empty()
             && target.is_none()
             && self.pointer_button_held()
             && !visible
@@ -986,6 +994,7 @@ impl Renderer {
 
     fn tab_from(&mut self, tree: &Tree, reverse: bool, start: Option<NodeId>) {
         let root_id = self
+            .layers
             .topmost_blocking
             .unwrap_or(self.nodes.get(self.root).id);
         let Some(root) = tree.get(root_id) else {
@@ -1402,7 +1411,7 @@ impl Renderer {
             if layer_cancel(name, modifiers)
                 && !repeat
                 && self.reorder.is_none()
-                && let Some(node) = self.topmost_blocking
+                && let Some(node) = self.layers.topmost_blocking
             {
                 self.focus.post(Event {
                     node,

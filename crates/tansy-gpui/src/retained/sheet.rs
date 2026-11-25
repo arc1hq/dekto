@@ -63,11 +63,12 @@ impl Renderer {
             f32::from(bounds.size.width) * scale,
             f32::from(bounds.size.height) * scale,
         );
-        if self.sheets.window == window {
+        if self.layers.sheets.window == window {
             return;
         }
-        self.sheets.window = window;
+        self.layers.sheets.window = window;
         let slots: Vec<_> = self
+            .layers
             .sheets
             .ids
             .iter()

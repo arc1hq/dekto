@@ -107,7 +107,7 @@ nothing more.
 ### Committed scope
 
 The element records the blocking layer each completed paint represented
-(`Renderer::painted_blocking`). When a commit has changed the topmost blocking layer
+(`popover::Layers::painted_blocking`). When a commit has changed the topmost blocking layer
 since the last paint, pointer-down and its release are consumed whole before any other
 handling; no light dismissal is guessed from stale geometry. Surface release also checks
 the current scope, so a background press begun before a popover or modal opened cannot

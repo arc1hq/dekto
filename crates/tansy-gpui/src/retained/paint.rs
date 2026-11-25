@@ -552,7 +552,7 @@ impl Renderer {
             }
         }
         self.animation.request_frame(window, cx);
-        let retry_width = self.popovers.values().any(|state| {
+        let retry_width = self.layers.popovers.values().any(|state| {
             state.valid
                 && state.width.to_bits()
                     != super::popover::anchor_width(state.declaration, &self.nodes).to_bits()
@@ -667,10 +667,10 @@ impl Renderer {
         record(
             &mut Traversal {
                 nodes,
-                popovers: &self.popovers,
-                sheets: &self.sheets,
-                topmost_blocking: self.topmost_blocking,
-                root_layers: &self.root_layers,
+                popovers: &self.layers.popovers,
+                sheets: &self.layers.sheets,
+                topmost_blocking: self.layers.topmost_blocking,
+                root_layers: &self.layers.root,
                 animation,
                 list_indices: &ListPaint {
                     indices: list_indices,
@@ -716,7 +716,7 @@ impl Renderer {
     /// Posts `show` for each pending modal this frame drew and whose entry finished,
     /// and keeps the rest pending.
     fn post_shown(&mut self) {
-        self.pending_show.retain(|id| {
+        self.layers.pending_show.retain(|id| {
             let drawn = self.nodes.slot(*id).is_some_and(|slot| {
                 self.nodes
                     .get(slot)

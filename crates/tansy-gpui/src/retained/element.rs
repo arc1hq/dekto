@@ -125,7 +125,7 @@ impl Element for SurfaceElement {
             if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
                 window.request_animation_frame();
             }
-            renderer.painted_blocking = renderer.topmost_blocking;
+            renderer.layers.painted_blocking = renderer.layers.topmost_blocking;
             renderer.count_a11y_listeners(&targets);
             // The platform text handler exists only while a TextInput is focused. Its
             // element bounds are the field's content box; a field culled this frame
