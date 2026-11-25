@@ -383,22 +383,16 @@ latch of the session that made them, and nothing of a replaced session reaches a
 - `tansy-runner <bundle.js>` exits 1 if its session failed. A `Host` process exits 1 only
   if the process itself could not run.
 
-`tansy-runner --dev` is such a `Host`. Threads of their own read and validate its stdin,
+`tansy-runner --dev` is such a `Host`; its lines are in
+[dev.md](dev.md#line-protocol-1). Threads of their own read and validate its stdin,
 read bundles (the newest load only) and write its stdout, so a CLI that stops reading
 delays neither the main nor a JS thread, and a bundle that never ends delays neither `quit`
 nor the end of stdin.
 
 - The process's stdout carries the protocol's lines only; its file descriptor is duplicated
   and then pointed at stderr, so nothing a library prints gets between them.
-- `console` and `diagnostic` lines, and a session's exceptions after its 16th, are offered:
-  at most 4096 lines and 4 MiB of them wait. Past that they are dropped until half of the
-  room is free, and one `diagnostic` says how many, where they would have been. No other
-  line is dropped, and no session is loaded while over 1 MiB of those wait.
-- A load whose session is not greater than that of the last well-formed load is a
-  `diagnostic`. A load that a newer one supersedes before it is served gets no line.
-- `bye` follows the end of the JS thread. The end waits for the reader as long as it reads,
-  at most 1 s for each write: the one wait of the main thread for the CLI. SIGTERM ends the
-  process without `bye`; closing its stdin is the orderly way.
+- Every queue is bounded: what may be dropped and what never is, the limits, and the one wait
+  of the main thread for the CLI, at the end, are in dev.md.
 
 ## Environment
 

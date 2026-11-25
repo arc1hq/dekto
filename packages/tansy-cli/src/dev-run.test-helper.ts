@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { buildCli } from "../build.js";
@@ -98,6 +98,8 @@ export interface DevRunOptions {
   readonly runner?: string;
   /** Links this repository's `tansy` and its `react` into the app. */
   readonly tansy?: boolean;
+  /** Packages to link into the app, by name; their directories are relative to the app. */
+  readonly links?: Readonly<Record<string, string>>;
 }
 
 /** An app of this repository, whose dependencies a run can link. */
@@ -166,13 +168,13 @@ export class DevRun {
       mkdirSync(dirname(join(app, path)), { recursive: true });
       writeFileSync(join(app, path), text);
     }
-    if (options.tansy === true) {
-      mkdirSync(join(app, "node_modules"), { recursive: true });
+    const links = { ...options.links };
+    if (options.tansy === true)
       for (const name of ["tansy", "react"])
-        symlinkSync(
-          realpathSync(join(COUNTER, name)),
-          join(app, "node_modules", name),
-        );
+        links[name] = realpathSync(join(COUNTER, name));
+    for (const [name, directory] of Object.entries(links)) {
+      mkdirSync(join(app, "node_modules"), { recursive: true });
+      symlinkSync(resolve(app, directory), join(app, "node_modules", name));
     }
     const socketPath = join(root, "runner.sock");
     const server = createServer();

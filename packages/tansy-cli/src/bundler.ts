@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { type BuildOptions, type BuildResult, build, transform } from "esbuild";
 
 // `scripts/bundle.mjs` runs this file without a build step, so it imports no sibling
@@ -13,20 +14,33 @@ export function hostDefines(production: boolean): Record<string, string> {
   };
 }
 
-/** Scope absent-global folding to the pinned dependency sources, preserving app names. */
+/**
+ * Scope absent-global folding to the pinned dependency sources, preserving app names. Frames
+ * in them map to the files as they are on disk.
+ */
 export function hostPlugins(): NonNullable<BuildOptions["plugins"]> {
   return [
     {
       name: "tansy-react-probes",
       setup(builder) {
+        // esbuild asks for every file again on every rebuild, and React changes in none.
+        const folded = new Map<string, { source: string; contents: string }>();
         builder.onLoad(
           {
             filter:
               /[/\\](react|react-reconciler|scheduler)[/\\]cjs[/\\].*\.js$/,
           },
           async ({ path }) => {
-            const result = await transform(await readFile(path, "utf8"), {
+            const source = await readFile(path, "utf8");
+            const known = folded.get(path);
+            if (known?.source === source)
+              return { contents: known.contents, loader: "js" };
+            const { code: contents } = await transform(source, {
               loader: "js",
+              // The output has other lines than the file; esbuild reads this map into its own.
+              // The name is relative to the file's own directory.
+              sourcemap: "inline",
+              sourcefile: basename(path),
               define: {
                 // React/reconciler reportGlobalError: absent window skips ErrorEvent dispatch.
                 window: "undefined",
@@ -42,7 +56,8 @@ export function hostPlugins(): NonNullable<BuildOptions["plugins"]> {
             });
             // Without folding, the Proxy bare realm records each absent-global typeof
             // probe. All branches above match native absence; app identifiers are untouched.
-            return { contents: result.code, loader: "js" };
+            folded.set(path, { source, contents });
+            return { contents, loader: "js" };
           },
         );
       },

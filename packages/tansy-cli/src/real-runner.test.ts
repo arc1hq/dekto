@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -108,6 +108,57 @@ render(<View><Row /></View>);
 
   run.signal("SIGINT");
   expect(await run.ended).toEqual({ code: 130, signal: null });
+});
+
+test("an error in React's own code names React's own lines", async ({
+  skip,
+}) => {
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const run = await DevRun.start(cli, {
+    files: {
+      [ENTRY]: `
+import { render, Text } from "tansy";
+function Row() {
+  const when = { year: 2026 };
+  return <Text>{when as unknown as string}</Text>;
+}
+render(<Row />);
+`,
+    },
+    runner: RUNNER,
+    tansy: true,
+  });
+  onTestFinished(() => run.dispose());
+  await run.printed(
+    "  React component stack:\n    at Text\n    at Text\n    at Row",
+  );
+  const frames = [
+    ...run.output.matchAll(
+      /^ {4}at (\w+) \((.*react-reconciler\.development\.js):(\d+):(\d+)\)$/gm,
+    ),
+  ];
+  expect(frames.map(([, name]) => name)).toEqual(
+    expect.arrayContaining([
+      "throwOnInvalidObjectTypeImpl",
+      "reconcileChildFibersImpl",
+      "performUnitOfWork",
+    ]),
+  );
+  for (const [frame, name, file, line, column] of frames) {
+    const source = readFileSync(join(run.app, file ?? ""), "utf8").split("\n");
+    // At code, below the start of the function of that name.
+    const above = source.slice(0, Number(line)).reverse();
+    expect([
+      frame,
+      above.some((text) => text.includes(`function ${name}(`)),
+    ]).toEqual([frame, true]);
+    expect(source[Number(line) - 1]?.[Number(column) - 1]).toMatch(/\S/);
+  }
+  expect(run.output).toContain(`
+  > 3887 |           "). If you meant to render a collection of children, use an array instead."
+         |           ^
+    3888 |       );
+`);
 });
 
 test("no data makes the real runner refuse the error screen", async ({

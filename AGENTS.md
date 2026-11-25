@@ -47,6 +47,7 @@ packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fil
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
+docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs

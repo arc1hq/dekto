@@ -9,13 +9,15 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 // The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Packs
 // tansy, tansy-cli and the runner, installs the tarballs offline outside the repository, and
@@ -33,6 +35,9 @@ const HEADLESS = resolve(
   process.env.CARGO_TARGET_DIR ?? "target",
   "debug/tansy-runner-headless",
 );
+/** The message of the failure that the app is given. */
+const REFUSED = "refused on purpose";
+const THROW = `throw new Error("${REFUSED}");`;
 /** How long one step may take before the acceptance fails; nothing is measured. */
 const PATIENCE_MILLISECONDS = 60_000;
 
@@ -45,11 +50,15 @@ function check(condition, text) {
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-/** Replaces a file instead of writing into it: it may be a link into pnpm's store. */
+/**
+ * Replaces a file in one step, so that a watcher finds the old one or the new one. Never
+ * writes into it: it may be a link into pnpm's store.
+ */
 function replace(path, contents, mode = 0o644) {
-  rmSync(path, { force: true });
-  writeFileSync(path, contents);
-  chmodSync(path, mode);
+  const whole = `${path}.new`;
+  writeFileSync(whole, contents);
+  chmodSync(whole, mode);
+  renameSync(whole, path);
 }
 
 /** Packs one workspace package and returns its tarball. */
@@ -260,7 +269,7 @@ function checkInstalledRunner(directory) {
   return manifest;
 }
 
-/** Load, edit, reload, quit. */
+/** Load, edit, break, see the error screen, fix, quit. */
 async function checkSession(app, env, runner, args) {
   runner.forget();
   const applied = (session) => () =>
@@ -269,15 +278,40 @@ async function checkSession(app, env, runner, args) {
       .find((line) => line.type === "applied" && line.session === session);
   const entry = join(app, "src/index.tsx");
   const source = readFileSync(entry, "utf8");
+  const bundles = () =>
+    globSync(join(app, "node_modules/.cache/tansy/dev/*/*.js")).map((path) => ({
+      name: basename(path),
+      text: readFileSync(path, "utf8"),
+    }));
   await inTerminal(app, env, args, async (terminal) => {
     await terminal.until("applied", applied(1));
     check(true, "session 1 applied its first batch");
     replace(entry, source.replace("Increment", "Accepted"));
     await terminal.until("second applied", applied(2));
-    const bundles = globSync(join(app, "node_modules/.cache/tansy/dev/*/*.js"));
     check(
-      bundles.some((path) => readFileSync(path, "utf8").includes("Accepted")),
+      bundles().some(({ text }) => text.includes("Accepted")),
       "session 2 applied its first batch after the edit",
+    );
+    replace(entry, source.replace("render(", `${THROW}\nrender(`));
+    await terminal.until("error screen", applied(4));
+    check(
+      bundles().some(
+        ({ name, text }) => name === "error.1.js" && text.includes(REFUSED),
+      ),
+      "session 4, the error screen with the failure of session 3, applied its first batch",
+    );
+    const line = source.slice(0, source.indexOf("render(")).split("\n").length;
+    const printed = stripVTControlCharacters(terminal.output);
+    check(
+      printed.includes(`Uncaught exception: Error: ${REFUSED}`) &&
+        printed.includes(`  src/index.tsx:${line}:`),
+      `the terminal names the failure and src/index.tsx:${line}`,
+    );
+    replace(entry, source.replace("Increment", "Fixed"));
+    await terminal.until("fixed app", applied(5));
+    check(
+      bundles().some(({ text }) => text.includes("Fixed")),
+      "session 5 applied its first batch after the fix",
     );
     terminal.press("q");
     check((await terminal.exitCode()) === 0, "q ends tansy dev with 0");
@@ -290,9 +324,16 @@ async function checkSession(app, env, runner, args) {
     last?.type === "bye" && last.code === 0,
     `last line: ${JSON.stringify(last)}`,
   );
+  const sessions = (...types) =>
+    lines
+      .filter(({ type }) => types.includes(type))
+      .map(({ session }) => session)
+      .join(", ");
   check(
-    !lines.some(({ type }) => ["exception", "stopped"].includes(type)),
-    "no session failed",
+    sessions("started") === "1, 2, 3, 4, 5" &&
+      sessions("applied") === "1, 2, 4, 5" &&
+      sessions("exception", "stopped", "load_failed") === "3",
+    "app, edited app, broken app, error screen, fixed app: only the broken one failed",
   );
   check(
     globSync(join(app, "node_modules/.cache/tansy/dev/*")).length === 0,

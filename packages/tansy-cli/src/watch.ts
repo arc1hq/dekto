@@ -1,8 +1,13 @@
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { type BuildOptions, type BuildResult, context } from "esbuild";
+import {
+  type BuildFailure,
+  type BuildResult,
+  context,
+  type OutputFile,
+} from "esbuild";
 import type { AppSources } from "./app-sources.js";
-import { assetWatcher, listAssets } from "./assets.js";
+import { listAssets } from "./assets.js";
 import type { BundleFiles } from "./bundle-files.js";
 import { bundleOptions } from "./bundler.js";
 import type { DevSettings } from "./config.js";
@@ -11,6 +16,7 @@ import {
   type MappedError,
   mapBuildMessage,
 } from "./mapped-error.js";
+import { Rebuilds } from "./rebuilds.js";
 import type { SessionInput } from "./session.js";
 
 /**
@@ -25,49 +31,80 @@ export async function watchBuilds(
   report: (input: SessionInput) => void,
 ): Promise<() => Promise<void>> {
   let build = 0;
-  let startedAt = 0;
   let stopped = false;
+  let read: string[] = [];
   const options = bundleOptions({
     entry: settings.entry,
     outfile: join(files.directory, "app.js"),
     production: false,
     write: false,
   });
-  const watched = await context({
+  const bundles = await context({
     ...options,
     absWorkingDir: settings.app,
     logLevel: "silent",
     plugins: [
-      ...options.plugins,
-      assetWatcher(settings.app, settings.entry),
       {
-        name: "tansy-report",
+        name: "tansy-read",
         setup(builder) {
-          builder.onStart(() => {
-            build += 1;
-            startedAt = performance.now();
-            report({ type: "build_started", build });
-          });
-          // esbuild starts the next build only after this has settled.
-          builder.onEnd((result) => {
-            if (stopped) return;
-            report(
-              buildReport(settings, files, sources, {
-                result,
-                build,
-                milliseconds: performance.now() - startedAt,
-              }),
-            );
+          // esbuild's metafile says the same, but not of a build that fails.
+          builder.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
+            read.push(path);
+            return undefined;
           });
         },
       },
+      ...options.plugins,
     ],
   });
-  await watched.watch();
+  const buildOnce = async () => {
+    build += 1;
+    read = [];
+    report({ type: "build_started", build });
+    const startedAt = performance.now();
+    const result = await bundles.rebuild().catch(failedBuild);
+    const milliseconds = performance.now() - startedAt;
+    if (!stopped)
+      report(
+        buildReport(settings, files, sources, { result, build, milliseconds }),
+      );
+    return { read, succeeded: result.errors.length === 0 };
+  };
+  const rebuilds = new Rebuilds({
+    app: settings.app,
+    build: buildOnce,
+    failed: (message) => report({ type: "watch_failed", message }),
+  });
+  rebuilds.start();
   return async () => {
     stopped = true;
-    await watched.dispose();
+    rebuilds.stop();
+    await bundles.dispose();
   };
+}
+
+/** The result of one build, as far as it is used. */
+type Built = Pick<BuildResult, "errors" | "warnings"> & {
+  readonly outputFiles?: readonly OutputFile[] | undefined;
+};
+
+/** What there is of a build that esbuild gave up on. */
+function failedBuild(error: unknown): Built {
+  if (isBuildFailure(error)) return error;
+  // esbuild itself is gone.
+  const text = error instanceof Error ? error.message : `${error}`;
+  const none = { id: "", pluginName: "", notes: [], detail: undefined };
+  return { errors: [{ ...none, text, location: null }], warnings: [] };
+}
+
+function isBuildFailure(error: unknown): error is BuildFailure {
+  return (
+    error instanceof Error &&
+    "errors" in error &&
+    Array.isArray(error.errors) &&
+    "warnings" in error &&
+    Array.isArray(error.warnings)
+  );
 }
 
 function buildReport(
@@ -75,7 +112,7 @@ function buildReport(
   files: BundleFiles,
   sources: AppSources,
   finished: {
-    readonly result: BuildResult<BuildOptions>;
+    readonly result: Built;
     readonly build: number;
     readonly milliseconds: number;
   },

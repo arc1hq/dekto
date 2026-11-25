@@ -9,6 +9,9 @@
     "check:repo": "node scripts/check-repo.mjs",
     "build": "node scripts/bundle.mjs && pnpm --filter tansy-cli build",
     "build:runner": "node scripts/build-runner.mjs",
+    "dev:counter": "pnpm --filter tansy-cli build && pnpm --dir examples/counter dev",
+    "dev:stall": "pnpm --filter tansy-cli build && pnpm --dir examples/stall dev",
+    "dev:gallery": "pnpm --filter tansy-cli build && pnpm --dir examples/gallery dev",
     "counter": "pnpm build && cargo run --release -p tansy-runner -- examples/counter/dist/counter.js",
     "stall": "pnpm build && cargo run --release -p tansy-runner -- examples/stall/dist/stall.js",
     "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860"

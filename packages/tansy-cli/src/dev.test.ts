@@ -1,4 +1,11 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   afterAll,
@@ -362,6 +369,67 @@ console.log("second", boom);
     expect((await run.event("load")).session).toBe(2);
     run.write("assets/second.png", "new");
     expect((await run.event("load")).session).toBe(3);
+  });
+
+  test("follows every way to save a file, and files that come and go", async () => {
+    const run = await start({
+      files: {
+        [ENTRY]: 'import { text } from "./parts/text.js"; console.log(text);',
+        "src/parts/text.ts": 'export const text: string = "first";',
+      },
+    });
+    await run.loadWith('"first"');
+    const text = join(run.app, "src/parts/text.ts");
+    // In place, and in place of the file.
+    writeFileSync(text, 'export const text: string = "in place";');
+    await run.loadWith('"in place"');
+    run.write("src/parts/text.ts", 'export const text: string = "renamed";');
+    await run.loadWith('"renamed"');
+
+    rmSync(text);
+    await run.printed("The build failed. Waiting for a fix.");
+    run.write("src/parts/text.ts", 'export const text: string = "again";');
+    await run.loadWith('"again"');
+
+    // A directory that moves is one event for the system.
+    const moved = join(run.app, "src/moved");
+    renameSync(join(run.app, "src/parts"), moved);
+    await run.printed("The build failed. Waiting for a fix.", 2);
+    writeFileSync(
+      join(moved, "text.ts"),
+      'export const text: string = "back";',
+    );
+    renameSync(moved, join(run.app, "src/parts"));
+    await run.loadWith('"back"');
+
+    // A file that an import adds, before and after the import is there.
+    run.write("src/early.ts", 'export const early: string = "early";');
+    run.write(ENTRY, 'import { early } from "./early.js"; console.log(early);');
+    await run.loadWith('"early"');
+    run.write("src/early.ts", 'export const early: string = "edited";');
+    await run.loadWith('"edited"');
+    run.write(ENTRY, 'import { late } from "./late.js"; console.log(late);');
+    await run.printed("The build failed. Waiting for a fix.", 3);
+    run.write("src/late.ts", 'export const late: string = "late";');
+    await run.loadWith('"late"');
+  });
+
+  test("follows a linked package outside the app, also while the first build fails", async () => {
+    const run = await start({
+      files: {
+        [ENTRY]: 'import { text } from "shared"; console.log(text);',
+        "../shared/package.json":
+          '{"name":"shared","exports":"./src/index.ts"}',
+        "../shared/src/index.ts": "export const text: string = ;",
+        "../shared/src/unused.ts": "",
+      },
+      links: { shared: "../shared" },
+    });
+    await run.printed("The build failed. Waiting for a fix.");
+    run.write("../shared/src/index.ts", 'export const text = "fixed";');
+    await run.loadWith('"fixed"');
+    run.write("../shared/src/index.ts", 'export const text = "edited";');
+    expect((await run.loadWith('"edited"')).session).toBe(2);
   });
 
   test("a save that arrives while the runner is busy becomes one load of the newest bundle", async () => {

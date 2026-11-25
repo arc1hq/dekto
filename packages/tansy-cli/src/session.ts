@@ -36,6 +36,7 @@ export type SessionInput =
       /** Errors, then warnings. */
       readonly errors: readonly MappedError[];
     }
+  | { readonly type: "watch_failed"; readonly message: string }
   | {
       readonly type: "screen_built";
       readonly screen: number;
@@ -214,6 +215,13 @@ export function advance(state: SessionState, input: SessionInput): Step {
       return buildSucceeded(state, input);
     case "build_failed":
       return buildFailed(state, input);
+    case "watch_failed":
+      return only(
+        state,
+        printError(
+          `Cannot watch for changes (${input.message}); restart tansy dev to see them.`,
+        ),
+      );
     case "screen_built":
       return screenBuilt(state, input);
     case "screen_failed":

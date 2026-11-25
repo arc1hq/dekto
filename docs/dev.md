@@ -1,0 +1,353 @@
+# `tansy dev`
+
+`tansy dev` runs an app from its sources and loads it again after every save, in the same
+window. It is for macOS on Apple silicon. This file is what it does for a developer and the
+contract between the command and the runner it starts.
+
+## Run it
+
+In an app's directory, or anywhere below it:
+
+```sh
+tansy dev            # the entry comes from package.json, else src/index.tsx
+tansy dev app.tsx    # another entry, relative to the working directory
+```
+
+The app is the directory of the nearest package.json at or above the working directory.
+
+| Option               | Meaning                                             |
+| -------------------- | --------------------------------------------------- |
+| `--title <text>`     | Window title                                        |
+| `--width <points>`   | Window width                                        |
+| `--height <points>`  | Window height                                       |
+| `--titlebar <style>` | `standard`, `transparent` or `transparent:<points>` |
+| `--runner <path>`    | The runner to start (see [The runner](#the-runner)) |
+| `--help`             | Print the usage                                     |
+
+In this repository, `pnpm dev` in `examples/counter`, `examples/stall` or
+`examples/gallery`, and `pnpm dev:counter`, `pnpm dev:stall` and `pnpm dev:gallery` at the
+root, run an example this way. The ones at the root build the command first; in an example's
+directory it has to be built once, with `pnpm build` at the root. `pnpm counter`, `pnpm stall`
+and `pnpm gallery` still build and run the production bundle.
+
+## Configuration
+
+package.json holds it under `"tansy"`; every key is optional:
+
+```json
+{
+  "tansy": {
+    "entry": "src/index.tsx",
+    "title": "App",
+    "width": 1280,
+    "height": 860
+  }
+}
+```
+
+| Key               | Value                                                                     |
+| ----------------- | ------------------------------------------------------------------------- |
+| `entry`           | The module to start from, relative to the app                             |
+| `title`           | A string                                                                  |
+| `width`, `height` | Points, above 0                                                           |
+| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points |
+
+An option on the command line wins over its key. A key that is not in this table, or a value
+that cannot be used, stops the command with one line that names the key. The configuration is
+read once, at the start. If the app has a directory `assets`, it is where
+`{ bundle: "…" }` image sources are read.
+
+## While it runs
+
+Bundles are development bundles: `process.env.NODE_ENV` is `"development"`, React is its
+development build and the JavaScript heap is larger than in production. The app's console is
+printed as `[log]`, `[info]`, `[debug]`, `[warn]` and `[error]` lines; the last two go to
+stderr.
+
+In a terminal, `r` reloads the last bundle that built, also while a build fails, and `q` or
+Ctrl-C ends the command. Keys are not read from a pipe or a file. `r` does not build.
+
+Colours are used if stdout is a terminal, the stream written to is one, and `NO_COLOR` is
+unset; any value, an empty one too, turns them off. Control characters other than newline and
+tab are removed from everything the command prints. The runner's stderr is passed on as it
+is.
+
+### How it ends
+
+| Exit code     | When                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| 0             | The window was closed, or `q` or Ctrl-C was pressed in the terminal                          |
+| 130, 143, 129 | SIGINT, SIGTERM or SIGHUP arrived (128 and the signal's number)                              |
+| 1             | The runner crashed, cannot be started or does not match, or the configuration cannot be used |
+| 2             | The command line cannot be understood                                                        |
+
+Ctrl-C in a terminal is 0 by decision: while it listens to keys the command receives Ctrl-C
+as a key, the same as `q`, and no signal is sent. `kill -INT`, or Ctrl-C where stdin is not a
+terminal, is a signal.
+
+Ending closes the window, and closing the window ends the command. The command asks the
+runner to quit; a second `q`, Ctrl-C or signal, or a runner that takes too long
+([`GRACE_MILLISECONDS`](#limits)), kills it. If the command is killed itself, the runner sees
+the end of its stdin and quits, so no window is left behind.
+
+## What a save does
+
+A build starts when a file changes that the newest build read, wherever it is: in the app, in
+a linked package of the workspace, in node_modules. So does a change of anything in `assets`,
+or of the package.json or tsconfig.json in the app's directory. It does not matter how an
+editor saves (in place, or by renaming a new file over the old one), and a file that is
+deleted and created again, or added by a new import, is followed. Files that are not in the
+bundle start nothing.
+
+While builds fail any file of the app may hold the fix and starts one, except below
+directories whose name starts with a dot.
+
+There is one build at a time. Changes during a build that it can have missed become one more
+build after it, and builds that finish while the runner is busy become one load of the
+newest.
+
+Changes are heard from the system (FSEvents), not polled for. Changes to a package.json or a
+tsconfig.json outside the app's directory are not followed, nor is a new file that would win
+over the one an import resolves to now; restart the command, or save a file that is in the
+bundle. A volume that sends no change events, such as a network volume, starts no builds, and
+the system may drop events when very many files change at once; the next save is heard again.
+
+## What a reload keeps
+
+A reload replaces the session, which is everything the bundle made, with a new one in a fresh
+JavaScript engine.
+
+| Kept                                                                | Dropped                                                               |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| The process and the window: position, size, full screen, key window | All JavaScript and React state                                        |
+| Appearance and locale tracking                                      | Scroll positions, focus, selection, text being composed, undo         |
+| The clipboard                                                       | Open popovers, sheets and alerts                                      |
+|                                                                     | The menu bar, window title and close button state the bundle declared |
+
+An alert or a host request of the old session gets no answer in the new one.
+
+The old session's last frame stays on screen until the new one's first commit, so a reload
+shows no blank window. A bundle that shows nothing keeps the old frame for a short time
+([`HOLD`](#limits)); then the window is empty. The old frame does not react meanwhile, but the
+window's own buttons close and minimise it. A session that fails before its first commit keeps
+the old frame in the same way until the error screen comes; a first batch that native rejects
+shows an empty window until then.
+
+## Errors
+
+A build error, an uncaught exception, an unhandled rejection, an uncaught React error and a
+session that stops are shown in the terminal and on an error screen in the window. Both name
+the author's `file:line:column`, with the source line and the lines next to it.
+
+In the terminal:
+
+- A failure is its title and message, the source with a caret, the stack and React's
+  component stack. Places are relative to the app; lines and columns count from 1, columns in
+  UTF-16 units. A source line that is cut has "…" where it was.
+- The source shown is the one the running bundle was built from, not the file as it is now.
+- Frames of `react`, `react-reconciler`, `scheduler`, `tansy`, the host and what the bundler
+  put into the bundle are one line, `… n framework frames`, unless there are no others. A package is known by the nearest
+  package.json that has a name, so linked packages count too. Positions in React's files are
+  those of the files on disk.
+- Stacks in console text are mapped in place.
+
+The error screen replaces the app when a build fails, the first one too, and when a session
+fails: its first uncaught exception or rejection, or its stop. A good build, or `r`, loads the
+app again. While a build fails `r` loads the last version that worked. These are never an error
+screen:
+
+- a build warning, and an error that a React boundary caught or React recovered from;
+- an exception in an event handler: it is an error in the terminal, with its place, and the
+  app goes on with its state;
+- a failure of a session that a newer load is already replacing;
+- a failure of the screen itself, which is one sentence in the terminal.
+
+The screen is a React app of the command's own, built on the `tansy` and the `react` that the
+app's entry resolves. If it cannot be built, because the app has no `tansy`, that is said once
+and errors are in the terminal only. It shows less than the terminal, which has everything;
+control characters and lone surrogates are shown as U+FFFD and tabs as four blanks. Tansy has
+no monospaced font, so its code is proportional. The marked place is underlined and in view
+in any window: if it does not fit, the lines lose the indentation they share, and then its own
+line is cut at the start, with "…".
+
+## Processes and threads
+
+```
+tansy dev (Node)                          tansy-runner --dev (Rust)
+  esbuild, in its own process               main thread      GPUI, the window, the node tree
+  watches, builds, maps errors              one JS thread    per session; each has its engine
+  decides what is loaded                    tansy-input      reads and checks stdin's lines
+        |  stdin: load, quit                tansy-load       reads bundles, the newest load only
+        +---------------------------->      tansy-output     writes stdout's lines
+        <----------------------------+      one helper       per replaced session: joins its JS
+           stdout: what sessions did                         thread, so the main thread never waits
+           stderr: free text
+```
+
+There is no server, no port and no network. `packages/tansy-cli/src/session.ts` holds every
+decision of the command as a pure function. The runner is started in a process group of its
+own, so a Ctrl-C the terminal sends as a signal reaches only the command. The runner's side of
+sessions is in [host.md](host.md#sessions-in-the-runner), the window's in
+[window.md](gpui/components/window.md#session-replacement).
+
+Bundles are `<app>/node_modules/.cache/tansy/dev/run-<pid>/app.<build>.js` and
+`error.<screen>.js`. Their source maps stay in memory. A file is removed when the runner will
+not read it again, the directory at the end, and the directories of processes that are gone at
+the next start. Two runs of one app do not disturb each other.
+
+## The runner
+
+The command takes the first of these:
+
+1. `--runner <path>`;
+2. `TANSY_RUNNER`, if it is not empty;
+3. the package `tansy-runner-<platform>-<arch>` installed for the command itself, found by
+   Node's import algorithm and never through `NODE_PATH`. Only `darwin-arm64` exists;
+4. in this repository only, and only if that package has no `bin/`: what
+   `cargo build --release -p tansy-runner` builds.
+
+`pnpm build:runner` fills the package's `bin/` in this repository; it then wins over cargo and
+can be older than the sources, which the command says in one line. Remove the directory to
+build from source again. Before every start the package's binary is hashed and compared with
+`bin/runner.json` (`target`, `protocol`, `hostInterface`, `version`, `sha256`, `bytes`), which
+only `scripts/build-runner.mjs` writes. That finds a damaged or mixed-up installation, not an
+attacker: the manifest lies beside the binary.
+
+The runner's `hello` is compared with the `tansyRunner` versions in the package.json of the
+`tansy` the app resolves, before the first load. esbuild says which one that is, as it does for
+the bundle: from the entry's real path, with tsconfig paths, symbolic links, `NODE_PATH` and
+conditions. The versions have to be equal. An app that resolves no `tansy` is not checked.
+This happens once, at the start.
+
+`tansy-runner --dev` takes the window options of `tansy-runner <bundle.js>`. `--timings` with
+it is a usage error (exit code 2). `tansy-runner --version [--json]` prints its versions, as
+JSON with the names that `hello` has.
+
+## Line protocol 1
+
+UTF-8 JSON, one object per line that ends in `\n`; nothing else ends a line, not U+2028.
+The command writes to the runner's stdin, the runner to its stdout. `LINE_PROTOCOL` is the
+version on both sides. Unknown members are ignored. The runner's stdout carries these lines and
+nothing else: what a library prints there goes to stderr, which is free text. What either side
+cannot use is not fatal: the runner answers a `diagnostic` and ignores the line, the command
+prints it.
+
+`session` is a whole number above 0 that the command chooses, larger with every `load`.
+
+| To the runner | Members                      | Meaning                                                                                                                                                                                                                       |
+| ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `load`        | `session` `bundle` `assets`? | Replace the session with this bundle, and if it names a directory, its assets. Both are absolute paths. `bundle` is also the script's name in stacks, exactly as given. Only the newest load that is not being served is kept |
+| `quit`        |                              | Close the window and exit with 0. The end of stdin means the same                                                                                                                                                             |
+
+| To the command | Members                                              | Meaning                                                                                                               |
+| -------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `hello`        | `line_protocol` `runner` `protocol` `host_interface` | The first line, before any window                                                                                     |
+| `window`       |                                                      | The window exists; loads are accepted, also one that came before                                                      |
+| `started`      | `session`                                            | The session before is stopped and this one's engine was started                                                       |
+| `loaded`       | `session`                                            | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success        |
+| `applied`      | `session`                                            | The first batch of the session was applied; once per session                                                          |
+| `load_failed`  | `session` `message`                                  | The bundle could not be read, or the window refused it; the session before goes on                                    |
+| `console`      | `session` `level` `text`                             | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                  |
+| `exception`    | `session` `message` `stack` `rejection`              | The session has failed and its last frame stays. `message` starts with the name of a thrown Error                     |
+| `stopped`      | `session` `reason` `detail`                          | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session |
+| `diagnostic`   | `text`                                               | Anything else worth a line in the terminal                                                                            |
+| `bye`          | `code`                                               | The last line of an orderly exit                                                                                      |
+
+- A line with `"truncated":true` has a `message`, `stack`, `text` or `detail` that was cut, at
+  a code point's boundary.
+- A load that a newer one supersedes before it was served, one that comes after the window
+  closed, and a last line without `\n` get no answer. A load whose session is not larger than
+  that of the last well-formed load is a `diagnostic`.
+- What is sent of a text, and how many lines wait, is bounded: see [Limits](#limits).
+- `detail` is the decoder's text for `decode`, the reason of the rejection for `apply`, both
+  versions for `version`, the engine's message for `engine` and the limit for
+  `out_of_memory`.
+- `console`, `diagnostic` and a session's later `exception` lines may be dropped if the
+  command reads too slowly; one `diagnostic` then says how many, where they would have been.
+  No other line is dropped.
+- The process exits with 0 after an orderly quit, also if sessions failed, and with another
+  code only if the runner itself could not run. SIGTERM ends it without `bye`; closing its
+  stdin is the orderly way.
+- A `load` that takes for ever, as one that names a pipe can, delays later loads but neither
+  `quit` nor the end of stdin. At the end the main thread waits for the JavaScript thread, and
+  for the command as long as it reads: its one wait for the command.
+
+## Limits
+
+Each is a named value in the code, and `packages/tansy-cli/src/dev-doc.test.ts` compares this
+table with it.
+
+| Limit                                                       | Value                       | Where                                                                  |
+| ----------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
+| Wait for a runner that was asked to quit, then it is killed | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/tansy-cli/src/dev.ts`                |
+| Old frame without a commit of the new session               | 2 s                         | `HOLD` in `crates/tansy-gpui/src/session.rs`                           |
+| Bundle                                                      | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/tansy-runner/src/lib.rs`                 |
+| JavaScript heap of a development session                    | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/tansy-js/src/lib.rs`                  |
+| Line to the runner; a longer one is ignored                 | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/tansy-runner/src/dev/input.rs`             |
+| Each text in a line to the command; a longer one is cut     | 65,536 bytes                | `MAX_TEXT_BYTES` in `crates/tansy-runner/src/dev/message.rs`           |
+| Exceptions of a session that are never dropped              | 16                          | `KEPT_EXCEPTIONS` in `crates/tansy-runner/src/dev/report.rs`           |
+| Lines waiting that may be dropped; dropping ends at half    | 4,096                       | `MAX_OFFERED_LINES` in `crates/tansy-runner/src/dev/output.rs`         |
+| Their bytes; dropping ends at half                          | 4,194,304 bytes (4 MiB)     | `MAX_OFFERED_BYTES` in `crates/tansy-runner/src/dev/output.rs`         |
+| Bytes of other lines waiting, above which no load is served | 1,048,576 bytes (1 MiB)     | `MAX_BACKLOG_BYTES` in `crates/tansy-runner/src/dev/output.rs`         |
+| Wait at the end for a command that reads nothing            | 1 s                         | `PATIENCE` in `crates/tansy-runner/src/dev/output.rs`                  |
+| Build errors on the error screen                            | 10                          | `SCREEN_LIMITS.problems` in `packages/tansy-cli/src/screen-data.ts`    |
+| Message on it, in UTF-16 units                              | 8,192                       | `SCREEN_LIMITS.message` in `packages/tansy-cli/src/screen-data.ts`     |
+| Title, place, frame or source line on it, in UTF-16 units   | 500                         | `SCREEN_LIMITS.line` in `packages/tansy-cli/src/screen-data.ts`        |
+| Frames of one stack on it                                   | 100                         | `SCREEN_LIMITS.frames` in `packages/tansy-cli/src/screen-data.ts`      |
+| Source lines on it                                          | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/tansy-cli/src/screen-data.ts` |
+
+The other bounds of a session are the host's ([host.md](host.md#runtime-rules-and-budgets)) and
+the protocol's ([protocol.md](protocol.md)).
+
+## Checks by hand
+
+Neither opens a window or is part of `pnpm check`.
+
+- `node scripts/accept-dev.mjs` packs `tansy`, `tansy-cli` and the runner, installs them in a
+  folder outside the repository, and there loads, edits, breaks and fixes an app without cargo.
+  It needs `pnpm build:runner` and a debug build of `tansy-runner-headless`.
+- `node scripts/measure-dev.mjs saves` and `… reloads` measure what follows. They need
+  `pnpm build` and a release build of `tansy-runner-headless`.
+
+## Measurements
+
+On an Apple M4 Pro with Node 24.11, 2026-11-26, load average 2 to 5, development bundles, the
+release profile of the window-less runner, 120 saves each. `applied` is the first batch in the
+node tree: nothing is painted in that runner.
+
+| Save to `applied`, ms        | median | p95 | max |
+| ---------------------------- | ------ | --- | --- |
+| counter, the same file       | 94     | 97  | 98  |
+| gallery, the same file       | 310    | 317 | 326 |
+| gallery, each module in turn | 309    | 316 | 319 |
+
+| Where gallery's time goes, ms | median |
+| ----------------------------- | ------ |
+| save → the build starts       | 12     |
+| esbuild                       | 58     |
+| bundle file, load line        | 1      |
+| load → started                | 1      |
+| started → loaded              | 54     |
+| loaded → applied              | 183    |
+
+With esbuild's own watcher, which looks at a sample of the files every 100 ms, the same saves
+took 133, 335 and 439 ms (median) and 180, 386 and 689 ms (p95). On screen, with a real
+window, counter took 142, 194 and 293 ms (min, median, max of 20 saves, ±190 ms) from the write
+to the first capture that showed it; that was with esbuild's watcher.
+
+200 reloads of gallery in one runner process, after 20, 100 and 200: 145 MiB of resident
+memory each time; 82.3 MiB of heap in use, 61 KiB more at the end; 5 threads, 4 open files and
+2 files in the run directory each time.
+
+The error screen costs 44 ms once, after the first load, and 28 to 30 ms for each failure.
+Checking the packaged runner's hash costs about 7 ms at the start.
+
+## Not there
+
+- Fast Refresh: a reload drops component state.
+- A Reload menu item or Cmd-R in the window.
+- React DevTools and a JavaScript debugger.
+- Type checking: run `tsc --noEmit --watch` beside it.
+- esbuild plugins or options of the app's own.
+- Other platforms than macOS on Apple silicon, and remote devices.
+- `tansy build`, a command that creates an app, and published packages.

@@ -28,6 +28,8 @@ never uses `eval`.
   `scrollToOffset` offset; `list-diff.ts` splice cap.
 - `RUNNER_PINS` pins package.json `tansyRunner` (wire version, host interface) and the CLI's
   `LINE_PROTOCOL`, read as text so that `tansy` imports nothing of the CLI.
+- `packages/tansy-cli/src/dev-doc.test.ts` pins the limits, protocol tables, options and
+  configuration keys of docs/dev.md to the code of both languages, read as text.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
   declaration to read.
 

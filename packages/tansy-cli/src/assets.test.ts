@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { listAssets } from "./assets.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
-// That esbuild rebuilds when one of these changes is tested in dev.test.ts.
+// That a change to one of these rebuilds is tested in rebuilds.test.ts and dev.test.ts.
 
 test("lists every directory and file below assets, or nothing without one", () => {
   const app = temporaryDirectory();

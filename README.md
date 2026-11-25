@@ -15,8 +15,9 @@ Requires Node 24, pnpm 10 and rustup.
 
 ```sh
 pnpm install
-pnpm gallery   # also: pnpm counter, pnpm stall
-pnpm check     # formatting, lints, type checks and all tests
+pnpm gallery      # also: pnpm counter, pnpm stall
+pnpm dev:gallery  # the same with `tansy dev`: reloads on every save
+pnpm check        # formatting, lints, type checks and all tests
 ```
 
 The runner takes `--title`, `--width`, `--height` and `--timings` after the bundle path.
@@ -30,7 +31,7 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 | `crates/tansy-js`              | The only crate that depends on QuickJS; owns the JS thread |
 | `crates/tansy-runner`          | The binary that wires them together                        |
 | `packages/tansy`               | React reconciler and components                            |
-| `packages/tansy-cli`           | The `tansy` command; `tansy dev` is in progress            |
+| `packages/tansy-cli`           | The `tansy` command: [`tansy dev`](docs/dev.md)            |
 | `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),

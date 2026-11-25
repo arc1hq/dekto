@@ -1088,6 +1088,19 @@ describe("keys", () => {
   });
 });
 
+test("a directory that cannot be watched is said, and nothing else changes", () => {
+  const machine = running();
+  const { state } = machine;
+  expect(
+    machine.feed({ type: "watch_failed", message: "EMFILE, watch '/app'" }),
+  ).toEqual([
+    printError(
+      "Cannot watch for changes (EMFILE, watch '/app'); restart tansy dev to see them.",
+    ),
+  ]);
+  expect(machine.state).toBe(state);
+});
+
 test("advance changes neither the state nor the input it is given", () => {
   const deepFreeze = <Value>(value: Value): Value => {
     if (typeof value === "object" && value !== null) {
