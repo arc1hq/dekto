@@ -4,11 +4,27 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "tansy-runner"
 
 [lints]
 workspace = true
 
+[features]
+# Adds `headless`, which runs `--dev` without a window; only the test binary below has it.
+test-support = ["tansy-gpui/test-support"]
+
+[[bin]]
+name = "tansy-runner-headless"
+path = "src/bin/tansy-runner-headless.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "dev"
+required-features = ["test-support"]
+
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 tansy-assets = { path = "../tansy-assets" }
 tansy-core = { path = "../tansy-core" }
 tansy-gpui = { path = "../tansy-gpui" }
@@ -16,9 +32,9 @@ tansy-js = { path = "../tansy-js" }
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+# stdio: `--dev` keeps its stdout to itself.
+rustix = { workspace = true, features = ["stdio"] }
 
 [dev-dependencies]
 tansy-gpui = { path = "../tansy-gpui", features = ["test-support"] }
-serde_json.workspace = true
 tansy-core = { path = "../tansy-core", features = ["serde"] }

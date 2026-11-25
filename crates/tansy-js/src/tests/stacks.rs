@@ -17,6 +17,7 @@ fn reports(outputs: &[Output]) -> Vec<Json> {
                 message,
                 stack,
                 rejection,
+                ..
             } => Some(json!({ "message": message, "stack": stack, "rejection": rejection })),
             Output::Console { level, text } => {
                 Some(json!({ "console": format!("{level:?}").to_lowercase(), "text": text }))

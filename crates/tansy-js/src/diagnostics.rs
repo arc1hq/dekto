@@ -57,8 +57,14 @@ pub(super) fn report<'js>(
         .as_object()
         .and_then(|object| object.get::<_, String>("stack").ok())
         .unwrap_or_default();
+    let name = value
+        .is_error()
+        .then(|| value.as_object())
+        .flatten()
+        .and_then(|object| object.get::<_, String>("name").ok());
     let _ = ctx.catch();
     sink(Output::Exception {
+        name,
         message,
         stack,
         rejection,

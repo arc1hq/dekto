@@ -1,11 +1,15 @@
 //! Main-thread application lifecycle and bounded, engine-independent runner wiring.
 mod args;
+mod dev;
 mod observer;
 mod session;
 mod sessions;
 mod stack;
 mod timings;
-pub use args::{Arguments, Dimension, UsageError};
+pub use args::{Arguments, Command, Dimension, UsageError};
+#[cfg(feature = "test-support")]
+pub use dev::headless;
+pub use dev::{LINE_PROTOCOL, dev, version};
 pub use observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop, Terminal};
 use session::{Scope, Settings};
 use sessions::{Bundle, Wiring, exit_process};
@@ -33,6 +37,12 @@ pub enum Error {
     /// Bundle is not a UTF-8 classic script.
     #[error("bundle is not UTF-8: {0}")]
     Utf8(#[from] std::string::FromUtf8Error),
+    /// The streams or threads of the line protocol could not be set up.
+    #[error("could not start the line protocol: {0}")]
+    Dev(std::io::Error),
+    /// The versions could not be written as JSON.
+    #[error("could not write the versions: {0}")]
+    Version(#[from] serde_json::Error),
 }
 
 /// Reads bounded UTF-8 source without trusting file metadata alone.

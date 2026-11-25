@@ -425,6 +425,87 @@ fn an_engine_that_cannot_start_is_reported_and_replaceable() -> TestResult {
 }
 
 #[test]
+fn a_session_that_fails_before_it_shows_anything_frees_the_window() -> TestResult {
+    for (source, failure) in [
+        (
+            "throw Error('early');",
+            "exception: early (rejection false)",
+        ),
+        // Caught, so that only the stop fails the session.
+        ("try{__tansy.commit(null)}catch{}", "stopped: invalid batch"),
+    ] {
+        let mut stage = Stage::open()?;
+        let shown = stage.load(MOUNT);
+        stage.wait(shown, "applied");
+        assert!(stage.native.inspect(|_| ()).is_some());
+        let failed = stage.load(source);
+        stage.wait(failed, failure);
+        stage.native.settle();
+        // Its own empty tree, at once: the executor's clock has not moved.
+        assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(1));
+        let good = stage.load(MOUNT);
+        stage.wait(good, "applied");
+        assert_eq!(stage.quit(), Outcome::Success);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_session_that_shows_nothing_and_does_not_fail_keeps_the_window_waiting() -> TestResult {
+    let mut stage = Stage::open()?;
+    let shown = stage.load(MOUNT);
+    stage.wait(shown, "applied");
+    let silent = stage.load("console.log('nothing to show');");
+    stage.wait(silent, "loaded");
+    assert!(stage.native.inspect(|_| ()).is_none());
+    stage.native.advance_clock(2000);
+    assert!(stage.native.inspect(|_| ()).is_some());
+    assert_eq!(stage.quit(), Outcome::Success);
+    Ok(())
+}
+
+#[test]
+fn what_a_session_queued_before_it_failed_is_still_shown() -> TestResult {
+    let mut stage = Stage::open()?;
+    let shown = stage.load(MOUNT_AGAIN);
+    stage.wait(shown, "applied");
+    let failed = stage.load(&format!("{MOUNT}throw Error('after');"));
+    stage.wait_still(failed, "exception: after (rejection false)");
+    stage.wait(failed, "applied");
+    assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(2));
+    // Its window still follows the clipboard requests of a session that is not failed.
+    let good = stage.load(&copy("good"));
+    stage.wait(good, "log: copied");
+    assert_eq!(stage.quit(), Outcome::Success);
+    Ok(())
+}
+
+#[test]
+fn an_engine_goes_on_after_the_exception_that_freed_its_window() -> TestResult {
+    let mut stage = Stage::open()?;
+    let failed = stage.load(&format!(
+        "setTimeout(()=>{{{MOUNT}__tansy.alert({{root:0,title:'t',buttons:[{{text:'b'}}],level:'info'}});
+        __tansy.clipboard({{root:0,op:'set_string',text:'x'}}).catch(e=>console.log('refused',e.code));
+        console.log('committed');}});throw Error('early');"
+    ));
+    stage.wait(failed, "log: committed");
+    stage.wait(failed, "log: refused stopped");
+    // Nothing of it reaches the window, which shows the session's empty tree.
+    assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(1));
+    assert_eq!(stage.native.pending_alert(), None);
+    assert_eq!(stage.native.clipboard(), None);
+    assert!(
+        !stage
+            .of(failed)
+            .iter()
+            .any(|what| what.starts_with("warning"))
+    );
+    assert!(!stage.of(failed).contains(&"applied".to_owned()));
+    assert_eq!(stage.quit(), Outcome::Success);
+    Ok(())
+}
+
+#[test]
 fn a_load_that_cannot_be_read_leaves_the_running_session_untouched() -> TestResult {
     let mut stage = Stage::open()?;
     let running = stage.load(&format!(

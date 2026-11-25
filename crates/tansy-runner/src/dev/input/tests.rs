@@ -1,0 +1,220 @@
+use super::*;
+use std::io::{BufReader, Cursor, Read as _};
+
+/// What every line of `input` asks for, or the text of its problem.
+fn read(input: impl AsRef<[u8]>) -> Vec<String> {
+    // Every buffer boundary there can be in a line.
+    let mut all: Vec<Vec<String>> = [1, 7, 4096, 1 << 20]
+        .into_iter()
+        .map(|capacity| read_with(BufReader::with_capacity(capacity, Cursor::new(&input))))
+        .collect();
+    let first = all.swap_remove(0);
+    for other in all {
+        assert_eq!(other, first);
+    }
+    first
+}
+
+fn read_with(input: impl BufRead) -> Vec<String> {
+    let mut requests = Requests::new(input);
+    let mut all = Vec::new();
+    while let Some(request) = requests.next() {
+        all.push(match request {
+            Ok(Request::Quit) => "quit".into(),
+            Ok(Request::Load(Load {
+                session,
+                bundle,
+                assets,
+            })) => {
+                let assets = assets.map_or_else(String::new, |path| format!(" {}", path.display()));
+                format!("load {} {}{assets}", session.get(), bundle.display())
+            }
+            Err(problem) => problem.to_string(),
+        });
+    }
+    all
+}
+
+#[test]
+fn well_formed_lines_are_requests() {
+    let input = r#"{"type":"load","session":1,"bundle":"/a b/app.1.js"}
+ {"assets":"/assets","bundle":"rel/\u00e9\"😀.js","session":2,"type":"load","other":[{"a":1}]}
+{"type":"load","session":9,"bundle":"","assets":null}
+{"type":"quit","code":7}
+"#;
+    assert_eq!(
+        read(input),
+        [
+            "load 1 /a b/app.1.js",
+            "load 2 rel/é\"😀.js /assets",
+            "load 9 ",
+            "quit"
+        ]
+    );
+    assert_eq!(read("{\"type\":\"quit\"}\r\n"), ["quit"]);
+}
+
+/// Interrupts once, gives one line, then fails.
+struct Failing(u8);
+
+impl std::io::Read for Failing {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0 += 1;
+        match self.0 {
+            1 => Err(ErrorKind::Interrupted.into()),
+            2 => Cursor::new("{\"type\":\"quit\"}\n").read(buffer),
+            _ => Err(ErrorKind::ConnectionReset.into()),
+        }
+    }
+}
+
+#[test]
+fn an_unfinished_line_and_an_input_that_fails_end_the_requests() {
+    assert_eq!(read(""), Vec::<String>::new());
+    assert_eq!(read("{\"type\":\"quit\"}"), Vec::<String>::new());
+
+    assert_eq!(read_with(BufReader::new(Failing(0))), ["quit"]);
+}
+
+#[test]
+fn malformed_lines_are_skipped_one_by_one() {
+    let lines: Vec<(&[u8], &str)> = vec![
+        (b"", "it is not a JSON object"),
+        (b"hello", "it is not a JSON object"),
+        (b"null", "it is not a JSON object"),
+        // A struct would also be read from its members in order.
+        (b"[\"quit\"]", "it is not a JSON object"),
+        (
+            b"\xef\xbb\xbf{\"type\":\"quit\"}",
+            "it is not a JSON object",
+        ),
+        (b"{\"type\":\"quit\"", "EOF while parsing"),
+        (b"{\"type\":\"quit\"}}", "trailing characters"),
+        (b"{\"type\":\"quit\",\"type\":\"quit\"}", "duplicate field"),
+        (b"{}", "missing field `type`"),
+        (b"{\"type\":7}", "invalid type: integer"),
+        (b"{\"type\":\"reload\"}", "unknown type \"reload\""),
+        (b"{\"type\":\"\xff\"}", "invalid utf-8"),
+        (b"\xc3", "incomplete utf-8"),
+        (b"{\"type\":\"\\ud800\"}", "unexpected end of hex escape"),
+        (b"{\"type\":\"load\"}", "missing field `session`"),
+        (
+            b"{\"type\":\"load\",\"session\":0,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":-1,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":1.5,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":18446744073709551616,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":1}",
+            "missing field `bundle`",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":1,\"bundle\":7}",
+            "invalid type: integer",
+        ),
+        (
+            b"{\"type\":\"load\",\"session\":1,\"bundle\":\"a\",\"assets\":7}",
+            "invalid type: integer",
+        ),
+    ];
+    for (line, problem) in &lines {
+        let mut input = line.to_vec();
+        input.extend_from_slice(b"\n{\"type\":\"quit\"}\n");
+        let all = read(&input);
+        let text = String::from_utf8_lossy(line);
+        assert_eq!(all.len(), 2, "{text}: {all:?}");
+        assert!(all[0].contains(problem), "{text}: {}", all[0]);
+        assert_eq!(all[1], "quit", "{text}");
+    }
+}
+
+#[test]
+fn deep_nesting_is_refused_without_recursion() {
+    for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+        let depth = 8000;
+        let deep = format!("{}1{}", open.repeat(depth), close.repeat(depth));
+        for line in [
+            format!("{{\"type\":{deep}}}"),
+            format!("{{\"type\":\"load\",\"session\":{deep},\"bundle\":\"a\"}}"),
+        ] {
+            assert!(line.len() <= MAX_LINE_BYTES);
+            let all = read_with(Cursor::new(format!("{line}\n")));
+            assert!(all[0].contains("invalid type"), "{}", all[0]);
+        }
+        // An unknown member of any shape is ignored.
+        let ignored = format!("{{\"x\":{deep},\"type\":\"quit\"}}\n");
+        assert_eq!(read_with(Cursor::new(ignored)), ["quit"]);
+    }
+}
+
+#[test]
+fn a_line_of_the_limit_is_read_and_a_longer_one_skipped_to_its_end() {
+    let padded = |length: usize| {
+        let line = "{\"type\":\"quit\"}";
+        format!("{line}{}\n", " ".repeat(length - line.len()))
+    };
+    assert_eq!(read(padded(MAX_LINE_BYTES)), ["quit"]);
+    let over = "it is over 65536 bytes";
+    assert_eq!(read(padded(MAX_LINE_BYTES + 1)), [over]);
+    let input = format!(
+        "{}{}{}\n{{\"type\":\"quit\"}}\n",
+        padded(MAX_LINE_BYTES + 1),
+        padded(MAX_LINE_BYTES),
+        "x".repeat(3 * MAX_LINE_BYTES)
+    );
+    assert_eq!(read(input), [over, "quit", over, "quit"]);
+}
+
+#[test]
+fn a_skipped_line_is_not_buffered() {
+    let long = std::io::repeat(b'x').take(64 << 20);
+    let mut requests = Requests::new(BufReader::new(long.chain(Cursor::new("\n"))));
+    assert!(matches!(requests.next(), Some(Err(Problem::Length))));
+    assert!(requests.line.capacity() <= 2 * MAX_LINE_BYTES);
+    assert!(requests.next().is_none());
+}
+
+#[test]
+fn sessions_must_grow() {
+    let load =
+        |session: u64| format!("{{\"type\":\"load\",\"session\":{session},\"bundle\":\"a\"}}\n");
+    // A refused or malformed load changes nothing.
+    let malformed = "{\"type\":\"load\",\"session\":90,\"bundle\":7}\n";
+    let input = [
+        load(3),
+        load(3),
+        load(2),
+        malformed.into(),
+        load(4),
+        load(u64::MAX),
+        load(5),
+    ]
+    .concat();
+    let all = read(input);
+    assert_eq!(all[0], "load 3 a");
+    assert_eq!(all[1], "session 3 is not greater than 3, the last one");
+    assert_eq!(all[2], "session 2 is not greater than 3, the last one");
+    assert!(all[3].contains("invalid type"));
+    assert_eq!(all[4], "load 4 a");
+    assert_eq!(all[5], "load 18446744073709551615 a");
+    assert!(all[6].contains("not greater"));
+}
+
+#[test]
+fn only_the_start_of_an_unknown_type_is_repeated() {
+    let long = "é".repeat(1000);
+    assert_eq!(
+        read(format!("{{\"type\":\"{long}\"}}\n")),
+        [format!("unknown type {:?}", "é".repeat(SHOWN_CHARACTERS))]
+    );
+}

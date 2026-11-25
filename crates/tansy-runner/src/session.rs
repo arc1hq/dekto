@@ -87,6 +87,7 @@ impl Session {
                 stopping: Arc::default(),
                 measurement,
                 development: settings.development,
+                awaited: Arc::new(AtomicBool::new(settings.scope == Scope::Replaceable)),
             },
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
@@ -349,6 +350,9 @@ pub(crate) struct Outputs {
     pub(crate) stopping: Arc<AtomicBool>,
     measurement: Option<Timings>,
     development: bool,
+    /// The session replaces another, whose last frame the window may keep until this one
+    /// gives it something to show, and it has not. Only its JS thread changes it.
+    awaited: Arc<AtomicBool>,
 }
 
 impl Outputs {
@@ -360,6 +364,7 @@ impl Outputs {
                     if let Some(timings) = &self.measurement {
                         timings.submitted();
                     }
+                    self.awaited.store(false, Ordering::Relaxed);
                     // Closure means shutdown has closed transport and preserved the last frame.
                     if let Err(error) = handle.submit_blocking(batch) {
                         self.reporter
@@ -371,19 +376,21 @@ impl Outputs {
                 self.reporter.report(Report::Console { level, text });
             }
             Output::Exception {
+                name,
                 message,
                 stack,
                 rejection,
             } => {
-                self.failed.store(true, Ordering::Release);
+                self.fail(handle);
                 self.reporter.report(Report::Exception {
+                    name,
                     message,
                     stack,
                     rejection,
                 });
             }
             Output::Stopped(reason) if reason != StopReason::Shutdown => {
-                self.failed.store(true, Ordering::Release);
+                self.fail(handle);
                 self.reporter.report(Report::Stopped(Stop::Ended {
                     reason,
                     development: self.development,
@@ -398,6 +405,7 @@ impl Outputs {
             Output::AlertRequest(request) => {
                 // A failed session shows a frozen frame and its runtime discards resolvers.
                 if !self.failed.load(Ordering::Acquire) {
+                    self.awaited.store(false, Ordering::Relaxed);
                     // Same queue as commits: the sheet opens only after earlier commits apply.
                     // Closure means teardown, whose runtime shutdown discards the resolver.
                     if let Err(error) = handle.alert_blocking(request) {
@@ -417,6 +425,16 @@ impl Outputs {
                 });
             }
             Output::Acknowledged(_) | Output::Stopped(_) => {}
+        }
+    }
+
+    /// Fails the session. One that has shown nothing yet never will, so its window must
+    /// stop waiting for it. Its engine may go on: its commits and alerts are discarded by
+    /// the failure, and its host requests are refused by the closed queue.
+    fn fail(&self, handle: &tansy_gpui::Handle) {
+        self.failed.store(true, Ordering::Release);
+        if self.awaited.swap(false, Ordering::Relaxed) {
+            handle.close_submissions();
         }
     }
 

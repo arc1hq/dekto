@@ -393,6 +393,56 @@ fn render_diagnostics_are_warnings_that_leave_the_session_running() -> TestResul
 }
 
 #[test]
+fn only_a_session_that_replaces_another_stops_taking_commits_when_it_fails() -> TestResult {
+    let commit = || {
+        Output::Batch(Batch {
+            version: PROTOCOL_VERSION,
+            ops: Vec::new(),
+        })
+    };
+    let alert = || {
+        Output::AlertRequest(tansy_core::AlertRequest {
+            id: tansy_core::AlertRequestId::FIRST,
+            root: tansy_core::NodeId::new(0).unwrap(),
+            title: "Shown".into(),
+            message: None,
+            buttons: Vec::new(),
+            level: tansy_core::AlertLevel::Info,
+        })
+    };
+    for (scope, shown, open) in [
+        (Scope::Single, None, true),
+        (Scope::Replaceable, None, false),
+        // It has given the window something to show, so nothing waits for it.
+        (Scope::Replaceable, Some(commit()), true),
+        (Scope::Replaceable, Some(alert()), true),
+    ] {
+        let native = Headless::new()?;
+        let settings = Settings::of(Arc::new(Terminal), false, scope);
+        let session = Session::new(SessionNumber::FIRST, &settings, None);
+        let handler = session.output_handler(native.handle());
+        let case = format!("{scope:?} {shown:?}");
+        if let Some(shown) = shown {
+            handler(shown);
+        }
+        handler(Output::Exception {
+            name: None,
+            message: "expected by the test".into(),
+            stack: String::new(),
+            rejection: false,
+        });
+        assert!(session.outputs.failed.load(Ordering::Acquire));
+        let batch = Batch {
+            version: PROTOCOL_VERSION,
+            ops: Vec::new(),
+        };
+        let taken = native.handle().submit_blocking(batch).is_ok();
+        assert_eq!(taken, open, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
 fn output_labels_are_stable_lowercase() {
     for (level, label) in [
         (ConsoleLevel::Log, "log"),
@@ -403,7 +453,10 @@ fn output_labels_are_stable_lowercase() {
     ] {
         assert_eq!(console_level(level), label);
     }
-    assert_eq!(stop_reason(&StopReason::Decode, false), "invalid batch");
+    let decode = StopReason::Decode {
+        message: "ops[0]: unknown variant".into(),
+    };
+    assert_eq!(stop_reason(&decode, false), "invalid batch");
     assert_eq!(stop_reason(&StopReason::Apply, false), "batch rejected");
     assert_eq!(
         stop_reason(&StopReason::OutOfMemory { limit_bytes: 1 }, true),
@@ -474,7 +527,7 @@ mod reports;
 
 mod sessions;
 
-mod stage;
+pub(crate) mod stage;
 
 mod stall;
 
@@ -707,10 +760,10 @@ const RED_PNG: [u8; 70] = [
 
 static NEXT_IMAGE_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-struct ImageTestDirectory(std::path::PathBuf);
+pub(crate) struct ImageTestDirectory(pub(crate) std::path::PathBuf);
 
 impl ImageTestDirectory {
-    fn new() -> Result<Self, std::io::Error> {
+    pub(crate) fn new() -> Result<Self, std::io::Error> {
         let path = std::env::temp_dir().join(format!(
             "tansy-runner-image-{}-{}",
             std::process::id(),

@@ -149,7 +149,12 @@ fn all_service_stop_paths_clear_resolvers_and_reply_storage()
                 Err(tansy_core::HostApiError::Unavailable),
             )?;
             match stop {
-                0 => state.stop(StopReason::Decode, encode::Fatal::Decode("test".into())),
+                0 => state.stop(
+                    StopReason::Decode {
+                        message: "test".into(),
+                    },
+                    encode::Fatal::Decode("test".into()),
+                ),
                 1 => {
                     assert!(state.exhaust());
                 }

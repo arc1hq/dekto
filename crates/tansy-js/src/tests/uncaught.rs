@@ -78,6 +78,7 @@ fn bundle(source: &str, production: bool, minify: bool) -> Result<Bundle, Box<dy
 /// One `Output::Exception`.
 #[derive(Debug)]
 struct Thrown {
+    name: Option<String>,
     message: String,
     stack: String,
     rejection: bool,
@@ -114,10 +115,12 @@ impl Run {
             .iter()
             .filter_map(|output| match output {
                 Output::Exception {
+                    name,
                     message,
                     stack,
                     rejection,
                 } => Some(Thrown {
+                    name: name.clone(),
                     message: message.clone(),
                     stack: stack.clone(),
                     rejection: *rejection,
@@ -165,6 +168,8 @@ fn an_uncaught_error_is_one_exception_with_both_stacks() -> TestResult {
     let run = Run::development(THROWS_ERROR)?;
     let thrown = run.exception();
     assert_eq!(thrown.message, "row 2");
+    // The renderer rethrows a fresh `Error`; the console line has the `TypeError`.
+    assert_eq!(thrown.name.as_deref(), Some("Error"));
     assert!(!thrown.rejection);
     let (own, components) = thrown.stack.split_once(HEADING).unwrap();
     assert!(own.starts_with("    at Row ("), "{own}");
@@ -275,6 +280,7 @@ fn printed_by_the_cli(run: &Run) -> Result<String, Box<dyn StdError>> {
         message,
         stack,
         rejection,
+        ..
     } = run.exception();
     node(
         "packages/tansy-cli",

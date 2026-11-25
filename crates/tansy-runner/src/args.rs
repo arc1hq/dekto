@@ -1,4 +1,42 @@
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
+
+/// What a command line asks for.
+#[derive(Debug)]
+pub enum Command {
+    /// Run one bundle.
+    Run(Arguments),
+    /// Run the bundles that `tansy dev` names on stdin, one after another in this window.
+    Dev(tansy_gpui::Options),
+    /// Print the runner's versions.
+    Version {
+        /// As one line of JSON.
+        json: bool,
+    },
+}
+
+impl Command {
+    /// Parses arguments excluding the executable name, preserving non-UTF-8 bundle paths.
+    ///
+    /// # Errors
+    /// Returns a typed usage error for missing, repeated or invalid options.
+    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
+        let mut arguments = arguments.into_iter().peekable();
+        let first = arguments.peek().ok_or(UsageError::Syntax)?;
+        if first == "--dev" {
+            let flags = Flags::parse(arguments.skip(1), Mode::Dev)?;
+            return Ok(Self::Dev(flags.window));
+        }
+        if first == "--version" {
+            let rest: Vec<_> = arguments.skip(1).collect();
+            return match rest.as_slice() {
+                [] => Ok(Self::Version { json: false }),
+                [flag] if flag == "--json" => Ok(Self::Version { json: true }),
+                _ => Err(UsageError::Syntax),
+            };
+        }
+        Arguments::parse(arguments).map(Self::Run)
+    }
+}
 
 /// Validated command-line configuration.
 #[derive(Debug)]
@@ -27,7 +65,7 @@ pub(crate) fn limits(development: bool) -> tansy_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -41,6 +79,9 @@ pub enum UsageError {
     /// Explicit help request; the binary prints usage and succeeds.
     #[error("help requested")]
     Help,
+    /// A measurement counts one session's batches, and `--dev` runs many.
+    #[error("--timings cannot be used with --dev")]
+    DevTimings,
 }
 
 impl Arguments {
@@ -48,9 +89,7 @@ impl Arguments {
     ///
     /// # Errors
     /// Returns a typed usage error for missing, repeated or invalid options.
-    pub fn parse(
-        arguments: impl IntoIterator<Item = std::ffi::OsString>,
-    ) -> Result<Self, UsageError> {
+    pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let mut arguments = arguments.into_iter();
         let bundle = arguments.next().ok_or(UsageError::Syntax)?;
         if bundle == "--help" {
@@ -59,12 +98,36 @@ impl Arguments {
         if bundle.to_string_lossy().starts_with('-') {
             return Err(UsageError::Syntax);
         }
-        let mut result = Self {
+        let flags = Flags::parse(arguments, Mode::Run)?;
+        Ok(Self {
             bundle: bundle.into(),
-            window: tansy_gpui::Options::default(),
-            timings: false,
-            development: false,
-        };
+            window: flags.window,
+            timings: flags.timings,
+            development: flags.development,
+        })
+    }
+}
+
+/// Which command the flags belong to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Run,
+    Dev,
+}
+
+#[derive(Default)]
+struct Flags {
+    window: tansy_gpui::Options,
+    timings: bool,
+    development: bool,
+}
+
+impl Flags {
+    fn parse(
+        mut arguments: impl Iterator<Item = OsString>,
+        mode: Mode,
+    ) -> Result<Self, UsageError> {
+        let mut result = Self::default();
         let mut seen = std::collections::HashSet::new();
         while let Some(argument) = arguments.next() {
             if !seen.insert(argument.clone()) {
@@ -73,8 +136,9 @@ impl Arguments {
             let flag = argument.to_str().ok_or(UsageError::Syntax)?;
             match flag {
                 "--help" => return Err(UsageError::Help),
+                "--timings" if mode == Mode::Dev => return Err(UsageError::DevTimings),
                 "--timings" => result.timings = true,
-                "--development" => result.development = true,
+                "--development" if mode == Mode::Run => result.development = true,
                 "--title" => {
                     result.window.title = arguments
                         .next()
@@ -146,74 +210,4 @@ fn parse_titlebar(value: &str) -> Result<tansy_gpui::Titlebar, UsageError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn titlebar_accepted_forms_and_default() -> Result<(), UsageError> {
-        use tansy_gpui::Titlebar;
-        assert_eq!(
-            Arguments::parse(["bundle"].map(Into::into))?
-                .window
-                .titlebar,
-            Titlebar::Standard
-        );
-        for (value, expected) in [
-            ("standard", Titlebar::Standard),
-            ("transparent", Titlebar::Transparent { height: 52.0 }),
-            ("transparent:28", Titlebar::Transparent { height: 28.0 }),
-            ("transparent:96", Titlebar::Transparent { height: 96.0 }),
-            ("transparent:40.5", Titlebar::Transparent { height: 40.5 }),
-        ] {
-            assert_eq!(
-                Arguments::parse(["bundle", "--titlebar", value].map(Into::into))?
-                    .window
-                    .titlebar,
-                expected
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn titlebar_bad_values_and_repeated_flag() {
-        for value in [
-            "",
-            "other",
-            "standard:52",
-            "transparent:",
-            "transparent:52pt",
-            "transparent:NaN",
-            "transparent:inf",
-            "transparent:-inf",
-            "transparent:27.99",
-            "transparent:96.01",
-            "transparent:0",
-            "transparent:52:52",
-        ] {
-            assert_eq!(
-                Arguments::parse(["bundle", "--titlebar", value].map(Into::into)).err(),
-                Some(UsageError::Titlebar)
-            );
-        }
-        assert_eq!(
-            Arguments::parse(["bundle", "--titlebar"].map(Into::into)).err(),
-            Some(UsageError::Titlebar)
-        );
-        assert_eq!(
-            Arguments::parse(
-                [
-                    "bundle",
-                    "--titlebar",
-                    "standard",
-                    "--titlebar",
-                    "transparent"
-                ]
-                .map(Into::into)
-            )
-            .err(),
-            Some(UsageError::Syntax)
-        );
-        assert!(UsageError::Syntax.to_string().contains("--titlebar"));
-    }
-}
+mod tests;

@@ -69,12 +69,17 @@ fn fatal_shapes_and_throwing_handler() -> TestResult {
     for (script, reason, shape) in [
         (
             "__tansy.acknowledge({version:2})",
-            StopReason::Version,
+            StopReason::Version {
+                expected: tansy_core::PROTOCOL_VERSION,
+                actual: 2,
+            },
             "version",
         ),
         (
             "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit(null)",
-            StopReason::Decode,
+            StopReason::Decode {
+                message: ": expected object".into(),
+            },
             "decode",
         ),
     ] {
@@ -99,6 +104,55 @@ fn fatal_shapes_and_throwing_handler() -> TestResult {
                 .any(|output| matches!(output, Output::Stopped(actual) if *actual == reason))
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_decode_stop_says_where_the_batch_is_wrong() -> TestResult {
+    let (outputs, reason) = manual_options(
+        options(
+            "__tansy.acknowledge({version:__tansy.startup.version});try{__tansy.commit({version:__tansy.startup.version,ops:[{op:'append',parent:0,child:'x'}]})}catch{}",
+        ),
+        vec![],
+    )?;
+    let StopReason::Decode { message } = reason else {
+        return Err(format!("{reason:?} after {outputs:?}").into());
+    };
+    assert_eq!(message, "ops[0].child: expected number");
+    Ok(())
+}
+
+#[test]
+fn an_engine_that_cannot_be_installed_says_why_it_stopped() -> TestResult {
+    let mut starved = options("");
+    starved.limits.memory_bytes = 1024;
+    let (sender, receiver) = mpsc::channel();
+    spawn(starved, move |output| {
+        let _ = sender.send(output);
+    })?
+    .join()?;
+    let outputs: Vec<_> = receiver.try_iter().collect();
+    let [
+        Output::Exception { name, message, .. },
+        Output::Stopped(StopReason::Engine { message: reason }),
+    ] = outputs.as_slice()
+    else {
+        return Err(format!("{outputs:?}").into());
+    };
+    assert_eq!(*name, None);
+    assert!(!reason.is_empty());
+    assert_eq!(reason, message);
+    Ok(())
+}
+
+#[test]
+fn the_documented_host_interface_is_the_one_the_engine_names() -> TestResult {
+    let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/host.md");
+    let text = std::fs::read_to_string(contract)?;
+    assert_eq!(
+        text.lines().next(),
+        Some(format!("# Tansy host interface version {HOST_INTERFACE_VERSION}").as_str())
+    );
     Ok(())
 }
 

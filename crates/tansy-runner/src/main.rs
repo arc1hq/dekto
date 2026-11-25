@@ -1,23 +1,36 @@
 //! Native classic-script runner command-line entry point.
-fn main() -> std::process::ExitCode {
-    let arguments = match tansy_runner::Arguments::parse(std::env::args_os().skip(1)) {
-        Ok(arguments) => arguments,
-        Err(tansy_runner::UsageError::Help) => {
-            println!("{}", tansy_runner::UsageError::Syntax);
-            return std::process::ExitCode::SUCCESS;
+use std::process::ExitCode;
+use tansy_runner::{Command, Outcome, UsageError};
+
+fn main() -> ExitCode {
+    let command = match Command::parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(UsageError::Help) => {
+            println!("{}", UsageError::Syntax);
+            return ExitCode::SUCCESS;
         }
         Err(error) => {
             eprintln!("{error}");
-            return std::process::ExitCode::from(2);
+            return ExitCode::from(2);
         }
     };
-    let started = arguments.timings.then(std::time::Instant::now);
-    match tansy_runner::run(arguments, started) {
-        Ok(tansy_runner::Outcome::Success) => std::process::ExitCode::SUCCESS,
-        Ok(tansy_runner::Outcome::Failed) => std::process::ExitCode::FAILURE,
+    let result = match command {
+        Command::Run(arguments) => {
+            let started = arguments.timings.then(std::time::Instant::now);
+            tansy_runner::run(arguments, started)
+        }
+        Command::Dev(window) => tansy_runner::dev(window),
+        Command::Version { json } => tansy_runner::version(json).map(|version| {
+            println!("{version}");
+            Outcome::Success
+        }),
+    };
+    match result {
+        Ok(Outcome::Success) => ExitCode::SUCCESS,
+        Ok(Outcome::Failed) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("[fatal] {error}");
-            std::process::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }

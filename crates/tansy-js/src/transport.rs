@@ -712,12 +712,14 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
             match result {
                 Ok(reason) => sink(Output::Stopped(reason)),
                 Err(error) => {
+                    let message = error.to_string();
                     sink(Output::Exception {
-                        message: error.to_string(),
+                        name: None,
+                        message: message.clone(),
                         stack: String::new(),
                         rejection: false,
                     });
-                    sink(Output::Stopped(StopReason::Engine));
+                    sink(Output::Stopped(StopReason::Engine { message }));
                 }
             }
         })?;

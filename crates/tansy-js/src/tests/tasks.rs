@@ -102,6 +102,50 @@ fn errors_and_rejections_continue_the_loop() -> TestResult {
 }
 
 #[test]
+fn an_exception_carries_the_name_of_the_error_and_of_nothing_else() -> TestResult {
+    let outputs = manual(
+        r"
+        const named=(name)=>Object.defineProperty(Error('named'),'name',{value:name});
+        const throwing=Object.defineProperty(Error('throwing'),'name',{get(){throw Error('getter')}});
+        for (const thrown of [
+            Error('plain'), new TypeError('row 2'), new (class extends RangeError {})('derived'),
+            named('Custom'), named(''), named(7), throwing,
+            'text', {name:'Fake',message:'object'}, 7,
+        ]) setImmediate(()=>{throw thrown});
+        setImmediate(()=>console.log('continued'));
+        Promise.reject(new SyntaxError('later'));
+    ",
+        vec![],
+    )?;
+    let exceptions: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Exception { name, message, .. } => Some((name.as_deref(), message.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        exceptions,
+        [
+            (Some("SyntaxError"), "later"),
+            (Some("Error"), "plain"),
+            (Some("TypeError"), "row 2"),
+            (Some("RangeError"), "derived"),
+            (Some("Custom"), "named"),
+            (Some(""), "named"),
+            (None, "named"),
+            (None, "throwing"),
+            (None, "text"),
+            (None, "object"),
+            (None, "Int(7)"),
+        ]
+    );
+    // The getter's own exception is neither reported nor left for the next task.
+    assert_eq!(console_text(&outputs), ["continued"]);
+    Ok(())
+}
+
+#[test]
 fn endlessly_requeued_tasks_do_not_starve_native_delivery() -> TestResult {
     for schedule in ["setImmediate", "setTimeout"] {
         let (sender, receiver) = mpsc::sync_channel(4);

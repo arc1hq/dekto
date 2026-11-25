@@ -5272,6 +5272,7 @@ name = "tansy-runner"
 version = "0.0.0"
 dependencies = [
  "rustix",
+ "serde",
  "serde_json",
  "tansy-assets",
  "tansy-core",

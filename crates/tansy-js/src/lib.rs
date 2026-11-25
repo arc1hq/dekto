@@ -40,6 +40,9 @@ pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
 use transport::{Clock, Message};
 use watchdog::Watchdog;
 
+/// The version of the host interface this engine provides, which `docs/host.md` defines.
+pub const HOST_INTERFACE_VERSION: u32 = 3;
+
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
 /// Latest-value events (`change_text`, image lifecycle and `value_change`) are not counted
@@ -121,13 +124,24 @@ pub enum StopReason {
     /// Explicit shutdown or last handle dropped.
     Shutdown,
     /// Invalid batch input.
-    Decode,
+    Decode {
+        /// Where in the batch it is and what is wrong there.
+        message: String,
+    },
     /// Unsupported acknowledgement version.
-    Version,
+    Version {
+        /// The version the runtime speaks.
+        expected: u32,
+        /// The version the bundle acknowledged.
+        actual: u32,
+    },
     /// Renderer rejected an owned batch.
     Apply,
     /// Engine or host installation failed.
-    Engine,
+    Engine {
+        /// What failed.
+        message: String,
+    },
     /// The engine heap reached its limit. `QuickJS` could not allocate, or could not
     /// even allocate the error describing the failure, so the bundle's state is
     /// unknown and no further JS runs. The last applied native tree stays on screen.
@@ -173,6 +187,9 @@ pub enum Output {
     },
     /// Uncaught task/job exception or unhandled rejection.
     Exception {
+        /// The name of a thrown `Error`, such as `TypeError`; `None` for any other value
+        /// and for an `Error` whose name is not a string.
+        name: Option<String>,
         /// Exception message or inspected thrown value.
         message: String,
         /// Engine stack when available.

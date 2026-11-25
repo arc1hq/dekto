@@ -151,26 +151,31 @@ pub fn host(config: Config) -> (Loader, Host) {
 
 impl Host {
     /// Runs the app on the main thread: an empty window, then each loaded session in it,
-    /// until it quits. The outcome is a failure only if the process itself could not run;
-    /// a failed session is reported and stays replaceable. On macOS the process exits
-    /// with the outcome's status instead of returning.
+    /// until it quits; `exit` is then called with the outcome, once the last session has
+    /// ended. The outcome is a failure only if the process itself could not run; a failed
+    /// session is reported and stays replaceable. On macOS this does not return once the
+    /// app has run, so `exit` must end the process.
     ///
     /// # Errors
     /// Returns an insufficient main-thread stack before opening the window.
-    pub fn run(self) -> Result<Outcome, Error> {
+    pub fn run(self, exit: Box<dyn FnOnce(Outcome)>) -> Result<Outcome, Error> {
         crate::stack::check()?;
-        let settings = Settings::of(
-            self.config.observer,
+        let settings = self.settings();
+        Ok(self.wiring(settings, exit).run())
+    }
+
+    /// What the app's sessions are started with.
+    pub(crate) fn settings(&self) -> Settings {
+        Settings::of(
+            self.config.observer.clone(),
             self.config.development,
             Scope::Replaceable,
-        );
-        let wiring = Wiring::empty(
-            settings,
-            self.config.window,
-            self.requests,
-            Box::new(exit_process),
-        );
-        Ok(wiring.run())
+        )
+    }
+
+    /// The app, started with `settings`.
+    pub(crate) fn wiring(self, settings: Settings, exit: Exit) -> Wiring {
+        Wiring::empty(settings, self.config.window, self.requests, exit)
     }
 }
 

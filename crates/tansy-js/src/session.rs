@@ -179,7 +179,10 @@ impl Session {
         let ack = ack.map_err(|error| Exception::throw_type(ctx, &error.to_string()))?;
         if ack.version != expected {
             self.stop(
-                StopReason::Version,
+                StopReason::Version {
+                    expected,
+                    actual: ack.version,
+                },
                 encode::Fatal::Version {
                     expected,
                     actual: ack.version,
@@ -224,7 +227,12 @@ impl Session {
                     return Err(ctx.throw(pending));
                 }
                 let message = error.to_string();
-                self.stop(StopReason::Decode, encode::Fatal::Decode(message.clone()));
+                self.stop(
+                    StopReason::Decode {
+                        message: message.clone(),
+                    },
+                    encode::Fatal::Decode(message.clone()),
+                );
                 Err(Exception::throw_type(ctx, &message))
             }
         }
@@ -428,7 +436,12 @@ mod tests {
                 let promise = state.alert(&ctx, request, &[NodeId::new(0)?], &|_| {}, &keys)?;
                 assert!(state.alert_resolvers.pending());
                 match stop {
-                    0 => state.stop(StopReason::Decode, encode::Fatal::Decode("test".into())),
+                    0 => state.stop(
+                        StopReason::Decode {
+                            message: "test".into(),
+                        },
+                        encode::Fatal::Decode("test".into()),
+                    ),
                     1 => {
                         assert!(state.exhaust());
                     }

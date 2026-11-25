@@ -20,10 +20,10 @@ use tansy_gpui::headless;
 use tansy_js::{ClipboardReply, Output};
 
 /// Hang guard only: a correct run receives each signal without waiting on time.
-pub(super) const WATCHDOG: Duration = Duration::from_secs(60);
+pub(crate) const WATCHDOG: Duration = Duration::from_secs(60);
 
 /// Acknowledges the protocol; every script starts with it.
-pub(super) const HELLO: &str = "__tansy.acknowledge({version:__tansy.startup.version});";
+pub(crate) const HELLO: &str = "__tansy.acknowledge({version:__tansy.startup.version});";
 
 /// One report, as text.
 #[derive(Clone, Debug, PartialEq, Eq)]

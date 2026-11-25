@@ -78,6 +78,8 @@ pub enum Report {
     },
     /// An uncaught exception: the session is failed and keeps its last frame.
     Exception {
+        /// The name of a thrown `Error`.
+        name: Option<String>,
         /// The exception's message, or the inspected thrown value.
         message: String,
         /// The engine's stack; empty when it has none.
@@ -128,10 +130,10 @@ pub enum JoinError {
 pub(crate) fn stop_reason(reason: &StopReason, development: bool) -> &'static str {
     match reason {
         StopReason::Shutdown => "shutdown",
-        StopReason::Decode => "invalid batch",
-        StopReason::Version => "protocol version mismatch",
+        StopReason::Decode { .. } => "invalid batch",
+        StopReason::Version { .. } => "protocol version mismatch",
         StopReason::Apply => "batch rejected",
-        StopReason::Engine => "engine failure",
+        StopReason::Engine { .. } => "engine failure",
         StopReason::OutOfMemory { .. } if !development => {
             "JS heap exhausted (out of memory); for development bundles, retry with --development (256 MiB heap)"
         }
