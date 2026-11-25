@@ -1,12 +1,14 @@
 //! Fifty replacements in one window, each made while the running session is in another
-//! awkward state: nothing of the old session survives or reaches the new one, and the new
-//! one starts on exactly its own first batch.
+//! awkward state: the frame the old session drew last stays until the new one is shown,
+//! once by its first commit and once without one; nothing of the old session survives or
+//! reaches the new one, and the new one starts on exactly its own first batch.
 use super::{
     fixtures::*,
-    session_support::{BLOCK, Call, LAUNCH_TITLE, Stage, first_batch, first_tree},
+    session_support::{BLOCK, Call, LAUNCH_TITLE, Picture, Stage, first_batch, first_tree},
+    support::Position,
     *,
 };
-use gpui::{EntityInputHandler, ExternalPaths, FileDropEvent};
+use gpui::{EntityInputHandler, ExternalPaths, FileDropEvent, ScrollEvent};
 use std::sync::{Arc, atomic::AtomicBool, mpsc};
 use tansy_core::{
     Accessibility, AccessibilityText, ActivityIndicatorProps, AlertRequest, AlertRequestId,
@@ -23,7 +25,7 @@ const NODE: u64 = 70_000;
 const OTHER: u64 = 70_001;
 
 /// A one-pixel PNG the real loader accepts.
-const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+pub(super) const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 /// One awkward state, set up on the running session.
 type State = fn(&mut Stage) -> Setup;
@@ -93,7 +95,7 @@ pub(super) fn clipboard(
     results
 }
 
-fn link(handle: &Handle) -> mpsc::Receiver<Result<LinkResult, HostApiError>> {
+pub(super) fn link(handle: &Handle) -> mpsc::Receiver<Result<LinkResult, HostApiError>> {
     let (sender, results) = mpsc::channel();
     handle.linking(
         LinkCommand {
@@ -201,8 +203,8 @@ fn open_alert(stage: &mut Stage) -> Setup {
     let applied = stage.shared.close_button.borrow().len();
     settled_then(move |stage| {
         assert_eq!(*stage.shared.log.borrow(), vec!["end sheet"; ended + 1]);
-        // Once with the first frame, and once more because AppKit had the button until
-        // the sheet ended.
+        // Once with the old session's last frame, and once more with the new one's first,
+        // after the sheet ended.
         assert_eq!(
             stage.shared.close_button.borrow().split_at(applied).1,
             [true, true]
@@ -463,7 +465,7 @@ fn running_animation(stage: &mut Stage) -> Setup {
     })
 }
 
-fn image(node: u64, value: ImageSource) -> Vec<Op> {
+pub(super) fn image(node: u64, value: ImageSource) -> Vec<Op> {
     vec![
         Op::Create {
             id: id(node),
@@ -776,8 +778,16 @@ impl Old {
         }
     }
 
-    /// Transport refuses, and nothing of the session is alive or was called since.
+    /// [`Old::assert_stopped`], and the surface is gone too.
     fn assert_gone(&self, stage: &Stage, held_by_test: bool) {
+        self.assert_stopped(stage);
+        if !held_by_test {
+            assert!(self.surface.upgrade().is_none(), "the old surface is alive");
+        }
+    }
+
+    /// Transport refuses, and no callback of the session is alive or was called since.
+    fn assert_stopped(&self, stage: &Stage) {
         assert!(matches!(
             self.handle.submit(batch(vec![])),
             Err(SubmitError::Closed(_))
@@ -801,9 +811,6 @@ impl Old {
         self.handle.quit();
         assert_eq!(self.handle.commands.receiver_count(), 0);
         assert_eq!(self.handle.quit.receiver_count(), 0);
-        if !held_by_test {
-            assert!(self.surface.upgrade().is_none(), "the old surface is alive");
-        }
         assert!(
             self.callbacks.upgrade().is_none(),
             "a callback of the old session is alive"
@@ -812,8 +819,31 @@ impl Old {
     }
 }
 
+/// Session `number` is ready on a fresh root while the window shows `picture`, and the
+/// surface that drew it has nothing that could change it.
+fn assert_held(stage: &mut Stage, number: u32, picture: &Picture) {
+    assert_eq!(stage.running(), number);
+    let held = stage.held().expect("the new session is held");
+    stage.cx.update(|_, cx| {
+        let surface = held.read(cx);
+        assert!(surface.failed);
+        assert!(surface.stepper_timer.key.is_none());
+        assert!(surface.date_timer.key.is_none());
+        assert!(surface.modal_timer.key.is_none());
+        assert!(surface.tooltip_timer.key.is_none());
+        assert!(surface.indicator_timer.key.is_none());
+        assert!(surface.caret_timer.key.is_none());
+        assert!(surface.menu_timer.is_none());
+        assert!(surface.environment.is_none());
+        assert!(surface.selection_colors.is_none());
+        assert!(!surface.images.awaits_workers());
+        assert!(!surface.session.composing());
+    });
+    assert_eq!(stage.picture(), *picture);
+}
+
 /// The window shows the running session alone, with its chrome at the launch state.
-fn assert_fresh(stage: &mut Stage, number: u32) {
+fn assert_fresh(stage: &mut Stage, number: u32, tree: &Tree) {
     assert_eq!(stage.running(), number);
     let viewport = stage.cx.update(|window, _| window.viewport_size());
     {
@@ -828,7 +858,7 @@ fn assert_fresh(stage: &mut Stage, number: u32) {
     }
     stage.read(|surface| {
         assert!(!surface.failed);
-        assert_eq!(surface.tree, rooted_tree());
+        assert_eq!(surface.tree, *tree);
         assert!(surface.renderer.pressed().is_empty());
         assert!(surface.renderer.stepper_deadline().is_none());
         assert!(surface.renderer.modal_deadline().is_none());
@@ -855,14 +885,34 @@ fn assert_fresh(stage: &mut Stage, number: u32) {
     });
 }
 
-/// Input that ends whatever the old session had begun, and time enough for its wakes.
+/// Input that ends whatever the old session had begun.
 fn late_input(stage: &mut Stage) {
     stage.up((10.0, 10.0));
     stage.up((80.0, 10.0));
     stage.cx.simulate_keystrokes("enter escape a 1 tab");
     stage.cx.dispatch_action(crate::app_menu::SelectAll);
     stage.cx.dispatch_action(crate::app_menu::Copy);
-    stage.advance(10_000);
+}
+
+/// Every kind of input the held frame could react to.
+fn input_while_held(stage: &mut Stage) {
+    late_input(stage);
+    for at in [(10.0, 10.0), (80.0, 12.0)] {
+        stage.down(at);
+        stage
+            .cx
+            .simulate_mouse_move(at.position(), None, Modifiers::default());
+        stage.cx.simulate_event(ScrollEvent {
+            position: at.position(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-30.0))),
+            ..ScrollEvent::default()
+        });
+        stage.up(at);
+    }
+    stage.cx.simulate_keystrokes("shift-tab down cmd-a cmd-v");
+    stage.cx.dispatch_action(crate::app_menu::About);
+    stage.cx.update(gpui::Window::simulate_next_frame);
+    stage.redraw();
 }
 
 #[test]
@@ -871,10 +921,13 @@ fn fifty_replacements_in_awkward_states_leave_nothing_behind() -> TestResult {
     stage.handle().submit(first_batch())?;
     stage.park();
     let mut olds = Vec::new();
-    for (name, state) in STATES.into_iter().cycle().take(50) {
+    let mut empty_frames = 0;
+    for (round, (name, state)) in STATES.into_iter().cycle().take(50).enumerate() {
         println!("replacing in state: {name}");
+        let by_commit = round < STATES.len();
         let setup = state(&mut stage);
         let mut old = Old::of(&mut stage);
+        let picture = stage.picture();
         let number = if setup.now {
             let number = stage.replace_now()?;
             stage.park();
@@ -884,26 +937,53 @@ fn fifty_replacements_in_awkward_states_leave_nothing_behind() -> TestResult {
             old.calls = stage.calls_of(old.session);
             stage.replace()
         };
-        // The state that keeps a strong handle to call the old surface late says so.
-        old.assert_gone(&stage, name == "decoding images");
-        assert_fresh(&mut stage, number);
-        late_input(&mut stage);
+        old.assert_stopped(&stage);
+        assert_held(&mut stage, number, &picture);
+        let prompts = stage.shared.answers.borrow().len();
+        input_while_held(&mut stage);
+        stage.advance(1_900);
+        old.assert_stopped(&stage);
+        assert_held(&mut stage, number, &picture);
+        assert_eq!(stage.shared.answers.borrow().len(), prompts);
         assert_eq!(stage.calls_of(number), Vec::<String>::new());
-        assert_fresh(&mut stage, number);
-        (setup.after)(&mut stage);
-        old.assert_gone(&stage, false);
 
-        let before = stage.calls_of(number).len();
-        stage.handle().submit(first_batch())?;
-        stage.park();
+        let before = if by_commit {
+            stage.handle().submit(first_batch())?;
+            stage.park();
+            empty_frames += stage.empty_frames();
+            assert_eq!(stage.calls_of(number), ["applied 2"]);
+            old.assert_gone(&stage, name == "decoding images");
+            assert_fresh(&mut stage, number, &first_tree());
+            stage.advance(10_000);
+            assert_eq!(stage.calls_of(number), ["applied 2"]);
+            (setup.after)(&mut stage);
+            0
+        } else {
+            stage.advance(100);
+            // The state that keeps a strong handle to call the old surface late says so.
+            old.assert_gone(&stage, name == "decoding images");
+            assert_fresh(&mut stage, number, &rooted_tree());
+            late_input(&mut stage);
+            stage.advance(10_000);
+            assert_eq!(stage.calls_of(number), Vec::<String>::new());
+            assert_fresh(&mut stage, number, &rooted_tree());
+            (setup.after)(&mut stage);
+            let before = stage.calls_of(number).len();
+            stage.handle().submit(first_batch())?;
+            stage.park();
+            assert_eq!(stage.calls_of(number).split_at(before).1, ["applied 2"]);
+            before
+        };
+        old.assert_gone(&stage, false);
         assert!(stage.read(|surface| surface.tree == first_tree()));
-        assert_eq!(stage.calls_of(number).split_at(before).1, ["applied 2"]);
         stage.down((10.0, 10.0));
         stage.up((10.0, 10.0));
         stage.park();
         assert!(
             stage
                 .calls_of(number)
+                .split_at(before)
+                .1
                 .iter()
                 .any(|call| call.contains("Press")),
             "the new session receives input"
@@ -913,6 +993,7 @@ fn fifty_replacements_in_awkward_states_leave_nothing_behind() -> TestResult {
     for old in &olds {
         old.assert_gone(&stage, false);
     }
+    assert_eq!(empty_frames, 0);
     let last = stage.running();
     assert_eq!(last, 51);
     assert!(stage.shared.refused.borrow().is_empty());

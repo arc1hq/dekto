@@ -230,6 +230,22 @@ impl TextSelection {
 }
 
 impl Renderer {
+    /// The colour behind selectable Text's selection: active only while it is the
+    /// surface's key responder, which a retained focus target takes from it.
+    #[expect(
+        clippy::inline_always,
+        reason = "once per frame; a second, cold caller must not put it out of line in `paint`"
+    )]
+    #[inline(always)]
+    pub(super) fn text_selection_color(&self) -> gpui::Hsla {
+        let look = self.selection_look;
+        if !self.focus.inactive && look.surface_focused && self.focus.target.is_none() {
+            look.colors.active
+        } else {
+            look.colors.inactive
+        }
+    }
+
     fn selection_paragraph(&self, owner: NodeId) -> Option<&ParagraphState> {
         match &self.nodes.get(self.nodes.slot(owner)?).content {
             Content::Paragraph(paragraph) => Some(paragraph),

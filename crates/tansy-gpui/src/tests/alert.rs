@@ -168,7 +168,7 @@ fn commit_alert_commit_stay_fifo_and_the_alert_never_touches_the_tree(cx: &mut T
     let (native, receiver) = handle(64);
     let applied = log.clone();
     cx.update(|cx| {
-        crate::application::receive_commands_observed(
+        support::receive_commands(
             cx,
             window,
             Submissions::of(receiver),
@@ -369,7 +369,7 @@ fn closing_before_presentation_dismisses_once_without_a_prompt(cx: &mut TestAppC
     let (native, receiver) = handle(64);
     cx.update(|cx| {
         crate::application::close_on_window_exit(cx, Submissions::of(receiver.clone()), quits().0);
-        crate::application::receive_commands_observed(
+        support::receive_commands(
             cx,
             window,
             Submissions::of(receiver),

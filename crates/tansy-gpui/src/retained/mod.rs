@@ -72,7 +72,7 @@ mod combobox_keys;
 #[path = "../tests/split.rs"]
 mod split_tests;
 
-pub(crate) use element::SurfaceElement;
+pub(crate) use element::{LastFrame, SurfaceElement};
 pub(crate) use input::{KeyAction, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 #[cfg(test)]
@@ -84,7 +84,7 @@ pub(crate) use {
 };
 
 use crate::overlay::{self, Activity};
-use gpui::{Bounds, Hsla, Pixels, Point, Window};
+use gpui::{Bounds, Pixels, Point, Window};
 use interaction::Interaction;
 use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
@@ -575,17 +575,6 @@ impl Renderer {
         self.focus
             .target
             .filter(|_| !self.focus.inactive && self.selection_look.surface_focused)
-    }
-
-    /// The colour behind selectable Text's selection: active only while it is the
-    /// surface's key responder, which a retained focus target takes from it.
-    fn text_selection_color(&self) -> Hsla {
-        let look = self.selection_look;
-        if !self.focus.inactive && look.surface_focused && self.focus.target.is_none() {
-            look.colors.active
-        } else {
-            look.colors.inactive
-        }
     }
 
     /// Root-only declarations bound this scan to root children once per relevant commit.

@@ -10,12 +10,14 @@
 //! the cursor the renderer resolved for the pointer. A divider band shows a resize
 //! cursor; while a divider drag is held its cursor is requested window-wide instead,
 //! so it stays over other content.
+use super::paint::replay::Still;
 use crate::application::Surface;
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
-    FileDropEvent, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
-    Style, Window, relative, size,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, FileDropEvent, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, Style, Styled, Window, canvas, relative,
+    size,
 };
 use tansy_core::Cursor;
 
@@ -549,5 +551,47 @@ impl Element for SurfaceElement {
                 callback(event);
             }
         });
+    }
+}
+
+/// The frame a surface whose session stopped drew last, as the window's root view.
+/// Drawing it again, whatever asked for it (a resize, the pointer entering the window, the
+/// window becoming key), emits the same recording: it registers no listener, hitbox,
+/// cursor, focus handle, input handler or accessibility node.
+pub(crate) struct LastFrame {
+    surface: Entity<Surface>,
+    still: Still,
+}
+
+impl LastFrame {
+    /// The frame `surface` has just drawn into `window`.
+    pub(crate) fn of(surface: Entity<Surface>, window: &Window, cx: &mut App) -> Self {
+        let bounds = Bounds::new(Point::default(), window.viewport_size());
+        let still = surface.update(cx, |surface, _| {
+            surface.renderer.still(&surface.tree, bounds)
+        });
+        Self { surface, still }
+    }
+
+    /// The surface that drew it.
+    pub(crate) fn surface(&self) -> &Entity<Surface> {
+        &self.surface
+    }
+}
+
+impl Render for LastFrame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                frame.update(cx, |Self { surface, still }, cx| {
+                    surface.update(cx, |Surface { tree, renderer, .. }, cx| {
+                        renderer.replay(still, tree, bounds, window, cx);
+                    });
+                });
+            },
+        )
+        .size_full()
     }
 }

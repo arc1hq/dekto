@@ -217,6 +217,11 @@ impl FirstSample {
             locale,
         })
     }
+
+    /// The sample, as the session receives it.
+    pub(crate) fn snapshot(&self) -> &EnvironmentSnapshot {
+        &self.state.published
+    }
 }
 
 impl Surface {
@@ -296,6 +301,18 @@ impl Surface {
         controller.report(locale.current.fallback);
         self.environment = Some(controller);
         initial
+    }
+
+    /// Publishes what changed since the first sample was taken, if this surface did not
+    /// follow its window from then on.
+    pub(crate) fn resample(
+        &mut self,
+        window: &Window,
+        locale: NativeLocale,
+        cx: &mut Context<Self>,
+    ) {
+        self.locale_sample(locale.current, locale.time_zone, cx);
+        self.sample_environment(window, cx);
     }
 
     /// Compares a fresh platform reading with the published one and, when the locale

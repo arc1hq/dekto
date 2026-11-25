@@ -230,6 +230,13 @@ impl Controller {
         controller
     }
 
+    /// Makes this the controller of `surface`, which its window did not have when it was
+    /// installed.
+    pub(crate) fn serve(&self, surface: &mut Surface) {
+        surface.alert_open = self.alert_open.clone();
+        surface.alerts.replace(Some(self.clone()));
+    }
+
     /// Presents `request`, or completes it at once when it cannot be presented: the
     /// window has closed (`window_closed`), it names another root, or another alert is
     /// still pending (`submission`). Never invokes a second prompt while one is pending.
@@ -462,31 +469,22 @@ impl Controller {
     }
 
     /// Takes over the sheets a replaced session left attached and ends them in a later
-    /// main-thread task, outside every GPUI update, then runs `then`. A teardown that
-    /// comes first ends them instead, and `then` never runs.
-    pub(crate) fn end_inherited(
-        &self,
-        sheets: Vec<EndSheet>,
-        cx: &App,
-        then: impl FnOnce(&mut App) + 'static,
-    ) {
+    /// main-thread task, outside every GPUI update. A teardown that comes first ends them
+    /// instead.
+    pub(crate) fn end_inherited(&self, sheets: Vec<EndSheet>, cx: &App) {
         if sheets.is_empty() {
             return;
         }
         self.state.borrow_mut().inherited = sheets;
         let state = Rc::downgrade(&self.state);
-        cx.spawn(async move |cx| {
+        cx.spawn(async move |_| {
             let Some(state) = state.upgrade() else {
                 return;
             };
             let sheets = std::mem::take(&mut state.borrow_mut().inherited);
-            if sheets.is_empty() {
-                return;
-            }
             for end_sheet in sheets {
                 end_sheet();
             }
-            cx.update(then);
         })
         .detach();
     }

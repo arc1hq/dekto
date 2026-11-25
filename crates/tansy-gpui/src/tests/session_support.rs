@@ -4,8 +4,9 @@ use super::{fixtures::*, support::Position, *};
 use crate::application::environment::NativeLocale;
 use crate::input_method::Discard;
 use crate::prompt::{Answer, Presented, Presenter, Spec};
+use crate::retained::LastFrame;
 use crate::session::{
-    Launch, Platform, Process, RunResult, Session, SessionSource, Submissions, Transport,
+    HOLD, Launch, Platform, Process, RunResult, Session, SessionSource, Submissions, Transport,
     replacements, serve,
 };
 use gpui::{Entity, WeakEntity};
@@ -17,6 +18,34 @@ use tansy_core::EnvironmentSnapshot;
 pub(crate) const BLOCK: u64 = 65_536;
 
 pub(crate) const LAUNCH_TITLE: &str = "Launch title";
+
+thread_local! {
+    /// The system time zone the platform reports; a test sets it to change the locale.
+    pub(crate) static TIME_ZONE: RefCell<String> = RefCell::default();
+}
+
+/// Every primitive of one frame, as GPUI hands it to the GPU.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Picture {
+    primitives: Vec<String>,
+}
+
+impl Picture {
+    fn of(scene: &gpui::Scene) -> Self {
+        let primitives = [
+            format!("{:?}", scene.shadows),
+            format!("{:?}", scene.quads),
+            format!("{:?}", scene.paths),
+            format!("{:?}", scene.underlines),
+            format!("{:?}", scene.monochrome_sprites),
+            format!("{:?}", scene.subpixel_sprites),
+            format!("{:?}", scene.polychrome_sprites),
+        ];
+        Self {
+            primitives: primitives.into(),
+        }
+    }
+}
 
 /// The native half of one started session, as its `ready` callback received it.
 pub(crate) struct Started {
@@ -57,6 +86,8 @@ pub(crate) struct Shared {
     pub(crate) refused: RefCell<Vec<String>>,
     /// Run inside `ready` of the next started session.
     pub(crate) on_ready: RefCell<Option<OnReady>>,
+    /// Close-button states applied when each event arrived.
+    pub(crate) close_button_at_event: RefCell<Vec<usize>>,
 }
 
 impl Shared {
@@ -89,9 +120,14 @@ impl Shared {
             sink("applied"),
         );
         let shared = self.clone();
+        let events = self.clone();
         Session {
             callbacks: Callbacks {
-                event: Box::new(move |value| event(format!("{value:?}"))),
+                event: Box::new(move |value| {
+                    let applied = events.close_button.borrow().len();
+                    events.close_button_at_event.borrow_mut().push(applied);
+                    event(format!("{value:?}"));
+                }),
                 retired: Box::new(move |nodes| retired(format!("{nodes:?}"))),
                 error: Box::new(move |failure| error(failure.to_string())),
                 diagnostic: Box::new(move |value| diagnostic(value.to_string())),
@@ -186,20 +222,24 @@ impl Stage {
             limiter,
             ends,
         } = Transport::new(&options.host_api_policy)?;
-        let launch = Launch::new(
+        let launch = Rc::new(Launch::new(
             options,
             Platform {
                 motion: || crate::motion::Preference::new(|| None),
                 scroller: || crate::scroller::Preference::new(|| None),
-                locale: || NativeLocale::fixed(crate::locale::Captured::en_us()),
+                locale: || NativeLocale {
+                    time_zone: TIME_ZONE.with_borrow(Clone::clone),
+                    ..NativeLocale::fixed(crate::locale::Captured::en_us())
+                },
                 presenter: shared.presenter(),
             },
-        );
+        ));
         let (view, link) = shared.session(1).split();
         let applied = shared.clone();
         let discards = shared.clone();
         let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
-            let mut surface = launch.surface(root, tree, limiter, view, window, cx);
+            let clipboard = launch.clipboard(limiter);
+            let mut surface = launch.surface(root, tree, clipboard, view, window, cx);
             surface.close_button_effect =
                 Rc::new(move |_, enabled| applied.close_button.borrow_mut().push(enabled));
             surface
@@ -289,13 +329,44 @@ impl Stage {
             .expect("a session started")
     }
 
-    /// The surface the window draws now. Hold it only within a statement or two: a
-    /// replaced surface must be found dropped.
+    /// The surface the window draws now; no session may be held. Keep it only within a
+    /// statement or two: a replaced surface must be found dropped.
     pub(crate) fn surface(&mut self) -> Entity<Surface> {
         self.process
             .window
             .root(&mut self.cx.cx)
-            .expect("the window is open")
+            .expect("the window shows the running session")
+    }
+
+    /// The surface whose last frame the window shows, while the running session is held.
+    /// Keep it as briefly as [`Stage::surface`].
+    pub(crate) fn held(&mut self) -> Option<Entity<Surface>> {
+        self.cx.update(|window, cx| {
+            let frame = window.root::<LastFrame>().flatten()?;
+            Some(frame.read(cx).surface().clone())
+        })
+    }
+
+    /// Settles until the running session is shown, with its first commit or without.
+    pub(crate) fn show(&mut self) {
+        self.advance(u64::try_from(HOLD.as_millis()).expect("a short bound"));
+    }
+
+    /// What the window's latest frame drew.
+    pub(crate) fn picture(&mut self) -> Picture {
+        self.cx
+            .update(|window, _| Picture::of(window.rendered_scene()))
+    }
+
+    /// Has GPUI draw the window again.
+    pub(crate) fn redraw(&mut self) {
+        self.cx.update(|window, _| window.refresh());
+    }
+
+    /// Frames the running session's surface drew without the first batch's node. Every
+    /// recording visits the root, and the node as well once it is mounted.
+    pub(crate) fn empty_frames(&mut self) -> u64 {
+        self.read(|surface| 2 * surface.renderer.frames() - surface.renderer.counters().painted)
     }
 
     pub(crate) fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
@@ -354,11 +425,25 @@ impl Stage {
 
     /// Replaces the running session in this call, before any task it made ready runs.
     pub(crate) fn replace_now(&mut self) -> Result<u32, RunError> {
+        self.replace_between(|_| {}, |_| {})
+    }
+
+    /// [`Stage::replace_now`] with `before` and `after` in the same update: GPUI draws no
+    /// frame of its own between them.
+    pub(crate) fn replace_between(
+        &mut self,
+        before: impl FnOnce(&mut gpui::App),
+        after: impl FnOnce(&mut gpui::App),
+    ) -> Result<u32, RunError> {
         let number = self.number();
         let session = self.shared.session(number);
         let process = self.process.clone();
-        self.cx.cx.update(|cx| process.replace(session, cx))?;
-        Ok(number)
+        self.cx.cx.update(|cx| {
+            before(cx);
+            process.replace(session, cx)?;
+            after(cx);
+            Ok(number)
+        })
     }
 
     pub(crate) fn calls_of(&self, session: u32) -> Vec<String> {
@@ -397,10 +482,7 @@ impl Stage {
     }
 
     pub(crate) fn close_window(&mut self) {
-        self.process
-            .window
-            .update(&mut self.cx.cx, |_, window, _| window.remove_window())
-            .expect("the window is open");
+        self.cx.update(|window, _| window.remove_window());
         self.park();
     }
 }

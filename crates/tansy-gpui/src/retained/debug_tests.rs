@@ -17,7 +17,7 @@ pub(crate) struct PreviewText {
     /// Window origin of the row.
     pub(crate) origin: Point<Pixels>,
     /// Run colour, opacity applied.
-    pub(crate) color: Hsla,
+    pub(crate) color: gpui::Hsla,
 }
 
 /// Registered tables and realized cells.

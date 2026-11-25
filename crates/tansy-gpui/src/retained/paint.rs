@@ -34,6 +34,7 @@
 //! it lays out again when an overlay touched layout and records once more. That second
 //! recording never resolves again, so an overlay that moves its node off the pointer
 //! cannot loop; the next pointer event resolves it.
+pub(super) mod replay;
 #[path = "selection_paint.rs"]
 pub(super) mod selection_paint;
 mod translucent;
@@ -300,7 +301,6 @@ impl Scratch {
     }
 
     /// Date rows of the latest recording with the clip each paints under.
-    #[cfg(test)]
     fn recorded_date_rows(&self) -> Vec<(super::date_field::DateRowProbe, Bounds<Pixels>)> {
         self.ops
             .iter()

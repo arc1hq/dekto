@@ -63,7 +63,7 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
             crate::prompt::native(),
             Rc::new(|_, _| unreachable!("no alert is submitted")),
         );
-        crate::application::receive_commands_observed(
+        support::receive_commands(
             cx,
             window,
             Submissions::of(receiver),

@@ -55,13 +55,18 @@ impl Session {
         }
     }
 
-    /// The session a replacing surface of the same window starts with, and whether the
-    /// platform still holds a composition of this one that it must have discarded.
-    pub(crate) fn successor(&self) -> (Self, bool) {
-        (
-            Self::new(self.reset.clone()),
-            self.owner.is_some() || self.resetting(),
-        )
+    /// The session a replacing surface of the same window starts with.
+    pub(crate) fn successor(&self) -> Self {
+        debug_assert!(
+            !self.composing(),
+            "a replaced surface's composition is discarded"
+        );
+        Self::new(self.reset.clone())
+    }
+
+    /// Whether the platform may still hold a composition of this session.
+    pub(crate) fn composing(&self) -> bool {
+        self.owner.is_some() || self.resetting()
     }
 
     /// Records whether input `id` holds a mark after an edit of it.

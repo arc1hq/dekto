@@ -5,18 +5,21 @@
 //! it, the bounded command channel its [`Handle`] feeds, its alert controller and its
 //! callbacks. The window, the launch options, the exit and the run result belong to
 //! the [`Process`], which starts a session in the window and may replace it there
-//! ([`Process::replace`]). The inventory of both sides is in `docs/gpui/components/window.md`.
+//! ([`Process::replace`]). The last frame of a replaced session stays on screen until the
+//! first commit of the next ([`Held`]). The inventory of both sides is in
+//! `docs/gpui/components/window.md`.
 
 use crate::{
     Callbacks, Command, Handle, Options, RunError,
     application::{
         CommandFailure, DiagnosticCallback, EventCallback, Exit, Surface, close_on_window_exit,
-        correct_traffic_lights, environment, install_shutdown, receive_commands_observed,
-        receive_quit, window_options,
+        correct_traffic_lights, environment, install_shutdown, observe_result, receive_quit,
+        window_options,
     },
     prompt::EndSheet,
+    retained::LastFrame,
 };
-use gpui::{App, AppContext, Bounds, Context, Window, px, size};
+use gpui::{App, AppContext, AsyncApp, Bounds, Context, FutureExt, Window, WindowHandle, px, size};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -24,13 +27,18 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 use tansy_core::{
-    EnvironmentError, EnvironmentSnapshot, HostApiError, HostApiRateLimiter, NodeId, Tree,
+    ApplyError, Batch, EnvironmentError, EnvironmentSnapshot, HostApiError, HostApiRateLimiter,
+    NodeId, Tree,
 };
 
 /// Commands one session can queue before its submitters wait.
 const QUEUED_COMMANDS: usize = 64;
+
+/// How long a replaced session's last frame waits for the next session's first commit.
+pub(crate) const HOLD: Duration = Duration::from_secs(2);
 
 /// The run's result: `Err` while a failure decides the exit status.
 pub(crate) type RunResult = Rc<RefCell<Result<(), RunError>>>;
@@ -52,9 +60,10 @@ pub struct Session {
     pub environment_error: Option<Box<dyn Fn(EnvironmentError)>>,
     /// Called after a successful commit, outside tree borrows, with its revision.
     pub applied: Option<Box<dyn Fn(u64)>>,
-    /// Called once, when this session has the window, with its root, its handle and the
+    /// Called once, when this session is the window's, with its root, its handle and the
     /// window's environment at that moment (revision zero). By then the session it
-    /// replaced accepts nothing and calls nothing back.
+    /// replaced accepts nothing and calls nothing back; its last frame stays on screen
+    /// until this session's first commit, at most two seconds.
     pub ready: Ready,
 }
 
@@ -184,19 +193,26 @@ impl Launch {
         }
     }
 
+    /// The clipboard controller of a session whose host requests `limiter` admits.
+    pub(crate) fn clipboard(
+        &self,
+        limiter: Arc<Mutex<HostApiRateLimiter>>,
+    ) -> crate::clipboard::Controller {
+        crate::clipboard::Controller::new(self.policy.clone(), limiter)
+    }
+
     /// The surface drawing `tree` from `root`, which becomes the window's event target.
     pub(crate) fn surface(
         &self,
         root: NodeId,
         tree: Tree,
-        limiter: Arc<Mutex<HostApiRateLimiter>>,
+        clipboard: crate::clipboard::Controller,
         view: View,
         window: &mut Window,
         cx: &mut Context<Surface>,
     ) -> Surface {
         let mut surface = Surface::new(tree, root, self.background, view.event, window, cx);
-        surface.clipboard.policy = self.policy.clone();
-        surface.clipboard.limiter = limiter;
+        surface.clipboard = clipboard;
         surface.launch_title.clone_from(&self.title);
         surface.follow_motion((self.platform.motion)(), cx);
         surface.follow_scroller_style((self.platform.scroller)(), cx);
@@ -279,8 +295,9 @@ impl Submissions {
 /// The window's and the process's own state, alive until the app quits. Its running
 /// session's tasks live in `live`, not detached.
 pub(crate) struct Process {
-    pub(crate) window: gpui::WindowHandle<Surface>,
-    pub(crate) launch: Launch,
+    /// Its root is a [`LastFrame`] while a session is [`Held`].
+    pub(crate) window: WindowHandle<Surface>,
+    pub(crate) launch: Rc<Launch>,
     pub(crate) exit: Exit,
     pub(crate) submissions: Submissions,
     pub(crate) result: RunResult,
@@ -335,22 +352,23 @@ impl Process {
             }
             error(failure);
         });
-        self.attach(root, ends, link, initial, Vec::new(), cx);
+        let start = Start {
+            initial,
+            sheets: Vec::new(),
+            held: None,
+        };
+        self.attach(root, ends, link, start, cx);
         Ok(())
     }
 
-    /// Wires the session whose surface the window now has to its alert controller, its
-    /// command channel and its quit channel, then calls it ready. `sheets` are native
-    /// sheets the session it replaced left attached.
-    fn attach(
-        &self,
-        root: NodeId,
-        ends: Ends,
-        link: Link,
-        initial: EnvironmentSnapshot,
-        sheets: Vec<EndSheet>,
-        cx: &mut App,
-    ) {
+    /// Wires a session to its alert controller, its command channel and its quit channel,
+    /// then calls it ready.
+    fn attach(&self, root: NodeId, ends: Ends, link: Link, start: Start, cx: &mut App) {
+        let Start {
+            initial,
+            sheets,
+            held,
+        } = start;
         let alerts = crate::prompt::Controller::install(
             cx,
             self.window,
@@ -358,23 +376,25 @@ impl Process {
             self.launch.platform.presenter.clone(),
             link.alert,
         );
-        let window = self.window;
-        alerts.end_inherited(sheets, cx, move |cx| {
-            // AppKit had the close button while the sheet was up, whatever was applied.
-            let _ = window.update(cx, |surface, _, cx| {
-                surface.close_button_enabled = None;
-                cx.notify();
-            });
-        });
+        // AppKit has the close button while a sheet is up. The task that ends these runs
+        // before the command task, spawned below, shows the session, whose first frame
+        // applies the button again.
+        alerts.end_inherited(sheets, cx);
         self.exit.attach(alerts.clone());
-        let commands = receive_commands_observed(
-            cx,
-            self.window,
-            self.submissions.clone(),
-            alerts.clone(),
-            link.error,
-            link.applied,
-        );
+        let commands = Commands {
+            window: self.window,
+            receiver: self.submissions.receiver(),
+            submissions: self.submissions.clone(),
+            alerts: alerts.clone(),
+            error: link.error,
+            applied: link.applied,
+        };
+        let commands = cx.spawn(async move |cx| {
+            if let Some(held) = held {
+                held.until_shown(&commands, cx).await;
+            }
+            commands.run(cx).await;
+        });
         let quit = receive_quit(cx, ends.quit, self.submissions.clone(), self.exit.clone());
         let previous = self.live.replace(Some(Live {
             alerts,
@@ -390,7 +410,9 @@ impl Process {
     /// Replaces the running session with `session` in the same window, in one
     /// main-thread update that waits for nothing: the window's environment is sampled
     /// first, so a refusal leaves the running session untouched; then the running
-    /// session stops for good and `session` starts on a fresh tree and surface.
+    /// session stops for good and `session` is ready. The window keeps showing the last
+    /// frame of the session it last showed until `session` has its first commit or any
+    /// other reason to show ([`Held::until_shown`]).
     ///
     /// Call it from a task of its own, outside every other update: then no deferred
     /// effect of the running session is pending that would call it back afterwards.
@@ -412,7 +434,7 @@ impl Process {
         let (view, mut link) = session.split();
         let callback = link.environment.take();
         let diagnostic = link.environment_error.take();
-        let (initial, stopped) = cx
+        let (first, stopped) = cx
             .update_window(self.window.into(), |root_view, window, cx| {
                 let first = environment::FirstSample::take(
                     root,
@@ -421,38 +443,34 @@ impl Process {
                     locale,
                     cx.background_executor().now(),
                 )?;
-                let Ok(replaced) = root_view.downcast::<Surface>() else {
-                    unreachable!("the window's root is always a Surface")
-                };
                 let stopped = self.stop(receiver);
-                let heir = replaced.update(cx, Surface::end_session);
-                drop(replaced);
-                let surface = window.replace_root(cx, |window, cx| {
-                    let mut surface = self.launch.surface(root, tree, limiter, view, window, cx);
-                    surface.inherit(heir, cx);
-                    surface
-                });
-                let initial = surface.update(cx, |surface, cx| {
-                    surface.install_sampled(
-                        window,
-                        cx,
-                        Rc::from(callback.unwrap_or_else(|| Box::new(|_| {}))),
-                        Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
-                        first,
-                    )
-                });
-                // GPUI keeps the last frame's listeners, input handler and sprites, and
-                // with them the old surface, until it draws again, which an occluded
-                // window does not.
-                window.draw(cx).clear(cx);
-                Ok::<_, EnvironmentError>((initial, stopped))
+                match root_view.downcast::<Surface>() {
+                    Ok(replaced) => hold_frame(replaced, window, cx),
+                    // The stopped session was still held: the frame it waited behind stays.
+                    Err(root_view) => debug_assert!(root_view.downcast::<LastFrame>().is_ok()),
+                }
+                Ok::<_, EnvironmentError>((first, stopped))
             })
             .map_err(|_| RunError::WindowClosed)?
             .map_err(RunError::Environment)?;
         // The run's result was the first session's to decide; its failure ended with it.
         *self.result.borrow_mut() = Ok(());
         stopped.refuse_queued();
-        self.attach(root, ends, link, initial, stopped.sheets, cx);
+        let start = Start {
+            initial: first.snapshot().clone(),
+            sheets: stopped.sheets,
+            held: Some(Held {
+                launch: self.launch.clone(),
+                root,
+                tree,
+                view,
+                clipboard: self.launch.clipboard(limiter),
+                environment: Rc::from(callback.unwrap_or_else(|| Box::new(|_| {}))),
+                environment_error: Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
+                first,
+            }),
+        };
+        self.attach(root, ends, link, start, cx);
         Ok(())
     }
 
@@ -468,6 +486,215 @@ impl Process {
             queued,
             sheets: live.map_or_else(Vec::new, |live| live.alerts.retire()),
         }
+    }
+}
+
+/// Where a session starts from, besides what it brings.
+struct Start {
+    initial: EnvironmentSnapshot,
+    /// Native sheets the session it replaced left attached.
+    sheets: Vec<EndSheet>,
+    /// Until its first commit, unless the window already has its surface.
+    held: Option<Held>,
+}
+
+/// One session's command channel and what its commands act on.
+pub(crate) struct Commands {
+    pub(crate) window: WindowHandle<Surface>,
+    pub(crate) receiver: async_channel::Receiver<Command>,
+    pub(crate) submissions: Submissions,
+    pub(crate) alerts: crate::prompt::Controller,
+    pub(crate) error: CommandFailure,
+    pub(crate) applied: Option<Box<dyn Fn(u64)>>,
+}
+
+impl Commands {
+    /// Applies commits and opens alerts in submission order, so an alert is presented only
+    /// after every earlier commit applied. Alerts never touch the tree. After the window
+    /// goes, the remaining queue still drains so each queued alert resolves `window_closed`.
+    pub(crate) async fn run(self, cx: &mut AsyncApp) {
+        while let Ok(command) = self.receiver.recv().await {
+            self.execute(command, cx);
+        }
+        let _ = self
+            .window
+            .update(cx, |surface, _, _| surface.environment = None);
+    }
+
+    /// Executes `command` on the window's surface.
+    fn execute(&self, command: Command, cx: &mut AsyncApp) {
+        match command {
+            Command::Commit(batch) => {
+                let result = self
+                    .window
+                    .update(cx, |surface, _, cx| surface.apply_observed(batch, cx));
+                self.applied(result.ok());
+            }
+            Command::Alert(request) => cx.update(|cx| self.alerts.open(request, cx)),
+            Command::Link(pending) => {
+                let result = self.host_request(|| {
+                    self.window
+                        .update(cx, |surface, _, _| surface.execute_linking(&pending))
+                        .unwrap_or(Err(HostApiError::WindowClosed))
+                });
+                (pending.complete)(result);
+            }
+            Command::Clipboard(pending) => {
+                let result = self.host_request(|| {
+                    self.window
+                        .update(cx, |surface, _, cx| {
+                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                        })
+                        .unwrap_or(Err(HostApiError::WindowClosed))
+                });
+                (pending.complete)(result);
+            }
+        }
+    }
+
+    /// Runs a queued host request unless it must be refused by now.
+    fn host_request<T>(
+        &self,
+        run: impl FnOnce() -> Result<T, HostApiError>,
+    ) -> Result<T, HostApiError> {
+        match self.submissions.refusal(&self.receiver) {
+            Some(refusal) => Err(refusal),
+            None => run(),
+        }
+    }
+
+    /// Reports a commit's `result`, outside every entity lease; `None` says the window
+    /// was removed, which wakes any backpressured JS sender.
+    fn applied(&self, result: Option<Result<Option<u64>, ApplyError>>) {
+        match result {
+            Some(result) => observe_result(result, &*self.error, self.applied.as_deref()),
+            None => self.submissions.end(),
+        }
+    }
+}
+
+/// Ends the session `surface` draws and leaves the frame it drew last, and nothing that
+/// reacts to anything, as the window's root.
+fn hold_frame(surface: gpui::Entity<Surface>, window: &mut Window, cx: &mut App) {
+    surface.update(cx, Surface::end_session);
+    // Commits applied since the last frame changed what its recording names, so it cannot
+    // be drawn again; a frame of them can. An occluded window may not have drawn for long.
+    window.draw(cx).clear(cx);
+    surface.update(cx, |surface, _| surface.cancel_wakes());
+    let frame = LastFrame::of(surface, window, cx);
+    window.replace_root(cx, |_, _| frame);
+    // GPUI keeps the last frame's listeners and input handler until it draws again, which
+    // an occluded window does not.
+    window.draw(cx).clear(cx);
+}
+
+/// A running session whose surface does not exist yet, while the window shows the last
+/// frame of a session before it: what the surface will be made of. At most one exists,
+/// in its session's command task, and dropping that task drops it.
+struct Held {
+    launch: Rc<Launch>,
+    root: NodeId,
+    tree: Tree,
+    view: View,
+    clipboard: crate::clipboard::Controller,
+    environment: Rc<dyn Fn(EnvironmentSnapshot)>,
+    environment_error: Rc<dyn Fn(EnvironmentError)>,
+    /// What the session was told the window's environment is.
+    first: environment::FirstSample,
+}
+
+impl Held {
+    /// Shows the session with its first commit, or without one when it opens an alert,
+    /// when it takes no more work (its channel closed, the window's end began) or after
+    /// [`HOLD`]. Host requests before that run at once; they need no surface.
+    async fn until_shown(mut self, commands: &Commands, cx: &mut AsyncApp) {
+        let executor = cx.background_executor().clone();
+        let deadline = executor.now() + HOLD;
+        loop {
+            let left = deadline.saturating_duration_since(executor.now());
+            let received = commands.receiver.recv().with_timeout(left, &executor).await;
+            match received.ok().and_then(Result::ok) {
+                Some(Command::Clipboard(pending)) => {
+                    let result = commands.host_request(|| {
+                        cx.update(|cx| {
+                            self.clipboard.execute(
+                                pending.command,
+                                self.root,
+                                &pending.stopped,
+                                |text| crate::clipboard::write(text, cx),
+                            )
+                        })
+                    });
+                    (pending.complete)(result);
+                }
+                Some(Command::Link(pending)) => {
+                    let result = commands.host_request(|| {
+                        pending.execute(self.root, &self.clipboard.policy, crate::linking::native)
+                    });
+                    (pending.complete)(result);
+                }
+                Some(Command::Commit(batch)) => {
+                    let result = cx.update(|cx| self.show(commands, Some(batch), cx));
+                    commands.applied(result);
+                    return;
+                }
+                Some(alert @ Command::Alert(_)) => {
+                    cx.update(|cx| self.show(commands, None, cx));
+                    commands.execute(alert, cx);
+                    return;
+                }
+                None => {
+                    cx.update(|cx| self.show(commands, None, cx));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Gives the window the session's surface with `batch` applied and draws it, in one
+    /// update, and frees the frame shown until now with its surface and images. Returns
+    /// the batch's result; `None` once the window is gone.
+    fn show(
+        self,
+        commands: &Commands,
+        batch: Option<Batch>,
+        cx: &mut App,
+    ) -> Option<Result<Option<u64>, ApplyError>> {
+        let Self {
+            launch,
+            root,
+            tree,
+            view,
+            clipboard,
+            environment,
+            environment_error,
+            first,
+        } = self;
+        let locale = (launch.platform.locale)();
+        cx.update_window(commands.window.into(), |root_view, window, cx| {
+            let Ok(frame) = root_view.downcast::<LastFrame>() else {
+                unreachable!("only a held session's own showing ends its frame")
+            };
+            let replaced = frame.read(cx).surface().clone();
+            let heir = replaced.update(cx, Surface::bequeath);
+            let surface = window.replace_root(cx, |window, cx| {
+                let mut surface = launch.surface(root, tree, clipboard, view, window, cx);
+                surface.inherit(heir, cx);
+                surface
+            });
+            let result = surface.update(cx, |surface, cx| {
+                commands.alerts.serve(surface);
+                surface.install_sampled(window, cx, environment, environment_error, first);
+                // Nothing followed the window since `first`.
+                surface.resample(window, locale, cx);
+                batch.map_or(Ok(None), |batch| surface.apply_observed(batch, cx))
+            });
+            // The frame that replaces the held one must not be drawn before the batch, and
+            // GPUI keeps the held one's sprites until it draws again.
+            window.draw(cx).clear(cx);
+            result
+        })
+        .ok()
     }
 }
 
@@ -496,22 +723,32 @@ impl Stopped {
 struct Heir {
     close_button_effect: crate::application::CloseButtonEffect,
     input: crate::input_method::Session,
-    /// Whether the platform still holds a composition to discard.
-    composing: bool,
     menu_rebuilt: usize,
     menu_declared: bool,
 }
 
 impl Surface {
-    /// Ends this surface's part of its session and releases what it holds outside
-    /// itself. Nothing reaches its callbacks any more and it draws no new frame; GPUI
-    /// may keep the entity for as long as the last frame's listeners.
-    fn end_session(&mut self, cx: &mut Context<Self>) -> Heir {
-        let (input, composing) = self.session.successor();
+    /// Ends this surface's part of its session and releases what it holds outside itself,
+    /// except the decoded images its last frame shows ([`Surface::bequeath`]). Nothing
+    /// reaches its callbacks any more and no commit reaches it. Its wakes are still to be
+    /// dropped ([`Surface::cancel_wakes`]), after the last frame it draws itself.
+    fn end_session(&mut self, cx: &mut Context<Self>) {
+        // Its task runs before any of the next session's, all spawned after it, so no
+        // input method meets the next surface in this one's composition.
+        if self.session.composing() {
+            self.discard_composition(cx);
+        }
         self.failed = true;
         self.event = Rc::new(|_| {});
         self.retired = Box::new(|_| {});
         self.diagnostic = Rc::new(|_| {});
+        // Until the next surface takes it over: an item of this session's bar is inert.
+        let session = cx.entity_id();
+        cx.set_global(crate::app_menu::CommandTarget {
+            session,
+            root: self.root,
+            event: self.event.clone(),
+        });
         self.environment = None;
         self.selection_colors = None;
         drop(std::mem::replace(
@@ -520,23 +757,31 @@ impl Surface {
         ));
         self.alerts.take();
         self.menu_timer = None;
-        self.stepper_timer.cancel();
-        self.date_timer.cancel();
-        self.modal_timer.cancel();
-        self.tooltip_timer.cancel();
-        self.indicator_timer.cancel();
-        self.caret_timer.cancel();
         // A worker may still hold the table; emptied, it resolves no path for it.
         *self
             .dropped_files
             .write()
             .unwrap_or_else(PoisonError::into_inner) = crate::dropped_files::Table::default();
         self.images.shut_down();
+    }
+
+    /// Drops every armed wake; a frame drawn after [`Surface::end_session`] arms them.
+    fn cancel_wakes(&mut self) {
+        self.stepper_timer.cancel();
+        self.date_timer.cancel();
+        self.modal_timer.cancel();
+        self.tooltip_timer.cancel();
+        self.indicator_timer.cancel();
+        self.caret_timer.cancel();
+    }
+
+    /// Releases the images of an ended surface's last frame, which the next surface's
+    /// first frame replaces in this update, and the window's state it passes on.
+    fn bequeath(&mut self, cx: &mut Context<Self>) -> Heir {
         self.clear_evicted_images(cx);
         Heir {
             close_button_effect: self.close_button_effect.clone(),
-            input,
-            composing,
+            input: self.session.successor(),
             menu_rebuilt: self.menu_budget.rebuilt,
             menu_declared: self.menu_budget.declared,
         }
@@ -546,13 +791,10 @@ impl Surface {
     /// chrome back at its launch state.
     fn inherit(&mut self, heir: Heir, cx: &mut Context<Self>) {
         self.close_button_effect = heir.close_button_effect;
-        // Unknown until this surface's first frame applies it: a sheet may have
-        // disabled it.
+        // Unknown until this surface's first frame applies it: an in-window sheet or an
+        // alert's native one may have disabled it.
         self.close_button_enabled = None;
         self.session = heir.input;
-        if heir.composing {
-            self.discard_composition(cx);
-        }
         self.menu_budget.rebuilt = heir.menu_rebuilt;
         self.menu_budget.declared = heir.menu_declared;
         self.restore_default_menu(cx);
@@ -738,8 +980,10 @@ pub struct SessionSource<T> {
 /// Runs the native application as [`crate::run_with_environment`] does, with `first` in
 /// its window, and replaces the running session with each one `source` makes: in the
 /// same window, which keeps its position, size, full screen and key state. The new
-/// session gets a fresh tree and root, a fresh handle and fresh host API budgets, and the
-/// menu bar, window title, close button and input method return to their launch state.
+/// session gets a fresh tree and root, a fresh handle and fresh host API budgets. The
+/// window keeps showing the replaced session's last frame, inert, until the new session's
+/// first commit, until it opens an alert or stops, or for two seconds; the menu bar, window
+/// title, close button and input method then return to their launch state.
 /// [`Options::image_roots`] is ignored.
 ///
 /// # Errors
@@ -790,7 +1034,7 @@ pub(crate) fn run_process(
         cx.activate(true);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
         let window_options = window_options(&options, bounds);
-        let launch = Launch::new(options, Platform::native());
+        let launch = Rc::new(Launch::new(options, Platform::native()));
         let Transport {
             root,
             tree,
@@ -802,7 +1046,8 @@ pub(crate) fn run_process(
         let window = cx.open_window(window_options, |window, cx| {
             correct_traffic_lights(window, launch.titlebar);
             window.set_window_title(&launch.title);
-            cx.new(|cx| launch.surface(root, tree, limiter, view, window, cx))
+            let clipboard = launch.clipboard(limiter);
+            cx.new(|cx| launch.surface(root, tree, clipboard, view, window, cx))
         });
         let window = match window {
             Ok(window) => window,

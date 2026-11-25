@@ -60,7 +60,7 @@ fn fifo_query_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
             }),
             Rc::new(|_, _| unreachable!("sheet remains open")),
         );
-        crate::application::receive_commands_observed(
+        support::receive_commands(
             cx,
             window,
             Submissions::of(receiver),
@@ -135,7 +135,7 @@ fn queued_query_after_close_or_fatal_never_calls_adapter(cx: &mut TestAppContext
                 crate::prompt::native(),
                 Rc::new(|_, _| unreachable!("no alert")),
             );
-            crate::application::receive_commands_observed(
+            support::receive_commands(
                 cx,
                 window,
                 Submissions::of(receiver),

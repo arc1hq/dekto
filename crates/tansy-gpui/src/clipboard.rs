@@ -28,15 +28,23 @@ pub(crate) struct Controller {
 
 impl Default for Controller {
     fn default() -> Self {
-        Self {
-            policy: HostApiPolicy::default(),
-            epoch: Instant::now(),
-            limiter: Arc::new(Mutex::new(HostApiRateLimiter::new(Duration::ZERO))),
-        }
+        Self::new(
+            HostApiPolicy::default(),
+            Arc::new(Mutex::new(HostApiRateLimiter::new(Duration::ZERO))),
+        )
     }
 }
 
 impl Controller {
+    /// A controller under `policy` whose requests `limiter` admits.
+    pub(crate) fn new(policy: HostApiPolicy, limiter: Arc<Mutex<HostApiRateLimiter>>) -> Self {
+        Self {
+            policy,
+            epoch: Instant::now(),
+            limiter,
+        }
+    }
+
     pub(crate) fn execute(
         &mut self,
         command: ClipboardCommand,

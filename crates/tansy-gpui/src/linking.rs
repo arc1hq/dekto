@@ -82,6 +82,22 @@ pub(crate) struct Pending {
     pub(crate) complete: Completion,
 }
 
+impl Pending {
+    /// Runs the request as [`execute`] does, under the ordinal its admission gave it.
+    pub(crate) fn execute(
+        &self,
+        root: NodeId,
+        policy: &HostApiPolicy,
+        adapter: impl FnOnce(&ParsedUrl<'_>, LinkOperation) -> Result<bool, HostApiError>,
+    ) -> Result<LinkResult, HostApiError> {
+        let ordinal = (*self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))?;
+        execute(&self.command, ordinal, root, policy, &self.stopped, adapter)
+    }
+}
+
 fn prerequisites(
     command: &LinkCommand,
     root: NodeId,

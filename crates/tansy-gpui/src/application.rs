@@ -2,7 +2,7 @@
 pub(crate) mod environment;
 
 use crate::{
-    Callbacks, Command, Handle, Options, RunError,
+    Callbacks, Handle, Options, RunError,
     retained::Renderer,
     session::{ProcessHooks, RunResult, Session, Submissions, run_process},
 };
@@ -182,24 +182,13 @@ impl Surface {
         if self.failed {
             return Err(tansy_core::HostApiError::Stopped);
         }
-        let ordinal = (*pending
-            .admission
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner))?;
-        crate::linking::execute(
-            &pending.command,
-            ordinal,
-            self.root,
-            &self.clipboard.policy,
-            &pending.stopped,
-            |checked, operation| {
-                #[cfg(test)]
-                if let Some(adapter) = self.linking_adapter {
-                    return adapter(checked, operation);
-                }
-                crate::linking::native(checked, operation)
-            },
-        )
+        pending.execute(self.root, &self.clipboard.policy, |checked, operation| {
+            #[cfg(test)]
+            if let Some(adapter) = self.linking_adapter {
+                return adapter(checked, operation);
+            }
+            crate::linking::native(checked, operation)
+        })
     }
 
     /// A surface drawing `tree` from its registered native root `root`.
@@ -1861,60 +1850,6 @@ pub fn run_with_environment(
         shutdown: hooks.shutdown,
     };
     run_process(options, session, hooks, |_, _| {})
-}
-
-/// Applies commits and opens alerts in submission order, so an alert is presented only
-/// after every earlier commit applied. Alerts never touch the tree. After the window
-/// goes, the remaining queue still drains so each queued alert resolves `window_closed`.
-pub(crate) fn receive_commands_observed(
-    cx: &gpui::App,
-    window: gpui::WindowHandle<Surface>,
-    submissions: Submissions,
-    alerts: crate::prompt::Controller,
-    error: CommandFailure,
-    applied: Option<Box<dyn Fn(u64)>>,
-) -> gpui::Task<()> {
-    let receiver = submissions.receiver();
-    cx.spawn(async move |cx| {
-        while let Ok(command) = receiver.recv().await {
-            match command {
-                Command::Commit(batch) => {
-                    let result =
-                        window.update(cx, |surface, _, cx| surface.apply_observed(batch, cx));
-                    if let Ok(result) = result {
-                        observe_result(result, &*error, applied.as_deref());
-                    } else {
-                        // The window was removed; wake any backpressured JS sender.
-                        submissions.end();
-                    }
-                }
-                Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
-                Command::Link(pending) => {
-                    let result = if let Some(refusal) = submissions.refusal(&receiver) {
-                        Err(refusal)
-                    } else {
-                        window
-                            .update(cx, |surface, _, _| surface.execute_linking(&pending))
-                            .unwrap_or(Err(tansy_core::HostApiError::WindowClosed))
-                    };
-                    (pending.complete)(result);
-                }
-                Command::Clipboard(pending) => {
-                    let result = if let Some(refusal) = submissions.refusal(&receiver) {
-                        Err(refusal)
-                    } else {
-                        window
-                            .update(cx, |surface, _, cx| {
-                                surface.execute_clipboard(pending.command, &pending.stopped, cx)
-                            })
-                            .unwrap_or(Err(tansy_core::HostApiError::WindowClosed))
-                    };
-                    (pending.complete)(result);
-                }
-            }
-        }
-        let _ = window.update(cx, |surface, _, _| surface.environment = None);
-    })
 }
 
 pub(crate) fn observe_result(

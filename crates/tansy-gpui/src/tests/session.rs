@@ -202,25 +202,6 @@ fn the_running_session_s_handle_quits_and_a_replaced_one_s_does_not() -> TestRes
 }
 
 #[test]
-fn the_old_surface_is_gone_before_ready_without_another_frame() -> TestResult {
-    let mut stage = Stage::open()?;
-    // The last frame's platform input handler holds the surface it was made for.
-    stage.commit(focusable_input());
-    stage.cx.simulate_keystrokes("tab");
-    let surface = stage.weak();
-    let seen = Rc::new(std::cell::Cell::new(None));
-    let observed = seen.clone();
-    // An occluded window draws no frame of its own, and `ready` runs before the update
-    // that replaces the session ends, so only the replacement itself can release it.
-    stage.shared.on_ready.replace(Some(Box::new(move |_| {
-        observed.set(Some(surface.upgrade().is_none()));
-    })));
-    stage.replace_now()?;
-    assert_eq!(seen.get(), Some(true));
-    Ok(())
-}
-
-#[test]
 fn a_surface_held_past_its_session_has_no_wake_subscription_or_callback() -> TestResult {
     let mut stage = Stage::open()?;
     let mut stepper = tansy_core::StepperProps {
@@ -259,6 +240,7 @@ fn a_surface_held_past_its_session_has_no_wake_subscription_or_callback() -> Tes
     });
     let callbacks = stage.shared.started.borrow()[0].callbacks.clone();
     stage.replace();
+    stage.show();
     let calls = stage.calls_of(1);
     assert!(callbacks.upgrade().is_none());
     stage.cx.update(|_, cx| {
@@ -414,7 +396,7 @@ fn the_new_session_presents_its_own_alert_after_the_old_one() -> TestResult {
 }
 
 #[test]
-fn input_method_callbacks_are_dropped_until_the_old_composition_is_discarded() -> TestResult {
+fn a_composition_is_discarded_before_the_next_session_is_shown() -> TestResult {
     use gpui::EntityInputHandler;
     let mut stage = Stage::open()?;
     let input = focusable_input();
@@ -423,31 +405,25 @@ fn input_method_callbacks_are_dropped_until_the_old_composition_is_discarded() -
     stage.update(|surface, window, cx| {
         surface.replace_and_mark_text_in_range(None, "compose", Some(7..7), window, cx);
     });
+    // The first commit is queued before any task of the replacement runs.
+    stage.shared.on_ready.replace(Some(Box::new(move |handle| {
+        assert!(handle.submit(batch(input)).is_ok());
+    })));
     stage.replace_now()?;
     assert_eq!(stage.shared.discarded.get(), 0);
-    stage.update(|surface, _, cx| surface.apply(batch(input), cx))?;
-    let tab = gpui::Keystroke::parse("tab")?;
-    stage
-        .cx
-        .update(|window, cx| window.dispatch_keystroke(tab, cx));
-    stage.update(|surface, window, cx| {
-        assert_eq!(
-            surface.renderer.focused_input(&surface.tree),
-            Some(id(70_000))
-        );
-        assert!(surface.session.resetting());
-        surface.replace_text_in_range(None, "stale", window, cx);
-    });
+    assert!(stage.held().is_some());
+    stage.park();
+    assert_eq!(stage.shared.discarded.get(), 1);
+    assert!(!stage.read(|surface| surface.session.composing()));
+    stage.cx.simulate_keystrokes("tab");
+    stage.update(|surface, window, cx| surface.replace_text_in_range(None, "new", window, cx));
     assert_eq!(
         stage.read(|surface| surface
             .tree
             .edit_state(id(70_000))
             .map(|edit| edit.text().to_owned())),
-        Some(String::new())
+        Some("new".to_owned())
     );
-    stage.park();
-    assert_eq!(stage.shared.discarded.get(), 1);
-    assert!(!stage.read(|surface| surface.session.resetting()));
     Ok(())
 }
 
@@ -459,6 +435,7 @@ fn the_menu_budget_is_the_process_s_and_the_reset_is_charged_once() -> TestResul
     let rebuilt = |stage: &mut Stage| stage.read(|surface| surface.menu_budget.rebuilt);
     let start = rebuilt(&mut stage);
     stage.replace();
+    stage.show();
     assert_eq!(rebuilt(&mut stage), start, "no declared bar to reset");
     let bar = Op::MenuBar {
         root: id(0),
@@ -475,9 +452,11 @@ fn the_menu_budget_is_the_process_s_and_the_reset_is_charged_once() -> TestResul
     let declared = rebuilt(&mut stage);
     assert!(declared > start);
     stage.replace();
+    stage.show();
     assert_eq!(rebuilt(&mut stage), declared + defaults);
     stage.update(|surface, _, _| surface.menu_budget.rebuilt = RebuildBudget::CAP + 1);
     stage.replace();
+    stage.show();
     stage.advance(250);
     stage.commit(vec![bar]);
     assert_eq!(stage.menus(), ["Notes", "Edit", "Window"]);
@@ -533,6 +512,7 @@ fn a_replacement_racing_queued_work_settles_each_request_once_in_either_order() 
         }
         stage.park();
         assert_eq!(stage.running(), 2);
+        stage.show();
         assert!(stage.read(|surface| surface.tree == rooted_tree()));
         assert_eq!(copied.try_recv()?.is_ok(), !request_first);
         assert!(copied.try_recv().is_err(), "one reply");

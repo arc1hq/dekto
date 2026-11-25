@@ -538,3 +538,24 @@ pub(crate) fn rgba8(color: Hsla) -> Color {
         channel(rgba.a),
     ])
 }
+
+/// Runs the commands of the session whose channel `submissions` holds, as the process
+/// does once the session's surface is in `window`.
+pub(crate) fn receive_commands(
+    cx: &gpui::App,
+    window: gpui::WindowHandle<Surface>,
+    submissions: crate::session::Submissions,
+    alerts: crate::prompt::Controller,
+    error: crate::application::CommandFailure,
+    applied: Option<Box<dyn Fn(u64)>>,
+) -> gpui::Task<()> {
+    let commands = crate::session::Commands {
+        window,
+        receiver: submissions.receiver(),
+        submissions,
+        alerts,
+        error,
+        applied,
+    };
+    cx.spawn(async move |cx| commands.run(cx).await)
+}

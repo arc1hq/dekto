@@ -255,9 +255,10 @@ session in the window and replaces the running one there when a worker asks:
 - `Process::replace` then does everything in one update of its own, so no deferred effect
   of the running session is pending that could call it back later. It samples and
   validates the window's environment first, so an invalid sample is reported through
-  `SessionSource::refused` and changes nothing. Then it stops the running session, swaps
-  the surface with `Window::replace_root`, draws one frame and calls `Session::ready`
-  with the new root (0 again), a new handle and the snapshot (revision 0).
+  `SessionSource::refused` and changes nothing. Then it stops the running session, holds
+  the frame it drew last ([below](#held-frame)) and calls `Session::ready` with the new
+  root (0 again), a new handle and the snapshot (revision 0), so the new engine starts at
+  once. The new surface does not exist yet.
 
 The replacement never waits: closing the channel wakes blocked submitters and it joins
 no thread; the embedder interrupts its old engine in `ready`. A stopped session's
@@ -267,27 +268,73 @@ requests) and no longer quits. A closed channel means only that its session take
 more work; `Submissions::gone` is the separate signal that the window closed or the app
 is quitting.
 
-| Belongs to | What                                                                                                                                                                                                     | On replacement                                                                                                                                                                                                                                                |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Process    | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                             |
-| Process    | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                          |
-| Window     | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it               | Title, mark, button, bar and keymap return to launch. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded, and input-method calls are dropped on the new surface until it is |
-| Session    | `Tree`, `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions                        | New with the new surface; the old subscriptions end at once                                                                                                                                                                                                   |
-| Session    | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer) | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                              |
-| Session    | Command channel and task, quit channel and task, link admission, clipboard controller and their shared limiter                                                                                           | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                           |
-| Session    | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                     |
-| Session    | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                        | Scheduler emptied, bitmaps dropped from the atlas, table cleared. A decode already running finishes on its worker and reports to nobody                                                                                                                       |
-| Session    | Motion and scroller preferences, background, launch title, host policy                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                              |
+| Belongs to | What                                                                                                                                                                                                     | On replacement                                                                                                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Process    | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                                                |
+| Process    | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                                             |
+| Window     | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it               | Title, mark, button, bar and keymap return to launch when the new session is shown. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded by a task of its own before any task of the new session |
+| Session    | `Tree`, `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions                        | New with the new surface, when the session is shown; the old subscriptions end and the old `CommandTarget` goes nowhere at once. The old tree and renderer live as long as their last frame                                                                                      |
+| Session    | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer) | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                                                 |
+| Session    | Command channel and task, quit channel and task, link admission, clipboard controller and their shared limiter                                                                                           | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                              |
+| Session    | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                                        |
+| Session    | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                        | Scheduler emptied and table cleared at once; bitmaps dropped from the atlas with the held frame. A decode already running finishes on its worker and reports to nobody                                                                                                           |
+| Session    | Motion and scroller preferences, background, launch title, host policy                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                                                 |
 
 Menu items carry the identity of the surface that declared them, because GPUI keeps every
 past item's action and a menu can be open during a replacement: an old item's token could
 name another item of the new runtime, so it posts nothing.
 
-The frame is drawn inside the replacement because GPUI keeps the last frame's listeners,
-platform input handler and sprites, and through them the old surface, until the next
-draw, and an occluded window draws none. A file drag over the window is the platform's
-and goes on; its drop reaches the new session. `tests/session_states.rs` replaces fifty
-sessions out of 25 awkward states.
+### Held frame
+
+Between a replacement and the new session's first commit the window keeps showing the
+frame the old session drew last, so no empty frame is drawn between two sessions.
+
+`session::hold_frame` ends the old surface (callbacks, subscriptions, image loads), draws
+one more ordinary frame of it, drops the wakes that frame armed, makes
+`retained::LastFrame` the window's root and draws that. The ordinary frame is needed
+because a commit applied since the last frame changed the nodes its recording names, and
+an occluded window may not have drawn for long. The last draw is needed because GPUI keeps
+a frame's listeners and platform input handler until it draws again.
+
+`LastFrame` draws nothing but the old renderer's recording: `Renderer::replay` runs the
+same `paint::emit` over the recorded ops, the tooltip and a reorder drag's preview, with
+the caret in the phase it had. It reads no pointer and no clock, lays nothing out, asks
+for no frame and registers no listener, hitbox, cursor, focus handle, input handler or
+accessibility node. Whatever makes GPUI draw (the window becoming key, the pointer
+entering it, a resize, an appearance change) gives the same primitives. A resize or an
+appearance change therefore does not end the hold: the frame stays where it was, in its
+old colours, and a window that grew shows the window fill in the new part. The menu bar,
+window title, edited mark and close button stay as the old session left them; its menu
+items post nothing, and the window's own menu items (Close Window, Minimize, Zoom, Edit,
+About) are unavailable until the new session is shown. Quit, Hide and the native window
+buttons work.
+
+`session::Held` is the only state: it holds the new session's tree, callbacks, clipboard
+controller and first environment sample, in that session's command task.
+`Held::until_shown` waits there, and `Held::show` builds the surface with
+`Window::replace_root`, gives it the window's state, resumes the environment from the
+first sample, applies the first commit and draws, all in one update. The old surface, its
+renderer and its bitmaps are freed with it. The session is shown
+
+- with its first commit, applied or rejected;
+- without one when it opens an alert (the alert belongs on its own surface), when its
+  channel closes (its engine stopped and dropped its handle, `close_submissions`, a quit,
+  the window closing) or 2 s (`session::HOLD`) after the replacement.
+
+A clipboard or link request before that needs no surface: it runs at once and neither
+shows the session nor extends the bound. Another replacement drops the held session, whose
+surface never existed, and the same frame waits for the next one with a bound of its own.
+
+`ready` gives the engine the environment at the replacement. Nothing follows the window
+until the session is shown; then `Surface::resample` compares the window, the locale and
+the time zone with that snapshot and publishes one new revision if they differ, under the
+usual 100 ms interval, so no change is lost or sent twice.
+
+A file drag over the window is the platform's and goes on; a drop on the held frame
+reaches nobody, and one after it reaches the new session. `tests/session_states.rs`
+replaces fifty sessions out of 25 awkward states, each once shown by its commit and once
+by the bound, and compares every primitive of the held frame with the last one;
+`tests/session_held.rs` covers the rest.
 
 ## Root layer order
 
