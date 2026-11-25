@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   afterAll,
@@ -61,7 +61,7 @@ describe.skipIf(process.platform === "win32")("tansy dev", () => {
     const first = await run.loadWith('"first"');
     expect(first).toMatchObject({
       session: 1,
-      bundle: join(run.app, CACHE, "app.1.js"),
+      bundle: join(run.app, CACHE, `run-${run.pid}`, "app.1.js"),
       assets: null,
       source: expect.stringContaining('"development"'),
     });
@@ -99,7 +99,7 @@ describe.skipIf(process.platform === "win32")("tansy dev", () => {
     });
     await run.printed("The build failed. Waiting for a fix.");
     expect(run.output).toContain('Unexpected ";"');
-    expect(run.output).toContain("src/index.tsx:1:23");
+    expect(run.output).toContain("src/index.tsx:1:24");
     expect(run.output).not.toContain("Built");
     run.write(ENTRY, 'console.log("fixed");');
     expect((await run.loadWith('"fixed"')).session).toBe(1);
@@ -121,19 +121,159 @@ describe.skipIf(process.platform === "win32")("tansy dev", () => {
   });
 
   test("removes the bundles of an earlier run and nothing else", async () => {
+    // No process has this number: macOS stops below 100,000, Linux at 2^22.
+    const stale = `${CACHE}/run-999999999`;
     const run = await start({
       files: {
         [ENTRY]: 'console.log("app");',
-        [`${CACHE}/app.7.js`]: "stale",
-        [`${CACHE}/error.2.js`]: "stale",
+        [`${stale}/app.7.js`]: "stale",
         [`${CACHE}/notes.txt`]: "kept",
       },
     });
     await run.event("load");
     expect(readdirSync(join(run.app, CACHE)).sort()).toEqual([
-      "app.1.js",
       "notes.txt",
+      `run-${run.pid}`,
     ]);
+  });
+
+  test("two runs of one app leave each other's bundles alone", async () => {
+    const first = await start({ files: { [ENTRY]: 'console.log("app");' } });
+    const { bundle } = await first.event("load");
+    const second = await start({ files: {}, beside: first });
+    const other = await second.event("load");
+    expect(other.bundle).not.toBe(bundle);
+    expect(readFileSync(bundle, "utf8")).toContain('"app"');
+    second.signal("SIGTERM");
+    expect(await second.ended).toEqual({ code: 143, signal: null });
+    expect(existsSync(other.bundle)).toBe(false);
+    expect(readFileSync(bundle, "utf8")).toContain('"app"');
+  });
+
+  test("a cache directory that cannot be written to is one sentence", async () => {
+    const run = await start({
+      files: { [ENTRY]: 'console.log("app");', "node_modules/.cache": "" },
+    });
+    expect(await run.ended).toEqual({ code: 1, signal: null });
+    const cache = join(run.app, CACHE);
+    expect(run.output).toBe(
+      `tansy: cannot create ${cache}/run-${run.pid} for the bundles (ENOTDIR); make ${cache} a directory you can write to\n`,
+    );
+  });
+
+  test("a failure names the author's source, also one of the bundle before", async () => {
+    const run = await start({
+      files: {
+        [ENTRY]: `function boom(): never {
+  throw new Error("no");
+}
+console.log("first", boom);
+`,
+      },
+    });
+    const first = await run.loadWith('"first"');
+    /** A frame in the engine's format at the first `code` in a bundle. */
+    const frame = (load: typeof first, code: string) => {
+      const before = load.source.slice(0, load.source.indexOf(code));
+      const column = before.length - before.lastIndexOf("\n");
+      return `    at boom (${load.bundle}:${before.split("\n").length}:${column})\n`;
+    };
+    const fail = (load: typeof first, message: string) =>
+      run.order({
+        order: "write",
+        line: JSON.stringify({
+          type: "exception",
+          session: load.session,
+          message,
+          stack: frame(load, 'Error("no")'),
+          rejection: false,
+        }),
+      });
+    fail(first, "early");
+    await run.printed("at boom (src/index.tsx:2:13)");
+    run.write(
+      ENTRY,
+      `// One line more.
+function boom(): never {
+  throw new Error("no");
+}
+console.log("second", boom);
+`,
+    );
+    const second = await run.loadWith('"second"');
+    await run.printed("Reloaded");
+    fail(second, "later");
+    await run.printed("at boom (src/index.tsx:3:13)");
+    fail(first, "late");
+    await run.printed("at boom (src/index.tsx:2:13)\n", 2);
+    const late = run.output.slice(run.output.indexOf(": late\n"));
+    expect(late).toBe(`\
+: late
+
+  src/index.tsx:2:13
+    1 | function boom(): never {
+  > 2 |   throw new Error("no");
+      |             ^
+    3 | }
+
+    at boom (src/index.tsx:2:13)
+`);
+    const text = `caught: Error: no\n${frame(second, 'Error("no")')}`;
+    run.order({
+      order: "write",
+      line: JSON.stringify({
+        type: "console",
+        session: 2,
+        level: "warn",
+        text,
+      }),
+    });
+    run.order({
+      order: "write",
+      line: JSON.stringify({
+        type: "console",
+        session: 2,
+        level: "warn",
+        text: "next",
+      }),
+    });
+    await run.printed(
+      "[warn] caught: Error: no\n    at boom (src/index.tsx:3:13)\n[warn] next\n",
+    );
+  });
+
+  test("text from the app and the runner cannot drive the terminal", async () => {
+    const evil = "\u001b]0;title\u0007\u009b2J";
+    const entry = `src/${evil}.tsx`;
+    const run = await start({
+      files: { [entry]: 'console.log("app");' },
+      args: [entry],
+    });
+    await run.event("load");
+    await run.printed("Loaded");
+    for (const message of [
+      { type: "console", session: 1, level: "log", text: evil },
+      { type: "console", session: 1, level: "error", text: evil },
+      { type: "diagnostic", text: evil },
+      { type: "stopped", session: 1, reason: "engine", detail: evil },
+      {
+        type: "exception",
+        session: 1,
+        message: evil,
+        stack: `    at ${evil} (${evil}:1:2)`,
+        rejection: false,
+      },
+      { type: "load_failed", session: 1, message: evil },
+    ])
+      run.order({ order: "write", line: JSON.stringify(message) });
+    run.order({ order: "write", line: `${evil} free text` });
+    run.order({ order: "write", line: "\u001bend" });
+    await run.printed("end\n");
+    expect(run.output.split("]0;title2J").length).toBeGreaterThan(9);
+    expect(run.output).not.toMatch(/(?![\n\t])\p{Cc}/u);
+    run.write(entry, "broken(");
+    await run.printed("The build failed.");
+    expect(run.output).not.toMatch(/(?![\n\t])\p{Cc}/u);
   });
 
   test("names the assets directory and reloads when an asset changes", async () => {
@@ -187,6 +327,17 @@ describe.skipIf(process.platform === "win32")("tansy dev", () => {
     await run.printed("[runner] dropped 3 lines\n");
     await run.printed('{"type":"telemetry","value":1}\n');
     await run.printed("plain text\n");
+  });
+
+  test("warnings and errors go to stderr, other console text to stdout", async () => {
+    const run = await start({ files: { [ENTRY]: 'console.log("app");' } });
+    await run.event("load");
+    for (const level of ["log", "info", "debug", "warn", "error"]) {
+      const message = { type: "console", session: 1, level, text: "hi" };
+      run.order({ order: "write", line: JSON.stringify(message) });
+      await run.printed(`[${level}] hi\n`);
+    }
+    expect(run.errorOutput).toBe("[warn] hi\n[error] hi\n");
   });
 
   test("a closed window ends the command with 0", async () => {

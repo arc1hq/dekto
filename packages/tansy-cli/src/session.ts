@@ -1,10 +1,12 @@
 import { constants } from "node:os";
 import {
+  type ConsoleLevel,
   LINE_PROTOCOL,
   parseRunnerLine,
   type RunnerCommand,
   type RunnerLine,
 } from "./lines.js";
+import type { FailureLine, MappedError } from "./mapped-error.js";
 
 // The whole of `tansy dev`'s decision making, with no process, file or timer in it.
 // `advance` is a pure function from a state and one input to the next state and a list
@@ -24,14 +26,13 @@ export type SessionInput =
       /** Absolute path of the app's asset directory, if it has one. */
       readonly assets: string | null;
       readonly milliseconds: number;
-      /** Formatted warnings, or an empty string. */
-      readonly warnings: string;
+      readonly warnings: readonly MappedError[];
     }
   | {
       readonly type: "build_failed";
       readonly build: number;
-      /** Formatted errors and warnings. */
-      readonly report: string;
+      /** Errors, then warnings. */
+      readonly errors: readonly MappedError[];
     }
   | { readonly type: "runner_line"; readonly line: string }
   | { readonly type: "runner_failed"; readonly message: string }
@@ -50,13 +51,32 @@ export type SessionOutput =
   | { readonly type: "send"; readonly command: RunnerCommand }
   | { readonly type: "print"; readonly text: string }
   | { readonly type: "print_error"; readonly text: string }
-  /** The bundle file and its map will not be needed again. */
+  /** Print something positioned in the sources already. */
+  | { readonly type: "show"; readonly error: MappedError }
+  /** Map a failure through the map of `bundle` and print it. */
+  | {
+      readonly type: "show_failure";
+      readonly line: FailureLine;
+      /** The bundle of the session that failed; `null` if it is no longer known. */
+      readonly bundle: string | null;
+    }
+  /** Map the stacks in a console text through the map of `bundle` and print it. */
+  | {
+      readonly type: "show_console";
+      readonly level: ConsoleLevel;
+      readonly text: string;
+      readonly bundle: string | null;
+    }
+  /** The runner will not read the bundle file again. */
   | { readonly type: "remove"; readonly bundle: string }
   /** Close the runner's stdin and report `grace_expired` if it stays alive. */
   | { readonly type: "stop_runner" }
   | { readonly type: "kill_runner" }
   /** Nothing follows this output. */
   | { readonly type: "exit"; readonly code: number };
+
+/** How many sessions back a late failure still finds its bundle. */
+const RECENT_SESSIONS = 4;
 
 /** A bundle sent to the runner under a session number. */
 interface Load {
@@ -89,6 +109,8 @@ export interface SessionState {
   readonly running: Load | null;
   /** What `running` replaced; a late report may still name it. */
   readonly previous: Load | null;
+  /** The newest loads, oldest first; their bundles may be gone. */
+  readonly recent: readonly Load[];
   /** The exit code once the command is ending. */
   readonly closing: number | null;
   readonly exited: boolean;
@@ -118,6 +140,7 @@ export function initialState(options: {
     unanswered: [],
     running: null,
     previous: null,
+    recent: [],
     closing: null,
     exited: false,
   };
@@ -176,7 +199,7 @@ function buildSucceeded(
       wanted: true,
     },
     print(`Built ${state.entry} in ${Math.round(input.milliseconds)} ms.`),
-    ...(input.warnings === "" ? [] : [printError(input.warnings)]),
+    ...input.warnings.map(show),
   );
 }
 
@@ -188,7 +211,7 @@ function buildFailed(
     return only(state);
   return only(
     { ...state, failing: true },
-    printError(input.report),
+    ...input.errors.map(show),
     printError(
       state.newest === null
         ? "The build failed. Waiting for a fix."
@@ -231,35 +254,20 @@ function runnerLine(state: SessionState, text: string): Step {
           `The runner could not load the bundle: ${shown(line.message, line.truncated)}`,
         ),
       );
-    case "console": {
-      const entry = `[${line.level}] ${shown(line.text, line.truncated)}`;
-      return flush(
-        state,
-        answered,
-        line.level === "warn" || line.level === "error"
-          ? printError(entry)
-          : print(entry),
-      );
-    }
+    case "console":
+      return flush(state, answered, {
+        type: "show_console",
+        level: line.level,
+        text: shown(line.text, line.truncated),
+        bundle: bundleOf(answered, line.session),
+      });
     case "exception":
-      return flush(
-        state,
-        answered,
-        printError(
-          `[${line.rejection ? "unhandled rejection" : "exception"}] ${shown(
-            line.stack === "" ? line.message : `${line.message}\n${line.stack}`,
-            line.truncated,
-          )}`,
-        ),
-      );
     case "stopped":
-      return flush(
-        state,
-        answered,
-        printError(
-          `[stopped] ${line.reason}: ${shown(line.detail, line.truncated)}`,
-        ),
-      );
+      return flush(state, answered, {
+        type: "show_failure",
+        line,
+        bundle: bundleOf(answered, line.session),
+      });
     case "diagnostic":
       return only(
         state,
@@ -300,6 +308,12 @@ function answer(
   return line.type === "load_failed"
     ? { ...state, unanswered }
     : { ...state, unanswered, running: load, previous: state.running };
+}
+
+/** The bundle of a session that runs, ran a short while ago or is about to run. */
+function bundleOf(state: SessionState, session: number): string | null {
+  const loads = [state.running, state.previous, ...state.recent];
+  return loads.find((load) => load?.session === session)?.bundle ?? null;
 }
 
 function runnerExited(
@@ -394,11 +408,13 @@ function send(
   const { newest, assets } = state;
   if (newest === null) return only(state, ...outputs);
   const session = state.lastSession + 1;
+  const load: Load = { session, bundle: newest };
   const after: SessionState = {
     ...state,
     wanted: false,
     lastSession: session,
-    unanswered: [...state.unanswered, { session, bundle: newest }],
+    unanswered: [...state.unanswered, load],
+    recent: [...state.recent, load].slice(-RECENT_SESSIONS),
   };
   return only(
     after,
@@ -454,6 +470,10 @@ function print(text: string): SessionOutput {
 
 function printError(text: string): SessionOutput {
   return { type: "print_error", text };
+}
+
+function show(error: MappedError): SessionOutput {
+  return { type: "show", error };
 }
 
 function shown(text: string, truncated: boolean): string {

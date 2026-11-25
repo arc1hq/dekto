@@ -394,6 +394,34 @@ export function Pressable(props: PressableProps): ReactNode {
     accessibilityRole: props.accessibilityRole ?? "button",
   });
 }
+
+type OnError = (error: unknown, info: unknown) => void;
+
+/**
+ * Development only: `report`, and then the error once more from a task of its own, where
+ * native reports it, unless the session has stopped by then. React's component stack
+ * follows the error's own under a heading `tansy dev` looks for.
+ */
+function reportUncaught(report: OnError, isStopped: () => boolean): OnError {
+  return (error, info) => {
+    report(error, info);
+    // The engine's heap-exhaustion signal, not an error of the app.
+    if (error === null) return;
+    // React calls this inside its commit, which must finish first.
+    setImmediate(() => {
+      if (isStopped()) return;
+      const { message, stack } =
+        error instanceof Error ? error : { message: String(error), stack: "" };
+      const { componentStack } = info as { componentStack: string | null };
+      // A fresh Error: the app may hold, freeze or rethrow its own, and a thrown string has
+      // no stack to extend.
+      throw Object.assign(Error(message), {
+        stack: `${stack}\ncomponent stack:${componentStack ?? ""}`,
+      });
+    });
+  };
+}
+
 /** Per-runtime state is instantiated lazily so importing the package needs no host. */
 function session(host: Host) {
   if (host.startup.version !== PROTOCOL_VERSION)
@@ -756,7 +784,7 @@ function session(host: Host) {
     };
     const portal: RootPortal = (children) =>
       reconciler.createPortal(children, container, null);
-    const report = (error: unknown, info: unknown) => {
+    const report: OnError = (error, info) => {
       // Before logging: under heap exhaustion the log itself may fail to allocate.
       host.caught(error);
       if (error === null)
@@ -772,7 +800,9 @@ function session(host: Host) {
       false,
       null,
       "",
-      report,
+      process.env.NODE_ENV === "production"
+        ? report
+        : reportUncaught(report, () => stopped),
       report,
       report,
       null,

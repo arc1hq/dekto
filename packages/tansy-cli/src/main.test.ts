@@ -74,6 +74,19 @@ test.each([
   expect(stderr).toContain(message);
 });
 
+test("an argument or a path cannot drive the terminal", () => {
+  expect(tansy(["\u001b[2Jserve\r"])).toEqual({
+    status: 2,
+    stdout: "",
+    stderr: "tansy: unknown command [2Jserve\nRun tansy --help for usage.\n",
+  });
+  const cwd = temporaryDirectory();
+  writeFileSync(join(cwd, "package.json"), "{}");
+  const { stderr } = tansy(["dev", "\u001b[2Japp.tsx"], { cwd });
+  expect(stderr).toMatch(/\[2Japp\.tsx is not a file/);
+  expect(stderr).not.toMatch(/(?!\n)\p{Cc}/u);
+});
+
 test("TANSY_RUNNER names the runner", () => {
   const cwd = temporaryDirectory();
   writeFileSync(join(cwd, "package.json"), "{}");

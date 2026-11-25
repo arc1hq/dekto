@@ -1,16 +1,16 @@
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import {
-  type BuildOptions,
-  type BuildResult,
-  context,
-  formatMessages,
-  type Message,
-} from "esbuild";
+import { type BuildOptions, type BuildResult, context } from "esbuild";
+import type { AppSources } from "./app-sources.js";
 import { assetWatcher, listAssets } from "./assets.js";
 import type { BundleFiles } from "./bundle-files.js";
 import { bundleOptions } from "./bundler.js";
 import type { DevSettings } from "./config.js";
+import {
+  buildFailure,
+  type MappedError,
+  mapBuildMessage,
+} from "./mapped-error.js";
 import type { SessionInput } from "./session.js";
 
 /**
@@ -21,6 +21,7 @@ import type { SessionInput } from "./session.js";
 export async function watchBuilds(
   settings: DevSettings,
   files: BundleFiles,
+  sources: AppSources,
   report: (input: SessionInput) => void,
 ): Promise<() => Promise<void>> {
   let build = 0;
@@ -48,10 +49,10 @@ export async function watchBuilds(
             report({ type: "build_started", build });
           });
           // esbuild starts the next build only after this has settled.
-          builder.onEnd(async (result) => {
+          builder.onEnd((result) => {
             if (stopped) return;
             report(
-              await buildReport(settings, files, {
+              buildReport(settings, files, sources, {
                 result,
                 build,
                 milliseconds: performance.now() - startedAt,
@@ -69,39 +70,38 @@ export async function watchBuilds(
   };
 }
 
-async function buildReport(
+function buildReport(
   settings: DevSettings,
   files: BundleFiles,
+  sources: AppSources,
   finished: {
     readonly result: BuildResult<BuildOptions>;
     readonly build: number;
     readonly milliseconds: number;
   },
-): Promise<SessionInput> {
+): SessionInput {
   const { result, build, milliseconds } = finished;
+  const errors = result.errors.map((message) =>
+    mapBuildMessage(message, "build", sources),
+  );
+  const warnings = result.warnings.map((message) =>
+    mapBuildMessage(message, "warning", sources),
+  );
+  const failed = (all: readonly MappedError[]): SessionInput => ({
+    type: "build_failed",
+    build,
+    errors: all,
+  });
   const script = result.outputFiles?.find(({ path }) => path.endsWith(".js"));
   const map = result.outputFiles?.find(({ path }) => path.endsWith(".map"));
-  if (result.errors.length > 0 || script === undefined || map === undefined)
-    return {
-      type: "build_failed",
-      build,
-      report: [
-        await formatted(result.errors, "error"),
-        await formatted(result.warnings, "warning"),
-      ]
-        .filter((text) => text !== "")
-        .join("\n"),
-    };
+  if (errors.length > 0 || script === undefined || map === undefined)
+    return failed([...errors, ...warnings]);
   let bundle: string;
   try {
     bundle = files.write(build, script.contents, map.text);
   } catch (error) {
     const reason = error instanceof Error ? error.message : `${error}`;
-    return {
-      type: "build_failed",
-      build,
-      report: `Cannot write the bundle: ${reason}`,
-    };
+    return failed([buildFailure(`cannot write the bundle: ${reason}`)]);
   }
   return {
     type: "build_succeeded",
@@ -109,19 +109,6 @@ async function buildReport(
     bundle,
     assets: listAssets(settings.app)?.directory ?? null,
     milliseconds,
-    warnings: await formatted(result.warnings, "warning"),
+    warnings,
   };
-}
-
-async function formatted(
-  messages: Message[],
-  kind: "error" | "warning",
-): Promise<string> {
-  const { stderr } = process;
-  const texts = await formatMessages(messages, {
-    kind,
-    color: stderr.isTTY && stderr.hasColors(),
-    ...(stderr.isTTY ? { terminalWidth: stderr.columns } : {}),
-  });
-  return texts.join("").trimEnd();
 }

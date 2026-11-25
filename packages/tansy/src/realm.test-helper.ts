@@ -139,6 +139,12 @@ export interface DelayedTimer {
   readonly delay: number;
 }
 
+/** An uncaught React error as native would report it. */
+export interface UncaughtReport {
+  readonly message: string;
+  readonly stack: string;
+}
+
 /** What a realm records; `services` may append to it. */
 export interface RealmRecords {
   /**
@@ -152,6 +158,11 @@ export interface RealmRecords {
   readonly warnings: unknown[][];
   /** Values the host's `caught` received, in "caught" mode. */
   readonly caught: unknown[];
+  /**
+   * Uncaught React errors a development bundle rethrew as tasks. Like the native loop,
+   * `drain` goes on after one; anything else a task throws is thrown by `drain`.
+   */
+  readonly uncaught: UncaughtReport[];
   /** Globals the bundle read but the realm lacks, with `trackMissing`. */
   readonly missing: Set<string>;
   /** Delayed timers waiting for `fire`, with `delayedTimers`. */
@@ -193,12 +204,24 @@ function freshIntrinsics(omit: readonly string[]): Record<string, unknown> {
   return intrinsics;
 }
 
+/** Whether `error` is what a development bundle rethrows for an uncaught React error. */
+export function isUncaughtReport(error: unknown): error is UncaughtReport {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "stack" in error &&
+    typeof error.stack === "string" &&
+    error.stack.includes("\ncomponent stack:")
+  );
+}
+
 /** Runs `code` in a new realm with a fake host. */
 export function createRealm(code: string, options: RealmOptions = {}): Realm {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
   const caught: unknown[] = [];
+  const uncaught: UncaughtReport[] = [];
   const missing = new Set<string>();
   const tasks = new Map<number, () => void>();
   const timers = new Map<number, DelayedTimer>();
@@ -220,7 +243,12 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
       const entry = tasks.entries().next().value;
       if (!entry) throw new Error("Missing task");
       tasks.delete(entry[0]);
-      entry[1]();
+      try {
+        entry[1]();
+      } catch (error) {
+        if (!isUncaughtReport(error)) throw error;
+        uncaught.push(error);
+      }
     }
   }
 
@@ -239,6 +267,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
     errors,
     warnings,
     caught,
+    uncaught,
     missing,
     timers,
     globals,

@@ -72,6 +72,8 @@ export interface Exit {
 export interface DevRunOptions {
   /** App files by path; `package.json` is added if absent. */
   readonly files: Readonly<Record<string, string>>;
+  /** Runs in the app of this run, which must outlive the new one. */
+  readonly beside?: DevRun;
   /** Arguments after `tansy dev --runner <fake runner>`. */
   readonly args?: readonly string[];
   /** The fake runner writes and exits only on the test's orders. */
@@ -91,21 +93,31 @@ export class DevRun {
   readonly ended: Promise<Exit>;
   /** Everything the CLI wrote to stdout and stderr, in the order it arrived. */
   output = "";
+  /** The part of `output` that went to stderr. */
+  errorOutput = "";
   #events: RunnerEvent[] = [];
   #changed = Promise.withResolvers<void>();
   #exit: Exit | null = null;
   #runner: Socket | null = null;
   #runnerGone = false;
+  readonly #root: string;
   readonly #cli: ChildProcess;
   readonly #server: Server;
 
-  private constructor(app: string, cli: ChildProcess, server: Server) {
+  private constructor(
+    root: string,
+    app: string,
+    cli: ChildProcess,
+    server: Server,
+  ) {
+    this.#root = root;
     this.app = app;
     this.#cli = cli;
     this.#server = server;
     for (const stream of [cli.stdout, cli.stderr])
       stream?.setEncoding("utf8").on("data", (text: string) => {
         this.output += text;
+        if (stream === cli.stderr) this.errorOutput += text;
         this.#notify();
       });
     this.ended = new Promise((resolve) =>
@@ -125,7 +137,7 @@ export class DevRun {
   ): Promise<DevRun> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tansy-run-")));
     // Characters that mean something to a shell, a regular expression or a URL.
-    const app = join(root, "my app (1)+[%20]");
+    const app = options.beside?.app ?? join(root, "my app (1)+[%20]");
     const files = { "package.json": "{}", ...options.files };
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(app, path)), { recursive: true });
@@ -150,12 +162,19 @@ export class DevRun {
         detached: true,
       },
     );
-    return new DevRun(app, child, server);
+    return new DevRun(root, app, child, server);
+  }
+
+  /** The CLI's process number. */
+  get pid(): number {
+    const { pid } = this.#cli;
+    if (pid === undefined) throw new Error("the CLI did not start");
+    return pid;
   }
 
   /** Writes one app file in a single step, so that a watcher never sees half of it. */
   write(path: string, text: string): void {
-    const whole = join(dirname(this.app), "whole");
+    const whole = join(this.#root, "whole");
     writeFileSync(whole, text);
     renameSync(whole, join(this.app, path));
   }
@@ -198,9 +217,7 @@ export class DevRun {
 
   /** Signals the CLI, or with `group` its whole process group. */
   signal(signal: NodeJS.Signals, group = false): void {
-    const { pid } = this.#cli;
-    if (pid === undefined) throw new Error("the CLI did not start");
-    process.kill(group ? -pid : pid, signal);
+    process.kill(group ? -this.pid : this.pid, signal);
   }
 
   /** Writes to the CLI's stdin, which is a pipe. */
@@ -219,7 +236,7 @@ export class DevRun {
     // The runner and esbuild inherit the CLI's stderr, so this also waits for them.
     await this.ended;
     clearTimeout(stuck);
-    rmSync(dirname(this.app), { recursive: true, force: true });
+    rmSync(this.#root, { recursive: true, force: true });
   }
 
   #connected(socket: Socket): void {

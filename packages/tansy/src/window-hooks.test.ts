@@ -7,7 +7,7 @@ import type { Host } from "./host.js";
 import type { MenuBarSpec } from "./menu-bar.js";
 import { type Batch, type MenuItem, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
-import { startupEnvironment } from "./realm.test-helper.js";
+import { isUncaughtReport, startupEnvironment } from "./realm.test-helper.js";
 
 const compiled = await build({
   stdin: {
@@ -114,7 +114,11 @@ function runtime() {
       const entry = tasks.entries().next().value;
       if (!entry) throw new Error("Missing task");
       tasks.delete(entry[0]);
-      entry[1]();
+      try {
+        entry[1]();
+      } catch (error) {
+        if (!isUncaughtReport(error)) throw error;
+      }
     }
   }
   return {

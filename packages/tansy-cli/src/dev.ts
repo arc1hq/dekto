@@ -1,7 +1,10 @@
 import { join, relative } from "node:path";
+import { AppSources } from "./app-sources.js";
 import { BundleFiles } from "./bundle-files.js";
 import { type DevSettings, runnerArguments } from "./config.js";
+import { formatError, formatLines } from "./error-text.js";
 import { isInteractive, listenForKeys } from "./keys.js";
+import { type MappingContext, mapFailure, mapText } from "./mapped-error.js";
 import { startRunner } from "./runner-process.js";
 import {
   advance,
@@ -10,6 +13,7 @@ import {
   type SessionInput,
   type SessionOutput,
 } from "./session.js";
+import { printable, styleFor, usesColor } from "./terminal.js";
 import { watchBuilds } from "./watch.js";
 
 /** How long a runner that was asked to quit may take before it is killed. */
@@ -26,9 +30,18 @@ export async function dev(
   runnerPath: string,
 ): Promise<number> {
   const interactive = isInteractive(process.stdin);
+  // Before the runner starts: a run that cannot write bundles opens no window.
   const files = new BundleFiles(
     join(settings.app, "node_modules/.cache/tansy/dev"),
   );
+  const sources = new AppSources(settings.app);
+  const contextOf = (bundle: string | null): MappingContext => ({
+    bundle: (bundle === null ? undefined : files.mapOf(bundle)) ?? null,
+    sources,
+  });
+  const { stdout, stderr } = process;
+  const outputStyle = styleFor(usesColor(stdout, stdout, process.env));
+  const errorStyle = styleFor(usesColor(stderr, stdout, process.env));
   const finished = Promise.withResolvers<number>();
   let grace: NodeJS.Timeout | undefined;
   let state = initialState({
@@ -47,11 +60,29 @@ export async function dev(
         runner.send(output.command);
         break;
       case "print":
-        process.stdout.write(`${output.text}\n`);
+        stdout.write(`${printable(output.text)}\n`);
         break;
       case "print_error":
-        process.stderr.write(`${output.text}\n`);
+        stderr.write(`${printable(output.text)}\n`);
         break;
+      case "show":
+        stderr.write(`${formatError(output.error, errorStyle)}\n`);
+        break;
+      case "show_failure": {
+        const error = mapFailure(output.line, contextOf(output.bundle));
+        stderr.write(`${formatError(error, errorStyle)}\n`);
+        break;
+      }
+      case "show_console": {
+        const { level, text, bundle } = output;
+        const isError = level === "warn" || level === "error";
+        const lines = mapText(`[${level}] ${text}`, contextOf(bundle));
+        // A stack ends in a newline of its own.
+        (isError ? stderr : stdout).write(
+          `${formatLines(lines, isError ? errorStyle : outputStyle).trimEnd()}\n`,
+        );
+        break;
+      }
       case "remove":
         files.remove(output.bundle);
         break;
@@ -79,9 +110,9 @@ export async function dev(
   const stopKeys = listenForKeys(process.stdin, (key) =>
     dispatch({ type: "key", key }),
   );
-  if (interactive) process.stdout.write("Press r to reload, q to quit.\n");
+  if (interactive) stdout.write("Press r to reload, q to quit.\n");
   try {
-    const stopBuilds = await watchBuilds(settings, files, dispatch);
+    const stopBuilds = await watchBuilds(settings, files, sources, dispatch);
     try {
       return await finished.promise;
     } finally {

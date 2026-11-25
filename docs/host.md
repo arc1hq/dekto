@@ -256,6 +256,10 @@ fatal line reports the stop.
   to `caught` before logging it. Exhaustion interrupts the engine: a bundle that
   swallowed the failure runs only until QuickJS next checks for interrupts, and the
   resulting interrupt is not reported as an exception.
+- In development bundles the renderer also throws an uncaught React error again from an
+  immediate, so native reports it as an ordinary exception: a fresh `Error` whose stack is
+  the original's, a `component stack:` line and React's component stack. Errors a boundary
+  catches or React recovers from, `null` and stopped sessions are not thrown again.
 - A bundle that keeps running on a full heap without letting a failure reach native
   (it catches failures and never hands them to `caught`, QuickJS absorbs them, or
   React retries its own error handling) is stopped by a watchdog. QuickJS checks for

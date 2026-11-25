@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { buildFailure, type MappedError } from "./mapped-error.js";
 import {
   advance,
   initialState,
@@ -41,26 +42,28 @@ const windowOpened = line({ type: "window" });
 const started = (session: number) => line({ type: "started", session });
 const loaded = (session: number) => line({ type: "loaded", session });
 const bundleOf = (build: number) => `/app/app.${build}.js`;
+const problem = buildFailure("Expected expression");
+const show = (error: MappedError): SessionOutput => ({ type: "show", error });
 const buildStarted = (build: number): SessionInput => ({
   type: "build_started",
   build,
 });
 const buildSucceeded = (
   build: number,
-  more: { assets?: string; warnings?: string } = {},
+  more: { assets?: string; warnings?: readonly MappedError[] } = {},
 ): SessionInput => ({
   type: "build_succeeded",
   build,
   bundle: bundleOf(build),
   assets: more.assets ?? null,
   milliseconds: 41.6,
-  warnings: more.warnings ?? "",
+  warnings: more.warnings ?? [],
 });
 const built = (build: number) => [buildStarted(build), buildSucceeded(build)];
 const buildFailed = (build: number): SessionInput => ({
   type: "build_failed",
   build,
-  report: "x Expected expression",
+  errors: [problem],
 });
 const press = (key: string): SessionInput => ({ type: "key", key });
 const exited = (
@@ -207,7 +210,7 @@ describe("builds", () => {
     expect(
       machine.feed(hello, windowOpened, buildStarted(1), buildFailed(1)),
     ).toEqual([
-      printError("x Expected expression"),
+      show(problem),
       printError("The build failed. Waiting for a fix."),
     ]);
     expect(machine.feed(...built(2))).toEqual([builtText, load(1, 2)]);
@@ -216,7 +219,7 @@ describe("builds", () => {
   test("a later failure keeps the running session", () => {
     const machine = running();
     expect(machine.feed(buildStarted(2), buildFailed(2))).toEqual([
-      printError("x Expected expression"),
+      show(problem),
       printError(
         "The build failed. The window keeps the last working version.",
       ),
@@ -239,9 +242,10 @@ describe("builds", () => {
 
   test("warnings are printed with the build", () => {
     const machine = new Machine();
-    expect(machine.feed(buildSucceeded(1, { warnings: "! odd" }))).toEqual([
+    const warnings = [buildFailure("odd"), buildFailure("odder")];
+    expect(machine.feed(buildSucceeded(1, { warnings }))).toEqual([
       builtText,
-      printError("! odd"),
+      ...warnings.map(show),
     ]);
   });
 
@@ -265,57 +269,54 @@ describe("builds", () => {
 
 describe("runner lines", () => {
   test.each([
-    [
-      { type: "console", session: 1, level: "log", text: "hi" },
-      print("[log] hi"),
-    ],
-    [
-      { type: "console", session: 1, level: "error", text: "no" },
-      printError("[error] no"),
-    ],
-    [
-      {
-        type: "console",
-        session: 1,
-        level: "warn",
-        text: "hm",
-        truncated: true,
-      },
-      printError("[warn] hm … (cut by the runner)"),
-    ],
-    [
-      {
-        type: "exception",
-        session: 1,
-        message: "Error: no",
-        stack: "    at f (app.1.js:1:2)",
-        rejection: false,
-      },
-      printError("[exception] Error: no\n    at f (app.1.js:1:2)"),
-    ],
-    [
-      {
-        type: "exception",
-        session: 1,
-        message: "no",
-        stack: "",
-        rejection: true,
-      },
-      printError("[unhandled rejection] no"),
-    ],
-    [
-      { type: "stopped", session: 1, reason: "out_of_memory", detail: "heap" },
-      printError("[stopped] out_of_memory: heap"),
-    ],
-    [
-      { type: "diagnostic", text: "dropped 3 lines" },
-      printError("[runner] dropped 3 lines"),
-    ],
-    [{ type: "bye", code: 0 }, undefined],
-  ])("%j is shown", (message, expected) => {
-    expect(running().feed(line(message))).toEqual(
-      expected === undefined ? [] : [expected],
-    );
+    ["log", "hi", false, "hi"],
+    ["warn", "hm", true, "hm … (cut by the runner)"],
+  ])(
+    "%s text is shown with the bundle it comes from",
+    (level, text, truncated, shown) => {
+      const message = { type: "console", session: 1, level, text, truncated };
+      expect(running().feed(line(message))).toEqual([
+        { type: "show_console", level, text: shown, bundle: bundleOf(1) },
+      ]);
+    },
+  );
+
+  test.each([
+    {
+      type: "exception",
+      session: 1,
+      message: "no",
+      stack: "    at f (app.1.js:1:2)",
+      rejection: false,
+      truncated: false,
+    },
+    {
+      type: "exception",
+      session: 1,
+      message: "no",
+      stack: "",
+      rejection: true,
+      truncated: true,
+    },
+    {
+      type: "stopped",
+      session: 1,
+      reason: "out_of_memory",
+      detail: "heap",
+      truncated: false,
+    },
+  ])("%j is shown with the bundle it comes from", (message) => {
+    expect(running().feed(line(message))).toEqual([
+      { type: "show_failure", line: message, bundle: bundleOf(1) },
+    ]);
+  });
+
+  test("a diagnostic is shown and a goodbye is not", () => {
+    const machine = running();
+    expect(
+      machine.feed(line({ type: "diagnostic", text: "dropped 3 lines" })),
+    ).toEqual([printError("[runner] dropped 3 lines")]);
+    expect(machine.feed(line({ type: "bye", code: 0 }))).toEqual([]);
   });
 
   test.each([
@@ -336,22 +337,61 @@ describe("runner lines", () => {
     }
   });
 
-  test("a late exception of a replaced session is still shown", () => {
+  test("a failure goes with the bundle of its session, whichever runs", () => {
+    const failure = (session: number) =>
+      line({
+        type: "exception",
+        session,
+        message: "no",
+        stack: "",
+        rejection: false,
+      });
+    const bundle = (outputs: readonly SessionOutput[]) =>
+      outputs.map((output) =>
+        output.type === "show_failure" ? output.bundle : output.type,
+      );
     const machine = running();
-    machine.feed(...built(2), started(2));
+    machine.feed(...built(2));
+    expect(bundle(machine.feed(failure(1)))).toEqual([bundleOf(1)]);
+    // The first line of a session also answers its load.
+    expect(bundle(machine.feed(failure(2)))).toEqual([bundleOf(2)]);
     const state = machine.state;
-    expect(
-      machine.feed(
-        line({
-          type: "exception",
-          session: 1,
-          message: "late",
-          stack: "",
-          rejection: false,
-        }),
-      ),
-    ).toEqual([printError("[exception] late")]);
+    expect(bundle(machine.feed(failure(1)))).toEqual([bundleOf(1)]);
     expect(machine.state).toEqual(state);
+  });
+
+  test("a failure finds its bundle for a few sessions after it was replaced", () => {
+    const machine = running();
+    for (const build of [2, 3, 4, 5]) {
+      machine.feed(...built(build), started(build));
+      expect(machine.state.running?.session).toBe(build);
+    }
+    const outputs = [1, 2, 3, 4, 5].map(
+      (session) =>
+        machine.feed(
+          line({ type: "stopped", session, reason: "engine", detail: "" }),
+        )[0],
+    );
+    expect(outputs).toMatchObject(
+      [null, bundleOf(2), bundleOf(3), bundleOf(4), bundleOf(5)].map(
+        (bundle) => ({ type: "show_failure", bundle }),
+      ),
+    );
+  });
+
+  test("a session that answers late finds its bundle however many loads followed", () => {
+    const text = line({ type: "console", session: 2, level: "log", text: "" });
+    const failure = line({
+      type: "stopped",
+      session: 2,
+      reason: "engine",
+      detail: "",
+    });
+    for (const input of [text, failure]) {
+      const machine = running();
+      machine.feed(...Array.from({ length: 6 }, () => press("r")));
+      expect(machine.feed(input)[0]).toMatchObject({ bundle: bundleOf(1) });
+    }
   });
 });
 
@@ -477,7 +517,9 @@ describe("ending the command", () => {
       machine.feed(
         line({ type: "console", session: 1, level: "log", text: "bye" }),
       ),
-    ).toEqual([print("[log] bye")]);
+    ).toEqual([
+      { type: "show_console", level: "log", text: "bye", bundle: bundleOf(1) },
+    ]);
   });
 
   test("an answer that arrives meanwhile sends nothing", () => {

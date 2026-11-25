@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { HELP, parseCommand, UsageError } from "./arguments.js";
+import { CacheError } from "./bundle-files.js";
 import {
   ConfigError,
   type DevSettings,
@@ -9,6 +10,7 @@ import {
 } from "./config.js";
 import { dev } from "./dev.js";
 import { RunnerError, resolveRunner, runCargo } from "./runner.js";
+import { printable } from "./terminal.js";
 
 /**
  * Runs one command line and resolves to the process exit code: 2 for a command line that
@@ -42,11 +44,17 @@ export async function main(
     return await dev(settings, runner);
   } catch (error) {
     if (error instanceof UsageError) {
-      console.error(`tansy: ${error.message}\nRun tansy --help for usage.`);
+      console.error(
+        `tansy: ${printable(error.message)}\nRun tansy --help for usage.`,
+      );
       return 2;
     }
-    if (error instanceof ConfigError || error instanceof RunnerError) {
-      console.error(`tansy: ${error.message}`);
+    if (
+      error instanceof CacheError ||
+      error instanceof ConfigError ||
+      error instanceof RunnerError
+    ) {
+      console.error(`tansy: ${printable(error.message)}`);
       return 1;
     }
     throw error;
