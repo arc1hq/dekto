@@ -7,7 +7,7 @@ import {
 } from "./bundle.test-helper.js";
 import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Event, Op } from "./protocol.js";
+import type { DateMode, Event, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, as in stepper.test.ts, so
@@ -335,6 +335,43 @@ test("display is fixed at mount: a change throws instead of being dropped", () =
   for (const op of runtime.batches.flatMap((batch) => batch.ops))
     expect(JSON.stringify(op)).not.toContain('"arrows":false');
 });
+
+/**
+ * A DatePicker change for every field of the wire's date config; tsc asks for one when
+ * `DateMode` gains a field. Core accepts a patch of the config, and the emitter sends
+ * none because no component changes one on a mounted field.
+ */
+const DATE_CHANGES = {
+  arrows: { from: { display: "stepper" }, to: { display: "field" } },
+} satisfies { readonly [Field in keyof DateMode]-?: unknown };
+
+test.for(Object.entries(DATE_CHANGES))(
+  "a new date config (%s) throws on a mounted field and needs a new key, which mounts another",
+  ([, { from, to }]) => {
+    const runtime = realm();
+    runtime.render("picker", { ...LABEL, ...from, key: "before" });
+    const before = runtime.id();
+    const held = runtime.created().date;
+    // Without a new key the change throws, so the mounted field never sees it.
+    const kept = realm();
+    kept.render("picker", { ...LABEL, ...from });
+    kept.render("picker", { ...LABEL, ...to });
+    expect(String(kept.errors.flat())).toContain("DatePicker needs");
+    expect(
+      kept.batches
+        .flatMap((batch) => batch.ops)
+        .filter((op) => op.op === "create" || op.op === "patch")
+        .filter((op) => JSON.stringify(op).includes('"date"')),
+    ).toHaveLength(1);
+    runtime.render("picker", { ...LABEL, ...to, key: "after" });
+    expect(runtime.id()).not.toBe(before);
+    expect(runtime.created().date).not.toEqual(held);
+    const ops = runtime.batches.flatMap((batch) => batch.ops);
+    expect(ops).toContainEqual({ op: "destroy", id: before });
+    expect(ops.filter((op) => op.op === "patch")).toEqual([]);
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("invalid dates, ranges, modes, displays and flags throw TypeError before any batch", () => {
   const dates = "DatePicker dates must be real YYYY-MM-DD days in 0001..9999";

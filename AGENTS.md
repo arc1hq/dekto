@@ -128,6 +128,8 @@ The bar is strict. Work that does not meet it is sent back.
     (`packages/tansy/src/realm.test-helper.ts`), and for fixtures, whose batches state no
     version, `fixture::parse` (`crates/tansy-core/tests/integration/support/fixture.rs`)
     and `readFixture` / `expectGolden` (`packages/tansy/src/fixture.test-helper.ts`).
+    For the op emitter, `wire-prop-cases.test-helper.ts` (one case per kind and wire key)
+    and `native-node.test-helper.ts` (what core retains for one element).
   - tansy-gpui production code reaches its tests through one-line hooks: work counters
     through `test_count!`, oracle bodies in `<module>/oracle_tests.rs`, and test-only
     accessors in `debug_tests.rs` that return named-field structs

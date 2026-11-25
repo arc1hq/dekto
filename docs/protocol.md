@@ -2177,7 +2177,9 @@ without effect. JS completes focus overlay padding, margin and flex from `style`
 as for hover. `focus_style` applies to the focus target of an active window while it is
 focus-visible, or while it is a focused text field (see the Focus-visible rule below); its
 place among the other overlays is under [Style overlays](#style-overlays). Pressable is
-focusable by default, with an explicit false opt-out.
+focusable by default, with an explicit false opt-out. TextInput, Slider and
+Stepper default to true (see their sections); the React emitter applies the same default
+on create and update, so removing the prop restores it.
 
 Native focus and keyboard behavior follows these rules.
 
@@ -3018,7 +3020,9 @@ Native draws and drives it ([date picker](gpui/components/date-picker.md)).
   `date` patch on another kind returns `kind`, like the other Stepper-only flags.
 - **Presence fixes the mode at creation**, as TextInput `multiline` does. On a date
   Stepper, `{"set": DATE}` replaces the config. `reset`, or any non-keep `date` patch on
-  a numeric Stepper, fails with `stepper_mode`.
+  a numeric Stepper, fails with `stepper_mode`. The React emitter never sends a `date`
+  patch: only `DatePicker` declares `date`, and it fixes `arrows` at mount (a changed
+  `display` throws; a new `key` remounts).
 - **Numbers.** In date mode, min, max, value, default_value and every requested value must
   be integers in **[-719162, 2932896]** (0001-01-01..9999-12-31). Anything else fails apply
   with `stepper_range`. Ignored default values are still validated. Defaults in date mode,

@@ -304,6 +304,14 @@ export function focusEntryOf(type: string, entry: number | undefined) {
   return entry;
 }
 
+/** The `focusable` native holds for `props`; null is absence, which each kind defaults. */
+function focusableOf(type: ElementNode["type"], props: HostProps): boolean {
+  return Boolean(
+    props.focusable ??
+      (type === "TextInput" || type === "Slider" || type === "Stepper"),
+  );
+}
+
 /** Canonical declaration used for equality and wire emission. */
 export function normalizeFocusGroup(
   type: string,
@@ -433,11 +441,13 @@ function validateKindProps(
   }
 }
 
+// Create sends none of the declarations below for a falsy value, so these compare every
+// falsy value as absence.
 function sameOutlineRow(
   left: OutlineRow | undefined,
   right: OutlineRow | undefined,
 ): boolean {
-  if (left === undefined || right === undefined) return left === right;
+  if (!left || !right) return !left === !right;
   return (
     left.level === right.level &&
     left.expandable === right.expandable &&
@@ -455,7 +465,7 @@ function chevronKey(chevron: Chevron | undefined): string | undefined {
 
 /** `{}` and `{alternating: false}` are the same declaration. */
 function sameTable(left: Table | undefined, right: Table | undefined): boolean {
-  if (left === undefined || right === undefined) return left === right;
+  if (!left || !right) return !left === !right;
   return (left.alternating ?? false) === (right.alternating ?? false);
 }
 
@@ -463,13 +473,13 @@ function sameTableCell(
   left: TableCell | undefined,
   right: TableCell | undefined,
 ): boolean {
-  if (left === undefined || right === undefined) return left === right;
+  if (!left || !right) return !left === !right;
   return left.column === right.column;
 }
 
 /** Absent fields mean their native defaults, so canonical and full forms compare equal. */
 function sameSplit(left: Split | undefined, right: Split | undefined): boolean {
-  if (left === undefined || right === undefined) return left === right;
+  if (!left || !right) return !left === !right;
   const leftColor = left.divider_color ?? DEFAULT_DIVIDER_COLOR;
   const rightColor = right.divider_color ?? DEFAULT_DIVIDER_COLOR;
   return (
@@ -487,7 +497,7 @@ function sameSplitPane(
   left: SplitPane | undefined,
   right: SplitPane | undefined,
 ): boolean {
-  if (left === undefined || right === undefined) return left === right;
+  if (!left || !right) return !left === !right;
   return (
     (left.min ?? 0) === (right.min ?? 0) &&
     left.max === right.max &&
@@ -827,7 +837,7 @@ export function createEmitter(
         if (current.props.focusable) props.focusable = true;
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
-          props.focusable = current.props.focusable ?? true;
+          props.focusable = focusableOf(current.type, current.props);
           if (current.controlled) {
             // Mode is fixed by the props the instance was created with.
             const value = inputValue(current) ?? current.native.text;
@@ -957,7 +967,7 @@ export function createEmitter(
                         current.props.slider?.min ??
                         0,
                     }),
-                focusable: current.props.focusable ?? true,
+                focusable: focusableOf(current.type, current.props),
               },
             }
           : current.type === "ActivityIndicator"
@@ -997,7 +1007,7 @@ export function createEmitter(
                             ...(current.controlled
                               ? stepperDeclaration
                               : current.props.stepper),
-                            focusable: current.props.focusable ?? true,
+                            focusable: focusableOf(current.type, current.props),
                           },
                         }
                       : { view: props };
@@ -1242,7 +1252,9 @@ export function createEmitter(
       pressedStyle !== instance.pressedStyle &&
       !stylesEqual(pressedStyle, instance.pressedStyle);
     const focusableChanged =
-      Boolean(props.focusable) !== Boolean(instance.props.focusable);
+      props.focusable !== instance.props.focusable &&
+      focusableOf(instance.type, props) !==
+        focusableOf(instance.type, instance.props);
     const pressChanged =
       Boolean(props.onPress) !== Boolean(instance.props.onPress);
     validateTextLines(instance.type, props);
@@ -1261,16 +1273,19 @@ export function createEmitter(
     const scroll = props.scroll ?? "none";
     const list = props.list;
     const previousList = instance.props.list;
+    // As at create, only a View declares `list` and `scroll`; other kinds ignore both.
     const listChanged =
-      list?.axis !== previousList?.axis ||
-      list?.item_extent !== previousList?.item_extent ||
-      list?.estimated_item_extent !== previousList?.estimated_item_extent ||
-      list?.overscan !== previousList?.overscan ||
-      list?.windowed !== previousList?.windowed ||
-      list?.reorder !== previousList?.reorder ||
-      list?.outline !== previousList?.outline ||
-      !sameSelectionConfig(list?.selection, previousList?.selection) ||
-      !sameRowMetadata(list?.row_metadata, previousList?.row_metadata);
+      list !== previousList &&
+      instance.type === "View" &&
+      (list?.axis !== previousList?.axis ||
+        list?.item_extent !== previousList?.item_extent ||
+        list?.estimated_item_extent !== previousList?.estimated_item_extent ||
+        list?.overscan !== previousList?.overscan ||
+        list?.windowed !== previousList?.windowed ||
+        list?.reorder !== previousList?.reorder ||
+        list?.outline !== previousList?.outline ||
+        !sameSelectionConfig(list?.selection, previousList?.selection) ||
+        !sameRowMetadata(list?.row_metadata, previousList?.row_metadata));
     // Native drops a non-windowed list's row space with its selection.
     if (
       list?.windowed !== previousList?.windowed ||
@@ -1286,7 +1301,8 @@ export function createEmitter(
         pendingSelections.set(instance, props.listSelectionRequest);
       else pendingSelections.delete(instance);
     }
-    const scrollChanged = scroll !== (instance.props.scroll ?? "none");
+    const scrollChanged =
+      instance.type === "View" && scroll !== (instance.props.scroll ?? "none");
     const accessibility = accessibilityDeclaration(props);
     const accessibilityChanged = !accessibilityEqual(
       accessibility,
@@ -1321,10 +1337,7 @@ export function createEmitter(
           props.maxLength < instance.props.maxLength);
       // TextInput keys its host element on the mode, so only a host element used
       // directly can get here; native would reject the patch as `input_mode`.
-      if (
-        (props.multiline === undefined) !==
-        (instance.props.multiline === undefined)
-      )
+      if (!props.multiline !== !instance.props.multiline)
         throw new TypeError(
           "TextInput cannot switch multiline mode; change its key to remount it",
         );
@@ -1341,13 +1354,13 @@ export function createEmitter(
           linked.set(instance, { sent: null, created: null });
       } else if (
         linked.delete(instance) ||
-        (props.combobox === undefined) !==
-          (instance.props.combobox === undefined) ||
+        !props.combobox !== !instance.props.combobox ||
         props.combobox?.list !== instance.props.combobox?.list ||
         props.combobox?.button !== instance.props.combobox?.button
       )
-        inputPatch.combobox =
-          props.combobox === undefined ? "reset" : { set: props.combobox };
+        inputPatch.combobox = props.combobox
+          ? { set: props.combobox }
+          : "reset";
       if (props.placeholder !== instance.props.placeholder)
         inputPatch.placeholder =
           props.placeholder === undefined
@@ -1523,7 +1536,8 @@ export function createEmitter(
         patch.focus_style = Object.keys(focusStyle).length
           ? { set: focusStyle }
           : "reset";
-      if (focusableChanged) patch.focusable = { set: Boolean(props.focusable) };
+      if (focusableChanged)
+        patch.focusable = { set: focusableOf(instance.type, props) };
       if (pressedChanged)
         patch.pressed_style = Object.keys(pressedStyle).length
           ? { set: pressedStyle }
