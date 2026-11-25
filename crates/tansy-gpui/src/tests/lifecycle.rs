@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::Submissions;
 
 #[::core::prelude::v1::test]
 fn invalid_window_geometry_returns_typed_error_before_startup() {
@@ -31,7 +32,7 @@ fn shutdown_closes_transport_before_one_shot_teardown(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::application::install_shutdown(
             cx,
-            receiver,
+            Submissions::of(receiver),
             outcome,
             Box::new(move |result| {
                 assert!(sender.is_closed());

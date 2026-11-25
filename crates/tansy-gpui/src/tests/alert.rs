@@ -1,5 +1,6 @@
 use super::*;
 use crate::prompt::{Answer, Controller, EndSheet, Presented, Presenter, Spec};
+use crate::session::Submissions;
 use gpui::{PromptButton, PromptLevel, WindowHandle};
 use tansy_core::{
     AlertButton, AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId,
@@ -139,14 +140,14 @@ fn handle(capacity: usize) -> (Handle, async_channel::Receiver<crate::Command>) 
     let (commands, receiver) = async_channel::bounded(capacity);
     let (quit, _) = async_channel::bounded(1);
     (
-        Handle {
+        Handle::new(
             commands,
             quit,
-            linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
                 id(0),
                 tansy_core::HostApiPolicy::default(),
             ))),
-        },
+        ),
         receiver,
     )
 }
@@ -170,13 +171,14 @@ fn commit_alert_commit_stay_fifo_and_the_alert_never_touches_the_tree(cx: &mut T
         crate::application::receive_commands_observed(
             cx,
             window,
-            receiver,
+            Submissions::of(receiver),
             controller,
             Box::new(|error| unreachable!("valid commits: {error}")),
             Some(Box::new(move |revision| {
                 applied.borrow_mut().push(format!("commit {revision}"));
             })),
-        );
+        )
+        .detach();
     });
     let worker = std::thread::spawn(move || {
         assert!(
@@ -366,15 +368,16 @@ fn closing_before_presentation_dismisses_once_without_a_prompt(cx: &mut TestAppC
     let (window, controller, completions) = controlled(cx, presenter);
     let (native, receiver) = handle(64);
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, receiver.clone(), quits().0);
+        crate::application::close_on_window_exit(cx, Submissions::of(receiver.clone()), quits().0);
         crate::application::receive_commands_observed(
             cx,
             window,
-            receiver,
+            Submissions::of(receiver),
             controller.clone(),
             Box::new(|error| unreachable!("valid commits: {error}")),
             None,
-        );
+        )
+        .detach();
     });
     // The commit fails on the removed window first; the queued alert must still drain.
     assert!(native.submit(batch(vec![])).is_ok());
@@ -687,7 +690,7 @@ fn closing_the_window_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
     let torn = presented(cx);
     let (_, receiver) = handle(64);
     let exit = torn.exit.clone();
-    cx.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    cx.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
     close(cx, torn.window);
     assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
     assert_eq!(
@@ -701,16 +704,19 @@ fn a_js_quit_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
     let torn = presented(cx);
     let (sender, batches) = async_channel::bounded(64);
     let (quit_sender, quit_receiver) = async_channel::bounded(1);
-    let native = Handle {
-        commands: sender,
-        quit: quit_sender,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+    let native = Handle::new(
+        sender,
+        quit_sender,
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     let exit = torn.exit.clone();
-    cx.update(|cx| crate::application::receive_quit(cx, quit_receiver, batches, exit));
+    cx.update(|cx| {
+        crate::application::receive_quit(cx, quit_receiver, Submissions::of(batches), exit)
+            .detach();
+    });
     native.quit();
     cx.run_until_parked();
     assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
@@ -804,7 +810,7 @@ fn close_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut T
     let (window, controller, completions) = controlled(cx, presenter);
     exit.attach(controller.clone());
     let (_, receiver) = handle(1);
-    cx.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    cx.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
     cx.update(|cx| controller.about("Notes", cx));
     open(cx, &controller, request(AlertRequestId::FIRST));
     close(cx, window);
@@ -931,7 +937,7 @@ fn a_system_quit_never_waits_on_a_blocked_submitter() -> TestResult {
     cx.update(|cx| {
         crate::application::install_shutdown(
             cx,
-            receiver,
+            Submissions::of(receiver),
             Rc::new(RefCell::new(Ok(()))),
             Box::new(move |result| {
                 assert!(result.is_ok());

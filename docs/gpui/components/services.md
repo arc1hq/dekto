@@ -66,8 +66,9 @@ consumes no rate token. Clipboard and Linking use the same core limiter implemen
 Clipboard writes and Linking requests run in the bounded commit and alert FIFO
 ([alert](alert.md#ordering)) and may run while an alert sheet is up. Queued work keeps
 its admission ordinal and rechecks policy, root and fatal or window liveness before any
-OS call, so work is cancelled before it runs on window close or fatal session
-revocation. A full queue rejects promptly. Tests use mock handler and open seams and
+OS call, so work is cancelled before it runs on window close (`window_closed`), fatal
+session revocation or a channel closed while the window stays, as a
+[replacement](window.md#session-replacement) does (`stopped`). A full queue rejects promptly. Tests use mock handler and open seams and
 never open real apps; system-call latency and real browser opening have not been
 checked on screen.
 

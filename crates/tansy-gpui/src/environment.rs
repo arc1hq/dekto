@@ -154,7 +154,7 @@ impl NativeLocale {
     }
 
     /// The current user locale and system time zone, re-read on each activation.
-    fn live() -> Self {
+    pub(crate) fn live() -> Self {
         Self {
             current: crate::locale::current(),
             time_zone: crate::locale::system_time_zone(),
@@ -191,6 +191,34 @@ impl Controller {
     }
 }
 
+/// A validated first sample of a session's window, taken before anything is installed.
+pub(crate) struct FirstSample {
+    state: State,
+    titlebar: crate::Titlebar,
+    locale: NativeLocale,
+}
+
+impl FirstSample {
+    /// Samples `window` for a session whose root is `root`, at revision zero.
+    ///
+    /// # Errors
+    /// Returns why the native sample is invalid.
+    pub(crate) fn take(
+        root: NodeId,
+        window: &Window,
+        titlebar: crate::Titlebar,
+        locale: NativeLocale,
+        now: Instant,
+    ) -> Result<Self, EnvironmentError> {
+        let initial = capture(root, window, titlebar, &locale.current.locale);
+        Ok(Self {
+            state: State::new(initial, now)?,
+            titlebar,
+            locale,
+        })
+    }
+}
+
 impl Surface {
     pub(crate) fn install_environment(
         &mut self,
@@ -201,8 +229,28 @@ impl Surface {
         titlebar: crate::Titlebar,
         locale: NativeLocale,
     ) -> Result<EnvironmentSnapshot, EnvironmentError> {
-        let initial = capture(self.root, window, titlebar, &locale.current.locale);
-        let state = State::new(initial.clone(), cx.background_executor().now())?;
+        let now = cx.background_executor().now();
+        let first = FirstSample::take(self.root, window, titlebar, locale, now)?;
+        Ok(self.install_sampled(window, cx, callback, diagnostic, first))
+    }
+
+    /// Publishes `first`, taken for this surface's root and window, and follows the
+    /// window from it on.
+    pub(crate) fn install_sampled(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        callback: Rc<dyn Fn(EnvironmentSnapshot)>,
+        diagnostic: Rc<dyn Fn(EnvironmentError)>,
+        first: FirstSample,
+    ) -> EnvironmentSnapshot {
+        let FirstSample {
+            state,
+            titlebar,
+            locale,
+        } = first;
+        let initial = state.published.clone();
+        debug_assert_eq!(initial.root, self.root);
         if self.renderer.set_locale(&initial.locale) {
             cx.notify();
         }
@@ -247,7 +295,7 @@ impl Surface {
         };
         controller.report(locale.current.fallback);
         self.environment = Some(controller);
-        Ok(initial)
+        initial
     }
 
     /// Compares a fresh platform reading with the published one and, when the locale
@@ -350,12 +398,12 @@ pub(crate) fn install(
     window: gpui::WindowHandle<Surface>,
     cx: &mut gpui::App,
     titlebar: crate::Titlebar,
+    locale: NativeLocale,
     callback: Option<Box<dyn Fn(EnvironmentSnapshot)>>,
     diagnostic: Option<Box<dyn Fn(EnvironmentError)>>,
 ) -> Result<EnvironmentSnapshot, crate::RunError> {
     window
         .update(cx, |surface, window, cx| {
-            let locale = NativeLocale::live();
             surface.install_environment(
                 window,
                 cx,

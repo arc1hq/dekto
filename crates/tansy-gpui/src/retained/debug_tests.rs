@@ -49,6 +49,11 @@ pub(crate) struct DateCursor {
 }
 
 impl Renderer {
+    /// Whether the renderer draws the active window's look.
+    pub(crate) fn shows_window_active(&self) -> bool {
+        !self.focus.inactive
+    }
+
     /// Length of the visibility undo log of list `id`'s pending anchor restore.
     pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
         self.lists

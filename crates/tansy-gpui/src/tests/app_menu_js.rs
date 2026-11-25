@@ -9,6 +9,28 @@ fn token(value: u64) -> MenuItemToken {
     MenuItemToken::new(value).expect("test token")
 }
 
+/// The running surface's identity, as its declared menu items carry it.
+fn session(cx: &gpui::App) -> Option<gpui::EntityId> {
+    cx.try_global::<app_menu::CommandTarget>()
+        .map(|target| target.session)
+}
+
+/// The action of the running surface's shortcut item `value`.
+fn selection(cx: &gpui::App, value: u64) -> MenuCommand {
+    MenuCommand {
+        item: token(value),
+        session: session(cx),
+    }
+}
+
+/// The action of the running surface's item `value` without a shortcut.
+fn unbound_selection(cx: &gpui::App, value: u64) -> app_menu::MenuUnboundCommand {
+    app_menu::MenuUnboundCommand {
+        item: token(value),
+        session: session(cx),
+    }
+}
+
 fn command(value: u64, disabled: bool) -> tansy_core::MenuItem {
     tansy_core::MenuItem::Command {
         item: token(value),
@@ -100,7 +122,7 @@ fn mapping_availability_selection_and_default_restore() -> TestResult {
         assert_eq!(menus.first().map(|menu| menu.items.len()), Some(10));
         assert!(matches!(menus.get(1).and_then(|menu| menu.items.first()), Some(OwnedMenuItem::Action { action, checked: true, .. }) if action.as_any().is::<MenuDisabled>()));
         assert!(!cx.is_action_available(&MenuDisabled { item: token(17) }));
-        assert!(cx.is_action_available(&MenuCommand { item: token(17) }));
+        assert!(cx.is_action_available(&selection(cx, 17)));
         assert!(cx.is_action_available(&app_menu::Quit));
         assert!(!cx.is_action_available(&app_menu::About)); // No presenter installed in this window.
         assert!(!cx.is_action_available(&app_menu::Copy));
@@ -111,9 +133,11 @@ fn mapping_availability_selection_and_default_restore() -> TestResult {
         let menus = cx.get_menus().unwrap_or_default();
         assert!(matches!(menus.get(1).and_then(|menu| menu.items.first()), Some(OwnedMenuItem::Action { action, checked: true, .. }) if action.as_any().is::<MenuCommand>()));
     });
-    cx.dispatch_action(MenuCommand { item: token(18) });
+    let action = cx.cx.update(|cx| selection(cx, 18));
+    cx.dispatch_action(action);
     // Old native menu tags may survive replacement in GPUI. JS owns stale-token filtering.
-    cx.dispatch_action(MenuCommand { item: token(17) });
+    let action = cx.cx.update(|cx| selection(cx, 17));
+    cx.dispatch_action(action);
     assert_eq!(
         *events.borrow(),
         vec![
@@ -230,7 +254,7 @@ fn assert_default_native_bar(cx: &gpui::App) -> TestResult {
     assert_eq!(
         cx.key_bindings()
             .borrow()
-            .bindings_for_action(&MenuCommand { item: token(2) })
+            .bindings_for_action(&selection(cx, 2))
             .count(),
         0
     );
@@ -675,7 +699,7 @@ fn unbound_commands_keep_selection_and_disabled_availability() -> TestResult {
         }],
     )?;
     cx.cx.update(|cx| {
-        assert!(cx.is_action_available(&app_menu::MenuUnboundCommand { item: token(1) }));
+        assert!(cx.is_action_available(&unbound_selection(cx, 1)));
         assert!(!cx.is_action_available(&app_menu::MenuUnboundDisabled { item: token(2) }));
         let menus = cx.get_menus().unwrap_or_default();
         let app = menus.first().expect("App menu");
@@ -691,7 +715,8 @@ fn unbound_commands_keep_selection_and_disabled_availability() -> TestResult {
             assert_eq!(cx.is_action_available(action.as_ref()), enabled);
         }
     });
-    cx.dispatch_action(app_menu::MenuUnboundCommand { item: token(1) });
+    let action = cx.cx.update(|cx| unbound_selection(cx, 1));
+    cx.dispatch_action(action);
     assert_eq!(
         *events.borrow(),
         [Event {

@@ -411,11 +411,7 @@ impl Headless {
             context,
             view,
             receiver,
-            handle: Handle {
-                commands,
-                quit,
-                linking,
-            },
+            handle: Handle::new(commands, quit, linking),
             alerts,
             alert_results,
             root,

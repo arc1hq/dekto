@@ -1,0 +1,406 @@
+//! One test window driven through the production process wiring: `session::Process`
+//! starts the first session on it and replaces it there, from requests.
+use super::{fixtures::*, support::Position, *};
+use crate::application::environment::NativeLocale;
+use crate::input_method::Discard;
+use crate::prompt::{Answer, Presented, Presenter, Spec};
+use crate::session::{
+    Launch, Platform, Process, RunResult, Session, SessionSource, Submissions, Transport,
+    replacements, serve,
+};
+use gpui::{Entity, WeakEntity};
+use std::{cell::Cell, rc::Weak, time::Duration};
+use tansy_core::EnvironmentSnapshot;
+
+/// The node every session's first batch mounts: a pressable 100 × 100 box at the window's
+/// top left corner.
+pub(crate) const BLOCK: u64 = 65_536;
+
+pub(crate) const LAUNCH_TITLE: &str = "Launch title";
+
+/// The native half of one started session, as its `ready` callback received it.
+pub(crate) struct Started {
+    pub(crate) number: u32,
+    pub(crate) root: NodeId,
+    pub(crate) handle: Handle,
+    pub(crate) environment: EnvironmentSnapshot,
+    /// Gone once every callback of the session has been dropped.
+    pub(crate) callbacks: Weak<()>,
+}
+
+/// One callback some session received.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Call {
+    pub(crate) session: u32,
+    pub(crate) what: String,
+}
+
+/// Work a test does inside a session's `ready` callback.
+pub(crate) type OnReady = Box<dyn FnOnce(&Handle)>;
+
+/// What every session of a stage reports to.
+#[derive(Default)]
+pub(crate) struct Shared {
+    pub(crate) calls: RefCell<Vec<Call>>,
+    pub(crate) started: RefCell<Vec<Started>>,
+    /// Native sheets ended and platform quits, in order.
+    pub(crate) log: Log,
+    /// Answers the prompts presented so far, oldest first.
+    pub(crate) answers: RefCell<Vec<async_channel::Sender<usize>>>,
+    /// Close-button states applied, in order.
+    pub(crate) close_button: RefCell<Vec<bool>>,
+    /// Platform compositions discarded.
+    pub(crate) discarded: Cell<u32>,
+    /// Payloads `next` refuses.
+    pub(crate) refuse: RefCell<Vec<u32>>,
+    /// Reasons replacements were refused, formatted.
+    pub(crate) refused: RefCell<Vec<String>>,
+    /// Run inside `ready` of the next started session.
+    pub(crate) on_ready: RefCell<Option<OnReady>>,
+}
+
+impl Shared {
+    fn call(&self, session: u32, what: String) {
+        self.calls.borrow_mut().push(Call { session, what });
+    }
+
+    /// A session whose callbacks all report here under `number`.
+    fn session(self: &Rc<Self>, number: u32) -> Session {
+        let token = Rc::new(());
+        let callbacks = Rc::downgrade(&token);
+        let sink = |name: &'static str| {
+            let shared = self.clone();
+            let token = token.clone();
+            move |value: String| {
+                let _ = &token;
+                shared.call(number, format!("{name} {value}"));
+            }
+        };
+        let (event, retired, error, diagnostic) = (
+            sink("event"),
+            sink("retired"),
+            sink("error"),
+            sink("diagnostic"),
+        );
+        let (alert, environment, environment_error, applied) = (
+            sink("alert"),
+            sink("environment"),
+            sink("environment_error"),
+            sink("applied"),
+        );
+        let shared = self.clone();
+        Session {
+            callbacks: Callbacks {
+                event: Box::new(move |value| event(format!("{value:?}"))),
+                retired: Box::new(move |nodes| retired(format!("{nodes:?}"))),
+                error: Box::new(move |failure| error(failure.to_string())),
+                diagnostic: Box::new(move |value| diagnostic(value.to_string())),
+                alert: Box::new(move |id, result| alert(format!("{id:?} {result:?}"))),
+            },
+            image_roots: None,
+            environment: Some(Box::new(move |snapshot| {
+                environment(format!("{}", snapshot.window.width));
+            })),
+            environment_error: Some(Box::new(move |failure| {
+                environment_error(failure.to_string());
+            })),
+            applied: Some(Box::new(move |revision| applied(revision.to_string()))),
+            ready: Box::new(move |root, handle, environment| {
+                let on_ready = shared.on_ready.borrow_mut().take();
+                if let Some(on_ready) = on_ready {
+                    on_ready(&handle);
+                }
+                shared.started.borrow_mut().push(Started {
+                    number,
+                    root,
+                    handle,
+                    environment,
+                    callbacks,
+                });
+            }),
+        }
+    }
+
+    /// A presenter whose answers the test sends and whose native sheets end into `log`.
+    fn presenter(self: &Rc<Self>) -> Presenter {
+        let shared = self.clone();
+        Rc::new(move |_: Spec, _: &mut gpui::Window, _: &mut gpui::App| {
+            let (sender, receiver) = async_channel::bounded(1);
+            shared.answers.borrow_mut().push(sender);
+            let answer: Answer = Box::pin(async move { receiver.recv().await.ok() });
+            let log = shared.log.clone();
+            Presented {
+                answer,
+                end_sheet: Some(Box::new(move || log.borrow_mut().push("end sheet"))),
+            }
+        })
+    }
+}
+
+/// The test window, its process and what its sessions reported.
+pub(crate) struct Stage {
+    pub(crate) cx: VisualTestContext,
+    pub(crate) process: Rc<Process>,
+    pub(crate) replacer: crate::Replacer<u32>,
+    pub(crate) shared: Rc<Shared>,
+    pub(crate) menu: Rc<crate::app_menu::Recorded>,
+    pub(crate) result: RunResult,
+    next: u32,
+}
+
+/// The batch every session of a stage mounts first.
+pub(crate) fn first_batch() -> Batch {
+    batch(vec![
+        view(BLOCK, pressable(sized(100.0, 100.0))),
+        append(0, BLOCK),
+    ])
+}
+
+/// A tree that holds exactly the first batch.
+pub(crate) fn first_tree() -> Tree {
+    let mut tree = rooted_tree();
+    tree.apply(first_batch()).expect("valid first batch");
+    tree
+}
+
+impl Stage {
+    /// Opens the window and starts session 1, with nothing committed.
+    pub(crate) fn open() -> Result<Self, Box<dyn Error>> {
+        let mut app = TestAppContext::single();
+        let shared = Rc::new(Shared::default());
+        let menu = Rc::new(crate::app_menu::Recorded::default());
+        app.update(|cx| crate::app_menu::install(cx, "Notes", menu.clone()))?;
+        let options = Options {
+            title: LAUNCH_TITLE.into(),
+            host_api_policy: tansy_core::HostApiPolicy {
+                write_clipboard: true,
+                file_drops: true,
+                ..tansy_core::HostApiPolicy::default()
+            },
+            ..Options::default()
+        };
+        let Transport {
+            root,
+            tree,
+            receiver,
+            limiter,
+            ends,
+        } = Transport::new(&options.host_api_policy)?;
+        let launch = Launch::new(
+            options,
+            Platform {
+                motion: || crate::motion::Preference::new(|| None),
+                scroller: || crate::scroller::Preference::new(|| None),
+                locale: || NativeLocale::fixed(crate::locale::Captured::en_us()),
+                presenter: shared.presenter(),
+            },
+        );
+        let (view, link) = shared.session(1).split();
+        let applied = shared.clone();
+        let discards = shared.clone();
+        let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
+            let mut surface = launch.surface(root, tree, limiter, view, window, cx);
+            surface.close_button_effect =
+                Rc::new(move |_, enabled| applied.close_button.borrow_mut().push(enabled));
+            surface
+                .session
+                .set_reset(Some(Rc::new(move |_: &gpui::Window| {
+                    let discards = discards.clone();
+                    Some(
+                        Box::new(move || discards.discarded.set(discards.discarded.get() + 1))
+                            as Discard,
+                    )
+                })));
+            surface
+        });
+        let log = shared.log.clone();
+        let exit = crate::application::Exit::new(Rc::new(move |_: &mut gpui::App| {
+            log.borrow_mut().push("quit");
+        }));
+        let result: RunResult = Rc::new(RefCell::new(Err(RunError::Startup)));
+        let process = Rc::new(Process {
+            window,
+            launch,
+            exit,
+            submissions: Submissions::of(receiver),
+            result: result.clone(),
+            live: RefCell::default(),
+        });
+        app.update(|cx| process.start(root, ends, link, cx))?;
+        let (replacer, requests) = replacements();
+        let made = shared.clone();
+        let refused = shared.clone();
+        app.update(|cx| {
+            serve(
+                &process,
+                SessionSource {
+                    requests,
+                    next: Box::new(move |number| {
+                        (!made.refuse.borrow().contains(&number)).then(|| made.session(number))
+                    }),
+                    refused: Box::new(move |error| {
+                        refused.refused.borrow_mut().push(error.to_string());
+                    }),
+                },
+                cx,
+            );
+        });
+        let mut stage = Self {
+            cx: VisualTestContext::from_window(window.into(), &app),
+            process,
+            replacer,
+            shared,
+            menu,
+            result,
+            next: 2,
+        };
+        stage.park();
+        Ok(stage)
+    }
+
+    pub(crate) fn park(&mut self) {
+        self.cx.run_until_parked();
+    }
+
+    /// Advances the fake clock, then settles the executor.
+    pub(crate) fn advance(&mut self, milliseconds: u64) {
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(milliseconds));
+        self.park();
+    }
+
+    /// The number of the session started last.
+    pub(crate) fn running(&self) -> u32 {
+        self.shared
+            .started
+            .borrow()
+            .last()
+            .map_or(0, |started| started.number)
+    }
+
+    /// The handle of the session started last.
+    pub(crate) fn handle(&self) -> Handle {
+        self.shared
+            .started
+            .borrow()
+            .last()
+            .map(|started| started.handle.clone())
+            .expect("a session started")
+    }
+
+    /// The surface the window draws now. Hold it only within a statement or two: a
+    /// replaced surface must be found dropped.
+    pub(crate) fn surface(&mut self) -> Entity<Surface> {
+        self.process
+            .window
+            .root(&mut self.cx.cx)
+            .expect("the window is open")
+    }
+
+    pub(crate) fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
+        let surface = self.surface();
+        self.cx.update(|_, cx| read(surface.read(cx)))
+    }
+
+    pub(crate) fn update<R>(
+        &mut self,
+        update: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
+    ) -> R {
+        let surface = self.surface();
+        self.cx
+            .update(|window, cx| surface.update(cx, |surface, cx| update(surface, window, cx)))
+    }
+
+    /// Submits `ops` to the running session and settles.
+    pub(crate) fn commit(&mut self, ops: Vec<Op>) {
+        self.handle().submit(batch(ops)).expect("open transport");
+        self.park();
+    }
+
+    /// Removes the first batch's node, then commits `ops`.
+    pub(crate) fn mount(&mut self, ops: Vec<Op>) {
+        let mut all = vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(BLOCK),
+            },
+            Op::Destroy { id: id(BLOCK) },
+        ];
+        all.extend(ops);
+        self.commit(all);
+    }
+
+    /// The number of the next session [`Stage::request`] or [`Stage::replace_now`] makes.
+    fn number(&mut self) -> u32 {
+        let number = self.next;
+        self.next += 1;
+        number
+    }
+
+    /// Requests the next session, unsettled, and returns its number.
+    pub(crate) fn request(&mut self) -> u32 {
+        let number = self.number();
+        self.replacer.request(number).expect("the window is open");
+        number
+    }
+
+    /// Requests the next session and settles, which serves the request.
+    pub(crate) fn replace(&mut self) -> u32 {
+        let number = self.request();
+        self.park();
+        number
+    }
+
+    /// Replaces the running session in this call, before any task it made ready runs.
+    pub(crate) fn replace_now(&mut self) -> Result<u32, RunError> {
+        let number = self.number();
+        let session = self.shared.session(number);
+        let process = self.process.clone();
+        self.cx.cx.update(|cx| process.replace(session, cx))?;
+        Ok(number)
+    }
+
+    pub(crate) fn calls_of(&self, session: u32) -> Vec<String> {
+        self.shared
+            .calls
+            .borrow()
+            .iter()
+            .filter(|call| call.session == session)
+            .map(|call| call.what.clone())
+            .collect()
+    }
+
+    pub(crate) fn down(&mut self, at: impl Position) {
+        self.cx
+            .simulate_mouse_down(at.position(), MouseButton::Left, Modifiers::default());
+    }
+
+    pub(crate) fn up(&mut self, at: impl Position) {
+        self.cx
+            .simulate_mouse_up(at.position(), MouseButton::Left, Modifiers::default());
+    }
+
+    pub(crate) fn weak(&mut self) -> WeakEntity<Surface> {
+        self.surface().downgrade()
+    }
+
+    /// The native menu bar's menu names.
+    pub(crate) fn menus(&mut self) -> Vec<String> {
+        self.cx.cx.update(|cx| {
+            cx.get_menus()
+                .unwrap_or_default()
+                .iter()
+                .map(|menu| menu.name.to_string())
+                .collect()
+        })
+    }
+
+    pub(crate) fn close_window(&mut self) {
+        self.process
+            .window
+            .update(&mut self.cx.cx, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        self.park();
+    }
+}

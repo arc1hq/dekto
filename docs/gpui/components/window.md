@@ -1,10 +1,12 @@
 # Window
 
 A Tansy app has exactly one native window, opened by
-`tansy_gpui::application::run_with_environment`. Sheets, modals, popovers, tooltips
-and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
+`tansy_gpui::application::run_with_environment` or `tansy_gpui::session::run_sessions`,
+which can also replace the JS session in it
+([session replacement](#session-replacement)). Sheets, modals, popovers, tooltips and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
 ([alert](alert.md)) and open no surface. Modules: `tansy_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
-`retained::window_drag`, `retained::hit` (`HitIndex::drag_hit`), `quit_event`, and the
+`session` (`Process`, `run_process`, `run_sessions`), `retained::window_drag`, `retained::hit`
+(`HitIndex::drag_hit`), `quit_event`, and the
 root-layer path in `retained::mod` and `retained::paint`.
 
 ## Activation
@@ -46,7 +48,7 @@ creation still delivers one callback, which changes nothing.
 
 ### Launch order
 
-`run_with_environment` calls `cx.activate(true)` before it opens the window, because a
+`session::run_process` calls `cx.activate(true)` before it opens the window, because a
 window can only be key in an active app. The run callback runs from
 `applicationDidFinishLaunching:` (`crates/gpui_macos/src/platform.rs:1316`, the call at
 `:1349`) after the activation policy is set (`:1320`), and `App::activate`
@@ -236,6 +238,57 @@ delay the exit.
 `quit_event::tests` sends real quit events to its own process: the Apple Event Manager
 dispatches those directly on the calling thread.
 
+## Session replacement
+
+A session is one JS runtime's native half: a `Tree` and the `Surface` that draws it, one
+command channel and the `Handle` that feeds it, one quit channel, one alert controller,
+one host API budget and one set of callbacks. `session::run_sessions` starts the first
+session in the window and replaces the running one there when a worker asks:
+
+- `Replacer::request(payload)` swaps the payload into a one-slot mutex and posts a
+  one-slot wake. It never waits for the main thread; a request not served yet is
+  superseded and its payload returned; after the window's end begins the payload comes
+  back in `ReplaceClosed`. `Replacer::quit` asks for exit and refuses later requests at
+  once.
+- One foreground task serves requests. It calls `SessionSource::next` with the payload
+  while the running session still runs; `None` keeps that session.
+- `Process::replace` then does everything in one update of its own, so no deferred effect
+  of the running session is pending that could call it back later. It samples and
+  validates the window's environment first, so an invalid sample is reported through
+  `SessionSource::refused` and changes nothing. Then it stops the running session, swaps
+  the surface with `Window::replace_root`, draws one frame and calls `Session::ready`
+  with the new root (0 again), a new handle and the snapshot (revision 0).
+
+The replacement never waits: closing the channel wakes blocked submitters and it joins
+no thread; the embedder interrupts its old engine in `ready`. A stopped session's
+callbacks are dropped. Its queued commits and alerts are dropped, a queued clipboard or
+link request completes `stopped`, and its handle returns `Closed` (`stopped` for host
+requests) and no longer quits. A closed channel means only that its session takes no
+more work; `Submissions::gone` is the separate signal that the window closed or the app
+is quitting.
+
+| Belongs to | What                                                                                                                                                                                                     | On replacement                                                                                                                                                                                                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Process    | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                             |
+| Process    | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                          |
+| Window     | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it               | Title, mark, button, bar and keymap return to launch. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded, and input-method calls are dropped on the new surface until it is |
+| Session    | `Tree`, `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions                        | New with the new surface; the old subscriptions end at once                                                                                                                                                                                                   |
+| Session    | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer) | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                              |
+| Session    | Command channel and task, quit channel and task, link admission, clipboard controller and their shared limiter                                                                                           | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                           |
+| Session    | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                     |
+| Session    | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                        | Scheduler emptied, bitmaps dropped from the atlas, table cleared. A decode already running finishes on its worker and reports to nobody                                                                                                                       |
+| Session    | Motion and scroller preferences, background, launch title, host policy                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                              |
+
+Menu items carry the identity of the surface that declared them, because GPUI keeps every
+past item's action and a menu can be open during a replacement: an old item's token could
+name another item of the new runtime, so it posts nothing.
+
+The frame is drawn inside the replacement because GPUI keeps the last frame's listeners,
+platform input handler and sprites, and through them the old surface, until the next
+draw, and an occluded window draws none. A file drag over the window is the platform's
+and goes on; its drop reaches the new session. `tests/session_states.rs` replaces fifty
+sessions out of 25 awkward states.
+
 ## Root layer order
 
 The protocol's paint order (a root's ordinary children in child order, then its layers
@@ -271,7 +324,9 @@ same walk records both, and accessibility walks the same slot list
 - A window drag never waits on JS, posts no JS event and touches no focus, press or
   selection state. The claim walk is O(depth).
 - A quit happens once, never waits on JS, and never cancels a logout.
+- No batch, event, retirement, completion or reply of a replaced session reaches the
+  session after it, and a replacement never waits on JS.
 - A frame does no per-root-child work to order layers; ordering happens at commit,
   O(root children).
 
-Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, MB-M2, AL-5
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, M2-1a, MB-M2, AL-5

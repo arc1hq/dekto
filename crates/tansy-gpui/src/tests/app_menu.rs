@@ -8,6 +8,7 @@ use super::{
 };
 use crate::app_menu::{self, MenuError, PlatformEffects, Recorded, Shortcut};
 use crate::headless::{Headless, MenuEffects};
+use crate::session::Submissions;
 use gpui::{Action, OsAction, OwnedMenu, OwnedMenuItem, SystemMenuType};
 
 fn recorder() -> Rc<Recorded> {
@@ -374,14 +375,14 @@ fn quit_runs_the_existing_teardown_and_releases_a_blocked_submitter() -> TestRes
     let cx = TestAppContext::single();
     let (commands, receiver) = async_channel::bounded(1);
     let (quit, _quit_receiver) = async_channel::bounded(1);
-    let handle = Handle {
+    let handle = Handle::new(
         commands,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     handle.submit(batch(vec![]))?;
     let blocked = std::thread::spawn({
         let handle = handle.clone();
@@ -393,7 +394,7 @@ fn quit_runs_the_existing_teardown_and_releases_a_blocked_submitter() -> TestRes
     cx.update(|cx| {
         crate::application::install_shutdown(
             cx,
-            receiver,
+            Submissions::of(receiver),
             Rc::new(RefCell::new(Ok(()))),
             Box::new(move |result| {
                 assert!(result.is_ok());
@@ -422,7 +423,7 @@ fn window_items_call_the_seam_and_close_through_the_existing_exit() -> TestResul
     let recorded = count.clone();
     let exit = crate::application::Exit::new(Rc::new(move |_| recorded.set(recorded.get() + 1)));
     let (_, receiver) = async_channel::bounded(1);
-    app.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    app.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
     cx.dispatch_action(app_menu::Minimize);
     cx.dispatch_action(app_menu::Zoom);
     assert_eq!(effects.minimizes.get(), 1);

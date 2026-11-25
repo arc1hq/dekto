@@ -115,8 +115,9 @@ actions and conditional listeners, including the native-sheet gate.
 An enabled command with a shortcut uses `MenuCommand`; a disabled one uses
 `MenuDisabled`, which has no listener (AppKit validation overrides GPUI's disabled
 bit). Commands without shortcuts use separate enabled and disabled action types that
-never enter the keymap. Global command listeners post `menu_select` for stale tokens
-too, because GPUI keeps old native tags; JS filters them.
+never enter the keymap. Global command listeners post `menu_select` for stale tokens of
+the running session too, because GPUI keeps old native tags; JS filters them. An item of
+a [replaced session](window.md#session-replacement) posts nothing.
 
 Shortcut strings come only from core's validated closed grammar
 (`MenuShortcut::is_valid`) and load fallibly as label-only bindings. Enter and Tab are
@@ -136,12 +137,13 @@ bounded (`app_menu::RebuildBudget`): at most one per accepted batch and one per 
 reads the latest retained declaration, which coalesces intermediate changes. The
 cumulative cap is 2,000,000 action items (`RebuildBudget::CAP`), counting duplicate
 native roles and every startup action; the startup bar counts against it. On
-exhaustion, one final rebuild restores the exact default bar and keymap, which removes
-custom commands whose JS handlers may already be stale; its fixed 14-action cost may
-exceed the cap. No further rebuild happens; later commits still validate and retain,
-and one typed `MenuBudget` diagnostic is deferred. The cap bounds the leak at roughly
-64 MB at an estimated 32 bytes per action, a design estimate, not a measured
-process-memory bound.
+exhaustion, if a declared bar is installed, one final rebuild restores the exact default
+bar and keymap, which removes custom commands whose JS handlers may already be stale;
+its fixed 14-action cost may exceed the cap. No further rebuild happens; later commits
+still validate and retain, and one typed `MenuBudget` diagnostic is deferred per session.
+The count outlives a session, as the actions do, and restoring the default bar for the
+next session is charged too. The cap bounds the leak at roughly 64 MB at an estimated 32
+bytes per action, a design estimate, not a measured process-memory bound.
 
 ## Invariants
 

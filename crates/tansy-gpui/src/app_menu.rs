@@ -146,8 +146,10 @@ pub(crate) struct WindowMenu {
 
 impl gpui::Global for WindowMenu {}
 
-/// The sole native window's current event destination, installed when it is created.
+/// The sole native window's current event destination, installed with each surface.
 pub(crate) struct CommandTarget {
+    /// The surface of the session that declares the menu bar and receives selections.
+    pub(crate) session: gpui::EntityId,
     pub(crate) root: tansy_core::NodeId,
     pub(crate) event: crate::application::EventCallback,
 }
@@ -287,17 +289,23 @@ pub(crate) fn install_shortcuts(
     let hide_others = effects.clone();
     cx.on_action(move |_: &HideOthers, cx| hide_others.hide_others(cx));
     cx.on_action(move |_: &ShowAll, cx| effects.show_all(cx));
-    cx.on_action(|action: &MenuCommand, cx| post_selection(action.item, cx));
-    cx.on_action(|action: &MenuUnboundCommand, cx| post_selection(action.item, cx));
+    cx.on_action(|action: &MenuCommand, cx| post_selection(action.item, action.session, cx));
+    cx.on_action(|action: &MenuUnboundCommand, cx| {
+        post_selection(action.item, action.session, cx);
+    });
     // The macOS backend reads key equivalents from the keymap while building the bar.
     cx.bind_keys(bindings);
     cx.set_menus(menus(app_name));
     Ok(())
 }
 
-fn post_selection(item: tansy_core::MenuItemToken, cx: &App) {
-    // The startup bar precedes the window and its event destination.
-    if let Some(target) = cx.try_global::<CommandTarget>() {
+fn post_selection(item: tansy_core::MenuItemToken, session: Option<gpui::EntityId>, cx: &App) {
+    // The startup bar precedes the window and its event destination. An item of a
+    // replaced session's bar can still arrive (the user had its menu open), and its
+    // token may name another item of the running session.
+    if let Some(target) = cx.try_global::<CommandTarget>()
+        && session == Some(target.session)
+    {
         (target.event)(tansy_core::Event {
             node: target.root,
             kind: tansy_core::EventKind::MenuSelect { item },
@@ -365,11 +373,14 @@ impl PlatformEffects for Recorded {
     }
 }
 
-/// A validated custom selection; its listener deliberately also accepts stale tokens.
+/// A validated custom selection; its listener deliberately also accepts stale tokens of
+/// the running session, whose JS filters them.
 #[derive(Clone, Debug, Action)]
 #[action(namespace = tansy, no_json)]
 pub(crate) struct MenuCommand {
     pub(crate) item: tansy_core::MenuItemToken,
+    /// The declaring session's surface; GPUI keeps every past menu item's action.
+    pub(crate) session: Option<gpui::EntityId>,
 }
 
 /// No listener may be registered for this type: `AppKit` ignores the disabled flag.
@@ -384,6 +395,8 @@ pub(crate) struct MenuDisabled {
 #[action(namespace = tansy, no_json)]
 pub(crate) struct MenuUnboundCommand {
     pub(crate) item: tansy_core::MenuItemToken,
+    /// The declaring session's surface; GPUI keeps every past menu item's action.
+    pub(crate) session: Option<gpui::EntityId>,
 }
 
 /// A disabled command without a shortcut; it has neither bindings nor listeners.
@@ -402,7 +415,7 @@ thread_local! {
 impl PartialEq for MenuCommand {
     fn eq(&self, other: &Self) -> bool {
         test_count!(PAYLOAD_COMPARISONS);
-        self.item == other.item
+        self.item == other.item && self.session == other.session
     }
 }
 
@@ -453,6 +466,7 @@ fn role_item(role: tansy_core::MenuRole, app_name: &str) -> MenuItem {
 fn map_items(
     items: &[tansy_core::MenuItem],
     app_name: &str,
+    session: Option<gpui::EntityId>,
     shortcuts: &mut Vec<(String, Box<dyn Action>)>,
 ) -> Vec<MenuItem> {
     items
@@ -469,12 +483,18 @@ fn map_items(
                     if *disabled {
                         Box::new(MenuUnboundDisabled { item: *item })
                     } else {
-                        Box::new(MenuUnboundCommand { item: *item })
+                        Box::new(MenuUnboundCommand {
+                            item: *item,
+                            session,
+                        })
                     }
                 } else if *disabled {
                     Box::new(MenuDisabled { item: *item })
                 } else {
-                    Box::new(MenuCommand { item: *item })
+                    Box::new(MenuCommand {
+                        item: *item,
+                        session,
+                    })
                 };
                 if let Some(shortcut) = shortcut {
                     shortcuts.push((shortcut_keys(shortcut), action.boxed_clone()));
@@ -490,7 +510,7 @@ fn map_items(
             tansy_core::MenuItem::Role { role } => role_item(*role, app_name),
             tansy_core::MenuItem::Separator { .. } => MenuItem::separator(),
             tansy_core::MenuItem::Submenu { label, items } => MenuItem::submenu(
-                Menu::new(label.clone()).items(map_items(items, app_name, shortcuts)),
+                Menu::new(label.clone()).items(map_items(items, app_name, session, shortcuts)),
             ),
         })
         .collect()
@@ -502,6 +522,10 @@ pub(crate) fn declared_menus(
     app_name: &str,
     cx: &App,
 ) -> Result<(Vec<Menu>, Vec<KeyBinding>), crate::RenderDiagnostic> {
+    // A declaration belongs to the surface that is the event destination now.
+    let session = cx
+        .try_global::<CommandTarget>()
+        .map(|target| target.session);
     let mut shortcuts = Vec::new();
     let mut defaults = menus(app_name).into_iter();
     // These are fixed positions in our own three-menu default, never JS indices.
@@ -517,7 +541,7 @@ pub(crate) fn declared_menus(
     let mapped = if let Some(declaration) = declaration {
         app.items.splice(
             1..1,
-            map_items(&declaration.app_items, app_name, &mut shortcuts),
+            map_items(&declaration.app_items, app_name, session, &mut shortcuts),
         );
         let has_edit = declaration.menus.iter().any(|menu| {
             matches!(
@@ -553,9 +577,8 @@ pub(crate) fn declared_menus(
                     .into_iter()
                     .nth(2)
                     .unwrap_or_else(|| unreachable!("default Window menu exists")),
-                tansy_core::Menu::Custom { label, items } => {
-                    Menu::new(label.clone()).items(map_items(items, app_name, &mut shortcuts))
-                }
+                tansy_core::Menu::Custom { label, items } => Menu::new(label.clone())
+                    .items(map_items(items, app_name, session, &mut shortcuts)),
             });
         }
         if !has_window {
@@ -596,11 +619,15 @@ pub(crate) fn action_count(menus: &[Menu]) -> usize {
         .sum()
 }
 
-/// One surface owns one native menu budget and one trailing timer.
+/// The native menu budget, which passes from each session's surface to the next: GPUI
+/// keeps every menu action until the process exits.
 pub(crate) struct RebuildBudget {
     pub(crate) last: Option<std::time::Instant>,
     pub(crate) rebuilt: usize,
+    /// Whether this session found the budget spent, reported it and rebuilds no more.
     pub(crate) exhausted: bool,
+    /// Whether the installed bar is a session's declaration rather than the default.
+    pub(crate) declared: bool,
 }
 
 impl Default for RebuildBudget {
@@ -609,6 +636,7 @@ impl Default for RebuildBudget {
             last: None,
             rebuilt: action_count(&menus("")),
             exhausted: false,
+            declared: false,
         }
     }
 }
@@ -616,6 +644,28 @@ impl Default for RebuildBudget {
 impl RebuildBudget {
     pub(crate) const INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
     pub(crate) const CAP: usize = 2_000_000;
+
+    /// Replaces the native bar and the keymap, charging the actions GPUI keeps.
+    /// `declared` tells a session's bar from the default one.
+    pub(crate) fn install(
+        &mut self,
+        menus: Vec<Menu>,
+        bindings: Vec<KeyBinding>,
+        declared: bool,
+        cx: &mut App,
+    ) {
+        cx.clear_key_bindings();
+        cx.bind_keys(bindings);
+        self.rebuilt += action_count(&menus);
+        cx.set_menus(menus);
+        self.last = Some(cx.background_executor().now());
+        self.declared = declared;
+    }
+
+    /// Actions the budget still allows.
+    pub(crate) fn remaining(&self) -> usize {
+        Self::CAP.saturating_sub(self.rebuilt)
+    }
 
     pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
         self.last.map(|last| last + Self::INTERVAL)

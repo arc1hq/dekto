@@ -1,4 +1,8 @@
 pub use crate::application::run_with_environment;
+pub use crate::session::{
+    ProcessHooks, Ready, ReplaceClosed, Replacements, Replacer, Session, SessionSource,
+    replacements, run_sessions,
+};
 
 use tansy_core::{
     AlertRequest, AlertRequestId, AlertResult, AlertServiceError, ApplyError, Batch, Event,
@@ -38,6 +42,7 @@ pub struct Options {
     /// Native authority for host services; bundles cannot change these grants.
     pub host_api_policy: tansy_core::HostApiPolicy,
     /// Native image authority; absent roots deny bundle/file sources but allow data URIs.
+    /// [`run_sessions`] ignores it: there each [`Session`] brings its own.
     pub image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     /// Native title bar text.
     pub title: String,
@@ -97,9 +102,10 @@ pub struct Callbacks {
     /// Receives nonfatal rendering diagnostics after the frame that found them, never
     /// from inside layout or paint. The session keeps running and accepting commits.
     pub diagnostic: Box<dyn Fn(RenderDiagnostic)>,
-    /// Receives exactly one completion for every alert submitted through [`Handle`],
-    /// never from inside render, layout or paint, and never while the window's surface
-    /// is leased. Must return without waiting on the JS thread.
+    /// Receives exactly one completion for every alert submitted through [`Handle`] whose
+    /// session is not replaced first, never from inside render, layout or paint, and
+    /// never while the window's surface is leased. Must return without waiting on the JS
+    /// thread.
     pub alert: Alert,
 }
 
@@ -195,6 +201,9 @@ pub enum RunError {
     /// Transparent titlebar height must be finite and in 28..=96 points.
     #[error("transparent titlebar height must be finite points in 28..=96")]
     Titlebar,
+    /// The window closed or the app is quitting; no session was replaced.
+    #[error("the window is closed")]
+    WindowClosed,
     /// Native window creation failed.
     #[error("native window creation failed: {0}")]
     Window(Box<dyn std::error::Error + Send + Sync>),
@@ -209,13 +218,16 @@ pub enum RunError {
     Menu(#[from] crate::MenuError),
 }
 
-/// Cheap, cloneable Send handle for ordered commits and alerts and independent exit
-/// requests.
+/// Cheap, cloneable Send handle for one session's ordered commits and alerts and
+/// independent exit requests. Once another session has replaced it, submissions return
+/// `Closed` and clipboard and link requests complete with `Stopped`.
 #[derive(Clone)]
 pub struct Handle {
     pub(crate) commands: async_channel::Sender<Command>,
     pub(crate) quit: async_channel::Sender<()>,
     pub(crate) linking: crate::linking::SharedAdmission,
+    /// Set once the window closed or the app is quitting, before the channel closes.
+    pub(crate) window_gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Handle {
@@ -228,6 +240,17 @@ impl Handle {
             commands,
             quit,
             linking,
+            window_gone: std::sync::Arc::default(),
+        }
+    }
+
+    /// Why a closed channel refuses a host request: its window is gone, or else only its
+    /// session takes no more work.
+    fn closed(&self) -> tansy_core::HostApiError {
+        if self.window_gone.load(std::sync::atomic::Ordering::Acquire) {
+            tansy_core::HostApiError::WindowClosed
+        } else {
+            tansy_core::HostApiError::Stopped
         }
     }
 
@@ -263,7 +286,7 @@ impl Handle {
     ///
     /// Once queued, the renderer delivers exactly one completion for `request.id`
     /// through [`Callbacks::alert`]: the chosen button, a dismissal, or a service
-    /// error. The alert never changes the tree. Call only from a worker (normally the
+    /// error, unless another session replaces this one first. The alert never changes the tree. Call only from a worker (normally the
     /// JS thread), never the main/UI thread; closing the renderer wakes a blocked call.
     ///
     /// # Errors
@@ -301,7 +324,7 @@ impl Handle {
                     (pending, tansy_core::HostApiError::Submission)
                 }
                 async_channel::TrySendError::Closed(Command::Clipboard(pending)) => {
-                    (pending, tansy_core::HostApiError::WindowClosed)
+                    (pending, self.closed())
                 }
                 _ => unreachable!("the clipboard path sends only clipboard work"),
             };
@@ -346,7 +369,7 @@ impl Handle {
                         (pending, HostApiError::Submission)
                     }
                     async_channel::TrySendError::Closed(Command::Link(pending)) => {
-                        (pending, HostApiError::WindowClosed)
+                        (pending, self.closed())
                     }
                     _ => unreachable!("the linking path sends only linking work"),
                 };
@@ -364,6 +387,7 @@ impl Handle {
     }
 
     /// Requests exit independently of commit queue capacity. Repeated requests coalesce.
+    /// Once another session has replaced this one, a request does nothing.
     pub fn quit(&self) {
         let _ = self.quit.try_send(());
     }

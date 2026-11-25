@@ -39,7 +39,9 @@ A non-writable, non-configurable property. Its own members are non-writable.
 | `{ kind: "version", expected: number, actual: number }` | `acknowledge` was called with the wrong version.                        |
 
 Once the session has stopped, `commit` always throws and no further events are
-delivered. `fatal` is called at most once. Recovery is a fresh runtime.
+delivered. `fatal` is called at most once. Recovery is a fresh runtime. A native process
+may start one in the same window: the old session's pending results, alert included, are
+then never delivered to either runtime (`docs/gpui/components/window.md`).
 
 ### Alert service (protocol v28)
 
@@ -133,7 +135,8 @@ Native turns rotate through Alert, Clipboard, Linking, environment and ordinary 
 skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
-still active; shutdown may discard that rejection. Shared native liveness revokes queued
+still active; shutdown may discard that rejection. A request whose session takes no more
+work while its window stays rejects stopped. Shared native liveness revokes queued
 OS effects before execution. Ordinary node EventLog ordering remains unchanged;
 service results and environment samples have no tree revision fence and may overtake
 queued node input.

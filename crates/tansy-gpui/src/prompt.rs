@@ -9,7 +9,9 @@
 //!
 //! `AppKit` neither terminates the app nor lets a closed window go while a sheet is
 //! attached, so every runner quit goes through [`Controller::tear_down`] first: it
-//! resolves the pending alert and then ends the native sheet itself.
+//! resolves the pending alert and then ends the native sheet itself. A sheet belongs to
+//! the window and an alert to a session, so a replaced session's sheet passes to the
+//! next session's controller ([`Controller::retire`], [`Controller::end_inherited`]).
 
 use crate::application::Surface;
 use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle};
@@ -147,12 +149,27 @@ struct State {
     /// a pending request that window closure finished, because `AppKit` keeps the sheet
     /// attached to a closed window and then will not terminate.
     sheet: Option<EndSheet>,
-    /// Set once by the window-closed observer or by teardown; later requests resolve
-    /// `window_closed` without presenting.
+    /// Sheets replaced sessions left attached, each ended once by whichever comes first:
+    /// their own task, a teardown or a later controller that inherits them in turn.
+    inherited: Vec<EndSheet>,
+    /// Set once by the window-closed observer, by teardown or by retirement; later
+    /// requests resolve `window_closed` without presenting.
     closed: bool,
+    /// Watches for the window's closure. Its callback holds the controller: retirement
+    /// breaks that cycle, and the app's end does otherwise.
+    closure: Option<gpui::Subscription>,
 }
 
-/// Alert controller for one window. Cloning shares the same state.
+impl State {
+    /// Takes the work ending every native sheet this controller answers for.
+    fn take_sheets(&mut self) -> Vec<EndSheet> {
+        let mut sheets = std::mem::take(&mut self.inherited);
+        sheets.extend(self.sheet.take());
+        sheets
+    }
+}
+
+/// Alert controller for one session of one window. Cloning shares the same state.
 #[derive(Clone)]
 pub(crate) struct Controller {
     window: WindowHandle<Surface>,
@@ -187,7 +204,9 @@ impl Controller {
                 about_wait: None,
                 deferred: None,
                 sheet: None,
+                inherited: Vec::new(),
                 closed: false,
+                closure: None,
             })),
             alert_open: window
                 .read(cx)
@@ -201,13 +220,13 @@ impl Controller {
         }
         let observer = controller.clone();
         let id = window.window_id();
-        cx.on_window_closed(move |cx, closed| {
+        let closure = cx.on_window_closed(move |cx, closed| {
             if closed == id {
                 observer.window_closed();
                 observer.notify(cx);
             }
-        })
-        .detach();
+        });
+        controller.state.borrow_mut().closure = Some(closure);
         controller
     }
 
@@ -382,13 +401,13 @@ impl Controller {
     /// request is resolved, the native answer that ending the sheet produces is stale
     /// and delivers nothing. Calling it again only runs `then`.
     pub(crate) fn tear_down(&self, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-        let (pending, sheet, deferred, about_wait) = {
+        let (pending, sheets, deferred, about_wait) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
             state.about = false;
             (
                 state.pending.as_ref().map(|pending| pending.id),
-                state.sheet.take(),
+                state.take_sheets(),
                 state.deferred.take(),
                 state.about_wait.take(),
             )
@@ -402,15 +421,74 @@ impl Controller {
             (self.completion)(request.id, CLOSED);
         }
         self.notify(cx);
-        match sheet {
-            None => then(cx),
-            Some(end_sheet) => cx
-                .spawn(async move |cx| {
+        if sheets.is_empty() {
+            then(cx);
+        } else {
+            cx.spawn(async move |cx| {
+                for end_sheet in sheets {
                     end_sheet();
-                    cx.update(then);
-                })
-                .detach(),
+                }
+                cx.update(then);
+            })
+            .detach();
         }
+    }
+
+    /// Ends this controller's work because its session is being replaced in the same
+    /// window: nothing more is delivered, not even for a pending, deferred or About
+    /// alert, and later requests are refused. Returns the work that ends the native
+    /// sheets still attached, for the next session's controller.
+    pub(crate) fn retire(&self) -> Vec<EndSheet> {
+        let (sheets, pending, deferred, about_wait, closure) = {
+            let mut state = self.state.borrow_mut();
+            state.closed = true;
+            state.about = false;
+            (
+                state.take_sheets(),
+                state.pending.take(),
+                state.deferred.take(),
+                state.about_wait.take(),
+                state.closure.take(),
+            )
+        };
+        self.alert_open.set(false);
+        drop((pending, deferred, about_wait, closure));
+        sheets
+    }
+
+    /// Whether this controller takes no more requests.
+    pub(crate) fn closed(&self) -> bool {
+        self.state.borrow().closed
+    }
+
+    /// Takes over the sheets a replaced session left attached and ends them in a later
+    /// main-thread task, outside every GPUI update, then runs `then`. A teardown that
+    /// comes first ends them instead, and `then` never runs.
+    pub(crate) fn end_inherited(
+        &self,
+        sheets: Vec<EndSheet>,
+        cx: &App,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
+        if sheets.is_empty() {
+            return;
+        }
+        self.state.borrow_mut().inherited = sheets;
+        let state = Rc::downgrade(&self.state);
+        cx.spawn(async move |cx| {
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let sheets = std::mem::take(&mut state.borrow_mut().inherited);
+            if sheets.is_empty() {
+                return;
+            }
+            for end_sheet in sheets {
+                end_sheet();
+            }
+            cx.update(then);
+        })
+        .detach();
     }
 
     fn window_closed(&self) {

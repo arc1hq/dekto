@@ -388,6 +388,25 @@ impl Scheduler {
         self.pending.clear();
     }
 
+    /// Ends every request and moves every decoded bitmap to `retired`, because the
+    /// session is being replaced. A worker still executing then reports to nobody: see
+    /// [`Scheduler::awaits_workers`].
+    pub(crate) fn shut_down(&mut self) {
+        self.stop();
+        self.known.clear();
+        self.executing = 0;
+        let indices: Vec<usize> = self.slots.keys().copied().collect();
+        for index in indices {
+            self.remove(index);
+        }
+    }
+
+    /// Whether a worker is executing for this scheduler. False when a worker reports
+    /// means that the scheduler shut down under it.
+    pub(crate) fn awaits_workers(&self) -> bool {
+        self.executing > 0
+    }
+
     pub(crate) fn complete(&mut self) -> Option<Job> {
         debug_assert!(self.executing > 0);
         if let Some(job) = self.pending.pop_front() {

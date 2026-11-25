@@ -1,11 +1,15 @@
 #[path = "environment.rs"]
 pub(crate) mod environment;
 
-use crate::{Callbacks, Command, Handle, Options, RunError, retained::Renderer};
+use crate::{
+    Callbacks, Command, Handle, Options, RunError,
+    retained::Renderer,
+    session::{ProcessHooks, RunResult, Session, Submissions, run_process},
+};
 use gpui::{
     App, AppContext, Bounds, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
     Pixels, Point, Render, StatefulInteractiveElement, Styled, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    WindowBounds, WindowOptions, div, px,
 };
 use std::{ops::Range, rc::Rc};
 use tansy_core::{
@@ -14,6 +18,9 @@ use tansy_core::{
 };
 
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
+
+/// Receives a session's fatal apply error, outside every entity lease.
+pub(crate) type CommandFailure = Box<dyn Fn(ApplyError)>;
 
 /// Main-thread chrome effect, replaceable by a counting implementation in tests.
 pub(crate) type CloseButtonEffect = Rc<dyn Fn(&Window, bool)>;
@@ -29,7 +36,7 @@ pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 /// waits on JS or runs per frame, and a surface with nothing pending holds no task.
 pub(crate) struct Wake<K> {
     task: Option<gpui::Task<()>>,
-    key: Option<K>,
+    pub(crate) key: Option<K>,
     /// Wakes armed since the surface began.
     #[cfg(test)]
     pub(crate) starts: usize,
@@ -88,7 +95,7 @@ impl<K: Copy + PartialEq + 'static> Wake<K> {
     }
 
     /// Drops the task, which cancels its wake. The test counter keeps counting.
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.task = None;
         self.key = None;
     }
@@ -116,9 +123,12 @@ pub(crate) struct Surface {
     pub(crate) focus_handle: gpui::FocusHandle,
     pub(crate) alert_open: Rc<std::cell::Cell<bool>>,
     pub(crate) close_button_effect: CloseButtonEffect,
-    close_button_enabled: Option<bool>,
+    /// The state last applied; `None` when the button's state is not known.
+    pub(crate) close_button_enabled: Option<bool>,
     pub(crate) alerts: std::cell::RefCell<Option<crate::prompt::Controller>>,
-    _activation_subscription: gpui::Subscription,
+    /// Follows the window's activation and stops native holds when the window closes or
+    /// the app quits.
+    pub(crate) subscriptions: gpui::Subscription,
     motion: Option<crate::motion::Preference>,
     scroller: Option<crate::scroller::Preference>,
     pub(crate) tree: Tree,
@@ -134,7 +144,7 @@ pub(crate) struct Surface {
     pub(crate) session: crate::input_method::Session,
     history_input: Option<NodeId>,
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
-    menu_timer: Option<gpui::Task<()>>,
+    pub(crate) menu_timer: Option<gpui::Task<()>>,
     pub(crate) launch_title: String,
     /// The one held native Stepper's repeat wake, keyed by its session and deadline.
     pub(crate) stepper_timer: Wake<(crate::retained::stepper::Generation, std::time::Instant)>,
@@ -207,23 +217,23 @@ impl Surface {
         window.focus(&focus_handle, cx);
         let activation_subscription =
             cx.observe_window_activation(window, Self::activation_changed);
+        let session = cx.entity_id();
         cx.set_global(crate::app_menu::CommandTarget {
+            session,
             root,
             event: event.clone(),
         });
         let stepper_owner = cx.weak_entity();
         let stepper_window = window.window_handle().window_id();
-        cx.on_window_closed(move |cx, closed| {
+        let closed_subscription = cx.on_window_closed(move |cx, closed| {
             if closed == stepper_window {
                 let _ = stepper_owner.update(cx, |surface, _| surface.stop_stepper_timer());
             }
-        })
-        .detach();
-        cx.on_app_quit(|surface, _| {
+        });
+        let quit_subscription = cx.on_app_quit(|surface, _| {
             surface.stop_stepper_timer();
             async {}
-        })
-        .detach();
+        });
         let mut surface = Self {
             #[cfg(test)]
             linking_adapter: None,
@@ -247,7 +257,10 @@ impl Surface {
             }),
             close_button_enabled: Some(true),
             alerts: std::cell::RefCell::default(),
-            _activation_subscription: activation_subscription,
+            subscriptions: gpui::Subscription::join(
+                activation_subscription,
+                gpui::Subscription::join(closed_subscription, quit_subscription),
+            ),
             motion: None,
             scroller: None,
             tree,
@@ -462,6 +475,10 @@ impl Surface {
         result: Result<tansy_assets::DecodedImage, tansy_assets::LoadError>,
         cx: &mut Context<Self>,
     ) {
+        if !self.images.awaits_workers() {
+            // The session ended while the worker ran, and its scheduler with it.
+            return;
+        }
         let result = result
             .map_err(|error| crate::image_loading::error_code(&error))
             .and_then(|decoded| {
@@ -491,7 +508,7 @@ impl Surface {
         }
     }
 
-    fn clear_evicted_images(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn clear_evicted_images(&mut self, cx: &mut Context<Self>) {
         for node in self.images.cleared.drain(..) {
             self.renderer.reset_image(node);
         }
@@ -677,7 +694,7 @@ impl Surface {
     }
 
     /// Applies the retained window state, restoring the launch state when absent.
-    fn update_window_declaration(&self, cx: &mut Context<Self>) {
+    pub(crate) fn update_window_declaration(&self, cx: &mut Context<Self>) {
         let declaration = self.tree.window_declaration(self.root);
         let title =
             declaration.map_or_else(|| self.launch_title.clone(), |value| value.title.clone());
@@ -731,24 +748,24 @@ impl Surface {
             self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
             return;
         };
-        let count = crate::app_menu::action_count(&menus);
-        if count > crate::app_menu::RebuildBudget::CAP - self.menu_budget.rebuilt {
+        let mut declared = self.tree.menu_bar(self.root).is_some();
+        if crate::app_menu::action_count(&menus) > self.menu_budget.remaining() {
             self.menu_budget.exhausted = true;
             // One fixed-cost final rebuild removes commands whose JS tokens are stale.
             let defaults = crate::app_menu::declared_menus(None, app_name, cx);
+            self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
+            if !self.menu_budget.declared {
+                return;
+            }
             debug_assert!(defaults.is_ok(), "default shortcuts must load");
             let Ok(defaults) = defaults else {
                 self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
                 return;
             };
             (menus, bindings) = defaults;
-            self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
+            declared = false;
         }
-        cx.clear_key_bindings();
-        cx.bind_keys(bindings);
-        self.menu_budget.rebuilt += crate::app_menu::action_count(&menus);
-        cx.set_menus(menus);
-        self.menu_budget.last = Some(now);
+        self.menu_budget.install(menus, bindings, declared, cx);
     }
 
     fn stop_stepper_timer(&mut self) {
@@ -1186,6 +1203,12 @@ impl Surface {
             }
             cx.notify();
         }
+        self.discard_composition(cx);
+    }
+
+    /// Has the platform discard its composition, dropping input-method callbacks to this
+    /// surface until it has.
+    pub(crate) fn discard_composition(&mut self, cx: &mut Context<Self>) {
         let Some(reset) = self.session.end() else {
             return;
         };
@@ -1824,106 +1847,20 @@ pub fn run_with_environment(
     ready: impl FnOnce(NodeId, Handle, tansy_core::EnvironmentSnapshot) + 'static,
     hooks: crate::RunHooks,
 ) -> Result<(), RunError> {
-    options.validate_size()?;
-    let root = NodeId::new(0)?;
-    let mut tree = Tree::default();
-    tree.add_root(root)?;
-    let (commands, receiver) = async_channel::bounded(64);
-    let (quit, quit_receiver) = async_channel::bounded(1);
-    let result = Rc::new(std::cell::RefCell::new(Err(RunError::Startup)));
-    let result_out = result.clone();
-    gpui_platform::application().run(move |cx| {
-        if let Some(shutdown) = hooks.shutdown {
-            install_shutdown(cx, receiver.clone(), result.clone(), shutdown);
-        }
-        let exit = Exit::new(Rc::new(|cx: &mut gpui::App| cx.quit()));
-        #[cfg(target_os = "macos")]
-        install_system_quit(cx, exit.clone());
-        let effects = Rc::new(crate::app_menu::Native { exit: exit.clone() });
-        if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
-            *result.borrow_mut() = Err(error.into());
-            exit.quit(cx);
-            return;
-        }
-        // Before the window opens: the surface takes its first activation state from
-        // whether the window is key when it is built, and only an active app's window is.
-        cx.activate(true);
-        let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
-        let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
-        let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
-        let linking = crate::linking::Admission::shared(root, options.host_api_policy.clone());
-        let limiter = crate::linking::Admission::shared_limiter(&linking);
-        let launch_title = options.title.clone();
-        let window = cx.open_window(window_options(&options, bounds), |window, cx| {
-            correct_traffic_lights(window, options.titlebar);
-            window.set_window_title(&options.title);
-            cx.new(|cx| {
-                let mut surface = Surface::new(tree, root, options.background, event, window, cx);
-                surface.clipboard.policy = options.host_api_policy;
-                surface.clipboard.limiter = limiter;
-                surface.launch_title = launch_title;
-                surface.follow_motion(crate::motion::Preference::platform(), cx);
-                surface.follow_scroller_style(crate::scroller::Preference::platform(), cx);
-                surface.retired = callbacks.retired;
-                surface.diagnostic = Rc::from(callbacks.diagnostic);
-                surface.image_roots = options.image_roots;
-                surface
-            })
-        });
-        let window = match window {
-            Ok(window) => window,
-            Err(error) => {
-                *result.borrow_mut() = Err(RunError::Window(error.into()));
-                exit.quit(cx);
-                return;
-            }
-        };
-        let initial = match environment::install(
-            window,
-            cx,
-            options.titlebar,
-            hooks.environment,
-            hooks.environment_error,
-        ) {
-            Ok(initial) => initial,
-            Err(error) => {
-                *result.borrow_mut() = Err(error);
-                exit.quit(cx);
-                return;
-            }
-        };
-        *result.borrow_mut() = Ok(());
-        close_on_window_exit(cx, receiver.clone(), exit.clone());
-        let alerts = crate::prompt::Controller::install(
-            cx,
-            window,
-            root,
-            crate::prompt::native(),
-            completion,
-        );
-        exit.attach(alerts.clone());
-        let failure_result = result.clone();
-        receive_commands_observed(
-            cx,
-            window,
-            receiver.clone(),
-            alerts,
-            Box::new(move |failure| {
-                if failure_result.borrow().is_ok() {
-                    *failure_result.borrow_mut() = Err(RunError::Apply(failure.clone()));
-                }
-                (callbacks.error)(failure);
-            }),
-            hooks.applied,
-        );
-        receive_quit(cx, quit_receiver, receiver.clone(), exit);
-        ready(root, Handle::new(commands, quit, linking), initial);
-        if let Some(mark) = hooks.startup {
-            cx.spawn(async move |_| mark("foreground task entered"))
-                .detach();
-        }
-    });
-    result_out.replace(Ok(()))
+    let mut options = options;
+    let session = Session {
+        callbacks,
+        image_roots: options.image_roots.take(),
+        environment: hooks.environment,
+        environment_error: hooks.environment_error,
+        applied: hooks.applied,
+        ready: Box::new(ready),
+    };
+    let hooks = ProcessHooks {
+        startup: hooks.startup,
+        shutdown: hooks.shutdown,
+    };
+    run_process(options, session, hooks, |_, _| {})
 }
 
 /// Applies commits and opens alerts in submission order, so an alert is presented only
@@ -1932,11 +1869,12 @@ pub fn run_with_environment(
 pub(crate) fn receive_commands_observed(
     cx: &gpui::App,
     window: gpui::WindowHandle<Surface>,
-    receiver: async_channel::Receiver<Command>,
+    submissions: Submissions,
     alerts: crate::prompt::Controller,
-    error: Box<dyn Fn(ApplyError)>,
+    error: CommandFailure,
     applied: Option<Box<dyn Fn(u64)>>,
-) {
+) -> gpui::Task<()> {
+    let receiver = submissions.receiver();
     cx.spawn(async move |cx| {
         while let Ok(command) = receiver.recv().await {
             match command {
@@ -1947,13 +1885,13 @@ pub(crate) fn receive_commands_observed(
                         observe_result(result, &*error, applied.as_deref());
                     } else {
                         // The window was removed; wake any backpressured JS sender.
-                        receiver.close();
+                        submissions.end();
                     }
                 }
                 Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
                 Command::Link(pending) => {
-                    let result = if receiver.is_closed() {
-                        Err(tansy_core::HostApiError::WindowClosed)
+                    let result = if let Some(refusal) = submissions.refusal(&receiver) {
+                        Err(refusal)
                     } else {
                         window
                             .update(cx, |surface, _, _| surface.execute_linking(&pending))
@@ -1962,8 +1900,8 @@ pub(crate) fn receive_commands_observed(
                     (pending.complete)(result);
                 }
                 Command::Clipboard(pending) => {
-                    let result = if receiver.is_closed() {
-                        Err(tansy_core::HostApiError::WindowClosed)
+                    let result = if let Some(refusal) = submissions.refusal(&receiver) {
+                        Err(refusal)
                     } else {
                         window
                             .update(cx, |surface, _, cx| {
@@ -1977,7 +1915,6 @@ pub(crate) fn receive_commands_observed(
         }
         let _ = window.update(cx, |surface, _, _| surface.environment = None);
     })
-    .detach();
 }
 
 pub(crate) fn observe_result(
@@ -2016,12 +1953,13 @@ impl Exit {
         }
     }
 
-    /// Makes every later quit tear down `alerts` first.
+    /// Makes every later quit tear down `alerts` first, in place of the controller of
+    /// the session it replaces.
     pub(crate) fn attach(&self, alerts: crate::prompt::Controller) {
         let replaced = self.alerts.borrow_mut().replace(alerts);
         debug_assert!(
-            replaced.is_none(),
-            "the runner has one window and one controller"
+            replaced.is_none_or(|replaced| replaced.closed()),
+            "the runner has one window and one running session"
         );
     }
 
@@ -2037,13 +1975,9 @@ impl Exit {
     }
 }
 
-pub(crate) fn close_on_window_exit(
-    cx: &mut gpui::App,
-    receiver: async_channel::Receiver<Command>,
-    exit: Exit,
-) {
+pub(crate) fn close_on_window_exit(cx: &mut gpui::App, submissions: Submissions, exit: Exit) {
     cx.on_window_closed(move |cx, _| {
-        receiver.close();
+        submissions.end();
         exit.quit(cx);
     })
     .detach();
@@ -2052,23 +1986,22 @@ pub(crate) fn close_on_window_exit(
 pub(crate) fn receive_quit(
     cx: &gpui::App,
     quit: async_channel::Receiver<()>,
-    batches: async_channel::Receiver<Command>,
+    submissions: Submissions,
     exit: Exit,
-) {
+) -> gpui::Task<()> {
     cx.spawn(async move |cx| {
         if quit.recv().await.is_ok() {
-            batches.close();
+            submissions.end();
             cx.update(|cx| exit.quit(cx));
         }
     })
-    .detach();
 }
 
 /// Makes `AppKit`'s quit Apple Event quit through `exit`. Runs inside
 /// `applicationDidFinishLaunching:`, after `AppKit` registered its own handler for the
 /// event, so this one replaces it.
 #[cfg(target_os = "macos")]
-fn install_system_quit(cx: &gpui::App, exit: Exit) {
+pub(crate) fn install_system_quit(cx: &gpui::App, exit: Exit) {
     let (quit_events, quit_requests) = async_channel::bounded(1);
     let hook = crate::quit_event::install(quit_events);
     receive_system_quit(cx, quit_requests, exit, hook);
@@ -2100,13 +2033,13 @@ pub(crate) fn receive_system_quit<Hook: 'static>(
 
 pub(crate) fn install_shutdown(
     cx: &gpui::App,
-    receiver: async_channel::Receiver<Command>,
-    result: Rc<std::cell::RefCell<Result<(), RunError>>>,
+    submissions: Submissions,
+    result: RunResult,
     shutdown: crate::Shutdown,
 ) {
     let mut shutdown = Some(shutdown);
     cx.on_app_quit(move |_| {
-        receiver.close();
+        submissions.end();
         let callback = shutdown.take();
         let outcome = result.replace(Ok(()));
         // Synchronous teardown precedes GPUI's bounded wait for quit futures.
@@ -2148,7 +2081,7 @@ pub(crate) fn window_options(options: &Options, bounds: Bounds<Pixels>) -> Windo
     }
 }
 
-fn correct_traffic_lights(window: &Window, titlebar: crate::Titlebar) {
+pub(crate) fn correct_traffic_lights(window: &Window, titlebar: crate::Titlebar) {
     #[cfg(target_os = "macos")]
     if let crate::Titlebar::Transparent { height } = titlebar {
         // Bootstrap from TL-0's painted NSView frame, before querying live geometry.

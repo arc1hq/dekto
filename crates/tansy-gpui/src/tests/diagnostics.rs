@@ -242,14 +242,14 @@ fn a_signature_change_reports_again() -> TestResult {
 fn a_reentrant_callback_submits_through_the_handle() -> TestResult {
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, quit_receiver) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     let (log, sink) = recorder();
     let mut app = TestAppContext::single();
     let (entity, mut cx) = measured(&mut app, move |diagnostic| {

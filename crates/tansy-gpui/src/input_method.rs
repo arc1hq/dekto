@@ -55,6 +55,15 @@ impl Session {
         }
     }
 
+    /// The session a replacing surface of the same window starts with, and whether the
+    /// platform still holds a composition of this one that it must have discarded.
+    pub(crate) fn successor(&self) -> (Self, bool) {
+        (
+            Self::new(self.reset.clone()),
+            self.owner.is_some() || self.resetting(),
+        )
+    }
+
     /// Records whether input `id` holds a mark after an edit of it.
     pub(crate) fn track(&mut self, id: NodeId, marked: bool) {
         if marked {

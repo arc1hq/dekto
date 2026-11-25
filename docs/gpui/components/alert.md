@@ -42,7 +42,9 @@ before an alert is applied before the sheet is requested and one submitted after
 applied after. There is no second queue. An alert changes no node and no tree
 revision, and emits no tree batch. Like `submit_blocking`, `alert_blocking` is for the
 JS thread only. `close_submissions` wakes a blocked call, which gets its request back
-and receives no completion. A failed session submits no alerts.
+and receives no completion. A failed session submits no alerts. A
+[replaced session](window.md#session-replacement) receives no completion for a queued,
+pending or deferred alert, and its native sheet ends.
 
 Completion returns through `tansy_js::Handle::alert_result`; its reliable slot and its
 lack of ordering against node events (no text sealing) are in [host.md](../../host.md).

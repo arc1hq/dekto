@@ -1,17 +1,18 @@
 use super::*;
+use crate::session::Submissions;
 
 #[::core::prelude::v1::test]
 fn bounded_transport_preserves_cross_thread_order() -> TestResult {
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, _) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     let worker = std::thread::spawn(move || -> Result<(), SubmitError> {
         for version in 0..64 {
             handle.submit(Batch {
@@ -40,14 +41,14 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     let view = window.root(cx).expect("test window");
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, _) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     let failures = Rc::new(RefCell::new(Vec::new()));
     let reported = failures.clone();
     let revisions = Rc::new(RefCell::new(Vec::new()));
@@ -65,7 +66,7 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
         crate::application::receive_commands_observed(
             cx,
             window,
-            receiver,
+            Submissions::of(receiver),
             alerts,
             Box::new(move |error| {
                 // This read would panic if the receiver called back with an entity lease held.
@@ -75,7 +76,8 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
             Some(Box::new(move |revision| {
                 observed.borrow_mut().push(revision);
             })),
-        );
+        )
+        .detach();
     });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     let frames = visual.update(|_, cx| view.read(cx).renderer.frames());
@@ -120,14 +122,14 @@ fn blocking_submission_wakes_on_space_and_close() -> TestResult {
     for close in [false, true] {
         let (sender, receiver) = async_channel::bounded(1);
         let (quit, _) = async_channel::bounded(1);
-        let handle = Handle {
-            commands: sender,
+        let handle = Handle::new(
+            sender,
             quit,
-            linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
                 id(0),
                 tansy_core::HostApiPolicy::default(),
             ))),
-        };
+        );
         handle.submit(batch(vec![]))?;
         let (entered, waiting) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -153,14 +155,14 @@ fn blocking_submission_wakes_on_space_and_close() -> TestResult {
 fn quit_before_receiver_starts_and_closed_submission() {
     let (sender, receiver) = async_channel::bounded(1);
     let (quit, quit_receiver) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     handle.quit();
     handle.quit();
     assert_eq!(quit_receiver.try_recv(), Ok(()));
@@ -181,17 +183,17 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
     let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (sender, receiver) = async_channel::bounded(1);
     let (quit, _) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     assert!(handle.submit(batch(vec![])).is_ok());
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, receiver, quits().0);
+        crate::application::close_on_window_exit(cx, Submissions::of(receiver), quits().0);
     });
     let (entered, waiting) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -212,16 +214,19 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
 fn queued_quit_closes_transport_when_receiver_starts(cx: &mut TestAppContext) {
     let (sender, batches) = async_channel::bounded(64);
     let (quit, receiver) = async_channel::bounded(1);
-    let handle = Handle {
-        commands: sender,
+    let handle = Handle::new(
+        sender,
         quit,
-        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
             id(0),
             tansy_core::HostApiPolicy::default(),
         ))),
-    };
+    );
     handle.quit();
-    cx.update(|cx| crate::application::receive_quit(cx, receiver, batches, quits().0));
+    cx.update(|cx| {
+        crate::application::receive_quit(cx, receiver, Submissions::of(batches), quits().0)
+            .detach();
+    });
     cx.run_until_parked();
     assert!(matches!(
         handle.submit(batch(vec![])),

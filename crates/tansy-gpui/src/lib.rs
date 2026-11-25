@@ -78,6 +78,7 @@ mod quit_event;
 mod retained;
 mod scroller;
 mod selection_colors;
+mod session;
 mod style;
 mod transport;
 
