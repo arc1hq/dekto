@@ -5,8 +5,10 @@ import {
   parseRunnerLine,
   type RunnerCommand,
   type RunnerLine,
+  type RunnerVersions,
 } from "./lines.js";
 import type { FailureLine, MappedError } from "./mapped-error.js";
+import type { TansyPackage } from "./tansy-package.js";
 
 // The whole of `tansy dev`'s decision making, with no process, file or timer in it.
 // `advance` is a pure function from a state and one input to the next state and a list
@@ -90,6 +92,8 @@ export interface SessionState {
   readonly entry: string;
   /** The runner binary as printed. */
   readonly runnerPath: string;
+  /** The `tansy` the app is bundled with, if it resolves one. */
+  readonly tansy: TansyPackage | null;
   /** Whether a person can press keys. */
   readonly interactive: boolean;
   /** `greeted` after a valid `hello`, `ready` once loads are accepted. */
@@ -126,6 +130,7 @@ export interface Step {
 export function initialState(options: {
   readonly entry: string;
   readonly runnerPath: string;
+  readonly tansy: TansyPackage | null;
   readonly interactive: boolean;
 }): SessionState {
   return {
@@ -223,7 +228,7 @@ function buildFailed(
 function runnerLine(state: SessionState, text: string): Step {
   const line = parseRunnerLine(text);
   if (line === null) return only(state, print(text));
-  if (line.type === "hello") return hello(state, line.lineProtocol);
+  if (line.type === "hello") return hello(state, line);
   if (state.runner === "starting" && state.closing === null)
     return close(
       state,
@@ -276,18 +281,41 @@ function runnerLine(state: SessionState, text: string): Step {
   }
 }
 
-function hello(state: SessionState, lineProtocol: number): Step {
-  if (lineProtocol !== LINE_PROTOCOL)
+function hello(
+  state: SessionState,
+  line: Extract<RunnerLine, { readonly type: "hello" }>,
+): Step {
+  if (line.lineProtocol !== LINE_PROTOCOL)
     return close(
       state,
       1,
       printError(
-        `The runner ${state.runnerPath} speaks line protocol ${lineProtocol}, this tansy-cli speaks ${LINE_PROTOCOL}; install matching versions.`,
+        `The runner ${state.runnerPath} speaks line protocol ${line.lineProtocol}, this tansy-cli speaks ${LINE_PROTOCOL}; install matching versions.`,
       ),
     );
+  const mismatch = versionMismatch(state, line.versions);
+  if (mismatch !== null) return close(state, 1, printError(mismatch));
   return only(
     state.runner === "starting" ? { ...state, runner: "greeted" } : state,
   );
+}
+
+/** Why the runner cannot run bundles of the app's `tansy`; `null` if it can. */
+function versionMismatch(
+  { runnerPath, tansy }: SessionState,
+  runner: RunnerVersions | null,
+): string | null {
+  if (
+    tansy === null ||
+    (runner?.protocol === tansy.protocol &&
+      runner.hostInterface === tansy.hostInterface)
+  )
+    return null;
+  const speaks =
+    runner === null
+      ? `The runner ${runnerPath} does not say which protocol it speaks`
+      : `The runner ${runner.runner} at ${runnerPath} speaks protocol ${runner.protocol} with host interface ${runner.hostInterface}`;
+  return `${speaks}, but tansy ${tansy.version} in ${tansy.directory} needs protocol ${tansy.protocol} with host interface ${tansy.hostInterface}; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.`;
 }
 
 /**

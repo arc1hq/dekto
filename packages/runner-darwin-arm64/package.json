@@ -1,0 +1,20 @@
+{
+  "name": "tansy-runner-darwin-arm64",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin"
+  ],
+  "publishConfig": {
+    "executableFiles": [
+      "./bin/tansy-runner"
+    ]
+  }
+}

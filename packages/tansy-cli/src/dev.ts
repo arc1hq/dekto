@@ -13,6 +13,7 @@ import {
   type SessionInput,
   type SessionOutput,
 } from "./session.js";
+import type { TansyPackage } from "./tansy-package.js";
 import { printable, styleFor, usesColor } from "./terminal.js";
 import { watchBuilds } from "./watch.js";
 
@@ -28,6 +29,7 @@ const END_SIGNALS: readonly EndSignal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 export async function dev(
   settings: DevSettings,
   runnerPath: string,
+  tansy: TansyPackage | null,
 ): Promise<number> {
   const interactive = isInteractive(process.stdin);
   // Before the runner starts: a run that cannot write bundles opens no window.
@@ -47,6 +49,7 @@ export async function dev(
   let state = initialState({
     entry: relative(settings.app, settings.entry),
     runnerPath,
+    tansy,
     interactive,
   });
   const dispatch = (input: SessionInput) => {

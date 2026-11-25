@@ -44,7 +44,11 @@ export function findApp(from: string): string {
 
 /** Reads and validates the `"tansy"` object of `app`'s package.json. */
 export function readConfig(app: string): AppConfig {
-  const path = join(app, "package.json");
+  return parseConfig(readManifest(join(app, "package.json")).tansy);
+}
+
+/** The members of the package.json at `path`. */
+export function readManifest(path: string): Record<string, unknown> {
   let manifest: unknown;
   try {
     manifest = JSON.parse(readFileSync(path, "utf8"));
@@ -54,7 +58,7 @@ export function readConfig(app: string): AppConfig {
   }
   if (!isObject(manifest))
     throw new ConfigError(`${path} must hold a JSON object`);
-  return parseConfig(manifest.tansy);
+  return manifest;
 }
 
 /** Validates one `"tansy"` value; an absent one is an empty configuration. */
@@ -128,7 +132,8 @@ export function runnerArguments(settings: DevSettings): string[] {
   ];
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+/** Whether `value` is a JSON object. */
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

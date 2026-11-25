@@ -5,7 +5,11 @@ describe("parseRunnerLine", () => {
   test.each([
     [
       '{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3}',
-      { type: "hello", lineProtocol: 1 },
+      {
+        type: "hello",
+        lineProtocol: 1,
+        versions: { runner: "0.0.0", protocol: 53, hostInterface: 3 },
+      },
     ],
     ['{"type":"window"}', { type: "window" }],
     ['{"type":"started","session":1}', { type: "started", session: 1 }],
@@ -58,6 +62,27 @@ describe("parseRunnerLine", () => {
   ])("reads %s", (line, expected) => {
     expect(parseRunnerLine(line)).toEqual(expected);
   });
+
+  test.each([
+    "{}",
+    '{"runner":"0.0.0","protocol":53}',
+    '{"runner":"0.0.0","host_interface":3}',
+    '{"protocol":53,"host_interface":3}',
+    '{"runner":"0.0.0","protocol":"53","host_interface":3}',
+    '{"runner":"0.0.0","protocol":53,"host_interface":3.5}',
+    '{"runner":0,"protocol":53,"host_interface":3}',
+  ])(
+    "a hello without all versions still names its line protocol: %s",
+    (versions) => {
+      const members = JSON.parse(versions);
+      const line = { type: "hello", line_protocol: 2, ...members };
+      expect(parseRunnerLine(JSON.stringify(line))).toEqual({
+        type: "hello",
+        lineProtocol: 2,
+        versions: null,
+      });
+    },
+  );
 
   test.each([
     "",

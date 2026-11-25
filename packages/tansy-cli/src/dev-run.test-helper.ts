@@ -4,6 +4,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -24,6 +25,21 @@ import {
 } from "./fake-runner.test-helper.js";
 
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * The app files that install a `tansy` with this repository's package.json and no code.
+ * `needs` replaces the runner it says it needs.
+ */
+export function tansyFiles(needs?: object): Record<string, string> {
+  const manifest = readFileSync(join(PACKAGE, "../tansy/package.json"), "utf8");
+  return {
+    "node_modules/tansy/package.json":
+      needs === undefined
+        ? manifest
+        : JSON.stringify({ ...JSON.parse(manifest), tansyRunner: needs }),
+    "node_modules/tansy/src/index.ts": "",
+  };
+}
 
 /** The CLI as an installed package, built from the sources as they are now. */
 export interface InstalledCli {
@@ -154,6 +170,8 @@ export class DevRun {
         cwd: app,
         env: {
           ...process.env,
+          // The test runner's own packages are not the app's.
+          NODE_PATH: "",
           [SOCKET_VARIABLE]: socketPath,
           [MODE_VARIABLE]: options.manual === true ? "manual" : "",
         },

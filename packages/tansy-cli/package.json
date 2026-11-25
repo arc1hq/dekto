@@ -9,7 +9,8 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "src/error-screen/**/!(*.test|*.test-helper).{ts,tsx}"
   ],
   "scripts": {
     "build": "node build.ts",
@@ -17,6 +18,9 @@
   },
   "dependencies": {
     "esbuild": "0.28.2"
+  },
+  "optionalDependencies": {
+    "tansy-runner-darwin-arm64": "workspace:*"
   },
   "engines": {
     "node": ">=24"

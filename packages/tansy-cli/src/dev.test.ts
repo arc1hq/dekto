@@ -13,6 +13,7 @@ import {
   type DevRunOptions,
   type InstalledCli,
   installCli,
+  tansyFiles,
 } from "./dev-run.test-helper.js";
 
 // Real processes: the built CLI, esbuild's watcher and a fake runner. Every wait is for an
@@ -385,6 +386,27 @@ console.log("second", boom);
     expect(run.output).toContain(
       "speaks line protocol 2, this tansy-cli speaks 1",
     );
+  });
+
+  test("the app's tansy has to match the runner", async () => {
+    const matching = await start({
+      files: { [ENTRY]: 'console.log("app");', ...tansyFiles() },
+    });
+    await matching.printed("Loaded");
+
+    const other = await start({
+      files: {
+        [ENTRY]: 'console.log("app");',
+        ...tansyFiles({ protocol: 52, hostInterface: 3 }),
+      },
+    });
+    await other.event("quit");
+    await other.event("gone");
+    expect(await other.ended).toEqual({ code: 1, signal: null });
+    expect(other.errorOutput).toBe(
+      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol 53 with host interface 3, but tansy 0.0.0 in ${other.app}/node_modules/tansy needs protocol 52 with host interface 3; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.\n`,
+    );
+    expect(other.output).not.toContain("Loaded");
   });
 
   test("a killed CLI ends the runner through the end of its input", async () => {

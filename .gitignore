@@ -3,3 +3,5 @@ node_modules/
 .DS_Store
 coverage/
 dist/
+/packages/runner-darwin-arm64/bin/
+/packages/runner-darwin-arm64/.bin-*/

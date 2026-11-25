@@ -28,9 +28,24 @@ export type ConsoleLevel = (typeof CONSOLE_LEVELS)[number];
 /** Why JavaScript stopped. */
 export type StopReason = (typeof STOP_REASONS)[number];
 
+/** What a runner says it is. */
+export interface RunnerVersions {
+  /** The version of its package. */
+  readonly runner: string;
+  /** The op protocol it reads. */
+  readonly protocol: number;
+  /** The version of the host functions it has. */
+  readonly hostInterface: number;
+}
+
 /** One line the runner writes to its stdout. `truncated` means it cut a long text. */
 export type RunnerLine =
-  | { readonly type: "hello"; readonly lineProtocol: number }
+  | {
+      readonly type: "hello";
+      readonly lineProtocol: number;
+      /** `null` if it does not state all of them, as another line protocol may not. */
+      readonly versions: RunnerVersions | null;
+    }
   | { readonly type: "window" }
   | {
       readonly type: "started" | "loaded" | "applied";
@@ -94,8 +109,8 @@ export function parseRunnerLine(line: string): RunnerLine | null {
   switch (members.type) {
     case "hello": {
       const lineProtocol = members.line_protocol;
-      return Number.isSafeInteger(lineProtocol)
-        ? { type: "hello", lineProtocol: Number(lineProtocol) }
+      return isVersionNumber(lineProtocol)
+        ? { type: "hello", lineProtocol, versions: runnerVersions(members) }
         : null;
     }
     case "window":
@@ -140,6 +155,22 @@ export function parseRunnerLine(line: string): RunnerLine | null {
     default:
       return null;
   }
+}
+
+function runnerVersions(
+  members: Partial<Record<string, unknown>>,
+): RunnerVersions | null {
+  const { runner, protocol, host_interface: hostInterface } = members;
+  return typeof runner === "string" &&
+    isVersionNumber(protocol) &&
+    isVersionNumber(hostInterface)
+    ? { runner, protocol, hostInterface }
+    : null;
+}
+
+/** Whether `value` can be the number of a protocol or an interface. */
+export function isVersionNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
 function isSession(value: unknown): value is number {

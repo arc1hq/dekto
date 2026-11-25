@@ -18,7 +18,12 @@ afterAll(() => cli.remove());
 
 function tansy(
   args: readonly string[],
-  options: { cwd?: string; bin?: string; runner?: string } = {},
+  options: {
+    cwd?: string;
+    bin?: string;
+    runner?: string;
+    nodePath?: string;
+  } = {},
 ) {
   const { TANSY_RUNNER: _inherited, ...environment } = process.env;
   const { status, stdout, stderr } = spawnSync(
@@ -29,6 +34,7 @@ function tansy(
       encoding: "utf8",
       env: {
         ...environment,
+        NODE_PATH: options.nodePath ?? "",
         ...(options.runner === undefined
           ? {}
           : { TANSY_RUNNER: options.runner }),
@@ -58,10 +64,7 @@ test.each([
   [{}, "no package.json in"],
   [{ "package.json": '{"tansy":{"width":0}}' }, '"tansy".width must be'],
   [{ "package.json": "{}" }, "src/index.tsx is not a file"],
-  [
-    { "package.json": "{}", "src/index.tsx": "" },
-    "no runner found; pass --runner <path> or set TANSY_RUNNER",
-  ],
+  [{ "package.json": "{}", "src/index.tsx": "" }, "pass --runner <path>"],
 ])("%j cannot run, and the one line says why", (files, message) => {
   const cwd = temporaryDirectory();
   for (const [path, text] of Object.entries(files)) {
@@ -97,6 +100,43 @@ test("TANSY_RUNNER names the runner", () => {
   });
   expect(status).toBe(1);
   expect(stderr).toContain("TANSY_RUNNER names");
+});
+
+test("only the CLI's own installation provides its runner", () => {
+  // NODE_PATH, which pnpm's shims set, can name another installation's packages.
+  const elsewhere = temporaryDirectory();
+  const platform = `${process.platform}-${process.arch}`;
+  const name = `tansy-runner-${platform}`;
+  mkdirSync(join(elsewhere, name));
+  writeFileSync(join(elsewhere, name, "package.json"), `{"name":"${name}"}`);
+  const cwd = temporaryDirectory();
+  writeFileSync(join(cwd, "package.json"), "{}");
+  writeFileSync(join(cwd, "app.tsx"), "");
+  const { status, stderr } = tansy(["dev", "app.tsx"], {
+    cwd,
+    nodePath: elsewhere,
+  });
+  expect(status).toBe(1);
+  // The second on a platform that has no runner at all.
+  expect([
+    `tansy: no runner found: ${name} is not installed`,
+    `tansy: there is no runner for ${platform}`,
+  ]).toContain(stderr.split(/[,;]/)[0]);
+});
+
+test("a tansy that does not state its versions stops the command", () => {
+  const cwd = temporaryDirectory();
+  mkdirSync(join(cwd, "node_modules/tansy"), { recursive: true });
+  for (const [path, text] of [
+    ["package.json", "{}"],
+    ["app.tsx", ""],
+    ["node_modules/tansy/package.json", '{"main":"index.js"}'],
+    ["node_modules/tansy/index.js", ""],
+  ] as const)
+    writeFileSync(join(cwd, path), text);
+  const { status, stderr } = tansy(["dev", "app.tsx"], { cwd });
+  expect(status).toBe(1);
+  expect(stderr).toMatch(/^tansy: [^\n]+ does not say which runner [^\n]+\n$/);
 });
 
 test("a package without dist says what to run", () => {

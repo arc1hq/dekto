@@ -7,16 +7,18 @@ import {
   type SessionOutput,
   type SessionState,
 } from "./session.js";
+import type { TansyPackage } from "./tansy-package.js";
 
 /** Feeds inputs to the state machine and keeps what the last one produced. */
 class Machine {
   state: SessionState;
   outputs: readonly SessionOutput[] = [];
 
-  constructor(interactive = true) {
+  constructor(interactive = true, tansy: TansyPackage | null = null) {
     this.state = initialState({
       entry: "src/index.tsx",
       runnerPath: "/bin/runner",
+      tansy,
       interactive,
     });
   }
@@ -407,6 +409,72 @@ describe("the runner's greeting", () => {
     ]);
     expect(machine.feed(windowOpened)).toEqual([]);
     expect(machine.feed(exited(0))).toEqual([exit(1)]);
+  });
+
+  const tansy: TansyPackage = {
+    directory: "/app/node_modules/tansy",
+    version: "0.4.0",
+    protocol: 53,
+    hostInterface: 3,
+  };
+  const greeting = (versions: object) =>
+    line({ type: "hello", line_protocol: 1, ...versions });
+
+  test.each([
+    [52, 3],
+    [54, 3],
+    [53, 2],
+    [53, 4],
+  ])(
+    "a runner of protocol %i with host interface %i ends the command with 1 before any load",
+    (protocol, hostInterface) => {
+      const machine = new Machine(true, tansy);
+      machine.feed(...built(1));
+      expect(
+        machine.feed(
+          greeting({
+            runner: "0.3.0",
+            protocol,
+            host_interface: hostInterface,
+          }),
+        ),
+      ).toEqual([
+        printError(
+          `The runner 0.3.0 at /bin/runner speaks protocol ${protocol} with host interface ${hostInterface}, but tansy 0.4.0 in /app/node_modules/tansy needs protocol 53 with host interface 3; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.`,
+        ),
+        ...quitting,
+      ]);
+      expect(machine.feed(windowOpened)).toEqual([]);
+      expect(machine.feed(exited(0))).toEqual([exit(1)]);
+    },
+  );
+
+  test("a runner that does not state its versions ends the command with 1", () => {
+    const machine = new Machine(true, tansy);
+    expect(machine.feed(greeting({ protocol: 53 }))).toEqual([
+      printError(
+        "The runner /bin/runner does not say which protocol it speaks, but tansy 0.4.0 in /app/node_modules/tansy needs protocol 53 with host interface 3; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.",
+      ),
+      ...quitting,
+    ]);
+  });
+
+  test("another line protocol is named first", () => {
+    const machine = new Machine(true, tansy);
+    expect(
+      machine.feed(line({ type: "hello", line_protocol: 2 }))[0],
+    ).toMatchObject({
+      text: expect.stringContaining("speaks line protocol 2"),
+    });
+  });
+
+  test.each([
+    ["the app's tansy", tansy, { protocol: 53, host_interface: 3 }],
+    ["no tansy", null, { protocol: 99, host_interface: 99 }],
+  ])("a runner that matches %s is loaded", (_what, needed, versions) => {
+    const machine = new Machine(true, needed);
+    machine.feed(...built(1), greeting({ runner: "0.3.0", ...versions }));
+    expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
   });
 
   test("a protocol line before hello ends the command with 1", () => {

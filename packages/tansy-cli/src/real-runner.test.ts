@@ -6,6 +6,7 @@ import {
   DevRun,
   type InstalledCli,
   installCli,
+  tansyFiles,
 } from "./dev-run.test-helper.js";
 
 // The built CLI with the real runner, real engines and the headless renderer in place of a
@@ -36,7 +37,10 @@ afterAll(() => cli.remove());
 test("tansy dev drives the real runner", async ({ skip }) => {
   skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
   const run = await DevRun.start(cli, {
-    files: { [ENTRY]: 'console.log("first", process.env.NODE_ENV);' },
+    files: {
+      [ENTRY]: 'console.log("first", process.env.NODE_ENV);',
+      ...tansyFiles(),
+    },
     args: ["--title", "Real", "--width", "320"],
     runner: RUNNER,
   });
@@ -63,4 +67,21 @@ test("tansy dev drives the real runner", async ({ skip }) => {
 
   run.signal("SIGINT");
   expect(await run.ended).toEqual({ code: 130, signal: null });
+});
+
+test("the real runner refuses another tansy", async ({ skip }) => {
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const run = await DevRun.start(cli, {
+    files: {
+      [ENTRY]: 'console.log("first");',
+      ...tansyFiles({ protocol: 1, hostInterface: 2 }),
+    },
+    runner: RUNNER,
+  });
+  onTestFinished(() => run.dispose());
+  expect(await run.ended).toEqual({ code: 1, signal: null });
+  expect(run.errorOutput).toContain(
+    "needs protocol 1 with host interface 2; install",
+  );
+  expect(run.output).not.toContain("first");
 });

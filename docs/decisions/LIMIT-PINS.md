@@ -26,6 +26,8 @@ never uses `eval`.
   its capture must evaluate to a number, so a rewritten site fails. Pinned this way:
   `menu-bar.ts` `useMenuBar` depth, item count and menu count; `list.ts`
   `scrollToOffset` offset; `list-diff.ts` splice cap.
+- `RUNNER_PINS` pins package.json `tansyRunner` (wire version, host interface) and the CLI's
+  `LINE_PROTOCOL`, read as text so that `tansy` imports nothing of the CLI.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
   declaration to read.
 

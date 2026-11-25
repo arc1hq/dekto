@@ -24,7 +24,7 @@ export type ConstantValue = number | Readonly<Record<string, number>>;
 const ROOT = new URL("../../../", import.meta.url);
 
 /** Reads a repository file by its root-relative path. */
-function readRepoFile(path: string): string {
+export function readRepoFile(path: string): string {
   return readFileSync(new URL(path, ROOT), "utf8");
 }
 

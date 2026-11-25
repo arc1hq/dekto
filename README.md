@@ -23,14 +23,15 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 
 ## Layout
 
-| Path                  | Role                                                       |
-| --------------------- | ---------------------------------------------------------- |
-| `crates/tansy-core`   | Node tree, op protocol, atomic apply                       |
-| `crates/tansy-gpui`   | The only crate that depends on GPUI                        |
-| `crates/tansy-js`     | The only crate that depends on QuickJS; owns the JS thread |
-| `crates/tansy-runner` | The binary that wires them together                        |
-| `packages/tansy`      | React reconciler and components                            |
-| `packages/tansy-cli`  | The `tansy` command; `tansy dev` is in progress            |
+| Path                           | Role                                                       |
+| ------------------------------ | ---------------------------------------------------------- |
+| `crates/tansy-core`            | Node tree, op protocol, atomic apply                       |
+| `crates/tansy-gpui`            | The only crate that depends on GPUI                        |
+| `crates/tansy-js`              | The only crate that depends on QuickJS; owns the JS thread |
+| `crates/tansy-runner`          | The binary that wires them together                        |
+| `packages/tansy`               | React reconciler and components                            |
+| `packages/tansy-cli`           | The `tansy` command; `tansy dev` is in progress            |
+| `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
 [host APIs](docs/host-apis.md).

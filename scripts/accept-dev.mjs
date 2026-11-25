@@ -1,0 +1,394 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+// The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Packs
+// tansy, tansy-cli and the runner, installs the tarballs offline outside the repository, and
+// drives `tansy dev` there without cargo. No window opens: the sessions run in
+// `tansy-runner-headless`, and of the packed runner only `--version --json`, its manifest
+// and its signature are used.
+//
+// Needs `pnpm build:runner` and a debug build of tansy-runner-headless (`cargo test
+// --workspace --all-features` makes one); builds nothing in Rust itself.
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const RUNNER_PACKAGE = "tansy-runner-darwin-arm64";
+const HEADLESS = resolve(
+  ROOT,
+  process.env.CARGO_TARGET_DIR ?? "target",
+  "debug/tansy-runner-headless",
+);
+/** How long one step may take before the acceptance fails; nothing is measured. */
+const PATIENCE_MILLISECONDS = 60_000;
+
+class AcceptanceError extends Error {}
+
+function check(condition, text) {
+  if (!condition) throw new AcceptanceError(text);
+  console.log(`ok    ${text}`);
+}
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+/** Replaces a file instead of writing into it: it may be a link into pnpm's store. */
+function replace(path, contents, mode = 0o644) {
+  rmSync(path, { force: true });
+  writeFileSync(path, contents);
+  chmodSync(path, mode);
+}
+
+/** Packs one workspace package and returns its tarball. */
+function pack(name, directory) {
+  const output = execFileSync(
+    "pnpm",
+    ["pack", "--json", "--pack-destination", directory],
+    { cwd: join(ROOT, "packages", name), encoding: "utf8" },
+  );
+  return resolve(directory, JSON.parse(output).filename);
+}
+
+/** An app outside the repository: counter's source, with everything from tarballs. */
+function installApp(folder) {
+  const tarballs = join(folder, "tarballs");
+  mkdirSync(tarballs);
+  const tarball = {
+    tansy: pack("tansy", tarballs),
+    cli: pack("tansy-cli", tarballs),
+    runner: pack("runner-darwin-arm64", tarballs),
+  };
+  for (const [name, path] of Object.entries(tarball))
+    check(existsSync(path), `packed ${name}: ${path}`);
+  const app = join(folder, "app");
+  const counter = join(ROOT, "examples/counter");
+  cpSync(join(counter, "src"), join(app, "src"), { recursive: true });
+  const { dependencies, tansy } = readJson(join(counter, "package.json"));
+  writeFileSync(
+    join(app, "package.json"),
+    JSON.stringify(
+      {
+        name: "accept-dev",
+        private: true,
+        type: "module",
+        tansy,
+        dependencies: { ...dependencies, tansy: `file:${tarball.tansy}` },
+        devDependencies: { "tansy-cli": `file:${tarball.cli}` },
+        // The runner is on no registry, so its version has to lead to the tarball.
+        pnpm: { overrides: { [RUNNER_PACKAGE]: `file:${tarball.runner}` } },
+      },
+      null,
+      2,
+    ),
+  );
+  execFileSync("pnpm", ["install", "--offline"], { cwd: app, stdio: "pipe" });
+  return app;
+}
+
+/** An environment with Node and the system's tools, and nothing that builds Rust. */
+function bareEnvironment(folder) {
+  const bin = join(folder, "bin");
+  mkdirSync(bin);
+  symlinkSync(process.execPath, join(bin, "node"));
+  const PATH = `${bin}:/usr/bin:/bin`;
+  const env = { HOME: process.env.HOME, TERM: "xterm", PATH };
+  for (const tool of ["cargo", "rustc"])
+    check(
+      spawnSync("/bin/sh", ["-c", `command -v ${tool}`], { env }).status !== 0,
+      `${tool} is not on PATH=${PATH}`,
+    );
+  return env;
+}
+
+/**
+ * A runner that is the headless one, with every line it writes copied to a file. The CLI
+ * prints nothing for `applied`, so the file is where it is seen.
+ */
+function recordingRunner(folder) {
+  const path = join(folder, "recording-runner");
+  const lines = join(folder, "runner-lines");
+  replace(
+    path,
+    `#!/bin/bash\nset -o pipefail\n"${HEADLESS}" "$@" | tee -a "${lines}"\n`,
+    0o755,
+  );
+  return {
+    path,
+    forget: () => rmSync(lines, { force: true }),
+    /** The lines written so far. */
+    written: () =>
+      existsSync(lines)
+        ? readFileSync(lines, "utf8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line))
+        : [],
+  };
+}
+
+/** `tansy dev` in a pseudo-terminal, so that it listens to keys. */
+class Terminal {
+  output = "";
+  #child;
+  ended;
+
+  constructor(app, env, args) {
+    this.#child = spawn(
+      "/bin/sh",
+      // `script` refuses the socket Node makes of a piped stdin, but takes `cat`'s pipe.
+      [
+        "-c",
+        'cat | /usr/bin/script -q /dev/null "$@"',
+        "sh",
+        "node_modules/.bin/tansy",
+        "dev",
+        ...args,
+      ],
+      { cwd: app, env, stdio: ["pipe", "pipe", "inherit"], detached: true },
+    );
+    this.#child.stdout.setEncoding("utf8").on("data", (text) => {
+      this.output += text;
+    });
+    this.#child.stdin.on("error", () => {});
+    this.ended = new Promise((settle) =>
+      this.#child.on("close", (code) => settle(code)),
+    );
+  }
+
+  press(key) {
+    this.#child.stdin.write(key);
+  }
+
+  /** Waits until `find` returns something. */
+  async until(what, find) {
+    const deadline = Date.now() + PATIENCE_MILLISECONDS;
+    for (;;) {
+      const found = find();
+      if (found !== undefined) return found;
+      if (this.#child.exitCode !== null || Date.now() > deadline)
+        throw new AcceptanceError(
+          `no ${what}; tansy dev printed:\n${this.output}`,
+        );
+      await sleep(20);
+    }
+  }
+
+  /** The exit code of a command that has been told to end or ends by itself. */
+  async exitCode() {
+    // `cat` waits for its input to end, and the shell waits for `cat`.
+    this.#child.stdin.end();
+    const code = await Promise.race([
+      this.ended,
+      sleep(PATIENCE_MILLISECONDS, "late", { ref: false }),
+    ]);
+    if (code === "late")
+      throw new AcceptanceError(`no end; tansy dev printed:\n${this.output}`);
+    return code;
+  }
+
+  /** Ends the terminal and, through it, the command, whatever state they are in. */
+  async dispose() {
+    if (this.#child.exitCode === null && this.#child.pid !== undefined)
+      try {
+        process.kill(-this.#child.pid, "SIGTERM");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    this.#child.stdin.destroy();
+    await this.ended;
+  }
+
+  /** What was printed, indented. */
+  shown() {
+    return this.output
+      .replaceAll("\r", "")
+      .trimEnd()
+      .replaceAll(/^/gm, "      | ");
+  }
+}
+
+/** Runs `use` on a `tansy dev` that has ended when this returns. */
+async function inTerminal(app, env, args, use) {
+  console.log(`run   tansy dev ${args.join(" ")}`);
+  const terminal = new Terminal(app, env, args);
+  try {
+    await use(terminal);
+  } finally {
+    await terminal.dispose();
+    console.log(terminal.shown());
+  }
+}
+
+/** The packed runner as it was installed: its manifest, its signature and its versions. */
+function checkInstalledRunner(directory) {
+  const binary = join(directory, "bin/tansy-runner");
+  const manifest = readJson(join(directory, "bin/runner.json"));
+  console.log(`      ${JSON.stringify(manifest)}`);
+  const bytes = readFileSync(binary);
+  check(
+    bytes.length === manifest.bytes &&
+      hash("sha256", bytes) === manifest.sha256,
+    "the installed runner has the manifest's size and sha256",
+  );
+  const { status, stderr } = spawnSync("/usr/bin/codesign", ["-v", binary], {
+    encoding: "utf8",
+  });
+  check(status === 0, `codesign -v accepts the installed runner${stderr}`);
+  const versions = JSON.parse(
+    execFileSync(binary, ["--version", "--json"], { encoding: "utf8" }),
+  );
+  console.log(`      ${JSON.stringify(versions)}`);
+  check(
+    versions.runner === manifest.version &&
+      versions.protocol === manifest.protocol &&
+      versions.host_interface === manifest.hostInterface,
+    "the installed runner's --version --json is what the manifest says",
+  );
+  return manifest;
+}
+
+/** Load, edit, reload, quit. */
+async function checkSession(app, env, runner, args) {
+  runner.forget();
+  const applied = (session) => () =>
+    runner
+      .written()
+      .find((line) => line.type === "applied" && line.session === session);
+  const entry = join(app, "src/index.tsx");
+  const source = readFileSync(entry, "utf8");
+  await inTerminal(app, env, args, async (terminal) => {
+    await terminal.until("applied", applied(1));
+    check(true, "session 1 applied its first batch");
+    replace(entry, source.replace("Increment", "Accepted"));
+    await terminal.until("second applied", applied(2));
+    const bundles = globSync(join(app, "node_modules/.cache/tansy/dev/*/*.js"));
+    check(
+      bundles.some((path) => readFileSync(path, "utf8").includes("Accepted")),
+      "session 2 applied its first batch after the edit",
+    );
+    terminal.press("q");
+    check((await terminal.exitCode()) === 0, "q ends tansy dev with 0");
+  });
+  replace(entry, source);
+  const lines = runner.written();
+  check(lines[0]?.type === "hello", `first line: ${JSON.stringify(lines[0])}`);
+  const last = lines.at(-1);
+  check(
+    last?.type === "bye" && last.code === 0,
+    `last line: ${JSON.stringify(last)}`,
+  );
+  check(
+    !lines.some(({ type }) => ["exception", "stopped"].includes(type)),
+    "no session failed",
+  );
+  check(
+    globSync(join(app, "node_modules/.cache/tansy/dev/*")).length === 0,
+    "no bundle is left",
+  );
+}
+
+/** A tansy of another protocol stops the command before any load. */
+async function checkMismatch(app, env, runner) {
+  runner.forget();
+  const path = join(app, "node_modules/tansy/package.json");
+  const original = readFileSync(path, "utf8");
+  const manifest = JSON.parse(original);
+  manifest.tansyRunner.protocol += 1;
+  replace(path, JSON.stringify(manifest));
+  await inTerminal(app, env, ["--runner", runner.path], async (terminal) => {
+    check((await terminal.exitCode()) === 1, "another tansy ends with 1");
+    check(
+      terminal.output.includes(
+        `needs protocol ${manifest.tansyRunner.protocol} with host interface`,
+      ),
+      "and is named",
+    );
+  });
+  check(
+    !runner.written().some(({ type }) => type === "started"),
+    "before any load",
+  );
+  replace(path, original);
+}
+
+/**
+ * Without `--runner` the CLI takes the platform's package. A harmless stand-in for the
+ * binary shows that: first refused, for it is not what the manifest describes, then run.
+ */
+async function checkResolution(app, env, runner, directory, manifest) {
+  const bin = join(directory, "bin");
+  const standIn = readFileSync(runner.path);
+  replace(join(bin, "tansy-runner"), standIn, 0o755);
+  await inTerminal(app, env, [], async (terminal) => {
+    check((await terminal.exitCode()) === 1, "another binary ends with 1");
+    check(
+      terminal.output.includes(`reinstall ${RUNNER_PACKAGE}`),
+      "and is named",
+    );
+  });
+  replace(
+    join(bin, "runner.json"),
+    JSON.stringify({ ...manifest, sha256: hash("sha256", standIn) }),
+  );
+  await checkSession(app, env, runner, []);
+}
+
+async function accept(folder) {
+  const app = installApp(folder);
+  check(true, `installed offline in ${app}`);
+  const env = bareEnvironment(folder);
+  const directory = realpathSync(
+    join(
+      realpathSync(join(app, "node_modules/tansy-cli")),
+      "..",
+      RUNNER_PACKAGE,
+    ),
+  );
+  const manifest = checkInstalledRunner(directory);
+  const runner = recordingRunner(folder);
+  await checkSession(app, env, runner, ["--runner", runner.path]);
+  await checkMismatch(app, env, runner);
+  await checkResolution(app, env, runner, directory, manifest);
+}
+
+function prepare() {
+  for (const [path, command] of [
+    [
+      join(ROOT, "packages/runner-darwin-arm64/bin/runner.json"),
+      "pnpm build:runner",
+    ],
+    [HEADLESS, "cargo build -p tansy-runner --features test-support"],
+  ])
+    if (!existsSync(path))
+      throw new AcceptanceError(`${path} is missing; run ${command}`);
+  execFileSync("pnpm", ["--filter", "tansy-cli", "build"], {
+    cwd: ROOT,
+    stdio: "pipe",
+  });
+}
+
+const folder = realpathSync(mkdtempSync("/tmp/tansy-accept-dev-"));
+try {
+  prepare();
+  await accept(folder);
+  console.log("accepted");
+} catch (error) {
+  if (!(error instanceof AcceptanceError)) throw error;
+  console.error(`FAIL  ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  rmSync(folder, { recursive: true, force: true });
+}

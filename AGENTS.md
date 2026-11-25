@@ -43,6 +43,7 @@ crates/tansy-runner   the binary that wires the crates together
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`; `pnpm build` writes its dist/
+packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
@@ -148,9 +149,10 @@ The bar is strict. Work that does not meet it is sent back.
   and say why in your report. Everything the `tansy` npm package imports at runtime ends
   up in every app's JS bundle, is downloaded over the air and is parsed by an
   interpreter at cold start, so its runtime dependencies are React and the reconciler
-  only (`tansy-cli` runs in Node on a developer's machine and depends on esbuild only).
-  Validation libraries, test helpers and tooling are dev-only and must not be
-  reachable from the package entry point. Every bundle-size ceiling is in
+  only (`tansy-cli` runs in Node on a developer's machine and depends on esbuild only, and
+  optionally on its platform's runner package). Validation libraries, test helpers and
+  tooling are dev-only and must not be reachable from the package entry point. Every
+  bundle-size ceiling is in
   `packages/tansy/src/bundle-budgets.json`: the measured gzip bytes plus max(5 %, 128 B),
   rounded up to 10 B; outgrowing one means editing that file in the same change. Shared
   code is priced by the `minimalApp` budget, a component by the gzip delta it adds, and

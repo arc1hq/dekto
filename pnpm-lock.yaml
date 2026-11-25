@@ -72,6 +72,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/tansy-cli
 
+  packages/runner-darwin-arm64: {}
+
   packages/tansy:
     dependencies:
       react:
@@ -93,6 +95,10 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+    optionalDependencies:
+      tansy-runner-darwin-arm64:
+        specifier: workspace:*
+        version: link:../runner-darwin-arm64
 
 packages:
 

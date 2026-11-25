@@ -8,6 +8,7 @@ import {
   packageLiteral,
   readPackageConstant,
   readPackageLiteral,
+  readRepoFile,
   readRustConstant,
   readRustDefault,
   rustConstant,
@@ -219,6 +220,41 @@ const PACKAGE_PINS: readonly Pin[] = [
   ),
 ];
 
+const PACKAGE_JSON = "packages/tansy/package.json";
+
+const CLI_LINES = "packages/tansy-cli/src/lines.ts";
+
+/**
+ * The numbers `tansy dev` compares with a runner's `hello`: what this package's package.json
+ * says it needs, and the line protocol of the CLI. They are read as text: this package
+ * depends on neither the CLI nor the crates.
+ */
+const RUNNER_PINS: readonly Pin[] = [
+  {
+    typescript: `${PACKAGE_JSON} tansyRunner.protocol`,
+    value: () => tansyRunner().protocol,
+    rust: { file: "crates/tansy-core/src/lib.rs", name: "PROTOCOL_VERSION" },
+  },
+  {
+    typescript: `${PACKAGE_JSON} tansyRunner.hostInterface`,
+    value: () => tansyRunner().hostInterface,
+    rust: {
+      file: "crates/tansy-js/src/lib.rs",
+      name: "HOST_INTERFACE_VERSION",
+    },
+  },
+  {
+    typescript: `${CLI_LINES} LINE_PROTOCOL`,
+    value: () =>
+      typescriptConstant(readRepoFile(CLI_LINES), "LINE_PROTOCOL", CLI_LINES),
+    rust: { file: "crates/tansy-runner/src/dev.rs", name: "LINE_PROTOCOL" },
+  },
+];
+
+function tansyRunner(): { protocol: number; hostInterface: number } {
+  return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
+}
+
 describe("TypeScript wire limits equal the Rust constants they mirror", () => {
   test("every protocol.ts MAX_* export has a pin, and every pin names an export", () => {
     const exported = Object.keys(protocol).filter(
@@ -230,7 +266,11 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
   });
 
   // A loop rather than test.each: `$label` interpolation truncates long names.
-  for (const { typescript, value, rust } of [...PROTOCOL_PINS, ...PACKAGE_PINS])
+  for (const { typescript, value, rust } of [
+    ...PROTOCOL_PINS,
+    ...PACKAGE_PINS,
+    ...RUNNER_PINS,
+  ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));
     });
