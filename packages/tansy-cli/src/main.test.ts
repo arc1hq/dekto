@@ -1,0 +1,98 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { HELP } from "./arguments.js";
+import { type InstalledCli, installCli } from "./dev-run.test-helper.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+
+// The installed executable, up to the point where it would start a runner.
+
+let cli: InstalledCli;
+
+beforeAll(async () => {
+  cli = await installCli();
+});
+
+afterAll(() => cli.remove());
+
+function tansy(
+  args: readonly string[],
+  options: { cwd?: string; bin?: string; runner?: string } = {},
+) {
+  const { TANSY_RUNNER: _inherited, ...environment } = process.env;
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [options.bin ?? cli.bin, ...args],
+    {
+      cwd: options.cwd ?? temporaryDirectory(),
+      encoding: "utf8",
+      env: {
+        ...environment,
+        ...(options.runner === undefined
+          ? {}
+          : { TANSY_RUNNER: options.runner }),
+      },
+    },
+  );
+  return { status, stdout, stderr };
+}
+
+test("--help prints the usage and succeeds", () => {
+  expect(tansy(["--help"])).toEqual({
+    status: 0,
+    stdout: `${HELP}\n`,
+    stderr: "",
+  });
+});
+
+test("a wrong command line exits with 2 and points at the help", () => {
+  expect(tansy(["serve"])).toEqual({
+    status: 2,
+    stdout: "",
+    stderr: "tansy: unknown command serve\nRun tansy --help for usage.\n",
+  });
+});
+
+test.each([
+  [{}, "no package.json in"],
+  [{ "package.json": '{"tansy":{"width":0}}' }, '"tansy".width must be'],
+  [{ "package.json": "{}" }, "src/index.tsx is not a file"],
+  [
+    { "package.json": "{}", "src/index.tsx": "" },
+    "no runner found; pass --runner <path> or set TANSY_RUNNER",
+  ],
+])("%j cannot run, and the one line says why", (files, message) => {
+  const cwd = temporaryDirectory();
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  }
+  const { status, stderr } = tansy(["dev"], { cwd });
+  expect(status).toBe(1);
+  expect(stderr).toMatch(/^tansy: [^\n]+\n$/);
+  expect(stderr).toContain(message);
+});
+
+test("TANSY_RUNNER names the runner", () => {
+  const cwd = temporaryDirectory();
+  writeFileSync(join(cwd, "package.json"), "{}");
+  writeFileSync(join(cwd, "app.tsx"), "");
+  const { status, stderr } = tansy(["dev", "app.tsx"], {
+    cwd,
+    runner: "./none",
+  });
+  expect(status).toBe(1);
+  expect(stderr).toContain("TANSY_RUNNER names");
+});
+
+test("a package without dist says what to run", () => {
+  const unbuilt = temporaryDirectory();
+  cpSync(dirname(cli.bin), join(unbuilt, "bin"), { recursive: true });
+  expect(
+    tansy(["--help"], { bin: join(unbuilt, "bin/tansy.mjs") }),
+  ).toMatchObject({
+    status: 1,
+    stderr: "tansy: the CLI is not built; run `pnpm build` at the repo root\n",
+  });
+});

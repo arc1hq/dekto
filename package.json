@@ -7,7 +7,7 @@
     "fix": "cargo fmt --all && biome check --write .",
     "lint:directives": "node scripts/check-directives.mjs",
     "check:repo": "node scripts/check-repo.mjs",
-    "build": "node scripts/bundle.mjs",
+    "build": "node scripts/bundle.mjs && pnpm --filter tansy-cli build",
     "counter": "pnpm build && cargo run --release -p tansy-runner -- examples/counter/dist/counter.js",
     "stall": "pnpm build && cargo run --release -p tansy-runner -- examples/stall/dist/stall.js",
     "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860"

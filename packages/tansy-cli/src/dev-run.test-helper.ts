@@ -1,0 +1,270 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { buildCli } from "../build.js";
+import {
+  MODE_VARIABLE,
+  type RunnerEvent,
+  type RunnerOrder,
+  SOCKET_VARIABLE,
+} from "./fake-runner.test-helper.js";
+
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
+/** The CLI as an installed package, built from the sources as they are now. */
+export interface InstalledCli {
+  /** The executable `node_modules/.bin/tansy` would link to. */
+  readonly bin: string;
+  /** An executable that runs the fake runner. */
+  readonly fakeRunner: string;
+  remove(): void;
+}
+
+/** Builds and installs the CLI into a fresh temporary directory. */
+export async function installCli(): Promise<InstalledCli> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tansy-cli-")));
+  const installed = join(root, "node_modules/tansy-cli");
+  mkdirSync(installed, { recursive: true });
+  cpSync(join(PACKAGE, "package.json"), join(installed, "package.json"));
+  cpSync(join(PACKAGE, "bin"), join(installed, "bin"), { recursive: true });
+  await buildCli(join(installed, "dist"));
+  symlinkSync(
+    realpathSync(join(PACKAGE, "node_modules/esbuild")),
+    join(root, "node_modules/esbuild"),
+  );
+  const fakeRunner = join(root, "fake-runner");
+  const script = fileURLToPath(
+    new URL("./fake-runner.test-helper.ts", import.meta.url),
+  );
+  writeFileSync(
+    fakeRunner,
+    `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+  );
+  chmodSync(fakeRunner, 0o755);
+  return {
+    bin: join(installed, "bin/tansy.mjs"),
+    fakeRunner,
+    remove: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+/** How a CLI process ended. */
+export interface Exit {
+  readonly code: number | null;
+  readonly signal: string | null;
+}
+
+/** How to start one run. */
+export interface DevRunOptions {
+  /** App files by path; `package.json` is added if absent. */
+  readonly files: Readonly<Record<string, string>>;
+  /** Arguments after `tansy dev --runner <fake runner>`. */
+  readonly args?: readonly string[];
+  /** The fake runner writes and exits only on the test's orders. */
+  readonly manual?: boolean;
+  /** Runs this instead of the fake runner. */
+  readonly runner?: string;
+}
+
+/**
+ * One real `tansy dev` process with the fake runner under it, in a temporary app. Every wait
+ * is for an observed event or text, and fails as soon as the CLI ends without it.
+ */
+export class DevRun {
+  /** The app's directory. */
+  readonly app: string;
+  /** Resolves once the CLI and everything that shares its output has ended. */
+  readonly ended: Promise<Exit>;
+  /** Everything the CLI wrote to stdout and stderr, in the order it arrived. */
+  output = "";
+  #events: RunnerEvent[] = [];
+  #changed = Promise.withResolvers<void>();
+  #exit: Exit | null = null;
+  #runner: Socket | null = null;
+  #runnerGone = false;
+  readonly #cli: ChildProcess;
+  readonly #server: Server;
+
+  private constructor(app: string, cli: ChildProcess, server: Server) {
+    this.app = app;
+    this.#cli = cli;
+    this.#server = server;
+    for (const stream of [cli.stdout, cli.stderr])
+      stream?.setEncoding("utf8").on("data", (text: string) => {
+        this.output += text;
+        this.#notify();
+      });
+    this.ended = new Promise((resolve) =>
+      cli.on("close", (code, signal) => {
+        this.#exit = { code, signal };
+        this.#notify();
+        resolve(this.#exit);
+      }),
+    );
+    server.on("connection", (socket) => this.#connected(socket));
+  }
+
+  /** Starts the CLI in a fresh app. */
+  static async start(
+    cli: InstalledCli,
+    options: DevRunOptions,
+  ): Promise<DevRun> {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tansy-run-")));
+    // Characters that mean something to a shell, a regular expression or a URL.
+    const app = join(root, "my app (1)+[%20]");
+    const files = { "package.json": "{}", ...options.files };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(app, path)), { recursive: true });
+      writeFileSync(join(app, path), text);
+    }
+    const socketPath = join(root, "runner.sock");
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const runner = options.runner ?? cli.fakeRunner;
+    const child = spawn(
+      process.execPath,
+      [cli.bin, "dev", "--runner", runner, ...(options.args ?? [])],
+      {
+        cwd: app,
+        env: {
+          ...process.env,
+          [SOCKET_VARIABLE]: socketPath,
+          [MODE_VARIABLE]: options.manual === true ? "manual" : "",
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+        // Its own process group, so a test can signal the group as a terminal does.
+        detached: true,
+      },
+    );
+    return new DevRun(app, child, server);
+  }
+
+  /** Writes one app file in a single step, so that a watcher never sees half of it. */
+  write(path: string, text: string): void {
+    const whole = join(dirname(this.app), "whole");
+    writeFileSync(whole, text);
+    renameSync(whole, join(this.app, path));
+  }
+
+  /** The next runner event of this kind not yet taken; earlier events are dropped. */
+  async event<Kind extends RunnerEvent["event"]>(
+    kind: Kind,
+  ): Promise<Extract<RunnerEvent, { readonly event: Kind }>> {
+    return this.#wait(`the runner's ${kind} event`, () => {
+      const index = this.#events.findIndex(({ event }) => event === kind);
+      const found = this.#events[index];
+      if (found === undefined) return undefined;
+      this.#events = this.#events.slice(index + 1);
+      return isKind(found, kind) ? found : undefined;
+    });
+  }
+
+  /** Waits until a load's bundle contains `text` and returns that load. */
+  async loadWith(text: string) {
+    for (;;) {
+      const load = await this.event("load");
+      if (load.source.includes(text)) return load;
+    }
+  }
+
+  /** Waits until the CLI has printed `text` at least `times` times. */
+  async printed(text: string, times = 1): Promise<void> {
+    await this.#wait(`printing ${JSON.stringify(text)} ${times} times`, () =>
+      this.output.split(text).length > times ? true : undefined,
+    );
+  }
+
+  /** Gives the fake runner an order. */
+  order(order: RunnerOrder): void {
+    if (this.#runner === null) throw new Error("the fake runner is not there");
+    // The fake runner reads orders with `node:readline`, which also splits at U+2028.
+    const text = JSON.stringify(order).replaceAll("\u2028", "\\u2028");
+    this.#runner.write(`${text}\n`);
+  }
+
+  /** Signals the CLI, or with `group` its whole process group. */
+  signal(signal: NodeJS.Signals, group = false): void {
+    const { pid } = this.#cli;
+    if (pid === undefined) throw new Error("the CLI did not start");
+    process.kill(group ? -pid : pid, signal);
+  }
+
+  /** Writes to the CLI's stdin, which is a pipe. */
+  type(text: string): void {
+    this.#cli.stdin?.write(text);
+  }
+
+  /** Ends the CLI and the fake runner, whatever state they are in. */
+  async dispose(): Promise<void> {
+    this.#cli.kill("SIGTERM");
+    // The fake runner ends with its socket, so it cannot outlive a failed test either.
+    this.#runner?.destroy();
+    this.#server.close();
+    // Reached only if the CLI is stuck: ended by itself, it has disposed of esbuild already.
+    const stuck = setTimeout(() => this.#cli.kill("SIGKILL"), 10_000);
+    // The runner and esbuild inherit the CLI's stderr, so this also waits for them.
+    await this.ended;
+    clearTimeout(stuck);
+    rmSync(dirname(this.app), { recursive: true, force: true });
+  }
+
+  #connected(socket: Socket): void {
+    this.#runner = socket;
+    socket.on("error", () => {});
+    socket.on("close", () => {
+      this.#runnerGone = true;
+      this.#received({ event: "gone" });
+    });
+    createInterface({ input: socket }).on("line", (line) =>
+      this.#received(JSON.parse(line)),
+    );
+  }
+
+  #received(event: RunnerEvent): void {
+    this.#events.push(event);
+    this.#notify();
+  }
+
+  #notify(): void {
+    this.#changed.resolve();
+    this.#changed = Promise.withResolvers();
+  }
+
+  async #wait<Value>(
+    what: string,
+    find: () => Value | undefined,
+  ): Promise<Value> {
+    for (;;) {
+      const changed = this.#changed.promise;
+      const found = find();
+      if (found !== undefined) return found;
+      // The runner's last events may arrive after the CLI's end, up to the socket's.
+      if (this.#exit !== null && (this.#runner === null || this.#runnerGone))
+        throw new Error(
+          `the CLI ended (${JSON.stringify(this.#exit)}) before ${what}; it printed:\n${this.output}`,
+        );
+      await changed;
+    }
+  }
+}
+
+function isKind<Kind extends RunnerEvent["event"]>(
+  event: RunnerEvent,
+  kind: Kind,
+): event is Extract<RunnerEvent, { readonly event: Kind }> {
+  return event.event === kind;
+}

@@ -36,6 +36,9 @@ importers:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
+      tansy-cli:
+        specifier: workspace:*
+        version: link:../../packages/tansy-cli
 
   examples/gallery:
     dependencies:
@@ -49,6 +52,9 @@ importers:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
+      tansy-cli:
+        specifier: workspace:*
+        version: link:../../packages/tansy-cli
 
   examples/stall:
     dependencies:
@@ -62,6 +68,9 @@ importers:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
+      tansy-cli:
+        specifier: workspace:*
+        version: link:../../packages/tansy-cli
 
   packages/tansy:
     dependencies:
@@ -78,6 +87,12 @@ importers:
       zod:
         specifier: 4.1.12
         version: 4.1.12
+
+  packages/tansy-cli:
+    dependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
 packages:
 

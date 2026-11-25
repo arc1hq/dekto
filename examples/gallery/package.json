@@ -2,15 +2,22 @@
   "name": "@tansy/gallery",
   "private": true,
   "type": "module",
+  "tansy": {
+    "title": "Tansy gallery",
+    "width": 1280,
+    "height": 860
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "node ../../scripts/bundle.mjs"
+    "build": "node ../../scripts/bundle.mjs",
+    "dev": "tansy dev"
   },
   "dependencies": {
     "tansy": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.2.7"
+    "@types/react": "19.2.7",
+    "tansy-cli": "workspace:*"
   }
 }

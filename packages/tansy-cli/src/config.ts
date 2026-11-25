@@ -1,0 +1,171 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { DevFlags } from "./arguments.js";
+
+/** Reserved heights the runner accepts for a transparent titlebar, in points. */
+export const TITLEBAR_HEIGHT = { min: 28, max: 96 } as const;
+
+const DEFAULT_ENTRY = "src/index.tsx";
+
+/** The `"tansy"` object of an app's package.json, validated. */
+export interface AppConfig {
+  readonly entry?: string;
+  readonly title?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly titlebar?: string;
+}
+
+/** Everything `tansy dev` needs to know about the app it runs. */
+export interface DevSettings {
+  /** Absolute directory of the app's package.json. */
+  readonly app: string;
+  /** Absolute path of the entry module. */
+  readonly entry: string;
+  readonly title?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly titlebar?: string;
+}
+
+/** A package.json value or flag that cannot be used; the message names it. */
+export class ConfigError extends Error {
+  override readonly name = "ConfigError";
+}
+
+/** The nearest directory at or above `from` that holds a package.json. */
+export function findApp(from: string): string {
+  for (let directory = resolve(from); ; directory = dirname(directory)) {
+    if (existsSync(join(directory, "package.json"))) return directory;
+    if (dirname(directory) === directory)
+      throw new ConfigError(`no package.json in ${from} or above it`);
+  }
+}
+
+/** Reads and validates the `"tansy"` object of `app`'s package.json. */
+export function readConfig(app: string): AppConfig {
+  const path = join(app, "package.json");
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : `${error}`;
+    throw new ConfigError(`cannot read ${path}: ${reason}`);
+  }
+  if (!isObject(manifest))
+    throw new ConfigError(`${path} must hold a JSON object`);
+  return parseConfig(manifest.tansy);
+}
+
+/** Validates one `"tansy"` value; an absent one is an empty configuration. */
+export function parseConfig(value: unknown): AppConfig {
+  if (value === undefined) return {};
+  if (!isObject(value))
+    throw new ConfigError('package.json "tansy" must be an object');
+  let config: AppConfig = {};
+  for (const [key, member] of Object.entries(value)) {
+    const name = `package.json "tansy".${key}`;
+    switch (key) {
+      case "entry":
+        config = { ...config, entry: nonEmpty(text(member, name), name) };
+        break;
+      case "title":
+        config = { ...config, title: text(member, name) };
+        break;
+      case "width":
+      case "height":
+        config = { ...config, [key]: points(member, name) };
+        break;
+      case "titlebar":
+        config = { ...config, titlebar: titlebar(text(member, name), name) };
+        break;
+      default:
+        throw new ConfigError(
+          `${name} is not a known key (entry, title, width, height, titlebar)`,
+        );
+    }
+  }
+  return config;
+}
+
+/** Combines the app's configuration with the command line, which wins. */
+export function resolveSettings(
+  app: string,
+  cwd: string,
+  config: AppConfig,
+  flags: DevFlags,
+): DevSettings {
+  const entry =
+    flags.entry === undefined
+      ? resolve(app, config.entry ?? DEFAULT_ENTRY)
+      : resolve(cwd, nonEmpty(flags.entry, "the entry argument"));
+  const overrides: Omit<AppConfig, "entry"> = {
+    ...(flags.title === undefined
+      ? {}
+      : { title: text(flags.title, "--title") }),
+    ...(flags.width === undefined
+      ? {}
+      : { width: pointsFlag(flags.width, "--width") }),
+    ...(flags.height === undefined
+      ? {}
+      : { height: pointsFlag(flags.height, "--height") }),
+    ...(flags.titlebar === undefined
+      ? {}
+      : { titlebar: titlebar(flags.titlebar, "--titlebar") }),
+  };
+  return { ...config, ...overrides, app, entry };
+}
+
+/** The arguments the runner is started with. */
+export function runnerArguments(settings: DevSettings): string[] {
+  const { title, width, height, titlebar } = settings;
+  return [
+    "--dev",
+    ...(title === undefined ? [] : ["--title", title]),
+    ...(width === undefined ? [] : ["--width", `${width}`]),
+    ...(height === undefined ? [] : ["--height", `${height}`]),
+    ...(titlebar === undefined ? [] : ["--titlebar", titlebar]),
+  ];
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A string that can be one process argument. */
+function text(value: unknown, name: string): string {
+  if (typeof value !== "string" || value.includes("\0"))
+    throw new ConfigError(`${name} must be a string without NUL characters`);
+  return value;
+}
+
+function nonEmpty(value: string, name: string): string {
+  if (value === "") throw new ConfigError(`${name} must not be empty`);
+  return value;
+}
+
+function points(value: unknown, name: string): number {
+  // The runner stores points as f32, where a tiny value is 0 and a huge one infinite.
+  const single = typeof value === "number" ? Math.fround(value) : Number.NaN;
+  if (typeof value !== "number" || !Number.isFinite(single) || single <= 0)
+    throw new ConfigError(`${name} must be a finite positive number of points`);
+  return value;
+}
+
+function pointsFlag(value: string, name: string): number {
+  return points(value.trim() === "" ? Number.NaN : Number(value), name);
+}
+
+function titlebar(value: string, name: string): string {
+  if (value === "standard" || value === "transparent") return value;
+  const height = /^transparent:(\d+(?:\.\d+)?)$/.exec(value)?.[1];
+  if (
+    height === undefined ||
+    Number(height) < TITLEBAR_HEIGHT.min ||
+    Number(height) > TITLEBAR_HEIGHT.max
+  )
+    throw new ConfigError(
+      `${name} must be standard, transparent or transparent:<points> (${TITLEBAR_HEIGHT.min} to ${TITLEBAR_HEIGHT.max})`,
+    );
+  return value;
+}
