@@ -272,14 +272,23 @@ fn controlled_requests_snap_ack_echo_and_resync_without_subscription() {
 
 #[test]
 fn controlled_requests_roll_back_duplicates_and_later_failures() {
-    for operations in [
-        vec![request(0, 0.5), request(1, 0.75)],
-        vec![request(0, 0.0), request(0, 0.0)],
-        vec![request(0, 0.5), Op::Destroy { id: id(99999) }],
+    let duplicate = Reason::SliderRevision { id: id(65536) };
+    for (operations, reason) in [
+        // A second request is a duplicate even when its revision is the one the first
+        // produced, and even when the first changed nothing.
+        (vec![request(0, 0.5), request(1, 0.75)], duplicate.clone()),
+        (vec![request(0, 0.0), request(0, 0.0)], duplicate),
+        (
+            vec![request(0, 0.5), Op::Destroy { id: id(99999) }],
+            Reason::Missing { id: id(99999) },
+        ),
     ] {
         let mut tree = slider(&json!({"value":0}));
         let before = *tree.slider_state(id(65536)).unwrap();
-        assert!(tree.apply(batch(operations)).is_err());
+        assert_eq!(
+            tree.apply(batch(operations)).unwrap_err(),
+            ApplyError::Op { op: 1, reason }
+        );
         assert_eq!(*tree.slider_state(id(65536)).unwrap(), before);
         let changes = tree.apply(batch(vec![request(0, 0.5)])).unwrap();
         assert_eq!(

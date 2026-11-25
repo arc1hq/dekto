@@ -78,7 +78,7 @@ fn fatal_shapes_and_throwing_handler() -> TestResult {
         (
             "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit(null)",
             StopReason::Decode {
-                message: ": expected object".into(),
+                message: "expected object".into(),
             },
             "decode",
         ),
@@ -119,6 +119,28 @@ fn a_decode_stop_says_where_the_batch_is_wrong() -> TestResult {
         return Err(format!("{reason:?} after {outputs:?}").into());
     };
     assert_eq!(message, "ops[0].child: expected number");
+    Ok(())
+}
+
+#[test]
+fn a_batch_without_a_version_stops_as_a_decode_error_that_names_it() -> TestResult {
+    let (outputs, reason) = manual_options(
+        options(
+            "__tansy.acknowledge({version:__tansy.startup.version});try{__tansy.commit({ops:[]})}catch(error){console.log(error instanceof TypeError,error.message)}",
+        ),
+        vec![],
+    )?;
+    let message = "version: missing required field";
+    assert_eq!(console_text(&outputs), [format!("true {message}")]);
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    let StopReason::Decode { message: actual } = reason else {
+        return Err(format!("{reason:?} after {outputs:?}").into());
+    };
+    assert_eq!(actual, message);
     Ok(())
 }
 

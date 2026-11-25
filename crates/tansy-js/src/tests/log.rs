@@ -776,6 +776,69 @@ fn selection_coalesces_sync_and_retires_both_list_channels() -> TestResult {
     Ok(())
 }
 
+/// A selectable list keeps its logical rows and its selection when it stops being
+/// windowed, so the switch retires nothing: `retire` empties all of a node's channels and
+/// would drop the selection snapshot too. The stale range still pops; JS ignores it, as
+/// it must ignore one popped between its commit and the native apply.
+#[test]
+fn a_selectable_list_that_stops_being_windowed_keeps_its_pending_selection() -> TestResult {
+    use tansy_core::{
+        Batch, ItemExtent, Kind, ListAxis, ListConfig, ListExtent, ListMetadata, Op, Patch, Props,
+        PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode, Tree,
+    };
+    let list = NodeId::new(65_536)?;
+    let extent = ItemExtent::new(40.0)?;
+    let config = |windowed| ListConfig {
+        outline: false,
+        reorder: false,
+        selection: Some(SelectionConfig {
+            mode: SelectionMode::Multiple,
+            allow_empty: true,
+            highlight: SelectionHighlight::Native,
+        }),
+        row_metadata: ListMetadata::default(),
+        windowed,
+        axis: ListAxis::Vertical,
+        extent: ListExtent::Fixed(extent),
+        overscan: None,
+    };
+    let batch = |op| Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: vec![op],
+    };
+    let mut tree = Tree::new();
+    tree.apply(batch(Op::Create {
+        id: list,
+        kind: Kind::View(Props {
+            list: Some(Box::new(config(true))),
+            ..Props::default()
+        }),
+    }))?;
+    let mut log = EventLog::new(4);
+    log.post(list_range(list.get(), 0)?)?;
+    log.post(selection_snapshot(list.get(), 1, false)?)?;
+    let changes = tree.apply(batch(Op::Patch {
+        id: list,
+        props: PropsPatch {
+            list: Some(Box::new(Patch::Set(config(false)))),
+            ..PropsPatch::default()
+        },
+    }))?;
+    assert!(tree.list_rows(list).is_some());
+    assert_eq!(changes.retired_channels, []);
+    log.retire(&changes.retired_channels);
+    assert_eq!(log.pop(), Some(list_range(list.get(), 0)?));
+    assert_eq!(log.pop(), Some(selection_snapshot(list.get(), 1, false)?));
+    assert_eq!(log.pop(), None);
+    log.post(list_range(list.get(), 0)?)?;
+    log.post(selection_snapshot(list.get(), 2, false)?)?;
+    let changes = tree.apply(batch(Op::Destroy { id: list }))?;
+    assert_eq!(changes.retired_channels, [list]);
+    assert_eq!(log.retire(&changes.retired_channels).len(), 2);
+    log.audit()?;
+    Ok(())
+}
+
 fn split_snapshot(node: u64, size: f64, active: bool) -> Result<Event, Box<dyn std::error::Error>> {
     let pane = tansy_core::SplitPaneSnapshot {
         node: NodeId::new(node + 1)?,

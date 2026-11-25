@@ -5,7 +5,9 @@ use super::{
     kind_props_mut, limit, lists::list_config, lists::metadata_len, props::split_range_valid,
     props::view_conflict,
 };
-use crate::{FIRST_NODE_ID, Kind, NodeId, Reason, Resource, Scroll};
+use crate::{
+    FIRST_NODE_ID, Kind, NodeId, Overlay, Props, Reason, Resource, Scroll, Style, ViewDeclarations,
+};
 
 impl Tree {
     /// Stores a created node's declaration in canonical form and charges its label and
@@ -250,23 +252,58 @@ pub(super) fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Resul
     Ok(())
 }
 
+/// Every style a node declares: its base style and each nonempty overlay. The patterns
+/// name every field, so an overlay added later does not compile until it is placed here.
+fn declared_styles(props: &Props) -> impl Iterator<Item = &Style> {
+    let Props {
+        style,
+        hover_style,
+        focus_style,
+        pressed_style,
+        press: _,
+        context_menu: _,
+        selectable: _,
+        focusable: _,
+        hidden: _,
+        scroll: _,
+        list: _,
+        accessibility: _,
+        view,
+        focus_group: _,
+    } = props;
+    let ViewDeclarations {
+        drop_style,
+        selected_style,
+        inactive_style,
+        window_drag: _,
+        number_of_lines: _,
+        ellipsize_mode: _,
+        layer: _,
+        drop: _,
+        split: _,
+        split_pane: _,
+        outline_row: _,
+        table: _,
+        table_cell: _,
+        chevron: _,
+        focus_entry: _,
+    } = &**view;
+    let overlays = [
+        hover_style,
+        focus_style,
+        pressed_style,
+        drop_style,
+        selected_style,
+        inactive_style,
+    ];
+    std::iter::once(&**style).chain(overlays.into_iter().filter_map(Overlay::style))
+}
+
 pub(super) fn validate_image(id: NodeId, image: &crate::ImageProps) -> Result<(), Reason> {
     let props = &image.props;
     if props.scroll != Scroll::None
         || props.list.is_some()
-        || props.style.padding.is_some()
-        || props
-            .hover_style
-            .style()
-            .is_some_and(|style| style.padding.is_some())
-        || props
-            .focus_style
-            .style()
-            .is_some_and(|style| style.padding.is_some())
-        || props
-            .pressed_style
-            .style()
-            .is_some_and(|style| style.padding.is_some())
+        || declared_styles(props).any(|style| style.padding.is_some())
     {
         return Err(Reason::Kind { id });
     }

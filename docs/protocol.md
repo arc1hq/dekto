@@ -1176,6 +1176,9 @@ the list, a reset of its logical rows declaration and a reset of its selection
 (removing `selection` or changing `mode`) include the list in
 `ChangeSet::retired_channels`; `Handle::retire` drops its pending events on both
 channels.
+A selectable list that only stops or starts being windowed keeps its logical rows and its
+selection, so it is not included: retiring it would also drop its pending
+`selection_change`. JS ignores a pending `list_range` of a list that is no longer windowed.
 JS dispatches a request to the windowed List at continuous priority, also while the
 list or an ancestor is hidden (including a hidden React Activity), so a request posted
 just before hiding remains usable. An identical or stale request produces no batch, so
@@ -2571,10 +2574,10 @@ Image (v11) is a leaf accepted by Root and View. It accepts no children; Text, R
 TextInput cannot parent it. It shares the common props the props table in
 [Identities and content](#identities-and-content) marks for Image. All common defaults
 match View, including `focusable: false`. Scroll and list are View-only and fail Image
-decoding. Any padding field in Image's base style or its `hover_style`, `focus_style` or
-`pressed_style` (even zero padding) is an apply `kind` error (`validate_image`). Core does
-not check `inactive_style` padding; JS rejects it. Use a wrapper View for padding. A
-patch changing scroll/list or input-only fields on an Image is also a `kind` error.
+decoding. Any padding field in Image's base style or any of its overlays (even zero
+padding) is an apply `kind` error on create and on patch (`validate_image`); JS rejects it
+too. Use a wrapper View for padding. A patch changing scroll/list or input-only fields on
+an Image is also a `kind` error.
 Image-only patches on any other kind are `kind` errors; explicit `keep` is harmless.
 
 `source` is required on creation. Its exact shape is `{request, value}`. Request

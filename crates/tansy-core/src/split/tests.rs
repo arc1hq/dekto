@@ -1,9 +1,6 @@
-// These tests decode the serde wire format. The feature gate is an inner attribute so the
-// `mod` line stays a bare `#[cfg(test)]`, which is what clippy treats as test code.
-#![cfg(feature = "serde")]
-
 use super::*;
 
+#[cfg(feature = "serde")]
 #[test]
 fn empty_declarations_decode_to_defaults_and_serialize_every_field()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -22,6 +19,7 @@ fn empty_declarations_decode_to_defaults_and_serialize_every_field()
     Ok(())
 }
 
+#[cfg(feature = "serde")]
 #[test]
 fn drag_and_inset_decode_strictly() -> Result<(), Box<dyn std::error::Error>> {
     let split: Split = serde_json::from_str(r#"{"drag":"last","divider_inset":6}"#)?;
@@ -111,6 +109,7 @@ fn change_counts_and_payload_are_bounded() -> Result<(), ValueError> {
     Ok(())
 }
 
+#[cfg(feature = "serde")]
 #[test]
 fn oversized_pane_arrays_fail_while_decoding() {
     let pane = serde_json::json!({"node":65537,"size":1.0,"collapsed":false});

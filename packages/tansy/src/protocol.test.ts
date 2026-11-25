@@ -94,6 +94,17 @@ describe("shared decode outcomes", () => {
     ).toBe(false));
 });
 
+// The fixture loader adds the version, so no fixture can hold a batch without one.
+test("a batch without a version is an invalid version", () => {
+  expect(isBatch({ version: PROTOCOL_VERSION, ops: [] })).toBe(true);
+  for (const batch of [{ ops: [] }, { version: undefined, ops: [] }]) {
+    expect(isBatch(batch)).toBe(false);
+    expect(batchSchema.safeParse(batch).error?.issues).toMatchObject([
+      { code: "invalid_type", expected: "number", path: ["version"] },
+    ]);
+  }
+});
+
 test("rejects undefined optional style", () => {
   expect(
     isBatch({

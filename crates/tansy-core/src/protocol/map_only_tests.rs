@@ -58,6 +58,16 @@ fn struct_shaped_values_require_maps() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// The fixture loaders add the version, so no fixture can hold a batch without one.
+#[test]
+fn a_batch_without_a_version_does_not_decode() -> Result<(), Box<dyn std::error::Error>> {
+    let stated = json!({"version": crate::PROTOCOL_VERSION, "ops": []});
+    serde_json::from_value::<super::Batch>(stated)?;
+    let error = serde_json::from_value::<super::Batch>(json!({"ops": []})).unwrap_err();
+    assert_eq!(error.to_string(), "missing field `version`");
+    Ok(())
+}
+
 // Decodes each case with core serde; a valid value must also survive a round trip.
 fn decodes<T>(value: &Value, accept: impl Fn(&T) -> bool) -> bool
 where

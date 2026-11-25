@@ -268,3 +268,101 @@ fn destroyed_image_retires_its_latest_channel() {
         .unwrap();
     assert!(changes.retired_channels.is_empty());
 }
+
+/// The props of a node that declares `style` as its overlay `name` and nothing else.
+fn overlay_props(name: &str, style: Overlay) -> Props {
+    let mut props = Props::default();
+    match name {
+        "hover_style" => props.hover_style = style,
+        "focus_style" => props.focus_style = style,
+        "pressed_style" => props.pressed_style = style,
+        "inactive_style" => props.inactive_style = style,
+        "selected_style" => props.selected_style = style,
+        "drop_style" => props.drop_style = style,
+        other => unreachable!("{other}"),
+    }
+    props
+}
+
+/// The patch that replaces the overlay `name` with `style`.
+fn overlay_patch(name: &str, style: Overlay) -> PropsPatch {
+    let mut props = PropsPatch::default();
+    let update = Patch::Set(style);
+    match name {
+        "hover_style" => props.hover_style = update,
+        "focus_style" => props.focus_style = update,
+        "pressed_style" => props.pressed_style = update,
+        "inactive_style" => props.inactive_style = update,
+        "selected_style" => props.selected_style = update,
+        "drop_style" => props.drop_style = update,
+        other => unreachable!("{other}"),
+    }
+    props
+}
+
+/// Checks that an Image whose overlay `name` is `style` is created, or patched to it,
+/// exactly when `accepted`; otherwise each is a `kind` error that changes nothing.
+fn check_overlay(name: &str, style: &Style, accepted: bool) {
+    let outcome = if accepted {
+        Ok(())
+    } else {
+        Err(ApplyError::Op {
+            op: 0,
+            reason: Reason::Kind { id: id(65536) },
+        })
+    };
+    let plain = create(ImageSource::Bundle("a".into()), 65536);
+    let mut declared = plain.clone();
+    let Op::Create {
+        kind: Kind::Image(image),
+        ..
+    } = &mut declared
+    else {
+        unreachable!("create builds an Image")
+    };
+    image.props = overlay_props(name, Overlay::new(style.clone()));
+    let mut tree = Tree::new();
+    let before = tree.clone();
+    let result = tree.apply(batch(vec![declared]));
+    assert_eq!(result.map(drop), outcome, "{name} on create");
+    assert_eq!(tree == before, !accepted, "{name} on create");
+
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![plain])).unwrap();
+    let before = tree.clone();
+    let result = tree.apply(batch(vec![Op::Patch {
+        id: id(65536),
+        props: overlay_patch(name, Overlay::new(style.clone())),
+    }]));
+    assert_eq!(result.map(drop), outcome, "{name} on patch");
+    assert_eq!(tree == before, !accepted, "{name} on patch");
+}
+
+#[test]
+fn no_overlay_of_an_image_may_set_padding() {
+    let padded = |padding: f64| Style {
+        padding: Some(Edges::from([NonNegative::new(padding).unwrap(); 4])),
+        ..Style::default()
+    };
+    let translucent = Style {
+        opacity: Some(Opacity::new(0.5).unwrap()),
+        ..Style::default()
+    };
+    for name in [
+        "hover_style",
+        "focus_style",
+        "pressed_style",
+        "inactive_style",
+    ] {
+        // Zero padding is padding, as in the base style.
+        for padding in [0.0, 4.0] {
+            check_overlay(name, &padded(padding), false);
+        }
+        check_overlay(name, &translucent, true);
+    }
+    // Image declares neither of these, with or without padding.
+    for name in ["selected_style", "drop_style"] {
+        check_overlay(name, &padded(4.0), false);
+        check_overlay(name, &translucent, false);
+    }
+}

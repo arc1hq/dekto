@@ -240,7 +240,10 @@ impl std::fmt::Display for DecodeError {
                 Segment::Index(index) => write!(formatter, "[{index}]")?,
             }
         }
-        write!(formatter, ": {}", self.reason)
+        if !self.path.is_empty() {
+            formatter.write_str(": ")?;
+        }
+        write!(formatter, "{}", self.reason)
     }
 }
 
@@ -302,6 +305,18 @@ macro_rules! keys {
                     ),
                     $($name: persistent_key(ctx, stringify!($name))?,)+
                 })
+            }
+
+            /// The wire name of an interned key, for an error path. Compares every key,
+            /// and runs no engine code: an exception may be pending.
+            #[cold]
+            fn name(&self, key: &Persistent<Atom<'static>>) -> &'static str {
+                $(
+                    if self.$name == *key {
+                        return stringify!($name);
+                    }
+                )+
+                unreachable!("decoders read interned keys only")
             }
         }
     };
@@ -750,15 +765,35 @@ fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
 }
 
 impl Decoder<'_> {
-    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
+    /// Reads `key` of `object`. A read that throws already names the key, so callers name
+    /// the key only of what they decode from the value.
     fn get<'js>(
         &self,
         object: &Object<'js>,
         key: &Persistent<Atom<'static>>,
     ) -> Result<Value<'js>, DecodeError> {
-        object
-            .get(key.clone().restore(object.ctx()).map_err(engine)?)
-            .map_err(engine)
+        key.clone()
+            .restore(object.ctx())
+            .and_then(|atom| object.get(atom))
+            .map_err(|error| self.unread(key, error))
+    }
+
+    /// The error of a read that threw, at the key it read.
+    #[cold]
+    fn unread(&self, key: &Persistent<Atom<'static>>, error: rquickjs::Error) -> DecodeError {
+        let mut error = engine(error);
+        error.path.push(Segment::Field(self.keys.name(key)));
+        error
+    }
+
+    /// Reads one element of `array`, below its checked length. Like `get`, a read that
+    /// throws already names the element.
+    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
+    fn element<'js>(&self, array: &Object<'js>, index: usize) -> Result<Value<'js>, DecodeError> {
+        u32::try_from(index)
+            .map_err(|_| fail(Reason::Integer))
+            .and_then(|position| array.get(position).map_err(engine))
+            .index(index)
     }
 
     fn scan<'js>(
@@ -829,6 +864,12 @@ impl Decoder<'_> {
         Ok(object)
     }
 
+    fn array_length(&self, array: &Object<'_>) -> Result<usize, DecodeError> {
+        integer(self.get(array, &self.keys.length)?)
+            .and_then(|length| usize::try_from(length).map_err(|_| fail(Reason::Integer)))
+            .field("length")
+    }
+
     fn array<'js>(
         &self,
         value: Value<'js>,
@@ -840,10 +881,7 @@ impl Decoder<'_> {
         let object = value
             .into_object()
             .ok_or_else(|| fail(Reason::Type("array")))?;
-        let length = usize::try_from(integer(
-            self.get(&object, &self.keys.length).field("length")?,
-        )?)
-        .map_err(|_| fail(Reason::Integer))?;
+        let length = self.array_length(&object)?;
         if length > cap {
             return Err(fail(Reason::Budget(Budget::ArrayEntries)));
         }
@@ -868,9 +906,9 @@ impl Decoder<'_> {
 
     fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
         let object = object(value)?;
-        let tag_value = self.get(&object, &self.keys.op).field("op")?;
+        let tag_value = self.get(&object, &self.keys.op)?;
         if !tag_value.is_string() {
-            return Err(fail(Reason::Type("string")));
+            return Err(fail(Reason::Type("string"))).field("op");
         }
         let tag = Persistent::save(
             object.ctx(),
@@ -881,9 +919,9 @@ impl Decoder<'_> {
                 let object =
                     self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
                 Ok(Op::Create {
-                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
                     kind: self
-                        .kind(self.get(&object, &self.keys.kind).field("kind")?)
+                        .kind(self.get(&object, &self.keys.kind)?)
                         .field("kind")?,
                 })
             }
@@ -891,9 +929,9 @@ impl Decoder<'_> {
                 let object =
                     self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
                 Ok(Op::Patch {
-                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
                     props: self
-                        .props_patch(self.get(&object, &self.keys.props).field("props")?)
+                        .props_patch(self.get(&object, &self.keys.props)?)
                         .field("props")?,
                 })
             }
@@ -901,9 +939,9 @@ impl Decoder<'_> {
                 let object =
                     self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
                 Ok(Op::Text {
-                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
                     text: self
-                        .raw(self.get(&object, &self.keys.text).field("text")?)
+                        .raw(self.get(&object, &self.keys.text)?)
                         .field("text")?,
                 })
             }
@@ -913,10 +951,8 @@ impl Decoder<'_> {
                     &[&self.keys.op, &self.keys.parent, &self.keys.child],
                 )?;
                 Ok(Op::Append {
-                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
-                        .field("parent")?,
-                    child: id(self.get(&object, &self.keys.child).field("child")?)
-                        .field("child")?,
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
                 })
             }
             tag if tag == self.keys.insert => {
@@ -930,12 +966,9 @@ impl Decoder<'_> {
                     ],
                 )?;
                 Ok(Op::Insert {
-                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
-                        .field("parent")?,
-                    child: id(self.get(&object, &self.keys.child).field("child")?)
-                        .field("child")?,
-                    before: id(self.get(&object, &self.keys.before).field("before")?)
-                        .field("before")?,
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                    before: id(self.get(&object, &self.keys.before)?).field("before")?,
                 })
             }
             tag if tag == self.keys.remove => {
@@ -944,16 +977,14 @@ impl Decoder<'_> {
                     &[&self.keys.op, &self.keys.parent, &self.keys.child],
                 )?;
                 Ok(Op::Remove {
-                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
-                        .field("parent")?,
-                    child: id(self.get(&object, &self.keys.child).field("child")?)
-                        .field("child")?,
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
                 })
             }
             tag if tag == self.keys.destroy => {
                 let object = self.fields_object(object, &[&self.keys.op, &self.keys.id])?;
                 Ok(Op::Destroy {
-                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
                 })
             }
             tag if tag == self.keys.menu_bar => self.menu_bar(object),
@@ -980,79 +1011,88 @@ impl Decoder<'_> {
             ],
         )?;
         Ok(Op::Window {
-            root: id(self.get(&object, &self.keys.root)?)?,
+            root: id(self.get(&object, &self.keys.root)?).field("root")?,
             title: {
                 let title = self.get(&object, &self.keys.title)?;
                 if title.is_null() {
                     None
                 } else {
-                    Some(text(title, tansy_core::MAX_WINDOW_TITLE_BYTES)?)
+                    Some(text(title, tansy_core::MAX_WINDOW_TITLE_BYTES).field("title")?)
                 }
             },
-            edited: boolean(self.get(&object, &self.keys.edited)?)?,
+            edited: boolean(self.get(&object, &self.keys.edited)?).field("edited")?,
         })
     }
 
     fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        use tansy_core::{MAX_MENUS, Menu, MenuBar, StandardMenu};
-
-        scan_list! { menu_bar { standard, label, items } }
-
         let object =
             self.fields_object(object, &[&self.keys.op, &self.keys.root, &self.keys.menu])?;
-        let root = id(self.get(&object, &self.keys.root)?)?;
+        let root = id(self.get(&object, &self.keys.root)?).field("root")?;
         let menu = self.get(&object, &self.keys.menu)?;
-        if menu.is_null() {
-            return Ok(Op::MenuBar { root, menu: None });
-        }
-        let menu = self.fields(menu, &[&self.keys.app_items, &self.keys.menus])?;
+        let menu = if menu.is_null() {
+            None
+        } else {
+            Some(Box::new(self.menus(menu).field("menu")?))
+        };
+        Ok(Op::MenuBar { root, menu })
+    }
+
+    fn menus(&self, value: Value<'_>) -> Result<tansy_core::MenuBar, DecodeError> {
+        let menu = self.fields(value, &[&self.keys.app_items, &self.keys.menus])?;
         let mut count = 0;
         let mut label_bytes = 0;
-        let app_items = self.menu_items(
-            self.get(&menu, &self.keys.app_items)?,
-            1,
-            &mut count,
-            &mut label_bytes,
-        )?;
-        let (menus, length) = self.array(self.get(&menu, &self.keys.menus)?, MAX_MENUS)?;
+        let app_items = self
+            .menu_items(
+                self.get(&menu, &self.keys.app_items)?,
+                1,
+                &mut count,
+                &mut label_bytes,
+            )
+            .field("app_items")?;
+        let (menus, length) = self
+            .array(self.get(&menu, &self.keys.menus)?, tansy_core::MAX_MENUS)
+            .field("menus")?;
         let mut decoded = Vec::with_capacity(length);
         for index in 0..length {
-            let value: Value<'_> = menus
-                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
-                .map_err(engine)?;
-            let (object, present) = self.scan(value, &menu_bar::keys(self.keys))?;
-            decoded.push(if present == menu_bar::standard {
-                let standard = text(self.get(&object, &self.keys.standard)?, 16)?;
-                Menu::Standard {
-                    standard: match standard.as_str() {
-                        "edit" => StandardMenu::Edit,
-                        "window" => StandardMenu::Window,
-                        _ => return Err(fail(Reason::UnknownVariant)),
-                    },
-                }
-            } else if present == menu_bar::label.union(menu_bar::items) {
-                Menu::Custom {
-                    label: menu_label(self.get(&object, &self.keys.label)?, &mut label_bytes)?,
-                    items: self.menu_items(
-                        self.get(&object, &self.keys.items)?,
-                        1,
-                        &mut count,
-                        &mut label_bytes,
-                    )?,
-                }
-            } else {
-                return Err(fail(Reason::VariantCount));
-            });
+            decoded.push(
+                self.element(&menus, index)
+                    .and_then(|value| self.menu(value, &mut count, &mut label_bytes).index(index))
+                    .field("menus")?,
+            );
         }
-        let menu = MenuBar {
+        let menu = tansy_core::MenuBar {
             app_items,
             menus: decoded,
         };
         menu.validate().map_err(|error| fail(Reason::Menu(error)))?;
-        Ok(Op::MenuBar {
-            root,
-            menu: Some(Box::new(menu)),
-        })
+        Ok(menu)
+    }
+
+    fn menu(
+        &self,
+        value: Value<'_>,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<tansy_core::Menu, DecodeError> {
+        scan_list! { menu_bar { standard, label, items } }
+
+        let (object, present) = self.scan(value, &menu_bar::keys(self.keys))?;
+        if present == menu_bar::standard {
+            Ok(tansy_core::Menu::Standard {
+                standard: standard_menu(self.get(&object, &self.keys.standard)?)
+                    .field("standard")?,
+            })
+        } else if present == menu_bar::label.union(menu_bar::items) {
+            Ok(tansy_core::Menu::Custom {
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                items: self
+                    .menu_items(self.get(&object, &self.keys.items)?, 1, count, label_bytes)
+                    .field("items")?,
+            })
+        } else {
+            Err(fail(Reason::VariantCount))
+        }
     }
 
     fn menu_items(
@@ -1062,7 +1102,32 @@ impl Decoder<'_> {
         count: &mut usize,
         label_bytes: &mut usize,
     ) -> Result<Vec<tansy_core::MenuItem>, DecodeError> {
-        use tansy_core::{MAX_MENU_DEPTH, MAX_MENU_ITEMS, MenuBarError, MenuItem, MenuRole};
+        use tansy_core::{MAX_MENU_DEPTH, MAX_MENU_ITEMS, MenuBarError};
+
+        if depth > MAX_MENU_DEPTH {
+            return Err(fail(Reason::Menu(MenuBarError::Depth)));
+        }
+        let (array, length) = self.array(value, MAX_MENU_ITEMS.saturating_sub(*count))?;
+        *count += length;
+        let mut items = Vec::with_capacity(length);
+        for index in 0..length {
+            let value = self.element(&array, index)?;
+            items.push(
+                self.menu_item(value, depth, count, label_bytes)
+                    .index(index)?,
+            );
+        }
+        Ok(items)
+    }
+
+    fn menu_item(
+        &self,
+        value: Value<'_>,
+        depth: usize,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<tansy_core::MenuItem, DecodeError> {
+        use tansy_core::MenuItem;
 
         scan_list! {
             menu_items {
@@ -1084,100 +1149,67 @@ impl Decoder<'_> {
             .union(menu_items::shortcut)
             .union(menu_items::checked)
             .union(menu_items::disabled);
-        if depth > MAX_MENU_DEPTH {
-            return Err(fail(Reason::Menu(MenuBarError::Depth)));
-        }
-        let (array, length) = self.array(value, MAX_MENU_ITEMS.saturating_sub(*count))?;
-        *count += length;
-        let mut items = Vec::with_capacity(length);
-        for index in 0..length {
-            let value: Value<'_> = array
-                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
-                .map_err(engine)?;
-            let (object, present) = self.scan(value, &menu_items::keys(self.keys))?;
-            let decoded = if present == menu_items::role {
-                let role = text(self.get(&object, &self.keys.role)?, 16)?;
-                MenuItem::Role {
-                    role: match role.as_str() {
-                        "about" => MenuRole::About,
-                        "hide" => MenuRole::Hide,
-                        "hideOthers" => MenuRole::HideOthers,
-                        "showAll" => MenuRole::ShowAll,
-                        "quit" => MenuRole::Quit,
-                        "undo" => MenuRole::Undo,
-                        "redo" => MenuRole::Redo,
-                        "cut" => MenuRole::Cut,
-                        "copy" => MenuRole::Copy,
-                        "paste" => MenuRole::Paste,
-                        "selectAll" => MenuRole::SelectAll,
-                        "minimize" => MenuRole::Minimize,
-                        "zoom" => MenuRole::Zoom,
-                        "close" => MenuRole::Close,
-                        "services" => MenuRole::Services,
-                        _ => return Err(fail(Reason::UnknownVariant)),
-                    },
-                }
-            } else if present == menu_items::separator {
-                if !boolean(self.get(&object, &self.keys.separator)?)? {
-                    return Err(fail(Reason::UnknownVariant));
-                }
-                MenuItem::Separator {
-                    separator: tansy_core::MenuSeparator,
-                }
-            } else if present == menu_items::label.union(menu_items::items) {
-                MenuItem::Submenu {
-                    label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
-                    items: self.menu_items(
+        let (object, present) = self.scan(value, &menu_items::keys(self.keys))?;
+        if present == menu_items::role {
+            Ok(MenuItem::Role {
+                role: menu_role(self.get(&object, &self.keys.role)?).field("role")?,
+            })
+        } else if present == menu_items::separator {
+            true_only(self.get(&object, &self.keys.separator)?).field("separator")?;
+            Ok(MenuItem::Separator {
+                separator: tansy_core::MenuSeparator,
+            })
+        } else if present == menu_items::label.union(menu_items::items) {
+            Ok(MenuItem::Submenu {
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                items: self
+                    .menu_items(
                         self.get(&object, &self.keys.items)?,
                         depth + 1,
                         count,
                         label_bytes,
-                    )?,
-                }
-            } else if present.has_all(COMMAND_REQUIRED) && present.only(COMMAND) {
-                MenuItem::Command {
-                    item: tansy_core::MenuItemToken::new(integer(
-                        self.get(&object, &self.keys.item)?,
-                    )?)
-                    .map_err(|error| fail(error.into()))?,
-                    label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
-                    shortcut: if present.has(menu_items::shortcut) {
-                        Some(self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)?)
-                    } else {
-                        None
-                    },
-                    checked: present.has(menu_items::checked)
-                        && boolean(self.get(&object, &self.keys.checked)?)?,
-                    disabled: present.has(menu_items::disabled)
-                        && boolean(self.get(&object, &self.keys.disabled)?)?,
-                }
-            } else {
-                return Err(fail(Reason::VariantCount));
-            };
-            items.push(decoded);
+                    )
+                    .field("items")?,
+            })
+        } else if present.has_all(COMMAND_REQUIRED) && present.only(COMMAND) {
+            Ok(MenuItem::Command {
+                item: menu_item_token(self.get(&object, &self.keys.item)?).field("item")?,
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                shortcut: if present.has(menu_items::shortcut) {
+                    Some(
+                        self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)
+                            .field("shortcut")?,
+                    )
+                } else {
+                    None
+                },
+                checked: present.has(menu_items::checked)
+                    && boolean(self.get(&object, &self.keys.checked)?).field("checked")?,
+                disabled: present.has(menu_items::disabled)
+                    && boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?,
+            })
+        } else {
+            Err(fail(Reason::VariantCount))
         }
-        Ok(items)
     }
 
     fn menu_shortcut(&self, value: Value<'_>) -> Result<tansy_core::MenuShortcut, DecodeError> {
-        use tansy_core::{MenuModifier, MenuShortcut};
         let object = self.fields(value, &[&self.keys.key, &self.keys.mods])?;
-        let key = text(self.get(&object, &self.keys.key)?, 16)?;
-        let (array, length) = self.array(self.get(&object, &self.keys.mods)?, 4)?;
+        let key = text(self.get(&object, &self.keys.key)?, 16).field("key")?;
+        let (array, length) = self
+            .array(self.get(&object, &self.keys.mods)?, 4)
+            .field("mods")?;
         let mut mods = Vec::with_capacity(length);
         for index in 0..length {
-            let value: Value<'_> = array
-                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
-                .map_err(engine)?;
-            mods.push(match text(value, 8)?.as_str() {
-                "cmd" => MenuModifier::Cmd,
-                "ctrl" => MenuModifier::Ctrl,
-                "alt" => MenuModifier::Alt,
-                "shift" => MenuModifier::Shift,
-                _ => return Err(fail(Reason::UnknownVariant)),
-            });
+            mods.push(
+                self.element(&array, index)
+                    .and_then(|value| menu_modifier(value).index(index))
+                    .field("mods")?,
+            );
         }
-        Ok(MenuShortcut { key, mods })
+        Ok(tansy_core::MenuShortcut { key, mods })
     }
 
     /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
@@ -1191,7 +1223,7 @@ impl Decoder<'_> {
             .union(scroll_list::end);
         const VIEW: Presence = scroll_list::view_position.union(scroll_list::view_offset);
         let (object, present) = self.scan_object(object, &scroll_list::keys(self.keys))?;
-        let target_id = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
+        let target_id = id(self.get(&object, &self.keys.id)?).field("id")?;
         let targets = present.intersection(TARGETS);
         if targets.count() != 1 || (targets != scroll_list::index && present.has(VIEW)) {
             return Err(fail(Reason::VariantCount));
@@ -1262,17 +1294,11 @@ impl Decoder<'_> {
             .field("mounted")?;
         let mut mounted = Vec::with_capacity(length);
         for index in 0..length {
-            let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
-            let run = self.fields(
-                array.get(index).map_err(engine)?,
-                &[&self.keys.start, &self.keys.count],
-            )?;
-            let start = list_integer(self.get(&run, &self.keys.start)?).field("start")?;
-            let count = list_integer(self.get(&run, &self.keys.count)?).field("count")?;
-            if count == 0 {
-                return Err(fail(Reason::Range(ValueError::ListRows)));
-            }
-            mounted.push(tansy_core::ListRun { start, count });
+            mounted.push(
+                self.element(&array, index)
+                    .and_then(|value| self.list_run(value).index(index))
+                    .field("mounted")?,
+            );
         }
         let mut splices = Vec::new();
         if present.has(list_rows::splices) {
@@ -1287,16 +1313,11 @@ impl Decoder<'_> {
             }
             splices.reserve(length);
             for index in 0..length {
-                let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
-                let splice = self.fields(
-                    array.get(index).map_err(engine)?,
-                    &[&self.keys.at, &self.keys.remove, &self.keys.insert],
-                )?;
-                splices.push(tansy_core::ListSplice {
-                    at: list_integer(self.get(&splice, &self.keys.at)?).field("at")?,
-                    remove: list_integer(self.get(&splice, &self.keys.remove)?).field("remove")?,
-                    insert: list_integer(self.get(&splice, &self.keys.insert)?).field("insert")?,
-                });
+                splices.push(
+                    self.element(&array, index)
+                        .and_then(|value| self.list_splice(value).index(index))
+                        .field("splices")?,
+                );
             }
         }
         tansy_core::ListRowsRequest::new(
@@ -1310,6 +1331,28 @@ impl Decoder<'_> {
         .map_err(|error| fail(error.into()))
     }
 
+    fn list_run(&self, value: Value<'_>) -> Result<tansy_core::ListRun, DecodeError> {
+        let run = self.fields(value, &[&self.keys.start, &self.keys.count])?;
+        let start = list_integer(self.get(&run, &self.keys.start)?).field("start")?;
+        let count = list_integer(self.get(&run, &self.keys.count)?).field("count")?;
+        if count == 0 {
+            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
+        }
+        Ok(tansy_core::ListRun { start, count })
+    }
+
+    fn list_splice(&self, value: Value<'_>) -> Result<tansy_core::ListSplice, DecodeError> {
+        let splice = self.fields(
+            value,
+            &[&self.keys.at, &self.keys.remove, &self.keys.insert],
+        )?;
+        Ok(tansy_core::ListSplice {
+            at: list_integer(self.get(&splice, &self.keys.at)?).field("at")?,
+            remove: list_integer(self.get(&splice, &self.keys.remove)?).field("remove")?,
+            insert: list_integer(self.get(&splice, &self.keys.insert)?).field("insert")?,
+        })
+    }
+
     fn selection_config(
         &self,
         value: Value<'_>,
@@ -1317,22 +1360,14 @@ impl Decoder<'_> {
         scan_list! { selection_config { mode, allow_empty, highlight } }
 
         let (object, present) = self.scan(value, &selection_config::keys(self.keys))?;
-        let mode = match text(self.get(&object, &self.keys.mode)?, 32)?.as_str() {
-            "single" => tansy_core::SelectionMode::Single,
-            "multiple" => tansy_core::SelectionMode::Multiple,
-            _ => return Err(fail(Reason::UnknownVariant)),
-        };
+        let mode = selection_mode(self.get(&object, &self.keys.mode)?).field("mode")?;
         let allow_empty = if present.has(selection_config::allow_empty) {
-            boolean(self.get(&object, &self.keys.allow_empty)?)?
+            boolean(self.get(&object, &self.keys.allow_empty)?).field("allow_empty")?
         } else {
             true
         };
         let highlight = if present.has(selection_config::highlight) {
-            match text(self.get(&object, &self.keys.highlight)?, 32)?.as_str() {
-                "native" => tansy_core::SelectionHighlight::Native,
-                "none" => tansy_core::SelectionHighlight::None,
-                _ => return Err(fail(Reason::UnknownVariant)),
-            }
+            selection_highlight(self.get(&object, &self.keys.highlight)?).field("highlight")?
         } else {
             tansy_core::SelectionHighlight::Native
         };
@@ -1359,26 +1394,20 @@ impl Decoder<'_> {
         let mut ranges = Vec::with_capacity(length);
         let mut previous_end = None;
         for index in 0..length {
-            let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
-            let range = self.fields(
-                array.get(index).map_err(engine)?,
-                &[&self.keys.start, &self.keys.count],
-            )?;
-            let start = list_integer(self.get(&range, &self.keys.start)?)?;
-            let count = list_integer(self.get(&range, &self.keys.count)?)?;
-            if count == 0 || previous_end.is_some_and(|end| u64::from(start) <= end) {
-                return Err(fail(Reason::Range(ValueError::ListSelection)));
-            }
-            previous_end = Some(u64::from(start) + u64::from(count));
-            ranges.push(tansy_core::SelectionRange { start, count });
+            let range = self
+                .element(&array, index)
+                .and_then(|value| self.selection_range(value, previous_end).index(index))
+                .field("ranges")?;
+            previous_end = Some(u64::from(range.start) + u64::from(range.count));
+            ranges.push(range);
         }
         let anchor = if present.has(list_selection::anchor) {
-            Some(list_integer(self.get(&object, &self.keys.anchor)?)?)
+            Some(list_integer(self.get(&object, &self.keys.anchor)?).field("anchor")?)
         } else {
             None
         };
         let cursor = if present.has(list_selection::cursor) {
-            Some(list_integer(self.get(&object, &self.keys.cursor)?)?)
+            Some(list_integer(self.get(&object, &self.keys.cursor)?).field("cursor")?)
         } else {
             None
         };
@@ -1391,6 +1420,22 @@ impl Decoder<'_> {
         )
         .map(|request| Op::SetListSelection(Box::new(request)))
         .map_err(|error| fail(error.into()))
+    }
+
+    /// Decodes a range that must leave a gap after `previous_end`, the end of the range
+    /// before it.
+    fn selection_range(
+        &self,
+        value: Value<'_>,
+        previous_end: Option<u64>,
+    ) -> Result<tansy_core::SelectionRange, DecodeError> {
+        let range = self.fields(value, &[&self.keys.start, &self.keys.count])?;
+        let start = list_integer(self.get(&range, &self.keys.start)?).field("start")?;
+        let count = list_integer(self.get(&range, &self.keys.count)?).field("count")?;
+        if count == 0 || previous_end.is_some_and(|end| u64::from(start) <= end) {
+            return Err(fail(Reason::Range(ValueError::ListSelection)));
+        }
+        Ok(tansy_core::SelectionRange { start, count })
     }
 
     fn split_pane_request(&self, object: Object<'_>) -> Result<Op, DecodeError> {
@@ -1554,15 +1599,12 @@ impl Decoder<'_> {
         };
         required(input_state::id, "id")?;
         required(input_state::expected_revision, "expected_revision")?;
-        let target = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
-        let expected_revision = integer(
-            self.get(&object, &self.keys.expected_revision)
-                .field("expected_revision")?,
-        )
-        .field("expected_revision")?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let expected_revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
         let text = if present.has(input_state::text) {
             Some(
-                self.raw(self.get(&object, &self.keys.text).field("text")?)
+                self.raw(self.get(&object, &self.keys.text)?)
                     .field("text")?,
             )
         } else {
@@ -1570,7 +1612,7 @@ impl Decoder<'_> {
         };
         let selection = if present.has(input_state::selection) {
             Some(
-                self.text_selection(self.get(&object, &self.keys.selection).field("selection")?)
+                self.text_selection(self.get(&object, &self.keys.selection)?)
                     .field("selection")?,
             )
         } else {
@@ -1589,9 +1631,8 @@ impl Decoder<'_> {
                 .map_err(|_| fail(Reason::Integer))
         };
         Ok(TextSelection {
-            anchor: offset(self.get(&object, &self.keys.anchor).field("anchor")?)
-                .field("anchor")?,
-            head: offset(self.get(&object, &self.keys.head).field("head")?).field("head")?,
+            anchor: offset(self.get(&object, &self.keys.anchor)?).field("anchor")?,
+            head: offset(self.get(&object, &self.keys.head)?).field("head")?,
         })
     }
 
@@ -1628,29 +1669,19 @@ impl Decoder<'_> {
                 .map(|image| Kind::Image(Box::new(image)))
                 .field("image"),
             kind::view => Ok(Kind::View(
-                self.props(
-                    self.get(&object, &self.keys.view).field("view")?,
-                    Scrollable::Yes,
-                )
-                .field("view")?,
+                self.props(self.get(&object, &self.keys.view)?, Scrollable::Yes)
+                    .field("view")?,
             )),
             kind::text => Ok(Kind::Text(
-                self.props(
-                    self.get(&object, &self.keys.text).field("text")?,
-                    Scrollable::No,
-                )
-                .field("text")?,
+                self.props(self.get(&object, &self.keys.text)?, Scrollable::No)
+                    .field("text")?,
             )),
             kind::text_input => self
-                .input(
-                    self.get(&object, &self.keys.text_input)
-                        .field("text_input")?,
-                )
+                .input(self.get(&object, &self.keys.text_input)?)
                 .map(|input| Kind::TextInput(Box::new(input)))
                 .field("text_input"),
             kind::raw => Ok(Kind::Raw(
-                self.raw(self.get(&object, &self.keys.raw).field("raw")?)
-                    .field("raw")?,
+                self.raw(self.get(&object, &self.keys.raw)?).field("raw")?,
             )),
             _ => Err(fail(Reason::VariantCount)),
         }?;
@@ -1705,11 +1736,8 @@ impl Decoder<'_> {
         let mut props = self.common_props(&object, present, scrollable, false)?;
         props.accessibility = self.declaration(&object, present, accessibility)?;
         if matches!(scrollable, Scrollable::No) && present.has(text::selectable) {
-            props.selectable = boolean(
-                self.get(&object, &self.keys.selectable)
-                    .field("selectable")?,
-            )
-            .field("selectable")?;
+            props.selectable =
+                boolean(self.get(&object, &self.keys.selectable)?).field("selectable")?;
         }
         if matches!(scrollable, Scrollable::No) {
             if present.has(text::number_of_lines) {
@@ -1725,39 +1753,30 @@ impl Decoder<'_> {
             }
         }
         if present.has(context_menu) {
-            props.context_menu = boolean(
-                self.get(&object, &self.keys.context_menu)
-                    .field("context_menu")?,
-            )
-            .field("context_menu")?;
+            props.context_menu =
+                boolean(self.get(&object, &self.keys.context_menu)?).field("context_menu")?;
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::layer) {
             props.layer = Some(Box::new(
-                self.layer(self.get(&object, &self.keys.layer).field("layer")?)
+                self.layer(self.get(&object, &self.keys.layer)?)
                     .field("layer")?,
             ));
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::focus_group) {
             props.focus_group = Some(
-                self.focus_group(
-                    self.get(&object, &self.keys.focus_group)
-                        .field("focus_group")?,
-                )
-                .field("focus_group")?,
+                self.focus_group(self.get(&object, &self.keys.focus_group)?)
+                    .field("focus_group")?,
             );
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::drop) {
             props.drop = Some(
-                self.drop(self.get(&object, &self.keys.drop).field("drop")?)
+                self.drop(self.get(&object, &self.keys.drop)?)
                     .field("drop")?,
             );
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::drop_style) {
             props.drop_style = self
-                .overlay(
-                    self.get(&object, &self.keys.drop_style)
-                        .field("drop_style")?,
-                )
+                .overlay(self.get(&object, &self.keys.drop_style)?)
                 .field("drop_style")?;
         }
         if present.has(selected) {
@@ -1882,7 +1901,7 @@ impl Decoder<'_> {
 
     fn drop(&self, value: Value<'_>) -> Result<tansy_core::Drop, DecodeError> {
         let object = self.fields(value, &[&self.keys.files])?;
-        if !boolean(self.get(&object, &self.keys.files).field("files")?).field("files")? {
+        if !boolean(self.get(&object, &self.keys.files)?).field("files")? {
             return Err(fail(Reason::UnknownVariant)).field("files");
         }
         Ok(tansy_core::Drop { files: true })
@@ -1896,39 +1915,21 @@ impl Decoder<'_> {
         let mut wrap = true;
         let mut activation = FocusGroupActivation::default();
         if present.has(focus_group::orientation) {
-            orientation =
-                (|| match text(self.get(&object, &self.keys.orientation)?, 32)?.as_str() {
-                    "horizontal" => Ok(FocusGroupOrientation::Horizontal),
-                    "vertical" => Ok(FocusGroupOrientation::Vertical),
-                    "both" => Ok(FocusGroupOrientation::Both),
-                    _ => Err(fail(Reason::UnknownVariant)),
-                })()
+            orientation = focus_group_orientation(self.get(&object, &self.keys.orientation)?)
                 .field("orientation")?;
         }
         if present.has(focus_group::wrap) {
-            wrap = boolean(self.get(&object, &self.keys.wrap).field("wrap")?).field("wrap")?;
+            wrap = boolean(self.get(&object, &self.keys.wrap)?).field("wrap")?;
         }
         if present.has(focus_group::activation) {
-            activation = (|| match text(self.get(&object, &self.keys.activation)?, 32)?.as_str() {
-                "manual" => Ok(FocusGroupActivation::Manual),
-                "automatic" => Ok(FocusGroupActivation::Automatic),
-                _ => Err(fail(Reason::UnknownVariant)),
-            })()
-            .field("activation")?;
+            activation = focus_group_activation(self.get(&object, &self.keys.activation)?)
+                .field("activation")?;
         }
         let group = FocusGroup::new(orientation, wrap, activation);
         if present.lacks(focus_group::columns) {
             return Ok(group);
         }
-        (|| {
-            // Out-of-range integers share the range error with 0 and 1025.
-            let columns = u16::try_from(integer(self.get(&object, &self.keys.columns)?)?)
-                .map_err(|_| fail(tansy_core::FocusGroupError::ColumnsRange.into()))?;
-            group
-                .with_columns(columns)
-                .map_err(|error| fail(error.into()))
-        })()
-        .field("columns")
+        focus_group_columns(group, self.get(&object, &self.keys.columns)?).field("columns")
     }
 
     /// Decodes the `accessibility` field, whose presence bit in the props shape's list
@@ -1943,10 +1944,7 @@ impl Decoder<'_> {
             return Ok(None);
         }
         let declaration = self
-            .accessibility(
-                self.get(object, &self.keys.accessibility)
-                    .field("accessibility")?,
-            )
+            .accessibility(self.get(object, &self.keys.accessibility)?)
             .field("accessibility")?;
         Ok((!declaration.is_empty()).then(|| Box::new(declaration)))
     }
@@ -1957,41 +1955,39 @@ impl Decoder<'_> {
         let (object, present) = self.scan(value, &accessibility::keys(self.keys))?;
         let mut result = Accessibility::default();
         if present.has(accessibility::role) {
-            result.role =
-                Some(role(self.get(&object, &self.keys.role).field("role")?).field("role")?);
+            result.role = Some(role(self.get(&object, &self.keys.role)?).field("role")?);
         }
         if present.has(accessibility::label) {
             result.label = self
-                .accessibility_text(self.get(&object, &self.keys.label).field("label")?)
+                .accessibility_text(self.get(&object, &self.keys.label)?)
                 .field("label")?;
         }
         if present.has(accessibility::hint) {
             result.hint = self
-                .accessibility_text(self.get(&object, &self.keys.hint).field("hint")?)
+                .accessibility_text(self.get(&object, &self.keys.hint)?)
                 .field("hint")?;
         }
         if present.has(accessibility::hidden) {
-            result.hidden =
-                boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
+            result.hidden = boolean(self.get(&object, &self.keys.hidden)?).field("hidden")?;
         }
         if present.has(accessibility::state) {
             result.state = self
-                .accessibility_state(self.get(&object, &self.keys.state).field("state")?)
+                .accessibility_state(self.get(&object, &self.keys.state)?)
                 .field("state")?;
         }
         if present.has(accessibility::tooltip) {
             result.tooltip = self
-                .accessibility_text(self.get(&object, &self.keys.tooltip).field("tooltip")?)
+                .accessibility_text(self.get(&object, &self.keys.tooltip)?)
                 .field("tooltip")?;
         }
         if present.has(accessibility::value) {
             result.value = self
-                .accessibility_value(self.get(&object, &self.keys.value).field("value")?)
+                .accessibility_value(self.get(&object, &self.keys.value)?)
                 .field("value")?;
         }
         if present.has(accessibility::live) {
             result.live = Some(
-                match text(self.get(&object, &self.keys.live).field("live")?, 16)
+                match text(self.get(&object, &self.keys.live)?, 16)
                     .field("live")?
                     .as_str()
                 {
@@ -2013,23 +2009,23 @@ impl Decoder<'_> {
 
         let (object, present) = self.scan(value, &accessibility_value::keys(self.keys))?;
         let text = if present.has(accessibility_value::text) {
-            self.accessibility_text(self.get(&object, &self.keys.text).field("text")?)
+            self.accessibility_text(self.get(&object, &self.keys.text)?)
                 .field("text")?
         } else {
             None
         };
         let now = if present.has(accessibility_value::now) {
-            Some(number(self.get(&object, &self.keys.now).field("now")?).field("now")?)
+            Some(number(self.get(&object, &self.keys.now)?).field("now")?)
         } else {
             None
         };
         let min = if present.has(accessibility_value::min) {
-            Some(number(self.get(&object, &self.keys.min).field("min")?).field("min")?)
+            Some(number(self.get(&object, &self.keys.min)?).field("min")?)
         } else {
             None
         };
         let max = if present.has(accessibility_value::max) {
-            Some(number(self.get(&object, &self.keys.max).field("max")?).field("max")?)
+            Some(number(self.get(&object, &self.keys.max)?).field("max")?)
         } else {
             None
         };
@@ -2043,30 +2039,22 @@ impl Decoder<'_> {
         let (object, present) = self.scan(value, &accessibility_state::keys(self.keys))?;
         let mut result = AccessibilityState::default();
         if present.has(accessibility_state::disabled) {
-            result.disabled = boolean(self.get(&object, &self.keys.disabled).field("disabled")?)
-                .field("disabled")?;
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
         }
         if present.has(accessibility_state::selected) {
-            result.selected = Some(
-                boolean(self.get(&object, &self.keys.selected).field("selected")?)
-                    .field("selected")?,
-            );
+            result.selected =
+                Some(boolean(self.get(&object, &self.keys.selected)?).field("selected")?);
         }
         if present.has(accessibility_state::checked) {
-            result.checked = Some(
-                checked(self.get(&object, &self.keys.checked).field("checked")?)
-                    .field("checked")?,
-            );
+            result.checked =
+                Some(checked(self.get(&object, &self.keys.checked)?).field("checked")?);
         }
         if present.has(accessibility_state::expanded) {
-            result.expanded = Some(
-                boolean(self.get(&object, &self.keys.expanded).field("expanded")?)
-                    .field("expanded")?,
-            );
+            result.expanded =
+                Some(boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?);
         }
         if present.has(accessibility_state::busy) {
-            result.busy =
-                boolean(self.get(&object, &self.keys.busy).field("busy")?).field("busy")?;
+            result.busy = boolean(self.get(&object, &self.keys.busy)?).field("busy")?;
         }
         Ok(result)
     }
@@ -2110,53 +2098,41 @@ impl Decoder<'_> {
         };
         if present.has(common::style) {
             result.style = self
-                .style(self.get(object, &self.keys.style).field("style")?)
+                .style(self.get(object, &self.keys.style)?)
                 .map(Into::into)
                 .field("style")?;
         }
         if present.has(common::hover_style) {
             result.hover_style = self
-                .overlay(
-                    self.get(object, &self.keys.hover_style)
-                        .field("hover_style")?,
-                )
+                .overlay(self.get(object, &self.keys.hover_style)?)
                 .field("hover_style")?;
         }
         if present.has(common::pressed_style) {
             result.pressed_style = self
-                .overlay(
-                    self.get(object, &self.keys.pressed_style)
-                        .field("pressed_style")?,
-                )
+                .overlay(self.get(object, &self.keys.pressed_style)?)
                 .field("pressed_style")?;
         }
         if present.has(common::press) {
-            result.press =
-                boolean(self.get(object, &self.keys.press).field("press")?).field("press")?;
+            result.press = boolean(self.get(object, &self.keys.press)?).field("press")?;
         }
         if present.has(common::hidden) {
-            result.hidden =
-                boolean(self.get(object, &self.keys.hidden).field("hidden")?).field("hidden")?;
+            result.hidden = boolean(self.get(object, &self.keys.hidden)?).field("hidden")?;
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::scroll) {
-            result.scroll =
-                scroll(self.get(object, &self.keys.scroll).field("scroll")?).field("scroll")?;
+            result.scroll = scroll(self.get(object, &self.keys.scroll)?).field("scroll")?;
         }
         if present.has(common::focus_style) {
             result.focus_style = self
-                .overlay(
-                    self.get(object, &self.keys.focus_style)
-                        .field("focus_style")?,
-                )
+                .overlay(self.get(object, &self.keys.focus_style)?)
                 .field("focus_style")?;
         }
         if present.has(common::focusable) {
-            result.focusable = boolean(self.get(object, &self.keys.focusable).field("focusable")?)
-                .field("focusable")?;
+            result.focusable =
+                boolean(self.get(object, &self.keys.focusable)?).field("focusable")?;
         }
         if matches!(scrollable, Scrollable::Yes) && present.has(view::list) {
             result.list = Some(
-                self.list(self.get(object, &self.keys.list).field("list")?)
+                self.list(self.get(object, &self.keys.list)?)
                     .field("list")?,
             );
         }
@@ -2164,51 +2140,56 @@ impl Decoder<'_> {
     }
 
     fn image_source(&mut self, value: Value<'_>) -> Result<tansy_core::ImageRequest, DecodeError> {
+        let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
+        Ok(tansy_core::ImageRequest {
+            request: image_request_id(self.get(&object, &self.keys.request)?).field("request")?,
+            value: self
+                .image_value(self.get(&object, &self.keys.value)?)
+                .field("value")?,
+        })
+    }
+
+    fn image_value(&mut self, value: Value<'_>) -> Result<tansy_core::ImageSource, DecodeError> {
         scan_list! { image_source { bundle, file, data, dropped } }
 
-        let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
-        let request =
-            tansy_core::ImageRequestId::new(integer(self.get(&object, &self.keys.request)?)?)
-                .map_err(|error| fail(error.into()))?;
-        let (source, present) = self.scan(
-            self.get(&object, &self.keys.value)?,
-            &image_source::keys(self.keys),
-        )?;
-        if present == image_source::dropped {
-            let raw = integer(self.get(&source, &self.keys.dropped)?)?;
-            let handle = u32::try_from(raw)
-                .ok()
-                .and_then(tansy_core::DroppedFileHandle::new)
-                .ok_or_else(|| fail(Reason::Integer))?;
-            return Ok(tansy_core::ImageRequest {
-                request,
-                value: tansy_core::ImageSource::Dropped(handle),
-            });
+        use tansy_core::{ImageSource, MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES};
+
+        let (source, present) = self.scan(value, &image_source::keys(self.keys))?;
+        match present {
+            image_source::dropped => dropped_file(self.get(&source, &self.keys.dropped)?)
+                .map(ImageSource::Dropped)
+                .field("dropped"),
+            image_source::bundle => self
+                .image_text(self.get(&source, &self.keys.bundle)?, MAX_IMAGE_PATH_BYTES)
+                .map(ImageSource::Bundle)
+                .field("bundle"),
+            image_source::file => self
+                .image_text(self.get(&source, &self.keys.file)?, MAX_IMAGE_PATH_BYTES)
+                .map(ImageSource::File)
+                .field("file"),
+            image_source::data => self
+                .image_text(self.get(&source, &self.keys.data)?, MAX_IMAGE_DATA_BYTES)
+                .map(ImageSource::Data)
+                .field("data"),
+            _ => Err(fail(Reason::VariantCount)),
         }
-        let (key, cap) = match present {
-            image_source::bundle => (&self.keys.bundle, tansy_core::MAX_IMAGE_PATH_BYTES),
-            image_source::file => (&self.keys.file, tansy_core::MAX_IMAGE_PATH_BYTES),
-            image_source::data => (&self.keys.data, tansy_core::MAX_IMAGE_DATA_BYTES),
-            _ => return Err(fail(Reason::VariantCount)),
-        };
-        let source =
-            text(self.get(&source, key)?, cap.min(self.image_left)).map_err(|mut error| {
-                if matches!(error.reason, Reason::Budget(_)) {
-                    error.reason = Reason::Budget(if self.image_left < cap {
-                        Budget::BatchImageBytes
-                    } else {
-                        Budget::ImageBytes
-                    });
-                }
-                error
-            })?;
+    }
+
+    /// A path or data URL: the length is checked against `cap` and the remaining batch
+    /// image budget before the string is copied out of the engine.
+    fn image_text(&mut self, value: Value<'_>, cap: usize) -> Result<String, DecodeError> {
+        let source = text(value, cap.min(self.image_left)).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.image_left < cap {
+                    Budget::BatchImageBytes
+                } else {
+                    Budget::ImageBytes
+                });
+            }
+            error
+        })?;
         self.image_left -= source.len();
-        let value = match present {
-            image_source::bundle => tansy_core::ImageSource::Bundle(source),
-            image_source::file => tansy_core::ImageSource::File(source),
-            _ => tansy_core::ImageSource::Data(source),
-        };
-        Ok(tansy_core::ImageRequest { request, value })
+        Ok(source)
     }
 
     fn resize_mode(value: Value<'_>) -> Result<tansy_core::ResizeMode, DecodeError> {
@@ -2460,14 +2441,17 @@ impl Decoder<'_> {
                     .field("source")?,
             ),
             resize_mode: if present.has(image::resize_mode) {
-                Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)?
+                Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)
+                    .field("resize_mode")?
             } else {
                 tansy_core::ResizeMode::default()
             },
             load_start: present.has(image::load_start)
-                && boolean(self.get(&object, &self.keys.load_start)?)?,
-            load: present.has(image::load) && boolean(self.get(&object, &self.keys.load)?)?,
-            error: present.has(image::error) && boolean(self.get(&object, &self.keys.error)?)?,
+                && boolean(self.get(&object, &self.keys.load_start)?).field("load_start")?,
+            load: present.has(image::load)
+                && boolean(self.get(&object, &self.keys.load)?).field("load")?,
+            error: present.has(image::error)
+                && boolean(self.get(&object, &self.keys.error)?).field("error")?,
         })
     }
 
@@ -2505,32 +2489,22 @@ impl Decoder<'_> {
         };
         if present.has(input::default_value) {
             result.default_value = self
-                .raw(
-                    self.get(&object, &self.keys.default_value)
-                        .field("default_value")?,
-                )
+                .raw(self.get(&object, &self.keys.default_value)?)
                 .field("default_value")?;
         }
         if present.has(input::placeholder) {
             result.placeholder = self
-                .raw(
-                    self.get(&object, &self.keys.placeholder)
-                        .field("placeholder")?,
-                )
+                .raw(self.get(&object, &self.keys.placeholder)?)
                 .field("placeholder")?;
         }
         if present.has(input::editable) {
-            result.editable = boolean(self.get(&object, &self.keys.editable).field("editable")?)
-                .field("editable")?;
+            result.editable = boolean(self.get(&object, &self.keys.editable)?).field("editable")?;
         }
         if present.has(input::max_length_utf16) {
             result.max_length_utf16 = Some(
                 usize::try_from(
-                    integer(
-                        self.get(&object, &self.keys.max_length_utf16)
-                            .field("max_length_utf16")?,
-                    )
-                    .field("max_length_utf16")?,
+                    integer(self.get(&object, &self.keys.max_length_utf16)?)
+                        .field("max_length_utf16")?,
                 )
                 .map_err(|_| fail(Reason::Integer))
                 .field("max_length_utf16")?,
@@ -2538,20 +2512,16 @@ impl Decoder<'_> {
         }
         if present.has(input::value) {
             result.value = Some(
-                self.raw(self.get(&object, &self.keys.value).field("value")?)
+                self.raw(self.get(&object, &self.keys.value)?)
                     .field("value")?,
             );
         }
         if present.has(input::change_text) {
-            result.change_text = boolean(
-                self.get(&object, &self.keys.change_text)
-                    .field("change_text")?,
-            )
-            .field("change_text")?;
+            result.change_text =
+                boolean(self.get(&object, &self.keys.change_text)?).field("change_text")?;
         }
         if present.has(input::submit) {
-            result.submit =
-                boolean(self.get(&object, &self.keys.submit).field("submit")?).field("submit")?;
+            result.submit = boolean(self.get(&object, &self.keys.submit)?).field("submit")?;
         }
         if present.has(input::multiline) {
             result.multiline = Some(
@@ -2593,28 +2563,17 @@ impl Decoder<'_> {
         let enter = if present.lacks(multiline::enter) {
             tansy_core::InputEnter::Newline
         } else {
-            match text(self.get(&object, &self.keys.enter).field("enter")?, 16)
-                .field("enter")?
-                .as_str()
-            {
-                "newline" => tansy_core::InputEnter::Newline,
-                "submit" => tansy_core::InputEnter::Submit,
-                _ => return Err(fail(Reason::UnknownVariant)),
-            }
+            input_enter(self.get(&object, &self.keys.enter)?).field("enter")?
         };
         let minimum = if present.lacks(multiline::min_lines) {
             1
         } else {
-            integer(self.get(&object, &self.keys.min_lines).field("min_lines")?)
-                .field("min_lines")?
+            integer(self.get(&object, &self.keys.min_lines)?).field("min_lines")?
         };
         let maximum = if present.lacks(multiline::max_lines) {
             None
         } else {
-            Some(
-                integer(self.get(&object, &self.keys.max_lines).field("max_lines")?)
-                    .field("max_lines")?,
-            )
+            Some(integer(self.get(&object, &self.keys.max_lines)?).field("max_lines")?)
         };
         tansy_core::Multiline::new(enter, minimum, maximum)
             .map_err(|error| fail(Reason::Multiline(error)))
@@ -2650,24 +2609,21 @@ impl Decoder<'_> {
             popover_anchor::node => id(self.get(&object, &self.keys.node)?)
                 .map(PopoverAnchor::Node)
                 .field("node"),
-            popover_anchor::point => {
-                let (point, length) = self
-                    .array(self.get(&object, &self.keys.point)?, 2)
-                    .field("point")?;
-                if length != 2 {
-                    return Err(fail(Reason::TupleLength(length)));
-                }
-                Ok(PopoverAnchor::Point([
-                    finite(point.get(0_u32).map_err(engine)?)
-                        .index(0)
-                        .field("point")?,
-                    finite(point.get(1_u32).map_err(engine)?)
-                        .index(1)
-                        .field("point")?,
-                ]))
-            }
+            popover_anchor::point => self
+                .popover_point(self.get(&object, &self.keys.point)?)
+                .map(PopoverAnchor::Point)
+                .field("point"),
             _ => Err(fail(Reason::VariantCount)),
         }
+    }
+
+    fn popover_point(&self, value: Value<'_>) -> Result<[Finite; 2], DecodeError> {
+        let (point, length) = self.array(value, 2)?;
+        if length != 2 {
+            return Err(fail(Reason::TupleLength(length)));
+        }
+        let item = |index| finite(self.element(&point, index)?).index(index);
+        Ok([item(0)?, item(1)?])
     }
 
     fn popover_layer(&self, value: Value<'_>) -> Result<PopoverLayer, DecodeError> {
@@ -2685,7 +2641,7 @@ impl Decoder<'_> {
 
         let (object, present) = self.scan(value, &popover_layer::keys(self.keys))?;
         let anchor = self
-            .popover_anchor(self.get(&object, &self.keys.anchor).field("anchor")?)
+            .popover_anchor(self.get(&object, &self.keys.anchor)?)
             .field("anchor")?;
         let mut result = PopoverLayer {
             anchor,
@@ -2697,12 +2653,10 @@ impl Decoder<'_> {
             initial_focus: PopoverInitialFocus::default(),
         };
         if present.has(popover_layer::side) {
-            result.side =
-                popover_side(self.get(&object, &self.keys.side).field("side")?).field("side")?;
+            result.side = popover_side(self.get(&object, &self.keys.side)?).field("side")?;
         }
         if present.has(popover_layer::align) {
-            result.align = popover_align(self.get(&object, &self.keys.align).field("align")?)
-                .field("align")?;
+            result.align = popover_align(self.get(&object, &self.keys.align)?).field("align")?;
         }
         if present.has(popover_layer::offset) {
             result.offset = nonnegative(self.get(&object, &self.keys.offset)?).field("offset")?;
@@ -2712,18 +2666,13 @@ impl Decoder<'_> {
                 boolean(self.get(&object, &self.keys.match_width)?).field("match_width")?;
         }
         if present.has(popover_layer::navigation) {
-            result.navigation = popover_navigation(
-                self.get(&object, &self.keys.navigation)
-                    .field("navigation")?,
-            )
-            .field("navigation")?;
+            result.navigation = popover_navigation(self.get(&object, &self.keys.navigation)?)
+                .field("navigation")?;
         }
         if present.has(popover_layer::initial_focus) {
-            result.initial_focus = popover_initial_focus(
-                self.get(&object, &self.keys.initial_focus)
-                    .field("initial_focus")?,
-            )
-            .field("initial_focus")?;
+            result.initial_focus =
+                popover_initial_focus(self.get(&object, &self.keys.initial_focus)?)
+                    .field("initial_focus")?;
         }
         Ok(result)
     }
@@ -2770,44 +2719,22 @@ impl Decoder<'_> {
         }
 
         let (object, present) = self.scan(value, &list::keys(self.keys))?;
-        let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
-            "vertical" => ListAxis::Vertical,
-            "horizontal" => ListAxis::Horizontal,
-            _ => return Err(fail(Reason::UnknownVariant)),
-        };
+        let axis = list_axis(self.get(&object, &self.keys.axis)?).field("axis")?;
         let extent = match (
             present.has(list::item_extent),
             present.has(list::estimated_item_extent),
         ) {
             (true, false) => tansy_core::ListExtent::Fixed(
-                ItemExtent::new(number(
-                    self.get(&object, &self.keys.item_extent)
-                        .field("item_extent")?,
-                )?)
-                .map_err(Reason::from)
-                .map_err(fail)
-                .field("item_extent")?,
+                item_extent(self.get(&object, &self.keys.item_extent)?).field("item_extent")?,
             ),
             (false, true) => tansy_core::ListExtent::Estimated(
-                tansy_core::EstimatedItemExtent::new(number(
-                    self.get(&object, &self.keys.estimated_item_extent)
-                        .field("estimated_item_extent")?,
-                )?)
-                .map_err(Reason::from)
-                .map_err(fail)
-                .field("estimated_item_extent")?,
+                estimated_item_extent(self.get(&object, &self.keys.estimated_item_extent)?)
+                    .field("estimated_item_extent")?,
             ),
             _ => return Err(fail(Reason::VariantCount)),
         };
         let overscan = if present.has(list::overscan) {
-            Some(
-                Overscan::new(number(
-                    self.get(&object, &self.keys.overscan).field("overscan")?,
-                )?)
-                .map_err(Reason::from)
-                .map_err(fail)
-                .field("overscan")?,
-            )
+            Some(overscan(self.get(&object, &self.keys.overscan)?).field("overscan")?)
         } else {
             None
         };
@@ -2869,20 +2796,11 @@ impl Decoder<'_> {
         self.metadata_left.set(remaining);
         let mut entries = Vec::with_capacity(length);
         for position in 0..length {
+            let value = self.element(&array, position)?;
             let decode = || {
-                let position_u32 = u32::try_from(position).map_err(|_| fail(Reason::Integer))?;
-                let (object, present) = self.scan(
-                    array.get(position_u32).map_err(engine)?,
-                    &metadata::keys(self.keys),
-                )?;
+                let (object, present) = self.scan(value, &metadata::keys(self.keys))?;
                 let index = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
-                let kind =
-                    match text(self.get(&object, &self.keys.kind).field("kind")?, 32)?.as_str() {
-                        "item" => tansy_core::ListRowKind::Item,
-                        "header" => tansy_core::ListRowKind::Header,
-                        "decoration" => tansy_core::ListRowKind::Decoration,
-                        _ => return Err(fail(Reason::UnknownVariant)).field("kind"),
-                    };
+                let kind = list_row_kind(self.get(&object, &self.keys.kind)?).field("kind")?;
                 let sticky = if present.has(metadata::sticky) {
                     if !boolean(self.get(&object, &self.keys.sticky)?).field("sticky")? {
                         return Err(fail(Reason::UnknownVariant)).field("sticky");
@@ -2938,7 +2856,7 @@ impl Decoder<'_> {
         }
         let object = self.fields(value, &[&self.keys.set])?;
         Ok(Patch::Set(
-            decode(self, self.get(&object, &self.keys.set).field("set")?).field("set")?,
+            decode(self, self.get(&object, &self.keys.set)?).field("set")?,
         ))
     }
 
@@ -3001,25 +2919,22 @@ impl Decoder<'_> {
         if present.has(props_patch::focus_group) {
             result.focus_group = self
                 .patch(
-                    self.get(&object, &self.keys.focus_group)
-                        .field("focus_group")?,
+                    self.get(&object, &self.keys.focus_group)?,
                     |decoder, value| decoder.focus_group(value),
                 )
                 .field("focus_group")?;
         }
         if present.has(props_patch::drop) {
             result.drop = self
-                .patch(
-                    self.get(&object, &self.keys.drop).field("drop")?,
-                    |decoder, value| decoder.drop(value),
-                )
+                .patch(self.get(&object, &self.keys.drop)?, |decoder, value| {
+                    decoder.drop(value)
+                })
                 .field("drop")?;
         }
         if present.has(props_patch::drop_style) {
             result.drop_style = self
                 .patch(
-                    self.get(&object, &self.keys.drop_style)
-                        .field("drop_style")?,
+                    self.get(&object, &self.keys.drop_style)?,
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("drop_style")?;
@@ -3051,11 +2966,9 @@ impl Decoder<'_> {
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present.has(props_patch::selectable) {
             result.selectable = self
-                .patch(
-                    self.get(&object, &self.keys.selectable)
-                        .field("selectable")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(&object, &self.keys.selectable)?, |_, value| {
+                    boolean(value)
+                })
                 .field("selectable")?;
         }
         Ok(result)
@@ -3133,11 +3046,9 @@ impl Decoder<'_> {
         if present.lacks(props_patch::context_menu) {
             return Ok(Patch::Keep);
         }
-        self.patch(
-            self.get(object, &self.keys.context_menu)
-                .field("context_menu")?,
-            |_, value| boolean(value),
-        )
+        self.patch(self.get(object, &self.keys.context_menu)?, |_, value| {
+            boolean(value)
+        })
         .field("context_menu")
     }
 
@@ -3152,10 +3063,9 @@ impl Decoder<'_> {
             return Ok(None);
         }
         let update = self
-            .patch(
-                self.get(object, &self.keys.layer).field("layer")?,
-                |decoder, value| decoder.layer(value),
-            )
+            .patch(self.get(object, &self.keys.layer)?, |decoder, value| {
+                decoder.layer(value)
+            })
             .field("layer")?;
         Ok((update != Patch::Keep).then(|| Box::new(update)))
     }
@@ -3168,17 +3078,15 @@ impl Decoder<'_> {
         let mut result = PropsPatch::default();
         if present.has(props_patch::style) {
             result.style = self
-                .patch(
-                    self.get(object, &self.keys.style).field("style")?,
-                    |decoder, value| decoder.style(value).map(Into::into),
-                )
+                .patch(self.get(object, &self.keys.style)?, |decoder, value| {
+                    decoder.style(value).map(Into::into)
+                })
                 .field("style")?;
         }
         if present.has(props_patch::hover_style) {
             result.hover_style = self
                 .patch(
-                    self.get(object, &self.keys.hover_style)
-                        .field("hover_style")?,
+                    self.get(object, &self.keys.hover_style)?,
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("hover_style")?;
@@ -3186,34 +3094,30 @@ impl Decoder<'_> {
         if present.has(props_patch::pressed_style) {
             result.pressed_style = self
                 .patch(
-                    self.get(object, &self.keys.pressed_style)
-                        .field("pressed_style")?,
+                    self.get(object, &self.keys.pressed_style)?,
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("pressed_style")?;
         }
         if present.has(props_patch::press) {
             result.press = self
-                .patch(
-                    self.get(object, &self.keys.press).field("press")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.press)?, |_, value| {
+                    boolean(value)
+                })
                 .field("press")?;
         }
         if present.has(props_patch::hidden) {
             result.hidden = self
-                .patch(
-                    self.get(object, &self.keys.hidden).field("hidden")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.hidden)?, |_, value| {
+                    boolean(value)
+                })
                 .field("hidden")?;
         }
         if present.has(props_patch::list) {
             let update = self
-                .patch(
-                    self.get(object, &self.keys.list).field("list")?,
-                    |decoder, value| decoder.list(value),
-                )
+                .patch(self.get(object, &self.keys.list)?, |decoder, value| {
+                    decoder.list(value)
+                })
                 .field("list")?;
             result.list = match update {
                 Patch::Keep => None,
@@ -3223,34 +3127,30 @@ impl Decoder<'_> {
         }
         if present.has(props_patch::scroll) {
             result.scroll = self
-                .patch(
-                    self.get(object, &self.keys.scroll).field("scroll")?,
-                    |_, value| scroll(value),
-                )
+                .patch(self.get(object, &self.keys.scroll)?, |_, value| {
+                    scroll(value)
+                })
                 .field("scroll")?;
         }
         if present.has(props_patch::focus_style) {
             result.focus_style = self
                 .patch(
-                    self.get(object, &self.keys.focus_style)
-                        .field("focus_style")?,
+                    self.get(object, &self.keys.focus_style)?,
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("focus_style")?;
         }
         if present.has(props_patch::focusable) {
             result.focusable = self
-                .patch(
-                    self.get(object, &self.keys.focusable).field("focusable")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.focusable)?, |_, value| {
+                    boolean(value)
+                })
                 .field("focusable")?;
         }
         if present.has(props_patch::accessibility) {
             let update = self
                 .patch(
-                    self.get(object, &self.keys.accessibility)
-                        .field("accessibility")?,
+                    self.get(object, &self.keys.accessibility)?,
                     Decoder::accessibility,
                 )
                 .field("accessibility")?;
@@ -3397,9 +3297,7 @@ impl Decoder<'_> {
         input_default: &mut Patch<String>,
     ) -> Result<(), DecodeError> {
         if present.has(props_patch::default_value) {
-            let value = self
-                .get(object, &self.keys.default_value)
-                .field("default_value")?;
+            let value = self.get(object, &self.keys.default_value)?;
             let update = self
                 .patch(value, |decoder, value| {
                     if value.is_number() {
@@ -3428,31 +3326,39 @@ impl Decoder<'_> {
     ) -> Result<Option<Box<tansy_core::ImagePatch>>, DecodeError> {
         let mut image = tansy_core::ImagePatch::default();
         if present.has(props_patch::source) {
-            image.source = self.patch(self.get(object, &self.keys.source)?, |decoder, value| {
-                decoder.image_source(value)
-            })?;
+            image.source = self
+                .patch(self.get(object, &self.keys.source)?, |decoder, value| {
+                    decoder.image_source(value)
+                })
+                .field("source")?;
         }
         if present.has(props_patch::resize_mode) {
             image.resize_mode = self
                 .patch(self.get(object, &self.keys.resize_mode)?, |_, value| {
                     Self::resize_mode(value)
-                })?;
+                })
+                .field("resize_mode")?;
         }
         if present.has(props_patch::load_start) {
             image.load_start = self
                 .patch(self.get(object, &self.keys.load_start)?, |_, value| {
                     boolean(value)
-                })?;
+                })
+                .field("load_start")?;
         }
         if present.has(props_patch::load) {
-            image.load = self.patch(self.get(object, &self.keys.load)?, |_, value| {
-                boolean(value)
-            })?;
+            image.load = self
+                .patch(self.get(object, &self.keys.load)?, |_, value| {
+                    boolean(value)
+                })
+                .field("load")?;
         }
         if present.has(props_patch::error) {
-            image.error = self.patch(self.get(object, &self.keys.error)?, |_, value| {
-                boolean(value)
-            })?;
+            image.error = self
+                .patch(self.get(object, &self.keys.error)?, |_, value| {
+                    boolean(value)
+                })
+                .field("error")?;
         }
         Ok((!image.is_keep()).then(|| Box::new(image)))
     }
@@ -3479,62 +3385,46 @@ impl Decoder<'_> {
         let mut result = TextInputPatch::default();
         if present.has(props_patch::default_value) {
             result.default_value = self
-                .patch(
-                    self.get(object, &self.keys.default_value)
-                        .field("default_value")?,
-                    Decoder::raw,
-                )
+                .patch(self.get(object, &self.keys.default_value)?, Decoder::raw)
                 .field("default_value")?;
         }
         if present.has(props_patch::placeholder) {
             result.placeholder = self
-                .patch(
-                    self.get(object, &self.keys.placeholder)
-                        .field("placeholder")?,
-                    Decoder::raw,
-                )
+                .patch(self.get(object, &self.keys.placeholder)?, Decoder::raw)
                 .field("placeholder")?;
         }
         if present.has(props_patch::editable) {
             result.editable = self
-                .patch(
-                    self.get(object, &self.keys.editable).field("editable")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.editable)?, |_, value| {
+                    boolean(value)
+                })
                 .field("editable")?;
         }
         if present.has(props_patch::max_length_utf16) {
             result.max_length_utf16 = self
                 .patch(
-                    self.get(object, &self.keys.max_length_utf16)
-                        .field("max_length_utf16")?,
+                    self.get(object, &self.keys.max_length_utf16)?,
                     |_, value| usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer)),
                 )
                 .field("max_length_utf16")?;
         }
         if present.has(props_patch::value) {
             result.value = self
-                .patch(
-                    self.get(object, &self.keys.value).field("value")?,
-                    Decoder::raw,
-                )
+                .patch(self.get(object, &self.keys.value)?, Decoder::raw)
                 .field("value")?;
         }
         if present.has(props_patch::change_text) {
             result.change_text = self
-                .patch(
-                    self.get(object, &self.keys.change_text)
-                        .field("change_text")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.change_text)?, |_, value| {
+                    boolean(value)
+                })
                 .field("change_text")?;
         }
         if present.has(props_patch::submit) {
             result.submit = self
-                .patch(
-                    self.get(object, &self.keys.submit).field("submit")?,
-                    |_, value| boolean(value),
-                )
+                .patch(self.get(object, &self.keys.submit)?, |_, value| {
+                    boolean(value)
+                })
                 .field("submit")?;
         }
         if present.has(props_patch::multiline) {
@@ -3564,12 +3454,10 @@ impl Decoder<'_> {
         let (object, present) = self.scan(value, &length::keys(self.keys))?;
         match present {
             length::points => Ok(Length::Points(
-                nonnegative(self.get(&object, &self.keys.points).field("points")?)
-                    .field("points")?,
+                nonnegative(self.get(&object, &self.keys.points)?).field("points")?,
             )),
             length::percent => Ok(Length::Percent(
-                nonnegative(self.get(&object, &self.keys.percent).field("percent")?)
-                    .field("percent")?,
+                nonnegative(self.get(&object, &self.keys.percent)?).field("percent")?,
             )),
             _ => Err(fail(Reason::VariantCount)),
         }
@@ -3588,10 +3476,10 @@ impl Decoder<'_> {
         let (object, present) = self.scan(value, &signed_length::keys(self.keys))?;
         match present {
             signed_length::points => Ok(SignedLength::Points(
-                finite(self.get(&object, &self.keys.points).field("points")?).field("points")?,
+                finite(self.get(&object, &self.keys.points)?).field("points")?,
             )),
             signed_length::percent => Ok(SignedLength::Percent(
-                finite(self.get(&object, &self.keys.percent).field("percent")?).field("percent")?,
+                finite(self.get(&object, &self.keys.percent)?).field("percent")?,
             )),
             _ => Err(fail(Reason::VariantCount)),
         }
@@ -3606,7 +3494,7 @@ impl Decoder<'_> {
         if length != 4 {
             return Err(fail(Reason::TupleLength(length)));
         }
-        let item = |index: u32| decode(object.get(index).map_err(engine)?).index(index as usize);
+        let item = |index| decode(self.element(&object, index)?).index(index);
         Ok([item(0)?, item(1)?, item(2)?, item(3)?])
     }
 
@@ -3671,214 +3559,154 @@ impl Decoder<'_> {
         let (object, present) = self.scan(value, &style::keys(self.keys))?;
         let mut result = Style::default();
         if present.has(style::direction) {
-            result.direction = Some(
-                direction(self.get(&object, &self.keys.direction).field("direction")?)
-                    .field("direction")?,
-            );
+            result.direction =
+                Some(direction(self.get(&object, &self.keys.direction)?).field("direction")?);
         }
         if present.has(style::justify) {
-            result.justify = Some(
-                justify(self.get(&object, &self.keys.justify).field("justify")?)
-                    .field("justify")?,
-            );
+            result.justify =
+                Some(justify(self.get(&object, &self.keys.justify)?).field("justify")?);
         }
         if present.has(style::align) {
-            result.align =
-                Some(align(self.get(&object, &self.keys.align).field("align")?).field("align")?);
+            result.align = Some(align(self.get(&object, &self.keys.align)?).field("align")?);
         }
         if present.has(style::gap) {
-            result.gap =
-                Some(nonnegative(self.get(&object, &self.keys.gap).field("gap")?).field("gap")?);
+            result.gap = Some(nonnegative(self.get(&object, &self.keys.gap)?).field("gap")?);
         }
         if present.has(style::padding) {
             result.padding = Some(
-                self.padding(self.get(&object, &self.keys.padding).field("padding")?)
+                self.padding(self.get(&object, &self.keys.padding)?)
                     .field("padding")?,
             );
         }
         if present.has(style::margin) {
             result.margin = Some(
-                self.margin(self.get(&object, &self.keys.margin).field("margin")?)
+                self.margin(self.get(&object, &self.keys.margin)?)
                     .field("margin")?,
             );
         }
         if present.has(style::width) {
             result.width = Some(
-                self.length(self.get(&object, &self.keys.width).field("width")?)
+                self.length(self.get(&object, &self.keys.width)?)
                     .field("width")?,
             );
         }
         if present.has(style::height) {
             result.height = Some(
-                self.length(self.get(&object, &self.keys.height).field("height")?)
+                self.length(self.get(&object, &self.keys.height)?)
                     .field("height")?,
             );
         }
         if present.has(style::min_width) {
             result.min_width = Some(
-                self.length(self.get(&object, &self.keys.min_width).field("min_width")?)
+                self.length(self.get(&object, &self.keys.min_width)?)
                     .field("min_width")?,
             );
         }
         if present.has(style::min_height) {
             result.min_height = Some(
-                self.length(
-                    self.get(&object, &self.keys.min_height)
-                        .field("min_height")?,
-                )
-                .field("min_height")?,
+                self.length(self.get(&object, &self.keys.min_height)?)
+                    .field("min_height")?,
             );
         }
         if present.has(style::max_width) {
             result.max_width = Some(
-                self.length(self.get(&object, &self.keys.max_width).field("max_width")?)
+                self.length(self.get(&object, &self.keys.max_width)?)
                     .field("max_width")?,
             );
         }
         if present.has(style::max_height) {
             result.max_height = Some(
-                self.length(
-                    self.get(&object, &self.keys.max_height)
-                        .field("max_height")?,
-                )
-                .field("max_height")?,
+                self.length(self.get(&object, &self.keys.max_height)?)
+                    .field("max_height")?,
             );
         }
         if present.has(style::basis) {
             result.basis = Some(
-                self.length(self.get(&object, &self.keys.basis).field("basis")?)
+                self.length(self.get(&object, &self.keys.basis)?)
                     .field("basis")?,
             );
         }
         if present.has(style::grow) {
-            result.grow =
-                Some(nonnegative(self.get(&object, &self.keys.grow).field("grow")?).field("grow")?);
+            result.grow = Some(nonnegative(self.get(&object, &self.keys.grow)?).field("grow")?);
         }
         if present.has(style::shrink) {
-            result.shrink = Some(
-                nonnegative(self.get(&object, &self.keys.shrink).field("shrink")?)
-                    .field("shrink")?,
-            );
+            result.shrink =
+                Some(nonnegative(self.get(&object, &self.keys.shrink)?).field("shrink")?);
         }
         if present.has(style::border_width) {
             result.border_width = Some(
-                nonnegative(
-                    self.get(&object, &self.keys.border_width)
-                        .field("border_width")?,
-                )
-                .field("border_width")?,
+                nonnegative(self.get(&object, &self.keys.border_width)?).field("border_width")?,
             );
         }
         if present.has(style::border_radius) {
             result.border_radius = Some(
-                nonnegative(
-                    self.get(&object, &self.keys.border_radius)
-                        .field("border_radius")?,
-                )
-                .field("border_radius")?,
+                nonnegative(self.get(&object, &self.keys.border_radius)?).field("border_radius")?,
             );
         }
         if present.has(style::font_size) {
-            result.font_size = Some(
-                nonnegative(self.get(&object, &self.keys.font_size).field("font_size")?)
-                    .field("font_size")?,
-            );
+            result.font_size =
+                Some(nonnegative(self.get(&object, &self.keys.font_size)?).field("font_size")?);
         }
         if present.has(style::line_height) {
-            result.line_height = Some(
-                nonnegative(
-                    self.get(&object, &self.keys.line_height)
-                        .field("line_height")?,
-                )
-                .field("line_height")?,
-            );
+            result.line_height =
+                Some(nonnegative(self.get(&object, &self.keys.line_height)?).field("line_height")?);
         }
         if present.has(style::background) {
             result.background = Some(
-                self.color(
-                    self.get(&object, &self.keys.background)
-                        .field("background")?,
-                )
-                .field("background")?,
+                self.color(self.get(&object, &self.keys.background)?)
+                    .field("background")?,
             );
         }
         if present.has(style::border_color) {
             result.border_color = Some(
-                self.color(
-                    self.get(&object, &self.keys.border_color)
-                        .field("border_color")?,
-                )
-                .field("border_color")?,
+                self.color(self.get(&object, &self.keys.border_color)?)
+                    .field("border_color")?,
             );
         }
         if present.has(style::color) {
             result.color = Some(
-                self.color(self.get(&object, &self.keys.color).field("color")?)
+                self.color(self.get(&object, &self.keys.color)?)
                     .field("color")?,
             );
         }
         if present.has(style::opacity) {
-            result.opacity = Some(
-                opacity(self.get(&object, &self.keys.opacity).field("opacity")?)
-                    .field("opacity")?,
-            );
+            result.opacity =
+                Some(opacity(self.get(&object, &self.keys.opacity)?).field("opacity")?);
         }
         if present.has(style::font_weight) {
-            result.font_weight = Some(
-                font_weight(
-                    self.get(&object, &self.keys.font_weight)
-                        .field("font_weight")?,
-                )
-                .field("font_weight")?,
-            );
+            result.font_weight =
+                Some(font_weight(self.get(&object, &self.keys.font_weight)?).field("font_weight")?);
         }
         if present.has(style::text_align) {
-            result.text_align = Some(
-                text_align(
-                    self.get(&object, &self.keys.text_align)
-                        .field("text_align")?,
-                )
-                .field("text_align")?,
-            );
+            result.text_align =
+                Some(text_align(self.get(&object, &self.keys.text_align)?).field("text_align")?);
         }
         if present.has(style::overflow) {
-            result.overflow = Some(
-                overflow(self.get(&object, &self.keys.overflow).field("overflow")?)
-                    .field("overflow")?,
-            );
+            result.overflow =
+                Some(overflow(self.get(&object, &self.keys.overflow)?).field("overflow")?);
         }
         if present.has(style::cursor) {
-            result.cursor = Some(
-                cursor(self.get(&object, &self.keys.cursor).field("cursor")?).field("cursor")?,
-            );
+            result.cursor = Some(cursor(self.get(&object, &self.keys.cursor)?).field("cursor")?);
         }
         if present.has(style::transition_duration) {
             result.transition_duration = Some(
-                transition_duration(
-                    self.get(&object, &self.keys.transition_duration)
-                        .field("transition_duration")?,
-                )
-                .field("transition_duration")?,
+                transition_duration(self.get(&object, &self.keys.transition_duration)?)
+                    .field("transition_duration")?,
             );
         }
         if present.has(style::transition_easing) {
             result.transition_easing = Some(
-                transition_easing(
-                    self.get(&object, &self.keys.transition_easing)
-                        .field("transition_easing")?,
-                )
-                .field("transition_easing")?,
+                transition_easing(self.get(&object, &self.keys.transition_easing)?)
+                    .field("transition_easing")?,
             );
         }
         if present.has(style::position) {
-            result.position = Some(
-                position(self.get(&object, &self.keys.position).field("position")?)
-                    .field("position")?,
-            );
+            result.position =
+                Some(position(self.get(&object, &self.keys.position)?).field("position")?);
         }
         if present.has(style::inset) {
             result.inset = Some(
-                self.inset(self.get(&object, &self.keys.inset).field("inset")?)
+                self.inset(self.get(&object, &self.keys.inset)?)
                     .field("inset")?,
             );
         }
@@ -4045,6 +3873,32 @@ fn popover_initial_focus(value: Value<'_>) -> Result<PopoverInitialFocus, Decode
     }
 }
 
+fn focus_group_orientation(value: Value<'_>) -> Result<FocusGroupOrientation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "horizontal" => Ok(FocusGroupOrientation::Horizontal),
+        "vertical" => Ok(FocusGroupOrientation::Vertical),
+        "both" => Ok(FocusGroupOrientation::Both),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn focus_group_activation(value: Value<'_>) -> Result<FocusGroupActivation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "manual" => Ok(FocusGroupActivation::Manual),
+        "automatic" => Ok(FocusGroupActivation::Automatic),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
+    // Out-of-range integers share the range error with 0 and 1025.
+    let columns = u16::try_from(integer(value)?)
+        .map_err(|_| fail(tansy_core::FocusGroupError::ColumnsRange.into()))?;
+    group
+        .with_columns(columns)
+        .map_err(|error| fail(error.into()))
+}
+
 fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(AccessibilityRole::None),
@@ -4091,6 +3945,14 @@ fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
     }
 }
 
+fn input_enter(value: Value<'_>) -> Result<tansy_core::InputEnter, DecodeError> {
+    match text(value, 16)?.as_str() {
+        "newline" => Ok(tansy_core::InputEnter::Newline),
+        "submit" => Ok(tansy_core::InputEnter::Submit),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
 fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
     match text(value, 32)?.as_str() {
         "start" => Ok(TextAlign::Start),
@@ -4113,10 +3975,9 @@ pub(crate) fn acknowledgement(
     let object = decoder
         .fields(value, &[&keys.version])
         .field("acknowledge")?;
+    let stated = decoder.get(&object, &keys.version).field("acknowledge")?;
     Ok(Acknowledgement {
-        version: version(decoder.get(&object, &keys.version)?)
-            .field("version")
-            .field("acknowledge")?,
+        version: version(stated).field("version").field("acknowledge")?,
     })
 }
 
@@ -4134,13 +3995,8 @@ pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError>
         .field("ops")?;
     let mut ops = Vec::with_capacity(length);
     for index in 0..length {
-        let index_u32 = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
-        ops.push(
-            decoder
-                .op(array.get(index_u32).map_err(engine)?)
-                .index(index)
-                .field("ops")?,
-        );
+        let value = decoder.element(&array, index).field("ops")?;
+        ops.push(decoder.op(value).index(index).field("ops")?);
     }
     Ok(Batch { version, ops })
 }
@@ -4148,6 +4004,17 @@ pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError>
 enum SliderDefault {
     Text(String),
     Number(f64),
+}
+
+fn image_request_id(value: Value<'_>) -> Result<tansy_core::ImageRequestId, DecodeError> {
+    tansy_core::ImageRequestId::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+
+fn dropped_file(value: Value<'_>) -> Result<tansy_core::DroppedFileHandle, DecodeError> {
+    u32::try_from(integer(value)?)
+        .ok()
+        .and_then(tansy_core::DroppedFileHandle::new)
+        .ok_or_else(|| fail(Reason::Integer))
 }
 
 fn slider_number(value: Value<'_>) -> Result<f64, DecodeError> {
@@ -4166,6 +4033,51 @@ fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
         ));
     }
     Ok(value)
+}
+
+fn selection_mode(value: Value<'_>) -> Result<tansy_core::SelectionMode, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "single" => Ok(tansy_core::SelectionMode::Single),
+        "multiple" => Ok(tansy_core::SelectionMode::Multiple),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn selection_highlight(value: Value<'_>) -> Result<tansy_core::SelectionHighlight, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "native" => Ok(tansy_core::SelectionHighlight::Native),
+        "none" => Ok(tansy_core::SelectionHighlight::None),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn list_axis(value: Value<'_>) -> Result<ListAxis, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "vertical" => Ok(ListAxis::Vertical),
+        "horizontal" => Ok(ListAxis::Horizontal),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn item_extent(value: Value<'_>) -> Result<ItemExtent, DecodeError> {
+    ItemExtent::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn estimated_item_extent(value: Value<'_>) -> Result<tansy_core::EstimatedItemExtent, DecodeError> {
+    tansy_core::EstimatedItemExtent::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn overscan(value: Value<'_>) -> Result<Overscan, DecodeError> {
+    Overscan::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn list_row_kind(value: Value<'_>) -> Result<tansy_core::ListRowKind, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "item" => Ok(tansy_core::ListRowKind::Item),
+        "header" => Ok(tansy_core::ListRowKind::Header),
+        "decoration" => Ok(tansy_core::ListRowKind::Decoration),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
 }
 
 fn list_integer(value: Value<'_>) -> Result<u32, DecodeError> {
@@ -4202,6 +4114,32 @@ fn alert_copy(string: &rquickjs::String<'_>, label: bool) -> Result<String, Deco
     Ok(text)
 }
 
+fn alert_level(value: Value<'_>) -> Result<tansy_core::AlertLevel, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "info" => Ok(tansy_core::AlertLevel::Info),
+        "warning" => Ok(tansy_core::AlertLevel::Warning),
+        "critical" => Ok(tansy_core::AlertLevel::Critical),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn alert_button_style(
+    value: Value<'_>,
+    cancel: &mut bool,
+) -> Result<tansy_core::AlertButtonStyle, DecodeError> {
+    use tansy_core::AlertValidationError::{CancelCount, Destructive};
+    match text(value, 32)?.as_str() {
+        "default" => Ok(tansy_core::AlertButtonStyle::Default),
+        "cancel" if *cancel => Err(fail(Reason::Alert(CancelCount))),
+        "cancel" => {
+            *cancel = true;
+            Ok(tansy_core::AlertButtonStyle::Cancel)
+        }
+        "destructive" => Err(fail(Reason::Alert(Destructive))),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
 struct AlertButtonInput<'js> {
     text: rquickjs::String<'js>,
     style: tansy_core::AlertButtonStyle,
@@ -4215,10 +4153,12 @@ pub(crate) fn alert(
 ) -> Result<tansy_core::AlertRequest, DecodeError> {
     scan_list! { alert { root, title, buttons, level, message } }
 
-    const REQUIRED: Presence = alert::root
-        .union(alert::title)
-        .union(alert::buttons)
-        .union(alert::level);
+    const REQUIRED: [(Presence, &str); 4] = [
+        (alert::root, "root"),
+        (alert::title, "title"),
+        (alert::buttons, "buttons"),
+        (alert::level, "level"),
+    ];
     let decoder = Decoder {
         keys,
         text_left: 0,
@@ -4226,16 +4166,13 @@ pub(crate) fn alert(
         metadata_left: std::cell::Cell::new(0),
     };
     let (object, present) = decoder.alert_object(value, &alert::keys(keys))?;
-    if !present.has_all(REQUIRED) {
-        return Err(fail(Reason::MissingField));
+    for (key, name) in REQUIRED {
+        if present.lacks(key) {
+            return Err(fail(Reason::MissingField)).field(name);
+        }
     }
     let root = id(decoder.get(&object, &keys.root)?).field("root")?;
-    let level = match text(decoder.get(&object, &keys.level)?, 32)?.as_str() {
-        "info" => tansy_core::AlertLevel::Info,
-        "warning" => tansy_core::AlertLevel::Warning,
-        "critical" => tansy_core::AlertLevel::Critical,
-        _ => return Err(fail(Reason::UnknownVariant)).field("level"),
-    };
+    let level = alert_level(decoder.get(&object, &keys.level)?).field("level")?;
     let mut total = 0;
     let title = alert_string(
         decoder.get(&object, &keys.title)?,
@@ -4273,13 +4210,15 @@ pub(crate) fn alert(
     }
     let buttons = inputs
         .iter()
-        .map(|input| {
+        .enumerate()
+        .map(|(index, input)| {
             Ok(tansy_core::AlertButton {
-                text: alert_copy(&input.text, true)?,
+                text: alert_copy(&input.text, true).field("text").index(index)?,
                 style: input.style,
             })
         })
-        .collect::<Result<_, DecodeError>>()?;
+        .collect::<Result<_, DecodeError>>()
+        .field("buttons")?;
     Ok(tansy_core::AlertRequest {
         id: request_id,
         root,
@@ -4296,11 +4235,8 @@ impl Decoder<'_> {
         buttons_value: Value<'js>,
         total: &mut usize,
     ) -> Result<Vec<AlertButtonInput<'js>>, DecodeError> {
-        scan_list! { alert_button { text, style } }
-
-        let keys = self.keys;
-
-        let is_array: bool = keys
+        let is_array: bool = self
+            .keys
             .array_is_array
             .clone()
             .restore(buttons_value.ctx())
@@ -4308,13 +4244,12 @@ impl Decoder<'_> {
             .call((buttons_value.clone(),))
             .map_err(engine)?;
         if !is_array {
-            return Err(fail(Reason::Type("array"))).field("buttons");
+            return Err(fail(Reason::Type("array")));
         }
         let buttons = buttons_value
             .into_object()
             .ok_or_else(|| fail(Reason::Type("array")))?;
-        let length = usize::try_from(integer(self.get(&buttons, &keys.length)?)?)
-            .map_err(|_| fail(Reason::Integer))?;
+        let length = self.array_length(&buttons)?;
         if length == 0 || length > tansy_core::MAX_ALERT_BUTTONS {
             return Err(fail(Reason::Alert(
                 tansy_core::AlertValidationError::ButtonCount,
@@ -4323,52 +4258,41 @@ impl Decoder<'_> {
         let mut inputs = Vec::with_capacity(length);
         let mut cancel = false;
         for index in 0..length {
-            let index_u32 = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
-            let (button, fields) = self
-                .alert_object(
-                    buttons.get(index_u32).map_err(engine)?,
-                    &alert_button::keys(keys),
-                )
-                .index(index)
-                .field("buttons")?;
-            if fields.lacks(alert_button::text) {
-                return Err(fail(Reason::MissingField));
-            }
-            let style = if fields.lacks(alert_button::style) {
-                tansy_core::AlertButtonStyle::Default
-            } else {
-                match text(self.get(&button, &keys.style)?, 32)?.as_str() {
-                    "default" => tansy_core::AlertButtonStyle::Default,
-                    "cancel" if !cancel => {
-                        cancel = true;
-                        tansy_core::AlertButtonStyle::Cancel
-                    }
-                    "cancel" => {
-                        return Err(fail(Reason::Alert(
-                            tansy_core::AlertValidationError::CancelCount,
-                        )));
-                    }
-                    "destructive" => {
-                        return Err(fail(Reason::Alert(
-                            tansy_core::AlertValidationError::Destructive,
-                        )));
-                    }
-                    _ => return Err(fail(Reason::UnknownVariant)),
-                }
-            };
-            inputs.push(AlertButtonInput {
-                text: alert_string(
-                    self.get(&button, &keys.text)?,
-                    tansy_core::MAX_ALERT_LABEL_BYTES,
-                    total,
-                )
-                .index(index)
-                .field("buttons")?,
-                style,
-            });
+            let value = self.element(&buttons, index)?;
+            inputs.push(self.alert_button(value, &mut cancel, total).index(index)?);
         }
 
         Ok(inputs)
+    }
+
+    /// Decodes a button; `cancel` is whether an earlier one took the only cancel style.
+    fn alert_button<'js>(
+        &self,
+        value: Value<'js>,
+        cancel: &mut bool,
+        total: &mut usize,
+    ) -> Result<AlertButtonInput<'js>, DecodeError> {
+        scan_list! { alert_button { text, style } }
+
+        let keys = self.keys;
+        let (button, fields) = self.alert_object(value, &alert_button::keys(keys))?;
+        if fields.lacks(alert_button::text) {
+            return Err(fail(Reason::MissingField)).field("text");
+        }
+        let style = if fields.lacks(alert_button::style) {
+            tansy_core::AlertButtonStyle::Default
+        } else {
+            alert_button_style(self.get(&button, &keys.style)?, cancel).field("style")?
+        };
+        Ok(AlertButtonInput {
+            text: alert_string(
+                self.get(&button, &keys.text)?,
+                tansy_core::MAX_ALERT_LABEL_BYTES,
+                total,
+            )
+            .field("text")?,
+            style,
+        })
     }
 
     fn alert_object<'js>(
@@ -4388,6 +4312,50 @@ impl Decoder<'_> {
             return Err(fail(Reason::Type("object")));
         }
         self.scan(value, allowed)
+    }
+}
+
+fn standard_menu(value: Value<'_>) -> Result<tansy_core::StandardMenu, DecodeError> {
+    match text(value, 16)?.as_str() {
+        "edit" => Ok(tansy_core::StandardMenu::Edit),
+        "window" => Ok(tansy_core::StandardMenu::Window),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn menu_role(value: Value<'_>) -> Result<tansy_core::MenuRole, DecodeError> {
+    use tansy_core::MenuRole;
+    match text(value, 16)?.as_str() {
+        "about" => Ok(MenuRole::About),
+        "hide" => Ok(MenuRole::Hide),
+        "hideOthers" => Ok(MenuRole::HideOthers),
+        "showAll" => Ok(MenuRole::ShowAll),
+        "quit" => Ok(MenuRole::Quit),
+        "undo" => Ok(MenuRole::Undo),
+        "redo" => Ok(MenuRole::Redo),
+        "cut" => Ok(MenuRole::Cut),
+        "copy" => Ok(MenuRole::Copy),
+        "paste" => Ok(MenuRole::Paste),
+        "selectAll" => Ok(MenuRole::SelectAll),
+        "minimize" => Ok(MenuRole::Minimize),
+        "zoom" => Ok(MenuRole::Zoom),
+        "close" => Ok(MenuRole::Close),
+        "services" => Ok(MenuRole::Services),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn menu_item_token(value: Value<'_>) -> Result<tansy_core::MenuItemToken, DecodeError> {
+    tansy_core::MenuItemToken::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+
+fn menu_modifier(value: Value<'_>) -> Result<tansy_core::MenuModifier, DecodeError> {
+    match text(value, 8)?.as_str() {
+        "cmd" => Ok(tansy_core::MenuModifier::Cmd),
+        "ctrl" => Ok(tansy_core::MenuModifier::Ctrl),
+        "alt" => Ok(tansy_core::MenuModifier::Alt),
+        "shift" => Ok(tansy_core::MenuModifier::Shift),
+        _ => Err(fail(Reason::UnknownVariant)),
     }
 }
 
