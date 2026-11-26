@@ -164,25 +164,6 @@ function parseItems(children: ReactNode): ParsedItems {
   return visited;
 }
 
-// The wire caps accessibility text at 4096 UTF-8 bytes and fails the whole batch over
-// it. The value is app data, so it is cut on a code-point boundary instead; the
-// visible text is never cut.
-const MAX_VALUE_BYTES = 4096;
-
-function boundedValue(text: string): string {
-  // A UTF-16 unit encodes to at most 3 bytes, so short text never needs a scan.
-  if (text.length * 3 <= MAX_VALUE_BYTES) return text;
-  let bytes = 0;
-  let end = 0;
-  for (const character of text) {
-    const code = character.codePointAt(0) ?? 0;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    if (bytes > MAX_VALUE_BYTES) break;
-    end += character.length;
-  }
-  return text.slice(0, end);
-}
-
 const styles = StyleSheet.create({
   trigger: {
     flexDirection: "row",
@@ -266,7 +247,8 @@ export function Picker(props: PickerProps): ReactNode {
     ],
     focusable: enabled,
     accessibilityRole: "combobox",
-    accessibilityValue: { text: boundedValue(text) },
+    // Cut to the wire's limit by the declaration; the visible text is never cut.
+    accessibilityValue: { text },
     accessibilityState: { disabled: !enabled, expanded: open },
   };
   if (label !== undefined) trigger.accessibilityLabel = label;

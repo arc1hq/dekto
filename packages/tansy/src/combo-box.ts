@@ -25,6 +25,7 @@ import {
 } from "./renderer.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
+import { fieldText } from "./wire-text.js";
 
 /** An editable text field with an optional list of suggestions in a native popup. */
 export interface ComboBoxProps<Item>
@@ -326,6 +327,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
           index = items.findIndex((item) => itemText(item).startsWith(next));
           full = index < 0 ? undefined : itemText(items[index] as Item);
         } else index = items.findIndex((item) => itemText(item) === full);
+        // As the field will hold it, so the selection's offsets fit that text.
+        if (full !== undefined) full = fieldText(full, false);
         if (full?.startsWith(next) && full.length > next.length) {
           shownText = full;
           request({
@@ -403,7 +406,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       },
       onRowAction({ item, index }) {
         onSelect?.(item, index);
-        const committed = itemText(item);
+        // As the field will hold it, so the selection's offsets fit that text.
+        const committed = fieldText(itemText(item), false);
         const length = committed.length;
         const { anchor, head } = caret.current;
         // NSComboBox's Return (NP-1) and click (CUA-3): all of the old text maps to

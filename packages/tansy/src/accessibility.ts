@@ -4,6 +4,7 @@ import type {
   AccessibilityState,
   AccessibilityValue,
 } from "./protocol.js";
+import { spokenText } from "./wire-text.js";
 
 /**
  * React Native-shaped accessibility props shared by View, Text, Pressable, TextInput,
@@ -13,26 +14,30 @@ import type {
  * Where an alias pair is set, the ARIA name wins: `aria-label` over
  * `accessibilityLabel`, `aria-hidden` over `accessibilityElementsHidden`. A pair member
  * that is `undefined` does not count as set.
+ *
+ * Each text (label, hint, tooltip, value text) is app data, so it is repaired rather
+ * than refused: a lone surrogate becomes U+FFFD and text over 4096 UTF-8 bytes is cut
+ * on a code point.
  */
 export interface AccessibilityProps {
   /** Overrides the implicit role; `"none"` removes the node from the semantic tree. */
   accessibilityRole?: AccessibilityRole;
   /** Announces value.text changes through native live-region support. */
   accessibilityLiveRegion?: "polite" | "assertive";
-  /** Accessible name, at most 4096 UTF-8 bytes; empty means none. */
+  /** Accessible name, cut to 4096 UTF-8 bytes; empty means none. */
   accessibilityLabel?: string;
   /** Alias of `accessibilityLabel` that takes precedence over it. */
   "aria-label"?: string;
-  /** What acting on the node does, at most 4096 UTF-8 bytes; empty means none. */
+  /** What acting on the node does, cut to 4096 UTF-8 bytes; empty means none. */
   accessibilityHint?: string;
   /**
-   * Text native shows in a tooltip while the pointer rests on the node, at most 4096
+   * Text native shows in a tooltip while the pointer rests on the node, cut to 4096
    * UTF-8 bytes; empty means none.
    */
   tooltip?: string;
   /**
    * The control's current value as assistive technology reads it, such as a combobox's
-   * chosen item; `text` is at most 4096 UTF-8 bytes and empty means none. Numeric
+   * chosen item; `text` is cut to 4096 UTF-8 bytes and empty means none. Numeric
    * now/min/max must all be supplied, finite, safe in magnitude and ordered.
    */
   accessibilityValue?: AccessibilityValue;
@@ -80,9 +85,9 @@ export function accessibilityDeclaration(
     result.live = props.accessibilityLiveRegion;
   }
   if (role !== undefined) result.role = role;
-  if (label) result.label = label;
-  if (hint) result.hint = hint;
-  if (tooltip) result.tooltip = tooltip;
+  if (label) result.label = spokenText(label);
+  if (hint) result.hint = spokenText(hint);
+  if (tooltip) result.tooltip = spokenText(tooltip);
   if (value) result.value = value;
   if (hidden) result.hidden = true;
   if (declared) {
@@ -145,7 +150,7 @@ function canonicalValue(
   if (value.text !== undefined && typeof value.text !== "string")
     throw new TypeError("accessibility value text must be a string");
   const result: AccessibilityValue = {};
-  if (value.text) result.text = value.text;
+  if (value.text) result.text = spokenText(value.text);
   const { now, min, max } = value;
   if (now !== undefined || min !== undefined || max !== undefined) {
     if (

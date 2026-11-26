@@ -510,6 +510,8 @@ mod stall;
 
 mod test_app;
 
+mod typed_text;
+
 mod windowed;
 
 #[test]

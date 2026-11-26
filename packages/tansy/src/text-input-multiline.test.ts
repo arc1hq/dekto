@@ -258,13 +258,16 @@ test("multiline defaultValue and placeholder store LF as the only separator", ()
   ]);
 });
 
-test("single-line text keeps its separators, which native rejects as input_text", () => {
+test("single-line text turns each line break into one space, as native typing does", () => {
   const runtime = realm();
-  runtime.input({ defaultValue: "a\r\nb", placeholder: "c d" });
+  runtime.input({
+    defaultValue: "a\r\nb\rc\nd",
+    placeholder: "c\u2028d\u2029\r\r\n",
+  });
   expect(createdInput(runtime.batches[0])).toEqual({
     focusable: true,
-    default_value: "a\r\nb",
-    placeholder: "c d",
+    default_value: "a b c d",
+    placeholder: "c d   ",
   });
 });
 

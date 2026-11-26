@@ -140,20 +140,17 @@ test("canonical declarations omit everything that equals absence", () => {
 });
 
 test("every canonical declaration is a valid wire value", () => {
-  // Tooltips share the label bound, so an over-cap one is not a wire value.
+  // Text over the 4096-byte bound is cut to it, so even app data that long is a wire
+  // value; a lone surrogate becomes U+FFFD.
+  expect(accessibilityDeclaration({ tooltip: "a".repeat(4097) })).toEqual({
+    tooltip: "a".repeat(4096),
+  });
   expect(
-    accessibilitySchema.safeParse(
-      accessibilityDeclaration({ tooltip: "a".repeat(4097) }),
-    ).success,
-  ).toBe(false);
-  // Value texts share the label bound too.
-  expect(
-    accessibilitySchema.safeParse(
-      accessibilityDeclaration({
-        accessibilityValue: { text: "a".repeat(4097) },
-      }),
-    ).success,
-  ).toBe(false);
+    accessibilityDeclaration({
+      accessibilityLabel: "x\ud83d",
+      accessibilityValue: { text: "a".repeat(4097) },
+    }),
+  ).toEqual({ label: "x\ufffd", value: { text: "a".repeat(4096) } });
   for (const props of [
     everyField,
     { accessibilityRole: "textbox" as const },
@@ -163,6 +160,8 @@ test("every canonical declaration is a valid wire value", () => {
     },
     { accessibilityState: { checked: true } },
     { tooltip: "a".repeat(4096) },
+    { tooltip: "a".repeat(4097), accessibilityHint: "é".repeat(2049) },
+    { accessibilityLabel: "\ud83d", accessibilityValue: { text: "\ude00x" } },
   ])
     expect(
       accessibilitySchema.safeParse(accessibilityDeclaration(props)).success,

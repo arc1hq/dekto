@@ -154,13 +154,6 @@ const PACKAGE_PINS: readonly Pin[] = [
     "values.rs",
     "MAX_MAGNITUDE",
   ),
-  // Picker truncates its accessibility value to the wire's accessibility text cap.
-  pin(
-    "picker MAX_VALUE_BYTES",
-    () => readPackageConstant("MAX_VALUE_BYTES"),
-    "accessibility.rs",
-    "MAX_ACCESSIBILITY_TEXT_BYTES",
-  ),
   pin(
     "outline-source MAX_ITEMS",
     () => readPackageConstant("MAX_ITEMS"),

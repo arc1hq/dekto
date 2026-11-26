@@ -1,0 +1,49 @@
+import { expect, test } from "vitest";
+import { boundedText, spokenText } from "./wire-text.js";
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+test.each([
+  ["short text", "Save", "Save"],
+  ["exactly 4096 bytes", "a".repeat(4096), "a".repeat(4096)],
+  ["one byte over", "a".repeat(4097), "a".repeat(4096)],
+  // 2049 two-byte characters are 4098 bytes: the last one does not fit.
+  ["two-byte characters", "é".repeat(2049), "é".repeat(2048)],
+  // The emoji would occupy bytes 4095 to 4098; its pair is never split.
+  ["a pair across the limit", `${"a".repeat(4094)}😀`, "a".repeat(4094)],
+  ["a pair just inside", `${"a".repeat(4092)}😀b`, `${"a".repeat(4092)}😀`],
+  ["a lone high surrogate", "x\ud83d", "x\ufffd"],
+  ["a lone low surrogate", "\ude00x", "\ufffdx"],
+  // A repaired surrogate is 3 bytes, the size of U+FFFD.
+  ["repaired, then cut", `${"a".repeat(4094)}\ud83d`, "a".repeat(4094)],
+])("spoken %s", (_label, text, spoken) => {
+  expect(spokenText(text)).toBe(spoken);
+  expect(utf8Bytes(spokenText(text))).toBeLessThanOrEqual(4096);
+});
+
+test("well-formed text that fits is returned as is", () => {
+  const text = "😀".repeat(1024);
+  expect(spokenText(text)).toBe(text);
+});
+
+test.each([
+  ["exactly the limit", "a".repeat(1_048_576)],
+  ["two-byte characters at the limit", "é".repeat(524_288)],
+  ["pairs at the limit", "😀".repeat(262_144)],
+])("bounded text keeps %s", (_label, text) => {
+  expect(boundedText(text, "Text")).toBe(text);
+});
+
+test.each([
+  ["one byte over", "a".repeat(1_048_577)],
+  ["two-byte characters", `${"é".repeat(524_288)}a`],
+  ["a pair over", `${"a".repeat(1_048_573)}😀`],
+])("bounded text refuses %s, naming the limit", (_label, text) => {
+  expect(() => boundedText(text, "Text")).toThrow(
+    new TypeError("Text exceeds 1048576 UTF-8 bytes"),
+  );
+});
+
+test("bounded text repairs a lone surrogate", () => {
+  expect(boundedText("x\ud83d", "Text")).toBe("x\ufffd");
+});

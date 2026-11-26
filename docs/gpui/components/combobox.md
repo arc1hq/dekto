@@ -164,6 +164,11 @@ with a `scroll_list` in the same batch. The selection travels as the internal
 `inputSelection` host prop: a controlled input owes a request while native's selection
 differs from it, and ComboBox drops it at the next user edit.
 
+A completed or committed item's text enters the field as the field holds it: each line
+break (CRLF included) one space and a lone surrogate U+FFFD, as typing would. The
+selection and the text `onChangeText` reports are of that text, so an item
+"abc\r\ndef" completed from "a" selects (1, 7) of "abc def".
+
 ### Geometry
 
 Three Views nest: an outer box (the layout frame), the anchor and the field (the bezel,

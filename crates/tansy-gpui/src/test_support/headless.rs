@@ -853,6 +853,17 @@ impl Headless {
         })
     }
 
+    /// Types `text` into the focused element, one keystroke per character, through
+    /// GPUI's test platform: each keystroke the key bindings leave unhandled reaches the
+    /// focused input handler as inserted text, as typing does in a window. Returns once
+    /// the executor is parked and the window's effects have run, so every event the
+    /// typing posts has been posted. Panics if GPUI cannot parse a character as a
+    /// keystroke (test support; GPUI's own `simulate_input` unwraps it).
+    pub fn type_text(&mut self, text: &str) {
+        self.context.simulate_input(text);
+        self.context.update(|_, _| {});
+    }
+
     /// Dispatches a native key event through GPUI's test platform.
     pub fn key(&mut self, name: &str, modifiers: tansy_core::Modifiers, down: bool, repeat: bool) {
         let keystroke = gpui::Keystroke {

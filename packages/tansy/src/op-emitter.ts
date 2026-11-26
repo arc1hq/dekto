@@ -54,34 +54,34 @@ import {
 } from "./shadow-tree.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
-
-// The wire stores LF as the only line separator and rejects CR, U+2028 and U+2029.
-const LINE_SEPARATORS = /\r\n?|[\u2028\u2029]/g;
+import { boundedText, fieldText } from "./wire-text.js";
 
 /**
- * A multiline input's text as native stores it: CRLF becomes one LF; CR, U+2028 and
- * U+2029 each become LF. Single-line text is sent unchanged, so the wire still rejects
- * a separator in it.
+ * An input's text as native stores it (`fieldText`): lone surrogates become U+FFFD,
+ * and each line break one LF in a multiline input and one space in a single-line one.
  */
 function inputText(instance: TextInputNode, text: string): string {
-  return instance.props.multiline === undefined
-    ? text
-    : text.replace(LINE_SEPARATORS, "\n");
+  return fieldText(text, instance.props.multiline !== undefined);
 }
 
 /**
- * The controlled text native must hold, normalized as `inputText`. A multiline value
- * is normalized once per distinct string: an app keeping `\r\n` in its state then
- * compares equal to native's LF text, instead of requesting it again after every ack.
+ * The controlled text native must hold, normalized as `inputText` once per distinct
+ * string: an app keeping `\r\n`, or half an emoji, in its state then compares equal
+ * to native's text instead of requesting it again after every ack, so a controlled
+ * echo settles.
  */
 function inputValue(instance: TextInputNode): string | undefined {
   const value = instance.props.value;
-  if (value === undefined || instance.props.multiline === undefined)
-    return value;
+  if (value === undefined) return value;
   const memo = instance.normalizedValue;
   if (memo !== null && memo.raw === value) return memo.text;
   const text = inputText(instance, value);
-  instance.normalizedValue = { raw: value, text };
+  // Reused, so typing allocates no memo per keystroke.
+  if (memo === null) instance.normalizedValue = { raw: value, text };
+  else {
+    memo.raw = value;
+    memo.text = text;
+  }
   return text;
 }
 
@@ -1625,7 +1625,10 @@ export function createEmitter(
     visibility,
     update,
     flush,
-    updateText(instance: RawNode, text: string): void {
+    updateText(instance: RawNode, value: string): void {
+      // Before anything changes, so a boundary above catches a refusal: this commit's
+      // other changes go out without this text, then the fallback's commit.
+      const text = boundedText(value, "Text");
       instance.text = text;
       if (instance.id !== null && !instance.hidden)
         ops.push({ op: "text", id: nativeId(instance), text });

@@ -19,6 +19,7 @@ import {
   type RawNode,
   type RootNode,
 } from "./shadow-tree.js";
+import { boundedText } from "./wire-text.js";
 
 /**
  * The internal layer host types and the public component that portals each to a root.
@@ -116,7 +117,8 @@ export function createHostConfig(
         throw new TypeError(
           `${context} cannot contain raw text; wrap strings and numbers in Text`,
         );
-      return makeRaw(text);
+      // At render, so a boundary above it catches a refusal before anything commits.
+      return makeRaw(boundedText(text, "Text"));
     },
     appendInitialChild: link,
     finalizeInitialChildren: returnFalse,

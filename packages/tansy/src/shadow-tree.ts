@@ -326,8 +326,8 @@ export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
   /** Whether the value/defaultValue mode-switch warning was shown for this input. */
   modeWarned: boolean;
   /**
-   * The last multiline `value` and its line-separator normalization, so a commit
-   * that keeps the same value does not normalize it again.
+   * The last `value` and its normalization (`fieldText`), so a commit that keeps the
+   * same value does not normalize it again.
    */
   normalizedValue: { raw: string; text: string } | null;
 }

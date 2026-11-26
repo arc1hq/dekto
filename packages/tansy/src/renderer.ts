@@ -21,6 +21,7 @@ import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import {
   type ChangeTextEvent,
   MAX_MULTILINE_LINES,
+  MAX_TEXT_BYTES,
   type Multiline,
   PROTOCOL_VERSION,
 } from "./protocol.js";
@@ -36,6 +37,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
+import { boundedText, fieldText } from "./wire-text.js";
 
 // Development props can contain React's non-enumerable key warning accessor,
 // which JSX diagnoses as a key spread. Preserve createElement's development path.
@@ -145,7 +147,9 @@ interface TextInputCommonProps
    * Initial text of an uncontrolled input, never the live edit buffer. A multiline
    * input stores LF as its only line separator: CRLF becomes one LF, and CR, U+2028
    * and U+2029 each become LF, here and in `placeholder` and `value`. A single-line
-   * input admits none of them.
+   * input holds none of them: CRLF becomes one space, and CR, LF, U+2028 and U+2029
+   * each become a space, as typing and paste do. Lone surrogates become U+FFFD. Text
+   * over MAX_TEXT_BYTES UTF-8 bytes once normalized throws at render.
    */
   defaultValue?: string;
   /**
@@ -160,7 +164,8 @@ interface TextInputCommonProps
   placeholder?: string;
   editable?: boolean;
   /**
-   * Inclusive UTF-16 length limit, at most MAX_TEXT_BYTES, on what is added. Like a
+   * Inclusive UTF-16 length limit on what is added, an integer from 0 to MAX_TEXT_BYTES
+   * (1,048,576); anything else, `Infinity` included, throws at render. Like a
    * browser `maxlength`, lowering it below the current text keeps that text; typing
    * is then refused and deleting allowed until the text fits. A controlled `value`
    * longer than the limit is an error.
@@ -253,6 +258,19 @@ function multilineConfig(props: MultilineTextInputProps): Multiline {
 /** A fresh state object, so every dispatch re-renders. */
 const renew = (_: object) => ({});
 /**
+ * Throws at render, where a boundary above can recover, when `text` normalized as
+ * native stores it is over MAX_TEXT_BYTES; native would reject the whole batch.
+ */
+function boundedInput(
+  name: string,
+  text: string | undefined,
+  multiline: boolean,
+): void {
+  // Normalizing never lengthens text, and a UTF-16 unit is at most 3 UTF-8 bytes.
+  if (text !== undefined && text.length * 3 > MAX_TEXT_BYTES)
+    boundedText(fieldText(text, multiline), `TextInput ${name}`);
+}
+/**
  * A focusable leaf edited natively, single-line unless `multiline`; see
  * `TextInputCommonProps.value`.
  */
@@ -269,6 +287,20 @@ export function TextInput(props: TextInputProps): ReactNode {
     submitBehavior: _submitBehavior,
     ...common
   } = props;
+  const limit = props.maxLength;
+  if (
+    limit !== undefined &&
+    !(Number.isInteger(limit) && limit >= 0 && limit <= MAX_TEXT_BYTES)
+  )
+    throw new TypeError(
+      `TextInput maxLength must be an integer from 0 to ${MAX_TEXT_BYTES}`,
+    );
+  const multiline = props.multiline === true;
+  boundedInput("value", props.value, multiline);
+  boundedInput("placeholder", props.placeholder, multiline);
+  // Native reads defaultValue once, at creation, and only without a value.
+  if (props.value === undefined)
+    boundedInput("defaultValue", props.defaultValue, multiline);
   return createElement("TextInput", {
     ...common,
     // The mode is fixed at native creation, so a new mode is a new host element.
