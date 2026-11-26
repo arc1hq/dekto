@@ -20,9 +20,14 @@ interface Api {
   radios(props: Record<string, unknown>, items: unknown[]): void;
   stray(child: unknown): void;
 }
-function realm(code = script) {
+function realm(code = script, scheme: "light" | "dark" | null = null) {
   let now = 0;
-  const realm = createRealm(code, { now: () => now });
+  // SegmentedControl reads the appearance, which a version 3 host serves.
+  const realm = createRealm(code, {
+    environment: { color_scheme: scheme },
+    environmentService: true,
+    now: () => now,
+  });
   const api = realm.globals.api as Api;
   const run =
     <Args extends unknown[]>(call: (...args: Args) => void) =>
@@ -42,6 +47,12 @@ function realm(code = script) {
     stray: run(api.stray),
     post(event: Event) {
       realm.event(event);
+    },
+    /** A live appearance change, as native samples it, then its commits. */
+    flip(next: "light" | "dark" | null) {
+      if (!realm.listensToEnvironment())
+        throw new Error("nothing listens to appearance");
+      realm.publish({ color_scheme: next });
     },
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });
@@ -475,3 +486,148 @@ test("segmented-control reconciler golden", () => {
   expect(runtime.batches).toHaveLength(2);
   expectGolden("segmented-control", runtime.batches);
 });
+
+type Style = Props["style"];
+/** Every node's style after `batches`: its create style, then each patch's. */
+function currentStyles(batches: (Batch | undefined)[]): Map<number, Style> {
+  const found = new Map<number, Style>();
+  for (const node of created(batches)) found.set(node.id, node.props.style);
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "patch" || op.props.style === undefined) continue;
+      const change = op.props.style;
+      if (change === "reset") found.set(op.id, undefined);
+      else if (change !== "keep") found.set(op.id, change.set);
+    }
+  return found;
+}
+
+/** The colours a three-segment control with the first selected draws. */
+function look(runtime: ReturnType<typeof realm>) {
+  const current = currentStyles(runtime.batches);
+  const style = (id: number | undefined) =>
+    id === undefined ? undefined : current.get(id);
+  const texts: number[] = [];
+  const separators: number[] = [];
+  for (const batch of runtime.batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "create") continue;
+      if ("text" in op.kind) texts.push(op.id);
+      else if (
+        "view" in op.kind &&
+        op.kind.view.accessibility?.hidden === true &&
+        op.kind.view.accessibility.role === undefined
+      )
+        separators.push(op.id);
+    }
+  return {
+    track: style(withRole(runtime.batches, "radiogroup")[0]?.id)?.background,
+    fills: withRole(runtime.batches, "radio").map(
+      (node) => style(node.id)?.background,
+    ),
+    labels: texts.map((id) => style(id)?.color),
+    separators: separators.map((id) => style(id)?.background),
+  };
+}
+
+const ACCENT = [0, 122, 255, 255];
+const WHITE = [255, 255, 255, 255];
+const CLEAR = [0, 0, 0, 0];
+// The shipped Light control: an opaque track, #222222 ink and the Light separator grey.
+const LIGHT_LOOK = {
+  track: [229, 229, 234, 255],
+  fills: [ACCENT, CLEAR, CLEAR],
+  labels: [WHITE, [34, 34, 34, 255], [34, 34, 34, 255]],
+  separators: [
+    [198, 198, 200, 255],
+    [198, 198, 200, 255],
+  ],
+};
+// NSSegmentedControl under darkAqua, drawn offscreen (DARK-2): the track is white at
+// 20/255, the separator is NSColor.separatorColor (white at 25/255) over it, and an
+// unselected label is labelColor (white at 216/255). The selected segment keeps the
+// accent fill and white label of Light.
+const DARK_LOOK = {
+  track: [255, 255, 255, 20],
+  fills: [ACCENT, CLEAR, CLEAR],
+  labels: [WHITE, [255, 255, 255, 216], [255, 255, 255, 216]],
+  separators: [
+    [255, 255, 255, 25],
+    [255, 255, 255, 25],
+  ],
+};
+const three = { values: ["A", "B", "C"], selectedIndex: 0 };
+
+test.each([
+  ["light", LIGHT_LOOK],
+  [null, LIGHT_LOOK],
+  ["dark", DARK_LOOK],
+] as const)(
+  "the default control follows the %s appearance",
+  (scheme, expected) => {
+    const runtime = realm(script, scheme);
+    runtime.segments(three);
+    expect(look(runtime)).toEqual(expected);
+    // The focus ring is the accent border in both appearances.
+    for (const radio of withRole(runtime.batches, "radio"))
+      expect(radio.props.focus_style).toEqual({ border_color: ACCENT });
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("a live flip repaints the control in one patch batch each way", () => {
+  const runtime = realm(script, "light");
+  runtime.segments(three);
+  runtime.flip("dark");
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(look(runtime)).toEqual(DARK_LOOK);
+  runtime.flip("light");
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(look(runtime)).toEqual(LIGHT_LOOK);
+  // A flip to the same appearance sends nothing.
+  runtime.flip("light");
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test.each(["light", "dark"] as const)(
+  "app colours win over the %s control",
+  (scheme) => {
+    const colours = lookOf(scheme, {
+      ...three,
+      backgroundColor: "#00ff00",
+      fontStyle: { color: "#123456" },
+      activeFontStyle: { color: "#654321" },
+    });
+    expect(colours.track).toEqual([0, 255, 0, 255]);
+    expect(colours.labels).toEqual([
+      [101, 67, 33, 255],
+      [18, 52, 86, 255],
+      [18, 52, 86, 255],
+    ]);
+    // A style background wins over both the default track and backgroundColor.
+    expect(
+      lookOf(scheme, { ...three, style: { backgroundColor: "#abcdef" } }).track,
+    ).toEqual([171, 205, 239, 255]);
+    expect(
+      lookOf(scheme, {
+        ...three,
+        backgroundColor: "#00ff00",
+        style: { backgroundColor: "#abcdef" },
+      }).track,
+    ).toEqual([171, 205, 239, 255]);
+  },
+);
+
+/** The look of a fresh control rendered once with `props` in `scheme`. */
+function lookOf(
+  scheme: "light" | "dark",
+  props: Record<string, unknown>,
+): ReturnType<typeof look> {
+  const session = realm(script, scheme);
+  session.segments(props);
+  expect(session.errors).toEqual([]);
+  return look(session);
+}

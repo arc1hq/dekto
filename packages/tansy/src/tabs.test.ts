@@ -30,7 +30,8 @@ interface Api {
 }
 
 function realm() {
-  const realm = createRealm(script);
+  // The tab bar is a SegmentedControl, which reads the appearance (host interface 3).
+  const realm = createRealm(script, { environmentService: true });
   const api = realm.globals.api as Api;
   return {
     batches: realm.batches,

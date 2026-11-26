@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
@@ -36,12 +37,19 @@ export interface SegmentedControlProps
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
   tintColor?: string;
+  /** Track colour, in both appearances; defaults to #e5e5ea in Light, white at 20/255 in Dark. */
   backgroundColor?: string;
+  /** Unselected label style, over #222222 ink in Light and white at 216/255 in Dark. */
   fontStyle?: StyleInput<TextStyle>;
   activeFontStyle?: StyleInput<TextStyle>;
   style?: StyleInput<ViewStyle>;
 }
 
+// Dark is NSSegmentedControl drawn offscreen under darkAqua (DARK-2): a track of white
+// at 20/255, NSColor.separatorColor over it, and labelColor ink. AppKit fills the
+// selected segment with its own shade of the accent in each appearance; Tansy keeps the
+// nominal accent in both, so the fill and the focus ring stay one colour. The selected
+// label is white in both.
 const styles = StyleSheet.create({
   track: { flexDirection: "row", borderRadius: 6, padding: 2 },
   segment: {
@@ -60,6 +68,7 @@ const styles = StyleSheet.create({
   },
   disabled: { opacity: 0.5, cursor: "default" },
   text: { color: "#222222" },
+  darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },
   separator: {
     position: "absolute",
@@ -69,10 +78,12 @@ const styles = StyleSheet.create({
     width: 1,
     backgroundColor: AppKitColor.SEPARATOR_LIGHT,
   },
+  darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
 });
 
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   if (!Array.isArray(props.values) || props.values.length === 0)
     throw new TypeError("SegmentedControl values must be a nonempty array");
   const segments: SegmentedControlSegment[] = [];
@@ -135,7 +146,10 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         : { accessibilityHint: props.accessibilityHint }),
       style: [
         styles.track,
-        { backgroundColor: props.backgroundColor ?? "#e5e5ea" },
+        {
+          backgroundColor:
+            props.backgroundColor ?? (dark ? "#ffffff14" : "#e5e5ea"),
+        },
         props.style,
       ],
     },
@@ -174,7 +188,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           {
             accessibilityElementsHidden: true,
             style: [
-              styles.text,
+              dark ? styles.darkText : styles.text,
               props.fontStyle,
               active && styles.activeText,
               active && props.activeFontStyle,
@@ -187,6 +201,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
             accessibilityElementsHidden: true,
             style: [
               styles.separator,
+              dark && styles.darkSeparator,
               { opacity: active || selected === index + 1 ? 0 : 1 },
             ],
           }),

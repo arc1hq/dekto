@@ -158,9 +158,11 @@ Full ink tables are in each component's doc; this is the reasoning from the tabl
   the 30 window, a proxy (NSPopover blends behind its window, which draws only a fallback
   offscreen), not the over-black 20. Light stays `#ffffff`; the offscreen 241 is a
   fallback, not evidence. A field's 30 fill on the 36 panel is a small step (about
-  1.06:1), as on AppKit's material. The Dark border stays `#c6c6c8`.
-- [SearchField](search-field.md), [ComboBox](combobox.md), [Menu](menu.md) and
-  [Picker](picker.md) (including `highlightColor`) state their own choices.
+  1.06:1), as on AppKit's material. The Dark border is the Dark separator, white at
+  25/255 (`#ffffff19`, dark-1); Light keeps `#c6c6c8`.
+- [SearchField](search-field.md), [ComboBox](combobox.md), [Menu](menu.md),
+  [Picker](picker.md) (including `highlightColor`) and SegmentedControl
+  ([Tabs](tabs.md#segmentedcontrol-colours)) state their own choices.
 - **[Sheet](sheet.md).** The Dark panel is `#2b2b2b` (43) in `packages/tansy/src/sheet.ts`.
   The offscreen `.sheet` material over the 30 window reads 30; the panel was not changed.
 
@@ -181,4 +183,4 @@ and 49 expected); NSAlert's glass panel against the 30 dialogs; the 47 border ag
 - An appearance change never runs JS, relays out or sends a batch on the native side.
 - A refresh that changes nothing repaints nothing.
 
-Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3
+Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3, DARK-2
