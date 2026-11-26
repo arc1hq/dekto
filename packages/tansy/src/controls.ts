@@ -2,7 +2,6 @@ import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { AppKitColor } from "./appkit-palette.js";
 import type { FocusProps } from "./focus-props.js";
-import type { AccessibilityRole } from "./protocol.js";
 import {
   Pressable,
   type PressableProps,
@@ -107,7 +106,7 @@ const styles = StyleSheet.create({
 /** The pressable row of a toggle: its semantics, press, focus and ring. */
 export function toggle(
   props: ToggleProps,
-  role: AccessibilityRole,
+  role: "checkbox" | "switch" | "radio",
   checked: boolean | "mixed",
   ring: string,
   press: () => void,

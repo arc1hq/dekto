@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import {
-  type AccessibilityProps,
   accessibilityDeclaration,
+  type HostAccessibilityProps,
 } from "./accessibility.js";
 import type { ContextMenuRequestEvent, FileDropEvent } from "./events.js";
 import type { FocusProps } from "./focus-props.js";
@@ -101,7 +101,7 @@ export type HostLayer =
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
-    AccessibilityProps {
+    HostAccessibilityProps {
   onFileDrop?: (event: FileDropEvent) => void;
   windowDrag?: true;
   dropStyle?: StyleInput<ViewStyle>;

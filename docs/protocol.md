@@ -563,7 +563,10 @@ other overlay. Its target rules and the `drop` declaration are in
   role natively without declaring it. `searchbox` is valid only on TextInput; other
   node kinds fail decode on creation. An accessibility patch declaring it on a
   non-TextInput fails atomically with `kind`; the TS validator checks targets
-  created in the same batch and otherwise defers target-kind checks to Rust.
+  created in the same batch and otherwise defers target-kind checks to Rust. The
+  package sends neither: `AccessibilityProps` excludes the role (only `TextInputProps`
+  takes it), and a host element other than TextInput that declares it throws at
+  render, on mount and on update, naming `SearchField`.
   It publishes AccessKit `SearchInput` (macOS AXTextField
   with subrole AXSearchField), retaining normal TextInput editing behavior.
 - `grid` is a two-dimensional container of cells, such as `DateCalendar`'s month grid,
@@ -729,6 +732,18 @@ other overlay. Its target rules and the `drop` declaration are in
   `undefined` member does not count. `Pressable` defaults `accessibilityRole` to
   `"button"`. `accessibilityRole: "grid"` is in the `AccessibilityRole` union and the
   schema. The emitter sends the canonical declaration, so equal props emit no patch.
+
+The JS emitter never throws while it creates a node. Every check of a host element's
+own props runs in React's `createInstance` (render) or at the start of an update, before
+either changes anything: the host-kind rules for `split`, `split_pane`, `outline_row`,
+`table`, `table_cell` and `chevron`, ActivityIndicator's container props and
+`animating`, Stepper's `press`, a layer declaration that is not an object (or a popover
+whose anchor is not an object), and a TextInput `value`, `default_value` or
+`placeholder` that is not a string (a `value` of `null` is repaired to `""`, so the
+input is controlled and empty). The emitter gives a node its ID only as it pushes the
+node's `create`, so an error boundary that recovers never makes it `destroy` an ID
+native never had. A `slider` or `stepper` create declaration omits a field whose value
+is `undefined`, as an update resets it.
 
 ## Style values
 
@@ -3447,6 +3462,7 @@ Every `limit` resource (`Resource`):
 | batch_text_bytes            | `MAX_BATCH_TEXT_BYTES`                         | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label, hint, tooltip and value text in creates/patches, once per op |
 | split_panes                 | `MAX_SPLIT_PANES`                              | 256                       | Children of one split View, checked at batch end for each touched split (see [Split views](#split-views))                                                                                  |
 
+- A batch over `MAX_OPS` fails decode (`ops: array entries budget exceeded`) and stops the session. JS still sends it, so native stops itself as for any decode failure, but the error the app logs says `one commit needs N native operations; native takes 100000. Use a windowed List`.
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
 - Append/insert checks the whole attached subtree when its target parent is rooted. A violation rejects that op with `{"code":"limit","resource":"depth","limit":256,"value":DEEPEST_ATTEMPTED_DEPTH}` and rolls back the batch.

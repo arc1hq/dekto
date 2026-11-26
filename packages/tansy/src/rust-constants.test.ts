@@ -154,6 +154,13 @@ const PACKAGE_PINS: readonly Pin[] = [
     "values.rs",
     "MAX_MAGNITUDE",
   ),
+  // The emitter names this limit when native refuses a longer batch.
+  pin(
+    "op-emitter MAX_OPS",
+    () => readPackageConstant("MAX_OPS"),
+    "tree.rs",
+    "MAX_OPS",
+  ),
   pin(
     "outline-source MAX_ITEMS",
     () => readPackageConstant("MAX_ITEMS"),

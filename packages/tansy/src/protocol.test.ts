@@ -1506,9 +1506,9 @@ describe("props only some host kinds carry", () => {
   const chevron = { color: [0, 0, 0, 255] };
   const outlineRow = { level: 0 };
   // Most cases fail two or more checks, and the expected error is the one that wins.
-  // Window, drop and context-menu kinds are checked at render, split, outline, table
-  // and chevron kinds only at the first commit, and Text line limits where each
-  // path checks them.
+  // Window, drop and context-menu kinds are checked at render before the styles,
+  // split, outline, table and chevron kinds at render after them, and Text line
+  // limits where each path checks them.
   test("on create, the first failing check wins", () => {
     const cases: [string, Record<string, unknown>, string | null][] = [
       [

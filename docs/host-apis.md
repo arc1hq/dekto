@@ -20,11 +20,29 @@ tests, gallery tests and scripts import them from `packages/tansy/src/protocol.t
 relative path. `packages/tansy/src/public-api.test.ts` pins the exact export list, so
 adding or removing a public name edits that list in the same change.
 
-No limit is part of the app contract. Two that apps can reach: accessibility text
-(label, hint, tooltip, value text) is at most 4096 UTF-8 bytes and TextInput text at
-most 1 MiB. Neither is checked in JS; a longer value fails the commit's native decode,
-which stops the session. Many other prop limits throw a JS error at render, and
-services reject an oversized request with `too_large`.
+No limit is part of the app contract. Text that is app data is repaired in JS: a lone
+surrogate (half an emoji, left by a UTF-16 slice) becomes U+FFFD in every Text,
+accessibility text, input text, window title and menu label; accessibility text over
+4096 UTF-8 bytes, a window title over 1024 and a menu label over 256 are cut to it on a
+code point; a single-line input turns each line break in its `value`, `defaultValue` or
+`placeholder` into one space (CRLF into one), as typing and paste do; a title or label
+turns each control character into a space, and an empty menu label becomes one space.
+In production a List's repeated `keyExtractor` keys get keys of their own and
+`stickyHeaderIndices` outside the data are dropped; development throws for both at
+render. Values only a developer writes throw a JS error at render, which an error
+boundary above catches: one Text string or input text over 1 MiB, a `maxLength` that
+is not an integer from 0 to 1,048,576, a menu shortcut native refuses, menu labels over
+64 KiB in all, and `accessibilityRole="searchbox"` outside a TextInput. Many other prop
+limits throw at render too, and services reject an oversized request with `too_large`.
+
+Limits apps can still reach that JS does not check, so a value over one stops the
+session: a TextInput `value` longer than its `maxLength`; more than 100,000 native
+operations in one commit (about 16,000 `View`-and-`Text` rows outside a windowed List;
+the logged error says how many it needed); a tree deeper than 256; more than 65,536
+list metadata rows; a SplitView with more than 256 panes; and the per-commit and
+retained totals of text (16 MiB), image data (32 MiB per commit, 64 MiB retained) and
+list metadata. When native refuses an app's value, the logged error names the public
+API it came through.
 
 ## Appearance and window dimensions
 

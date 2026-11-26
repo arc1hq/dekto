@@ -20,8 +20,11 @@ import { spokenText } from "./wire-text.js";
  * on a code point.
  */
 export interface AccessibilityProps {
-  /** Overrides the implicit role; `"none"` removes the node from the semantic tree. */
-  accessibilityRole?: AccessibilityRole;
+  /**
+   * Overrides the implicit role; `"none"` removes the node from the semantic tree.
+   * `"searchbox"` is a TextInput's alone: render a SearchField for a search field.
+   */
+  accessibilityRole?: Exclude<AccessibilityRole, "searchbox">;
   /** Announces value.text changes through native live-region support. */
   accessibilityLiveRegion?: "polite" | "assertive";
   /** Accessible name, cut to 4096 UTF-8 bytes; empty means none. */
@@ -49,13 +52,19 @@ export interface AccessibilityProps {
   "aria-hidden"?: boolean;
 }
 
+/** `AccessibilityProps` with every role, as host elements carry them (validateRole). */
+export interface HostAccessibilityProps
+  extends Omit<AccessibilityProps, "accessibilityRole"> {
+  accessibilityRole?: AccessibilityRole;
+}
+
 /**
  * The canonical wire declaration for `props`, or `undefined` when it declares nothing:
  * empty strings, `false` flags and empty objects are omitted, exactly as native stores
  * them, so equal declarations compare equal field by field.
  */
 export function accessibilityDeclaration(
-  props: AccessibilityProps,
+  props: HostAccessibilityProps,
 ): Accessibility | undefined {
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const hidden = props["aria-hidden"] ?? props.accessibilityElementsHidden;

@@ -56,6 +56,9 @@ import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 import { boundedText, fieldText } from "./wire-text.js";
 
+/** The most operations native decodes in one batch; mirrors tansy-core's `MAX_OPS`. */
+const MAX_OPS = 100_000;
+
 /**
  * An input's text as native stores it (`fieldText`): lone surrogates become U+FFFD,
  * and each line break one LF in a multiline input and one space in a single-line one.
@@ -391,7 +394,7 @@ const KIND_ONLY = {
       message: (type) => `${type} does not support onContextMenu`,
     },
   ],
-  /** First checked when a created instance commits, and on update. */
+  /** Checked when React creates an instance, after its styles, and on update. */
   structure: [
     {
       props: ["split", "splitPane", "splitPaneHandle"],
@@ -415,7 +418,7 @@ const KIND_ONLY = {
       message: (type) => `${type} cannot draw a chevron`,
     },
   ],
-  /** Checked with the line-limit values, at render, at create and on update. */
+  /** Checked with the line-limit values, at render and on update. */
   textLines: [
     {
       props: ["numberOfLines", "ellipsizeMode"],
@@ -439,6 +442,11 @@ function validateKindProps(
         throw new TypeError(rule.message(type));
     }
   }
+}
+
+/** Rejects split, outline, table and chevron declarations on kinds that cannot carry them. */
+export function validateStructure(type: string, props: HostProps): void {
+  validateKindProps(type, props, KIND_ONLY.structure);
 }
 
 // Create sends none of the declarations below for a falsy value, so these compare every
@@ -526,6 +534,28 @@ export function validateDragDropAndContextMenu(
     throw new TypeError("onFileDrop must be a function");
 }
 
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null;
+
+/**
+ * Rejects a `layer` that `anchorToken` and `wireLayer` cannot read: not an object, a
+ * popover whose anchor is not an object, or no popover on a host type that needs one.
+ * Native checks the rest of the declaration.
+ */
+export function validateLayer(
+  type: string,
+  layer: HostLayer | undefined,
+): void {
+  const popover = type === "Popover" || type === "PopoverLayer";
+  if (
+    !isObject(layer) ||
+    ("popover" in layer ? !isObject(layer.popover?.anchor) : popover)
+  )
+    throw new TypeError(
+      `${type} needs a ${popover ? "popover" : "layer"} declaration`,
+    );
+}
+
 /** The anchor token of a popover declaration, if it names its anchor by token. */
 function anchorToken(layer: HostLayer | undefined): AnchorToken | undefined {
   if (!layer || !("popover" in layer)) return undefined;
@@ -549,8 +579,7 @@ function wireLayer(layer: HostLayer): Layer {
 }
 
 // An untyped caller's null is no token: it reaches native, which rejects it.
-const isToken = (link: unknown): link is AnchorToken =>
-  typeof link === "object" && link !== null;
+const isToken = (link: unknown): link is AnchorToken => isObject(link);
 
 /** Whether a combobox declaration is wire-ready: it names neither link by token. */
 function literalLinks(
@@ -582,7 +611,7 @@ interface AnchoredLayer {
   patched: PropsPatch | null;
 }
 
-function validateIndicator(props: HostProps): void {
+export function validateIndicator(props: HostProps): void {
   if (props.children !== undefined && props.children !== null)
     throw new TypeError("ActivityIndicator cannot contain children");
   if (props.scroll !== undefined || props.list !== undefined)
@@ -593,8 +622,21 @@ function validateIndicator(props: HostProps): void {
     throw new TypeError("ActivityIndicator animating must be boolean");
 }
 
+/**
+ * `declaration` without its undefined fields. Native refuses an undefined field it
+ * reads, and update resets one, so create omits it as absent too.
+ */
+function definedFields<Declaration extends object>(
+  declaration: Declaration | undefined,
+): Partial<Declaration> {
+  const fields: Partial<Declaration> = {};
+  for (const [key, value] of Object.entries(declaration ?? {}))
+    if (value !== undefined) Reflect.set(fields, key, value);
+  return fields;
+}
+
 /** Native rejects press on the arrows-only leaf; report it before emission. */
-function validateStepper(props: HostProps): void {
+export function validateStepper(props: HostProps): void {
   if (props.onPress) throw new TypeError("Stepper does not support onPress");
 }
 
@@ -800,13 +842,8 @@ export function createEmitter(
       }
       const current = work.instance;
       if (current.id !== null) continue;
-      if (current.type === "ActivityIndicator")
-        validateIndicator(current.props);
-      if (current.type === "Stepper") validateStepper(current.props);
       if (!Number.isSafeInteger(nextId))
         throw new Error("Tansy identity space exhausted; restart runtime");
-      current.id = nextId++;
-      liveNodes.set(String(nativeId(current)), current);
       const props: TextInputNodeProps & Props & TextNodeProps = {};
       if (current.type !== "Raw") {
         const focusGroup = normalizeFocusGroup(
@@ -870,7 +907,6 @@ export function createEmitter(
           if (current.props.onChangeText) props.change_text = true;
           if (current.props.onSubmit) props.submit = true;
         }
-        validateTextLines(current.type, current.props);
         if (current.type === "Text") {
           if (current.props.numberOfLines !== undefined)
             props.number_of_lines = current.props.numberOfLines;
@@ -890,7 +926,6 @@ export function createEmitter(
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
-        validateKindProps(current.type, current.props, KIND_ONLY.structure);
         if (current.props.split) props.split = current.props.split;
         if (current.props.splitPane) props.split_pane = current.props.splitPane;
         if (current.props.outlineRow)
@@ -936,10 +971,12 @@ export function createEmitter(
       } = props;
       if (current.type === "Slider" || current.type === "Stepper")
         warnNumeric(current, current.props);
-      const { default_value: _sliderDefault, ...sliderControlled } =
-        current.type === "Slider" ? (current.props.slider ?? {}) : {};
-      const { default_value: _stepperDefault, ...stepperDeclaration } =
-        current.type === "Stepper" ? (current.props.stepper ?? {}) : {};
+      const slider =
+        current.type === "Slider" ? definedFields(current.props.slider) : {};
+      const { default_value: _sliderDefault, ...sliderControlled } = slider;
+      const stepper =
+        current.type === "Stepper" ? definedFields(current.props.stepper) : {};
+      const { default_value: _stepperDefault, ...stepperDeclaration } = stepper;
       if (
         process.env.NODE_ENV !== "production" &&
         current.type === "Stepper" &&
@@ -953,9 +990,7 @@ export function createEmitter(
           ? {
               slider: {
                 ...common,
-                ...(current.controlled
-                  ? sliderControlled
-                  : current.props.slider),
+                ...(current.controlled ? sliderControlled : slider),
                 ...(current.controlled
                   ? {
                       value:
@@ -1006,11 +1041,15 @@ export function createEmitter(
                             // conflicting default.
                             ...(current.controlled
                               ? stepperDeclaration
-                              : current.props.stepper),
+                              : stepper),
                             focusable: focusableOf(current.type, current.props),
                           },
                         }
                       : { view: props };
+      // The ID is the last thing given, so a throw above leaves no node that a later
+      // `remove` would destroy while native never had it.
+      current.id = nextId++;
+      liveNodes.set(String(current.id), current);
       ops.push({
         op: "create",
         id: nativeId(current),
@@ -1131,17 +1170,28 @@ export function createEmitter(
   }
   function update(
     instance: ElementNode,
-    _type: string,
+    type: string,
     _old: HostProps,
-    props: HostProps,
+    declared: HostProps,
   ): void {
+    const props =
+      instance.type === "TextInput" ? inputProps(declared) : declared;
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
     if (instance.type === "Stepper") validateStepper(props);
+    if (instance.type === "TextInput") validateInputText(props);
+    validateRole(instance.type, props);
     focusEntryOf(instance.type, props.focusEntry);
     validateDragDropAndContextMenu(instance.type, props);
     validateKindProps(instance.type, props, KIND_ONLY.structure);
+    // Only the internal layer host types carry a layer, and React never changes a
+    // fiber's host type in place; `type` names the layer type, `instance.type` View.
+    if ((props.layer === undefined) !== (instance.props.layer === undefined))
+      throw new TypeError(
+        `${instance.type} cannot carry layer; render a Modal instead`,
+      );
+    if (props.layer !== undefined) validateLayer(type, props.layer);
     const outlineRowChanged = !sameOutlineRow(
       props.outlineRow,
       instance.props.outlineRow,
@@ -1161,12 +1211,6 @@ export function createEmitter(
     const previousHandle = instance.props.splitPaneHandle;
     if (props.anchor && props.anchor !== instance.props.anchor)
       props.anchor.target = instance;
-    // Only the internal Layer host type carries a layer, and React never changes a
-    // fiber's host type in place.
-    if ((props.layer === undefined) !== (instance.props.layer === undefined))
-      throw new TypeError(
-        `${instance.type} cannot carry layer; render a Modal instead`,
-      );
     const focusGroup = normalizeFocusGroup(instance.type, props.focusGroup);
     const oldFocusGroup = normalizeFocusGroup(
       instance.type,
@@ -1613,7 +1657,15 @@ export function createEmitter(
       try {
         host.commit({ version: PROTOCOL_VERSION, ops: batch });
       } catch (error) {
-        fatal(error);
+        // The batch still goes to native, which stops the session as it refuses it;
+        // only what the app is told changes.
+        fatal(
+          batch.length > MAX_OPS
+            ? new RangeError(
+                `one commit needs ${batch.length} native operations; native takes ${MAX_OPS}. Use a windowed List`,
+              )
+            : error,
+        );
       }
     }
   }
@@ -1707,6 +1759,35 @@ function equalLayer(
     previous.navigation === next.navigation &&
     (previous.initial_focus ?? "first") === (next.initial_focus ?? "first")
   );
+}
+
+/**
+ * Refuses `accessibilityRole="searchbox"` on any host but a TextInput, which native
+ * rejects; the types allow it on TextInput alone.
+ */
+export function validateRole(type: string, props: HostProps): void {
+  if (props.accessibilityRole === "searchbox" && type !== "TextInput")
+    throw new TypeError(`${type} cannot be a searchbox; render a SearchField`);
+}
+
+/**
+ * A TextInput's props with a null `value` (JSON's "no text") as the empty text: the
+ * input is controlled and shows it, as one mounted with null always was.
+ */
+export function inputProps(props: HostProps): HostProps {
+  return props.value === null ? { ...props, value: "" } : props;
+}
+
+/** The text props a TextInput declares; each is a string when present. */
+const INPUT_TEXTS = ["value", "defaultValue", "placeholder"] as const;
+
+/** Rejects a TextInput text that is not a string: native decodes only strings. */
+export function validateInputText(props: HostProps): void {
+  for (const name of INPUT_TEXTS) {
+    const text = props[name];
+    if (text !== undefined && typeof text !== "string")
+      throw new TypeError(`TextInput ${name} must be a string`);
+  }
 }
 
 export function validateTextLines(type: string, props: HostProps): void {

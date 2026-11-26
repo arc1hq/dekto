@@ -268,22 +268,40 @@ test("indicator host emits one create and one patch per changed commit", () => {
 });
 
 test("indicator host rejects container props on creation and updates", () => {
+  const { emitter, root } = harness();
+  const config = createHostConfig(emitter, { current: 0 });
   for (const props of [
     { scroll: "none" as const },
     { list: { axis: "vertical" as const, item_extent: 20 } },
     { children: "bad" },
-  ]) {
-    const { emitter, root } = harness();
-    const indicator = makeElement("ActivityIndicator", props);
-    expect(() => emitter.place(root, indicator)).toThrow("ActivityIndicator");
-  }
-  const { emitter, root } = harness();
+  ])
+    expect(() =>
+      config.createInstance("ActivityIndicator", props, root, "View"),
+    ).toThrow("ActivityIndicator");
   const indicator = makeElement("ActivityIndicator", {});
   emitter.place(root, indicator);
   emitter.flush();
   expect(() =>
     emitter.update(indicator, "ActivityIndicator", {}, { scroll: "none" }),
   ).toThrow("ActivityIndicator");
+});
+
+test("a throw while creating leaves the node without an ID, so removing it destroys nothing", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("View", {});
+  emitter.place(root, parent);
+  emitter.flush();
+  // createInstance refuses this at render; built directly, it reaches create.
+  const bad = makeElement("View", {
+    focusGroup: JSON.parse('{"orientation":"diagonal"}'),
+  });
+  expect(() => emitter.place(parent, bad)).toThrow(
+    "Invalid focusGroup declaration",
+  );
+  expect(bad.id).toBeNull();
+  emitter.remove(parent, bad);
+  emitter.flush();
+  expect(batches.slice(1).flatMap(({ ops }) => ops)).toEqual([]);
 });
 
 test("indicator host context accepts Root/View parents and rejects children", () => {

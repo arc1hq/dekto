@@ -225,15 +225,14 @@ const MORE_VALUES: {
 };
 
 /**
- * Props whose null and false are left out: their types refuse both, and create and
- * update disagree about them. Where an update goes wrong is an open defect.
+ * Props whose null and false are left out: their types refuse both, and a set holding
+ * one does not mount, or create and update disagree about it.
  */
 const FALSY_LEFT_OUT: Readonly<Record<string, string>> = {
   value:
-    "open: null mounts a controlled, empty TextInput, and its next update throws in mapSelection",
-  defaultValue: "native refuses it at create, and an update never sends it",
-  layer:
-    "open: create takes null for an ordinary View, and equalLayer throws on it; only the package's layer components set it",
+    "null is the empty text at create and update (commit-safety.test.ts); false is refused at render",
+  defaultValue: "refused at render: a TextInput text is a string",
+  layer: "refused at render and on update: a layer is an object",
 };
 
 const show = (props: HostProps) =>

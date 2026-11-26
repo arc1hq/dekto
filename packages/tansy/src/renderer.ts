@@ -19,6 +19,7 @@ import {
 import { type RootPortal, RootPortalContext } from "./modal.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import {
+  type AccessibilityRole,
   type ChangeTextEvent,
   MAX_MULTILINE_LINES,
   MAX_TEXT_BYTES,
@@ -142,7 +143,9 @@ export function Image(props: ImageProps): ReactNode {
 /** Props shared by single-line and multiline inputs. */
 interface TextInputCommonProps
   extends FocusProps<TextStyle>,
-    AccessibilityProps {
+    Omit<AccessibilityProps, "accessibilityRole"> {
+  /** As `AccessibilityProps.accessibilityRole`, and `"searchbox"` makes it a search field. */
+  accessibilityRole?: AccessibilityRole;
   /**
    * Initial text of an uncontrolled input, never the live edit buffer. A multiline
    * input stores LF as its only line separator: CRLF becomes one LF, and CR, U+2028
@@ -266,8 +269,9 @@ function boundedInput(
   text: string | undefined,
   multiline: boolean,
 ): void {
-  // Normalizing never lengthens text, and a UTF-16 unit is at most 3 UTF-8 bytes.
-  if (text !== undefined && text.length * 3 > MAX_TEXT_BYTES)
+  // Normalizing never lengthens text, and a UTF-16 unit is at most 3 UTF-8 bytes. A
+  // non-string (an untyped null value) is the host config's to repair or refuse.
+  if (typeof text === "string" && text.length * 3 > MAX_TEXT_BYTES)
     boundedText(fieldText(text, multiline), `TextInput ${name}`);
 }
 /**

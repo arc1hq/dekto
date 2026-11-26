@@ -5,8 +5,15 @@ import type { SupportedHostConfig } from "./host-config-types.js";
 import {
   type createEmitter,
   focusEntryOf,
+  inputProps,
   normalizeFocusGroup,
   validateDragDropAndContextMenu,
+  validateIndicator,
+  validateInputText,
+  validateLayer,
+  validateRole,
+  validateStepper,
+  validateStructure,
   validateTextLines,
 } from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
@@ -57,10 +64,11 @@ export function createHostConfig(
     getPublicInstance: () => null,
     createInstance: (
       type: string,
-      props: HostProps,
+      declared: HostProps,
       _root: RootNode,
       context: string,
     ) => {
+      const props = type === "TextInput" ? inputProps(declared) : declared;
       const component = LAYER_COMPONENTS.get(type);
       if (component !== undefined) {
         // Only a portal into the root container (Modal's, Menu's or Popover's) has the
@@ -69,26 +77,21 @@ export function createHostConfig(
           throw new TypeError(
             `${type} must be a direct child of a root; render a ${component} instead`,
           );
-        const declaration = type === "Layer" ? "layer" : "popover";
-        if (
-          props.layer === undefined ||
-          (declaration === "popover" && !("popover" in props.layer))
-        )
-          throw new TypeError(`${type} needs a ${declaration} declaration`);
-        return makeElement("View", props);
-      }
-      if (props.layer !== undefined)
+        validateLayer(type, props.layer);
+      } else if (props.layer !== undefined)
         throw new TypeError(
           `${type} cannot carry layer; render a Modal instead`,
         );
+      // A layer is a View natively, and gets every check a View does.
+      const kind = component === undefined ? type : "View";
       if (
-        type !== "View" &&
-        type !== "Text" &&
-        type !== "TextInput" &&
-        type !== "Image" &&
-        type !== "ActivityIndicator" &&
-        type !== "Slider" &&
-        type !== "Stepper"
+        kind !== "View" &&
+        kind !== "Text" &&
+        kind !== "TextInput" &&
+        kind !== "Image" &&
+        kind !== "ActivityIndicator" &&
+        kind !== "Slider" &&
+        kind !== "Stepper"
       )
         throw new TypeError(`Unknown Tansy host component ${type}`);
       if (
@@ -99,18 +102,27 @@ export function createHostConfig(
         context === "Stepper"
       )
         throw new TypeError(`${context} cannot contain children`);
-      if (context === "Text" && type !== "Text")
+      if (context === "Text" && kind !== "Text")
         throw new TypeError(
           "Text cannot contain View; use nested Text for spans",
         );
       // A bad `focusEntry` (v52) throws at render, before anything commits.
-      focusEntryOf(type, props.focusEntry);
-      validateDragDropAndContextMenu(type, props);
-      validateTextLines(type, props);
-      normalizeFocusGroup(type, props.focusGroup);
-      if (type === "Text" && props.scroll !== undefined)
+      focusEntryOf(kind, props.focusEntry);
+      validateDragDropAndContextMenu(kind, props);
+      validateTextLines(kind, props);
+      normalizeFocusGroup(kind, props.focusGroup);
+      if (kind === "Text" && props.scroll !== undefined)
         throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
-      return makeElement(type, props);
+      if (kind === "TextInput") validateInputText(props);
+      validateRole(kind, props);
+      const element = makeElement(kind, props);
+      // The emitter's create must not throw: by then React has placed the element and
+      // would later remove it, destroying a node native never had. These run after the
+      // styles, so the error that wins is the one it was when create checked them.
+      if (kind === "ActivityIndicator") validateIndicator(props);
+      if (kind === "Stepper") validateStepper(props);
+      validateStructure(kind, props);
+      return element;
     },
     createTextInstance: (text: string, _root: RootNode, context: string) => {
       if (context !== "Text")
