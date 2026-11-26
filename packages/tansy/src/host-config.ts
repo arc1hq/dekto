@@ -26,7 +26,7 @@ import {
   type RawNode,
   type RootNode,
 } from "./shadow-tree.js";
-import { boundedText } from "./wire-text.js";
+import { boundedInput, boundedText } from "./wire-text.js";
 
 /**
  * The internal layer host types and the public component that portals each to a root.
@@ -113,7 +113,17 @@ export function createHostConfig(
       normalizeFocusGroup(kind, props.focusGroup);
       if (kind === "Text" && props.scroll !== undefined)
         throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
-      if (kind === "TextInput") validateInputText(props);
+      if (kind === "TextInput") {
+        validateInputText(props);
+        // Native reads defaultValue once, at creation, and only without a value, so
+        // only creation refuses one it could not take; a later one is ignored.
+        if (props.value === undefined)
+          boundedInput(
+            "defaultValue",
+            props.defaultValue,
+            props.multiline !== undefined,
+          );
+      }
       validateRole(kind, props);
       const element = makeElement(kind, props);
       // The emitter's create must not throw: by then React has placed the element and

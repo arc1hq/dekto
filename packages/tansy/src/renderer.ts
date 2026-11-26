@@ -38,7 +38,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
-import { boundedText, fieldText } from "./wire-text.js";
+import { boundedInput } from "./wire-text.js";
 
 // Development props can contain React's non-enumerable key warning accessor,
 // which JSX diagnoses as a key spread. Preserve createElement's development path.
@@ -261,20 +261,6 @@ function multilineConfig(props: MultilineTextInputProps): Multiline {
 /** A fresh state object, so every dispatch re-renders. */
 const renew = (_: object) => ({});
 /**
- * Throws at render, where a boundary above can recover, when `text` normalized as
- * native stores it is over MAX_TEXT_BYTES; native would reject the whole batch.
- */
-function boundedInput(
-  name: string,
-  text: string | undefined,
-  multiline: boolean,
-): void {
-  // Normalizing never lengthens text, and a UTF-16 unit is at most 3 UTF-8 bytes. A
-  // non-string (an untyped null value) is the host config's to repair or refuse.
-  if (typeof text === "string" && text.length * 3 > MAX_TEXT_BYTES)
-    boundedText(fieldText(text, multiline), `TextInput ${name}`);
-}
-/**
  * A focusable leaf edited natively, single-line unless `multiline`; see
  * `TextInputCommonProps.value`.
  */
@@ -302,9 +288,6 @@ export function TextInput(props: TextInputProps): ReactNode {
   const multiline = props.multiline === true;
   boundedInput("value", props.value, multiline);
   boundedInput("placeholder", props.placeholder, multiline);
-  // Native reads defaultValue once, at creation, and only without a value.
-  if (props.value === undefined)
-    boundedInput("defaultValue", props.defaultValue, multiline);
   return createElement("TextInput", {
     ...common,
     // The mode is fixed at native creation, so a new mode is a new host element.

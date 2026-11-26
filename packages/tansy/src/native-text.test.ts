@@ -242,6 +242,19 @@ test.each([
   expect(play("development", name, [bad]).caught).toEqual([message]);
 });
 
+test.each(["production", "development"] as const)(
+  "%s: a later defaultValue over 1 MiB is ignored, as native ignores it",
+  (flavour) => {
+    const { sent, refused, caught } = play(flavour, "inputDefault", [
+      "ok",
+      OVER_TEXT,
+    ]);
+    expect(refused).toEqual([]);
+    expect(caught).toEqual([]);
+    expect(sent).not.toContain("fallback");
+  },
+);
+
 test("an announcement over 4,096 bytes after a keyboard move reaches native", async () => {
   const realm = createRealm(
     await compile(`

@@ -93,3 +93,18 @@ export function boundedText(text: string, what: string): string {
     throw new TypeError(`${what} exceeds ${MAX_TEXT_BYTES} UTF-8 bytes`);
   return formed;
 }
+
+/**
+ * Throws at render, where a boundary above can recover, when `text` normalized as
+ * native stores it is over MAX_TEXT_BYTES; native would reject the whole batch.
+ */
+export function boundedInput(
+  name: string,
+  text: string | undefined,
+  multiline: boolean,
+): void {
+  // Normalizing never lengthens text, and a UTF-16 unit is at most 3 UTF-8 bytes. A
+  // non-string (an untyped null value) is the host config's to repair or refuse.
+  if (typeof text === "string" && text.length * 3 > MAX_TEXT_BYTES)
+    boundedText(fieldText(text, multiline), `TextInput ${name}`);
+}

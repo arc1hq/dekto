@@ -509,8 +509,10 @@ counts, restyles, request and answer counts, work budgets) fail the test.
   each descent of a windowed list's logical rows reads the summary root once more
   (`locate` asserts its row against `count()`), so `list_scroll::tree_bound` adds one
   node per descent when `cfg!(debug_assertions)`: 2 for a fixed solve, 3 for a measured
-  one, 2 + 1 + 6 × `STICKY_PLACEMENTS` for a sticky one. That is the whole difference
-  from a build without debug assertions, measured per intent (dark-1).
+  one, 2 + 1 + 6 × `STICKY_PLACEMENTS` for a sticky one. Fixed and measured solves
+  read exactly that many more nodes than a build without debug assertions (dark-1
+  measured every intent); sticky ones read 2 or 6 more, so their allowance is an upper
+  bound.
 - `--platform-text` has no test: GPUI's macOS platform text system must start on the
   main thread, and test threads are not the main thread.
 

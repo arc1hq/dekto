@@ -48,7 +48,7 @@ export interface ModalProps {
   onDismiss?: () => void;
   /** Accessible role of the modal. Defaults to `"dialog"`. */
   accessibilityRole?: "dialog" | "alertdialog";
-  /** Accessible name of the modal, at most 4096 UTF-8 bytes. */
+  /** Accessible name of the modal, cut to 4096 UTF-8 bytes. */
   accessibilityLabel?: string;
   /** Alias of `accessibilityLabel` that takes precedence over it. */
   "aria-label"?: string;
