@@ -278,6 +278,13 @@ may parent it.
 | PropsPatch                                | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                            |
 | Patch<T>                                  | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                           |
 
+Raw text (a `raw` create or a `text` op) is a string like any other: native rejects a lone
+surrogate and a string over `MAX_TEXT_BYTES` UTF-8 bytes. The JS renderer never sends one.
+It replaces each lone surrogate with U+FFFD. Text over `MAX_TEXT_BYTES` throws: at render
+(`createTextInstance`), or for a replaced string in `updateText`, before the update changes
+anything. An error boundary above recovers, so that commit's batch carries its other changes
+without the refused text, and the fallback follows in the next batch.
+
 Every create prop and declaration of View and Text, and the common props the leaves share.
 A kind whose column is empty has no such key: naming it in that kind's create props fails
 decode, and a non-keep patch naming it on that kind, on Raw or on a root is an apply
@@ -3291,7 +3298,7 @@ A Batch is `{"version":53,"ops":[]}`. Both fields are required.
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | create             | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                                              |
 | patch              | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                                                  |
-| text               | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                                                   |
+| text               | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string (JS repairs and refuses it as at create, see Raw text)                                            |
 | append             | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                                           |
 | insert             | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                                                   |
 | remove             | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                                           |
