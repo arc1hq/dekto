@@ -30,9 +30,10 @@ interface PopoverOptions
    */
   onRequestClose?: () => void;
   /**
-   * Style of the popover box, over the default bordered box: white in Light and #242424
-   * in Dark, NSPopover's material over the Dark window colour. A `backgroundColor` here
-   * is used in both.
+   * Style of the popover box, over the default bordered box: white with a #c6c6c8
+   * border in Light, and #242424, NSPopover's material over the Dark window colour,
+   * with the Dark separator (white at 25/255) in Dark. A `backgroundColor` or
+   * `borderColor` here is used in both.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -52,17 +53,25 @@ export interface PopoverProps extends PopoverOptions {
 // 27 over black, 36 over the 30 window, 40 over 40. Dark takes 36, the value over the
 // window colour, so a field, whose NSTextField bezel fill stays an opaque 30 inside the
 // material, is not the panel's colour. Text with no colour follows the system label
-// colour (v51), near-white in Dark, so the panel keeps its text readable.
+// colour (v51), near-white in Dark, so the panel keeps its text readable. The border is
+// each appearance's separator, as Menu's and Picker's.
 const box = {
   borderWidth: 1,
-  borderColor: AppKitColor.SEPARATOR_LIGHT,
   borderRadius: 8,
   padding: 12,
 } as const;
 
 const styles = StyleSheet.create({
-  light: { ...box, backgroundColor: "#ffffff" },
-  dark: { ...box, backgroundColor: "#242424" },
+  light: {
+    ...box,
+    borderColor: AppKitColor.SEPARATOR_LIGHT,
+    backgroundColor: "#ffffff",
+  },
+  dark: {
+    ...box,
+    borderColor: AppKitColor.SEPARATOR_DARK,
+    backgroundColor: "#242424",
+  },
 });
 
 function AnchoredPopover(

@@ -14,11 +14,20 @@ const STANDARD: Titlebar = { style: "standard", height: 0, leading: 0 };
 /** `--titlebar transparent` beside standard-size traffic lights. */
 const TRANSPARENT: Titlebar = { style: "transparent", height: 52, leading: 78 };
 
-/** The production gallery in a bare realm with a live environment listener. */
-function realm(titlebar: Titlebar) {
+/**
+ * The production gallery in a bare realm with a live environment listener, in the
+ * startup colour scheme unless `colorScheme` names one.
+ */
+function realm(
+  titlebar: Titlebar,
+  colorScheme?: EnvironmentSnapshot["color_scheme"],
+) {
   let clock = 0;
   const realm = createGalleryRealm(script, {
-    environment: { titlebar },
+    environment:
+      colorScheme === undefined
+        ? { titlebar }
+        : { titlebar, color_scheme: colorScheme },
     caught: "errors",
     now: () => (clock += 1_000),
   });
@@ -191,6 +200,24 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
   ]);
   expect(runtime.errors).toEqual([]);
 });
+
+// AppKit dims the window title while the window is not key (TL-5: 183 in Light, 86 in
+// Dark). The title and counter are app-owned Text, so they declare that ink themselves,
+// as ToolbarItem labels declare theirs; native applies it with no commit.
+test.each(["light", "dark"] as const)(
+  "the title and counter dim to the %s inactive title ink",
+  (scheme) => {
+    const runtime = realm(STANDARD, scheme);
+    const bar = toolbar(runtime);
+    const [title, counter] = bar.children;
+    const ink = scheme === "dark" ? [86, 86, 86, 255] : [183, 183, 183, 255];
+    for (const text of [title, counter])
+      expect(bar.nodes.get(text ?? -1)?.inactive_style).toEqual({
+        color: ink,
+      });
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("Count updates the bar's counter text in one batch", () => {
   const runtime = realm(STANDARD);

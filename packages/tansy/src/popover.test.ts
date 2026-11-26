@@ -204,15 +204,20 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
 // v51 text with no colour is near-white in Dark, so the default panel follows the
 // appearance: white in Light, NSPopover's material over the Dark window (36) in Dark,
 // lighter than a field's opaque 30 bezel fill; an app's own panel colour is kept in both.
+// The border is the separator grey of each appearance: #c6c6c8 in Light, white at 25/255
+// in Dark, as Menu and Picker draw it.
 test.each(["light", "dark", null] as const)(
   "the default panel follows the %s appearance and an app background wins",
   (scheme) => {
     const panel = scheme === "dark" ? [36, 36, 36, 255] : [255, 255, 255, 255];
+    const border =
+      scheme === "dark" ? [255, 255, 255, 25] : [198, 198, 200, 255];
     const runtime = realm(script, scheme);
     runtime.page({ visible: true, accessibilityLabel: "Rename" });
     expect(onlyLayer(runtime.batches[0]).props.style).toEqual({
       ...DEFAULT_STYLE,
       background: panel,
+      border_color: border,
     });
     const texts = (runtime.batches[0]?.ops ?? []).flatMap((op) =>
       op.op === "create" && op.kind.text !== undefined ? [op.kind.text] : [],
@@ -229,6 +234,7 @@ test.each(["light", "dark", null] as const)(
     expect(onlyLayer(sized.batches[0]).props.style).toEqual({
       ...DEFAULT_STYLE,
       background: panel,
+      border_color: border,
       width: { points: 240 },
     });
     const own = realm(script, scheme);
@@ -240,6 +246,19 @@ test.each(["light", "dark", null] as const)(
     expect(onlyLayer(own.batches[0]).props.style).toEqual({
       ...DEFAULT_STYLE,
       background: [250, 250, 250, 255],
+      border_color: border,
+    });
+    // An app's own border colour wins in both appearances and keeps the panel.
+    const bordered = realm(script, scheme);
+    bordered.page({
+      visible: true,
+      accessibilityLabel: "Rename",
+      style: { borderColor: "#123456" },
+    });
+    expect(onlyLayer(bordered.batches[0]).props.style).toEqual({
+      ...DEFAULT_STYLE,
+      background: panel,
+      border_color: [18, 52, 86, 255],
     });
     expect(runtime.errors).toEqual([]);
   },

@@ -627,6 +627,7 @@ impl Surface {
         let read = reader(cx);
         self.renderer
             .set_selection_colors(&self.tree, &read(window));
+        self.renderer.set_tooltip_appearance(window.appearance());
         let caret = caret_reader(window, cx);
         self.renderer.set_caret_settings(caret());
         let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
@@ -670,8 +671,9 @@ impl Surface {
         let colors = self
             .renderer
             .set_selection_colors(&self.tree, &(controller.reader)(window));
+        let tooltip = self.renderer.set_tooltip_appearance(window.appearance());
         let caret = self.renderer.set_caret_settings((controller.caret)());
-        if colors || caret {
+        if colors || tooltip || caret {
             cx.notify();
         }
     }

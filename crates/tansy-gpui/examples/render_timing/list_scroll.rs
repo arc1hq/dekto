@@ -231,6 +231,41 @@ struct ScrollShape {
     positions: &'static [f64],
 }
 
+/// Summary nodes one solve of `shape` may read in a summary tree of `capacity` leaves.
+/// A fixed list without hidden rows is one Uniform chunk, so two descents (rank, row
+/// info) plus slack: 2 * ceil(log2 C) + 4. A measured list adds the extent query's
+/// descent: each of three descents visits one node per level of the capacity-leaf tree.
+/// Include count/root reads: the one-chunk fixed solve reads five nodes, exceeding
+/// §6.2's estimated four by one. Use allocated capacity because the summary tree
+/// reserves empty leaves.
+fn tree_bound(shape: ScrollShape, capacity: usize) -> usize {
+    let levels = ceil_log2(capacity);
+    // Descents per solve, each one `locate` of the logical rows: rank and row info for
+    // a fixed list, start, row info and extent for a measured one, and the sticky
+    // queries on top of the fixed two.
+    let descents = if shape.sticky {
+        2 + 1 + STICKY_PLACEMENTS * 6
+    } else if shape.measured {
+        3
+    } else {
+        2
+    };
+    // Under debug assertions `locate` asserts its row against `count()`, which reads
+    // the summary root: one more node per descent and nothing else, the difference
+    // measured against a build without them.
+    let asserted = if cfg!(debug_assertions) { descents } else { 0 };
+    asserted
+        + if shape.sticky {
+            // One marker extent query plus up to three placements, each with at most
+            // six logical queries (leading/header/successor).
+            2 * levels + 5 + (1 + STICKY_PLACEMENTS * 6) * (levels + 2)
+        } else if shape.measured {
+            3 * levels + 5
+        } else {
+            2 * levels + 5
+        }
+}
+
 /// One settled window holding one windowed list of `rows` rows, with `SCROLL_HEADERS`
 /// section headers declared when the shape is sticky.
 fn scroll_bench(rows: u32, shape: ScrollShape) -> Result<WindowedBench> {
@@ -421,24 +456,7 @@ fn scroll_index(rows: u32, shape: ScrollShape) -> Result<(WindowedMetrics, Scrol
                 .logical_chunks(list)
                 .ok_or("not a windowed list")?;
             {
-                // A fixed list without hidden rows is one Uniform chunk, so two
-                // descents (rank, row info) plus slack: 2 * ceil(log2 C) + 4. A
-                // measured list adds the extent query's descent: each of three
-                // descents visits one node per level of the capacity-leaf tree.
-                // Include count/root reads: the one-chunk fixed solve reads five
-                // nodes, exceeding §6.2's estimated four by one. Use allocated
-                // capacity because the summary tree reserves empty leaves.
-                let tree_bound = if shape.sticky {
-                    // One marker extent query plus up to three placements, each
-                    // with at most six logical queries (leading/header/successor).
-                    2 * ceil_log2(chunks.capacity)
-                        + 5
-                        + (1 + STICKY_PLACEMENTS * 6) * (ceil_log2(chunks.capacity) + 2)
-                } else if shape.measured {
-                    3 * ceil_log2(chunks.capacity) + 5
-                } else {
-                    2 * ceil_log2(chunks.capacity) + 5
-                };
+                let tree_bound = tree_bound(shape, chunks.capacity);
                 let intent = IntentWork {
                     work,
                     measured: window.computations - computed,

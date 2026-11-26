@@ -220,11 +220,13 @@ each component emits its own host type. A Popover inside an open Popover anchors
 the outer layer and is appended after it when it opens in a later commit, so it is
 valid.
 
-The default box has a 1 pt `#c6c6c8` border, radius 8 and padding 12. Its fill is white
-(255) in Light and `#242424` (36) in Dark: the offscreen `.popover` material blended
-over the 30 window, so a text field's opaque 30 bezel fill differs from the panel
-(checked by `examples/gallery/src/text-ink.test.tsx`). Unset text takes the native label
-ink. A `backgroundColor` in `style` applies in both appearances.
+The default box has a 1 pt border, radius 8 and padding 12. Its fill is white (255) in
+Light and `#242424` (36) in Dark: the offscreen `.popover` material blended over the 30
+window, so a text field's opaque 30 bezel fill differs from the panel (checked by
+`examples/gallery/src/text-ink.test.tsx`). The border is the separator of each
+appearance, as Menu's and Picker's: `#c6c6c8` in Light and `NSColor.separatorColor`,
+white at 25/255, in Dark. Unset text takes the native label ink. A `backgroundColor` or
+`borderColor` in `style` applies in both appearances.
 
 ## Invariants
 
@@ -235,4 +237,4 @@ ink. A `backgroundColor` in `style` applies in both appearances.
 - At most one `request_close` per popover per valid-to-invalid transition, and one per
   native dismissal.
 
-Stage IDs: MENU-S2, MENU-S3, MENU-S4, MENU-S7, MENU-S7b, MENU-FIX, MENU-FIX2, POP-1, POP-HIT, CB-5, CB-FIX-5, CUA-5, C5-1, CUA-6, C7-3, DARK-POLISH, TL-0
+Stage IDs: MENU-S2, MENU-S3, MENU-S4, MENU-S7, MENU-S7b, MENU-FIX, MENU-FIX2, POP-1, POP-HIT, CB-5, CB-FIX-5, CUA-5, C5-1, CUA-6, C7-3, DARK-POLISH, TL-0, DARK-1

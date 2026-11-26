@@ -55,19 +55,35 @@ Replacing or clearing the deadline drops the old task. Headless `advance_clock(m
 
 ## Box
 
-| Property   | Value                                      |
-| ---------- | ------------------------------------------ |
-| Text       | 12 pt, default family, HSL lightness 0.1   |
-| Padding    | 4 pt vertical, 8 pt horizontal             |
-| Background | HSL lightness 0.97 (97% white)             |
-| Border     | 1 pt, HSL lightness 0.75                   |
-| Radius     | 4 pt, no shadow                            |
-| Wrap width | 300 pt                                     |
-| Rows       | at most 20, hard and wrapped lines counted |
+| Property   | Light                                      | Dark                  |
+| ---------- | ------------------------------------------ | --------------------- |
+| Text ink   | HSL lightness 0.1                          | white at 216/255      |
+| Background | HSL lightness 0.97 (97% white)             | grey 39               |
+| Border     | 1 pt, HSL lightness 0.75                   | 1 pt, white at 25/255 |
+| Font       | 12 pt, default family                      | same                  |
+| Padding    | 4 pt vertical, 8 pt horizontal             | same                  |
+| Radius     | 4 pt, no shadow                            | same                  |
+| Wrap width | 300 pt                                     | same                  |
+| Rows       | at most 20, hard and wrapped lines counted | same                  |
 
-The colours are fixed; the box does not follow the window's appearance. Size is the
-shaped text plus padding, rounded up to device pixels and clamped to the window; text
-that still overflows is clipped to the box.
+The palette follows the window's appearance: Dark and Vibrant Dark take the Dark
+column, Light and Vibrant Light the Light one (`tooltip::Palette`). The surface records
+it with the selection colours, on the appearance observer and at install, never in
+render, layout or paint (`Renderer::set_tooltip_appearance`), and redraws when it
+changed, so a shown tooltip changes colour in the next frame. The palette is one byte in
+`SelectionLook`'s tail padding, so neither it nor the renderer grows and no field the
+paint loop reads moves.
+
+The Dark values come from an offscreen probe (DARK-1): an `NSVisualEffectView` of the
+`.toolTip` material under `darkAqua`, blended within a window over the Dark window colour
+30, draws 39 (the same probe reads the `.popover` material as Popover's 36, and 27 over
+black). The probe draws no border, so the border is `NSColor.separatorColor` in Dark,
+white at 25/255, the package's Dark separator. The ink is `toolTipTextColor` under
+`darkAqua`, white at 216/255, which equals the Dark `labelColor`. The Light column is
+the shipped box, kept as it was; the same probe draws the Light material as 233 over a
+white window, against the box's 247. Size is the shaped text plus padding, rounded up
+to device pixels and clamped to the window; text that still overflows is clipped to the
+box.
 
 Shaping uses `WindowTextSystem::shape_text` with wrap width 300 and `line_clamp` 20.
 Pinned GPUI accumulates wrap boundaries across hard lines when it applies `line_clamp`,
@@ -80,14 +96,15 @@ line's own row. Accessibility still publishes the full text.
 ## Shaping memo
 
 The shown phase owns the memo, so every way out of `Shown` drops it. The key is the
-owner, the text allocation's address and length, and the display scale; unchanged frames
+owner, the text allocation's address and length, the display scale and the palette,
+whose ink the shaped lines carry; unchanged frames
 compare only the key and allocate nothing. A commit that changes the shown owner's text
 only marks the memo stale (`retarget_tooltip`; see [TIP-T3](../../decisions/TIP-T3.md)
 for why it does not drop it). A freed allocation can come back at the same address, so
 the next paint compares a stale or re-keyed memo's stored content (the full bounded
 text) once. Equal content refreshes the key and reuses the shaping, so a label-only
-patch reshapes nothing. A shown tooltip is shaped once per showing, text change and
-scale change. A shaping failure stores an empty memo: nothing is drawn, and it is not
+patch reshapes nothing. A shown tooltip is shaped once per showing, text change,
+scale change and palette change. A shaping failure stores an empty memo: nothing is drawn, and it is not
 retried while the same tooltip stays shown.
 
 ## Placement and paint
@@ -146,4 +163,4 @@ AccessKit's `tooltip` property is never set, and no Tooltip-role node is publish
 - Replacing a windowed list's mounted rows destroys an owner and hides its tooltip
   without pointer input.
 
-Stage IDs: TIP-T2, TIP-T3, TIP-T3R2, TIP-T4, TIP-T5, TIP-FIX, MENU-FIX
+Stage IDs: TIP-T2, TIP-T3, TIP-T3R2, TIP-T4, TIP-T5, TIP-FIX, MENU-FIX, DARK-1

@@ -1,11 +1,11 @@
 //! Tooltip shaping, placement and paint through the production surface: the box is
 //! drawn after everything else in the frame, records no hit region and is shaped once per showing.
-use super::{Key, MAX_ROWS, Shaped, drawn_copy, layout_box};
+use super::{Key, MAX_ROWS, Palette, Shaped, drawn_copy, layout_box};
 use crate::application::Surface;
 use crate::tests::{OpenActive, fixtures::append, id};
 use gpui::{
-    Bounds, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext, point,
-    px, size,
+    Bounds, Hsla, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext,
+    WindowAppearance, point, px, size,
 };
 use std::{rc::Rc, time::Duration};
 use tansy_core::{
@@ -655,5 +655,154 @@ fn redraw_tooltip_deadline_draws_without_input() -> TestResult {
         before + 1
     );
     assert!(tooltip_quad(&mut cx).is_some());
+    Ok(())
+}
+
+/// Logical bounds of the tooltip boxes in the latest scene painted in `palette`'s fill
+/// and border.
+fn boxes_in(cx: &mut VisualTestContext, palette: Palette) -> Vec<Bounds<Pixels>> {
+    let colors = palette.colors();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                quad.background.as_solid() == Some(colors.background)
+                    && quad.border_color == colors.border
+                    && quad.corner_radii.top_left > ScaledPixels(0.0)
+            })
+            .map(|quad| {
+                let logical = |value: ScaledPixels| px(value.0 / scale);
+                Bounds {
+                    origin: point(logical(quad.bounds.origin.x), logical(quad.bounds.origin.y)),
+                    size: size(
+                        logical(quad.bounds.size.width),
+                        logical(quad.bounds.size.height),
+                    ),
+                }
+            })
+            .collect()
+    })
+}
+
+/// The palette the shown tooltip's lines were shaped in: its ink.
+fn memo_palette(cx: &mut VisualTestContext, view: &View) -> Option<Palette> {
+    cx.update(|_, cx| {
+        view.read(cx)
+            .renderer
+            .tooltip
+            .as_deref()?
+            .shown_shape()
+            .map(|shaped| shaped.key.palette)
+    })
+}
+
+/// sRGB channels and alpha in 8-bit levels, rounded, as bits: a pin reads like the
+/// probe that measured it.
+fn levels(color: Hsla) -> [u32; 4] {
+    let rgba = gpui::Rgba::from(color);
+    [rgba.r, rgba.g, rgba.b, rgba.a].map(|channel| (channel * 255.0).round().to_bits())
+}
+
+fn bits(levels: [f32; 4]) -> [u32; 4] {
+    levels.map(f32::to_bits)
+}
+
+#[test]
+fn the_palette_follows_the_window_appearance_and_light_keeps_its_colours() {
+    assert_eq!(Palette::of(WindowAppearance::Light), Palette::Light);
+    assert_eq!(Palette::of(WindowAppearance::VibrantLight), Palette::Light);
+    assert_eq!(Palette::of(WindowAppearance::Dark), Palette::Dark);
+    assert_eq!(Palette::of(WindowAppearance::VibrantDark), Palette::Dark);
+    // Light is the shipped box, unchanged.
+    let light = Palette::Light.colors();
+    assert_eq!(light.background, gpui::hsla(0.0, 0.0, 0.97, 1.0));
+    assert_eq!(light.border, gpui::hsla(0.0, 0.0, 0.75, 1.0));
+    assert_eq!(light.text, gpui::hsla(0.0, 0.0, 0.1, 1.0));
+    // Dark: the `.toolTip` material over the Dark window colour, the Dark separator and
+    // the Dark label ink.
+    let dark = Palette::Dark.colors();
+    assert_eq!(levels(dark.background), bits([39.0, 39.0, 39.0, 255.0]));
+    assert_eq!(levels(dark.border), bits([255.0, 255.0, 255.0, 25.0]));
+    assert_eq!(levels(dark.text), bits([255.0, 255.0, 255.0, 216.0]));
+    assert_eq!(dark.text, crate::selection_colors::TextInks::DARK.label);
+}
+
+/// Records `appearance` on the renderer as the appearance lane would, without the
+/// surface's redraw request; the caller draws.
+fn record_appearance(cx: &mut VisualTestContext, view: &View, appearance: WindowAppearance) {
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.renderer.set_tooltip_appearance(appearance)
+        });
+    });
+}
+
+#[test]
+fn a_shown_tooltip_follows_each_flip_and_reshapes_once_in_the_new_ink() -> TestResult {
+    let (mut cx, view) = shown_at("Bold (⌘B)", 200.0, 100.0, 10.0, 10.0)?;
+    let first = tooltip_box(&mut cx)?;
+    assert_eq!(boxes_in(&mut cx, Palette::Light), [first]);
+    assert_eq!(boxes_in(&mut cx, Palette::Dark), []);
+    assert_eq!(memo_palette(&mut cx, &view), Some(Palette::Light));
+    let mut expected_shapes = shapes(&mut cx, &view);
+    for (appearance, palette, other) in [
+        (WindowAppearance::Dark, Palette::Dark, Palette::Light),
+        (
+            WindowAppearance::VibrantLight,
+            Palette::Light,
+            Palette::Dark,
+        ),
+        (WindowAppearance::VibrantDark, Palette::Dark, Palette::Light),
+        (WindowAppearance::Light, Palette::Light, Palette::Dark),
+    ] {
+        record_appearance(&mut cx, &view, appearance);
+        redraw(&mut cx);
+        expected_shapes += 1;
+        assert_eq!(shapes(&mut cx, &view), expected_shapes, "{appearance:?}");
+        assert_eq!(memo_palette(&mut cx, &view), Some(palette));
+        // The same box at the frozen point, in the new colours only.
+        assert_eq!(boxes_in(&mut cx, palette), [first], "{appearance:?}");
+        assert_eq!(boxes_in(&mut cx, other), [], "{appearance:?}");
+        assert!(drawn_last(&mut cx, &view));
+        for _ in 0..10 {
+            redraw(&mut cx);
+        }
+        assert_eq!(
+            shapes(&mut cx, &view),
+            expected_shapes,
+            "one shaping per flip"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_appearance_lane_records_the_window_palette_and_redraws_for_it() -> TestResult {
+    let (mut cx, view) = shown_at("Bold (⌘B)", 200.0, 100.0, 10.0, 10.0)?;
+    let first = tooltip_box(&mut cx)?;
+    record_appearance(&mut cx, &view, WindowAppearance::Dark);
+    redraw(&mut cx);
+    assert_eq!(boxes_in(&mut cx, Palette::Dark), [first]);
+    let refresh = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |surface, cx| {
+                surface.refresh_selection_colors(window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let frames = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).renderer.frames());
+    let before = frames(&mut cx);
+    // The test window is Light: the lane records it and asks for the frame that shows it.
+    refresh(&mut cx);
+    assert_eq!(frames(&mut cx), before + 1);
+    assert_eq!(boxes_in(&mut cx, Palette::Light), [first]);
+    assert_eq!(boxes_in(&mut cx, Palette::Dark), []);
+    assert_eq!(memo_palette(&mut cx, &view), Some(Palette::Light));
+    // Nothing changed: no frame.
+    refresh(&mut cx);
+    assert_eq!(frames(&mut cx), before + 1);
     Ok(())
 }

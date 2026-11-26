@@ -2,13 +2,16 @@
 //! arithmetic, and the last thing the frame draws.
 //!
 //! GPUI keeps shaped layouts for two frames only, so the shown tooltip holds its own
-//! lines, keyed by owner, text allocation and display scale. Frames that keep the same
-//! tooltip shown reuse them and allocate nothing. The box records no hit region, takes
-//! no focus and is not a node: a pointer that reaches it hovers what is below.
+//! lines, keyed by owner, text allocation, display scale and palette. Frames that keep
+//! the same tooltip shown reuse them and allocate nothing. The box records no hit
+//! region, takes no focus and is not a node: a pointer that reaches it hovers what is
+//! below. Its colours follow the window's appearance, which the renderer records
+//! outside paint.
 use super::{Counters, Renderer, layout, popover};
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, Point, SharedString,
-    Size, TextAlign, TextRun, Window, WindowTextSystem, WrappedLine, hsla, point, px, quad, size,
+    Size, TextAlign, TextRun, Window, WindowAppearance, WindowTextSystem, WrappedLine, hsla, point,
+    px, quad, size,
 };
 use tansy_core::{NodeId, PopoverAlign, PopoverSide, Tree};
 
@@ -40,16 +43,86 @@ const BORDER_COLOUR: Hsla = hsla(0.0, 0.0, 0.75, 1.0);
 
 const TEXT_COLOUR: Hsla = hsla(0.0, 0.0, 0.1, 1.0);
 
+/// DARK-1's offscreen probe: an `NSVisualEffectView` of the `.toolTip` material under
+/// `darkAqua`, blended within a window over the Dark window colour 30, draws 39 (the
+/// proxy Popover's Dark panel takes from the `.popover` material, which the same probe
+/// reads as 36). The probe draws no border.
+const DARK_BACKGROUND: Hsla = hsla(0.0, 0.0, 39.0 / 255.0, 1.0);
+
+/// `NSColor.separatorColor` under `darkAqua`, white at 25/255: the package's Dark
+/// separator, since the probe shows no measured border.
+const DARK_BORDER_COLOUR: Hsla = hsla(0.0, 0.0, 1.0, 25.0 / 255.0);
+
+/// `toolTipTextColor` under `darkAqua`, white at 216/255, the same ink as the Dark
+/// `labelColor`.
+const DARK_TEXT_COLOUR: Hsla = crate::selection_colors::TextInks::DARK.label;
+
+/// Which measured colours the tooltip draws in: the window's appearance, recorded on
+/// the appearance lane outside render, layout and paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Palette {
+    /// Light and Vibrant Light, and a renderer whose surface has not yet read its
+    /// window's appearance.
+    Light,
+    /// Dark and Vibrant Dark.
+    Dark,
+}
+
+impl super::SelectionLook {
+    /// A new renderer's look, before its surface reads the window: the fallback
+    /// selection colours, a focused surface and the Light tooltip.
+    pub(super) const INITIAL: Self = Self {
+        colors: crate::selection_colors::SelectionColors::FALLBACK,
+        surface_focused: true,
+        tooltip: Palette::Light,
+    };
+}
+
+/// The box fill, its 1 pt border and the text ink of one palette.
+#[derive(Clone, Copy)]
+struct Colors {
+    background: Hsla,
+    border: Hsla,
+    text: Hsla,
+}
+
+impl Palette {
+    /// The palette of `appearance`, split as the selection colours split it.
+    fn of(appearance: WindowAppearance) -> Self {
+        match appearance {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::Dark,
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Self::Light,
+        }
+    }
+
+    const fn colors(self) -> Colors {
+        match self {
+            Self::Light => Colors {
+                background: BACKGROUND,
+                border: BORDER_COLOUR,
+                text: TEXT_COLOUR,
+            },
+            Self::Dark => Colors {
+                background: DARK_BACKGROUND,
+                border: DARK_BORDER_COLOUR,
+                text: DARK_TEXT_COLOUR,
+            },
+        }
+    }
+}
+
 /// What a shaping was made from. The text is identified by its allocation; a text
 /// change while shown also marks the memo stale, because a freed allocation can be
 /// reused at the same address. A changed key or stale mark checks content before
-/// deciding whether to reshape.
+/// deciding whether to reshape; a changed owner, scale or palette always reshapes,
+/// because the lines carry the palette's ink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
     owner: NodeId,
     address: usize,
     length: usize,
     scale_bits: u32,
+    palette: Palette,
 }
 
 /// One shaping of a shown tooltip's drawn copy.
@@ -129,7 +202,7 @@ fn shape(
     let drawn = drawn_copy(content);
     let runs = [TextRun {
         len: drawn.len(),
-        color: TEXT_COLOUR,
+        color: key.palette.colors().text,
         font: Font::default(),
         ..TextRun::default()
     }];
@@ -223,6 +296,16 @@ fn paint_lines(
 }
 
 impl Renderer {
+    /// Records the palette of the window's `appearance`. Called only outside render,
+    /// layout and paint, beside the selection colours. True when it changed, so a frame
+    /// must redraw; a shown tooltip then reshapes once in the new ink.
+    pub(crate) fn set_tooltip_appearance(&mut self, appearance: WindowAppearance) -> bool {
+        let palette = Palette::of(appearance);
+        let changed = self.selection_look.tooltip != palette;
+        self.selection_look.tooltip = palette;
+        changed
+    }
+
     /// Draws the shown tooltip's box and lines. Called after the frame's recorded ops
     /// are emitted, once `rehover` has settled ownership, so the box is drawn after
     /// every root child and layer. It is deliberately not a paint op: an op variant,
@@ -254,6 +337,7 @@ impl Renderer {
         cx: &mut App,
     ) {
         let scale = window.scale_factor();
+        let palette = self.selection_look.tooltip;
         let Some(tooltip) = self.tooltip.as_deref_mut() else {
             return;
         };
@@ -270,6 +354,7 @@ impl Renderer {
             address: content.as_ptr().addr(),
             length: content.len(),
             scale_bits: scale.to_bits(),
+            palette,
         };
         // Compare content only after a commit replaced the declaration or marked
         // it stale. Updating the key keeps unchanged frames at O(1); the comparison
@@ -277,6 +362,7 @@ impl Renderer {
         let reusable = shown.shaped.as_deref().is_some_and(|shaped| {
             shaped.key.owner == key.owner
                 && shaped.key.scale_bits == key.scale_bits
+                && shaped.key.palette == key.palette
                 && ((!*shown.stale_shape && shaped.key == key)
                     || shaped.content.as_ref() == content)
         });
@@ -301,13 +387,14 @@ impl Renderer {
         if bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
             return;
         }
+        let colors = palette.colors();
         // The window's content mask only, never a node clip, and no hit region.
         window.paint_quad(quad(
             bounds,
             Corners::all(RADIUS),
-            BACKGROUND,
+            colors.background,
             Edges::all(BORDER),
-            BORDER_COLOUR,
+            colors.border,
             BorderStyle::Solid,
         ));
         paint_lines(

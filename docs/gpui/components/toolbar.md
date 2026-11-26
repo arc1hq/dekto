@@ -82,7 +82,9 @@ The gallery's toolbar (`Gallery` title, a press counter, a flexible spacer, then
 `Count`, `Pin` and a disabled `Share`, labelled "Gallery toolbar") is tested by
 `examples/gallery/src/toolbar.test.tsx` in both titlebar environments and full screen,
 each case in at most one batch; card 28's "Zoom" focus group has the toolbar role but
-no `window_drag`. Its title and counter do not declare `inactiveStyle` yet. The
+no `window_drag`. Its title and counter declare AppKit's inactive title ink,
+`inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }`, so they dim with the items
+while the window is not key. The
 on-screen acceptance check (TL-7) compares the bar with the native reference to within
 1 point in both titlebar modes and exercises the [window drag](window.md#window-drag)
 rules from the bar.
@@ -100,4 +102,4 @@ inactive face have not been checked.
   that declares none; no per-frame work, no commit, no JS.
 - A disabled item never moves the window.
 
-Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1
+Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1

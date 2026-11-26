@@ -46,9 +46,9 @@ fn windowed_only() -> Result<()> {
     list_windowed::report_windowed_lists()
 }
 
-/// Run with `cargo test --config 'profile.test.debug-assertions=false' -- --ignored`.
+/// Runs in debug too: the tree-visit bound counts the root read each logical descent's
+/// debug assertion adds (`list_scroll::tree_bound`).
 #[test]
-#[ignore = "debug assertions read the list's summary tree, so the tree-visit gate fails in debug"]
 fn list_scroll_only() -> Result<()> {
     list_scroll::report_list_scroll()
 }

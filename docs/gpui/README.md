@@ -505,10 +505,12 @@ sees only the `full` values, so its rows, warm-ups and sample counts do not depe
 the tests. Timings go to captured stdout and are never asserted; the gates (frame
 counts, restyles, request and answer counts, work budgets) fail the test.
 
-- `tests::list_scroll_only` is `#[ignore]`: the test profile's debug assertions read
-  the list's summary tree, which pushes its tree-visit count past the gate's bound. Run
-  it with `cargo test -p tansy-gpui --features test-support --example render_timing --config 'profile.test.debug-assertions=false' -- --ignored
-  list_scroll_only`.
+- `tests::list_scroll_only` runs in debug, so in `pnpm check`. Under debug assertions
+  each descent of a windowed list's logical rows reads the summary root once more
+  (`locate` asserts its row against `count()`), so `list_scroll::tree_bound` adds one
+  node per descent when `cfg!(debug_assertions)`: 2 for a fixed solve, 3 for a measured
+  one, 2 + 1 + 6 × `STICKY_PLACEMENTS` for a sticky one. That is the whole difference
+  from a build without debug assertions, measured per intent (dark-1).
 - `--platform-text` has no test: GPUI's macOS platform text system must start on the
   main thread, and test threads are not the main thread.
 

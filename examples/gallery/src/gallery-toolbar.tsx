@@ -17,6 +17,9 @@ import {
  */
 export function GalleryToolbar(): ReactNode {
   const dark = useColorScheme() === "dark";
+  // AppKit's window title ink while the window is not key (TL-5: 183 Light, 86 Dark),
+  // which native applies to the title and counter with no commit.
+  const inactive = { color: dark ? "#565656" : "#b7b7b7" };
   const [presses, setPresses] = useState(0);
   const [pinned, setPinned] = useState(false);
   return (
@@ -32,11 +35,13 @@ export function GalleryToolbar(): ReactNode {
             fontWeight: "bold",
             color: dark ? "#f5f5f7" : "#1d1b16",
           }}
+          inactiveStyle={inactive}
         >
           Gallery
         </Text>
         <Text
           style={{ fontSize: 12, color: dark ? "#a8a59c" : "#6b6556" }}
+          inactiveStyle={inactive}
         >{`Toolbar presses: ${presses}`}</Text>
         {/* Flexible space before the items: a counter that grows moves no item. */}
         <ToolbarSpacer flexible />

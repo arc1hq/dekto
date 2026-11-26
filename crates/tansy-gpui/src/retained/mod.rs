@@ -453,7 +453,7 @@ pub(crate) struct Renderer {
     inactive_styled: NodeSet,
 }
 
-/// What selection fills read each frame.
+/// What selection fills and the tooltip read each frame.
 #[derive(Clone, Copy)]
 struct SelectionLook {
     /// The system selection colours, replaced only outside render, layout and paint.
@@ -461,6 +461,9 @@ struct SelectionLook {
     /// Whether the surface holds GPUI focus, recorded at render; selections show their
     /// active colour only while it does.
     surface_focused: bool,
+    /// The tooltip's palette, recorded with `colors` on the appearance lane. One byte,
+    /// in the tail padding after `surface_focused`.
+    tooltip: tooltip::Palette,
 }
 
 impl Renderer {
@@ -495,10 +498,7 @@ impl Renderer {
             interaction: Interaction::default(),
             tooltip: None,
             text_selection: None,
-            selection_look: SelectionLook {
-                colors: crate::selection_colors::SelectionColors::FALLBACK,
-                surface_focused: true,
-            },
+            selection_look: SelectionLook::INITIAL,
             file_drag: None,
             reorder: None,
             pointer_selection: None,
