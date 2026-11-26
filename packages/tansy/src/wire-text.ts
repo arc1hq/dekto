@@ -53,7 +53,11 @@ export function utf8Length(text: string): number {
  * repaired, never refused; the visible text is never cut.
  */
 export function spokenText(text: string): string {
-  return cutText(wellFormed(text), MAX_ACCESSIBILITY_TEXT_BYTES);
+  // Every label of every update passes here, and in QuickJS the calls below cost about
+  // 1% of a 10k-node commit; short well-formed text, the common case, skips them.
+  return text.length * 3 <= MAX_ACCESSIBILITY_TEXT_BYTES && text.isWellFormed()
+    ? text
+    : cutText(wellFormed(text), MAX_ACCESSIBILITY_TEXT_BYTES);
 }
 
 /**

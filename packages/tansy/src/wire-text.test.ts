@@ -21,6 +21,22 @@ test.each([
   expect(utf8Bytes(spokenText(text))).toBeLessThanOrEqual(4096);
 });
 
+// spokenText skips the byte count for text of at most 1365 units (3 bytes each, 4095
+// bytes); the pairs below sit on either side of that shortcut.
+test.each([
+  ["1365 three-byte characters", "€".repeat(1365), "€".repeat(1365)],
+  ["1366 three-byte characters", "€".repeat(1366), "€".repeat(1365)],
+  ["a lone surrogate in short text", "€\ud83d€", "€\ufffd€"],
+  [
+    "a lone surrogate at the shortcut's edge",
+    `${"€".repeat(1364)}\ud83d`,
+    `${"€".repeat(1364)}\ufffd`,
+  ],
+])("spoken %s", (_label, text, spoken) => {
+  expect(spokenText(text)).toBe(spoken);
+  expect(utf8Bytes(spokenText(text))).toBeLessThanOrEqual(4096);
+});
+
 test("well-formed text that fits is returned as is", () => {
   const text = "😀".repeat(1024);
   expect(spokenText(text)).toBe(text);
