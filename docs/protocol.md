@@ -1020,7 +1020,10 @@ one counts as present), or when either value or `overscan` is outside its wire
 range; `getItemAccessibility(item, index)` declares accessibility on each wrapper
 row, outside `renderItem`'s content, and cannot replace the row's key (its result
 is typed, not filtered: an untyped caller's extra View props reach the wrapper); a
-duplicate `keyExtractor` result throws in development builds only; changing only
+duplicate `keyExtractor` result throws at render in development builds; production
+gives each repeat a React key of its own among the mounted rows (the key, NUL and the
+row index, lengthened with NUL until unused), so native's children and mounted runs
+agree, for one Set insertion per rendered row; changing only
 the declared extent emits one `list` patch and an unchanged render emits nothing.
 It does not guarantee, and the native side does not provide: per-item estimates,
 string keys on the wire (row identity is the wrapper's native node, so a remount
@@ -1029,7 +1032,10 @@ is a new row), measurement or scroll callbacks, follow-tail
 frame-time bound for a single expensive row, or that all rows
 of a window are ready in the first frame.
 
-`List.stickyHeaderIndices` declares sorted unique sticky item indices. `SectionList`
+`List.stickyHeaderIndices` declares sorted unique sticky item indices. Development
+throws at render for indices that are not sorted, unique integers inside `data`;
+production keeps the ones inside `data`, sorted and unique, and sends valid indices as
+given. `SectionList`
 accepts immutable keyed sections and emits header boundaries, items, optional footers
 and leading/trailing section separator decoration rows. Item separators share the
 preceding item wrapper, so a separator follows its item along the list's axis (below
@@ -2535,8 +2541,20 @@ retain a session history of tokens. Native mapping is in
 `{ id?, label, shortcut?, checked?, disabled?, onSelect }`, native `{ role }`
 items, `{ type: "separator" }`, and `{ label, items }` submenus. Top-level
 `"edit"` and `"window"` entries position standard native menus. Shortcuts use
-strings such as `"cmd+shift+n"`; modifiers are canonicalized to wire order.
+strings such as `"cmd+shift+n"`, in any case; modifiers are canonicalized to wire order.
 Application IDs are metadata and never cross the wire.
+
+The hook repairs labels, which are app data, so native always takes them: each control
+character (C0, DEL, C1, so newline and tab too) becomes one space, a lone surrogate
+becomes U+FFFD, the label is cut on a code point to `MAX_MENU_LABEL_BYTES`, a label that
+is not a string is converted with `String`, and an empty label becomes one space.
+Shortcuts are written by a developer, so the hook throws a `TypeError` at render, naming
+the shortcut, for anything native refuses: malformed modifiers, a key outside the closed
+set, a printable key or `space` without cmd or ctrl, a reserved binding, a binding used
+twice (in any modifier order), or more than `MAX_MENU_SHORTCUTS`. Labels over
+`MAX_TOTAL_MENU_LABEL_BYTES` in all also throw at render, with their byte count. A throw
+reaches the nearest error boundary. `fixtures/protocol/menu-shortcuts.json` pins the
+hook's key set and reserved bindings against native.
 
 The most recently mounted hook owns the declaration for its root. Updating an
 older owner does not promote it. Unmount restores the previous owner, then
@@ -2547,8 +2565,10 @@ latest committed handlers without changing tokens. A changed declaration assigns
 fresh session-wide tokens to every command and drops all previous handlers.
 
 `useWindowTitle(title, { edited? })` follows the same ownership and equality
-rules, with `edited` defaulting to false. Before any title owner mounts, the
-launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
+rules, with `edited` defaulting to false. The title is repaired as menu labels are
+(controls to spaces, lone surrogates to U+FFFD, `String` for a non-string), cut on a
+code point to `MAX_WINDOW_TITLE_BYTES`; an empty title stays empty. Before any title
+owner mounts, the launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
 to restore the launch title and clear the edited dot.
 
 ## Leaf kinds

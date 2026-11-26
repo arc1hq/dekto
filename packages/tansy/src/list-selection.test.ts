@@ -675,9 +675,10 @@ test("keyed selections resolve to covering ranges and reject what native cannot 
       "multiple",
     ),
   ).toEqual({ ranges: [{ start: 1, count: 3 }], anchor: 1, cursor: 3 });
-  expect(() =>
-    resolveSelection(["missing"], space, {}, 1, none, "multiple"),
-  ).toThrow(/unknown key: missing/);
+  // A key with no row (one the app just deleted) is ignored in every build.
+  expect(
+    resolveSelection(["missing", "k1"], space, {}, 1, none, "multiple"),
+  ).toEqual({ ranges: [{ start: 1, count: 1 }], anchor: 1, cursor: 1 });
   expect(() =>
     resolveSelection(["k0", "k1"], space, {}, 1, none, "single"),
   ).toThrow(TypeError);

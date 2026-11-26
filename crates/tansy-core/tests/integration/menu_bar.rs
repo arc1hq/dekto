@@ -474,3 +474,91 @@ fn shortcut_count_boundary_and_typed_error() {
     }
     assert_eq!(json!(MenuBarError::ShortcutCount), json!("shortcut_count"));
 }
+
+/// The shortcut half of `fixtures/protocol/menu-shortcuts.json`, which the TypeScript
+/// suite also reads: the hook's mirror of native's key set and reserved bindings.
+#[derive(serde::Deserialize)]
+struct ShortcutFixture {
+    keys: ShortcutKeys,
+    reserved: Vec<MenuShortcut>,
+    refused: Vec<MenuShortcut>,
+}
+
+#[derive(serde::Deserialize)]
+struct ShortcutKeys {
+    /// Printable keys and space: valid only with cmd or ctrl.
+    command: Vec<String>,
+    /// Valid with any modifiers, or none.
+    other: Vec<String>,
+}
+
+fn with_shortcut(shortcut: &MenuShortcut) -> Result<(), MenuBarError> {
+    validate(declaration(vec![
+        json!({"item":1,"label":"x","shortcut":shortcut}),
+    ]))
+}
+
+#[test]
+fn shared_shortcut_fixture_is_native_key_set_and_reserved_bindings() {
+    let fixture: ShortcutFixture = serde_json::from_str(include_str!(
+        "../../../../fixtures/protocol/menu-shortcuts.json"
+    ))
+    .unwrap();
+    let modifiers = [
+        MenuModifier::Cmd,
+        MenuModifier::Ctrl,
+        MenuModifier::Alt,
+        MenuModifier::Shift,
+    ];
+    let mut reserved_seen = 0;
+    for (key, needs_command) in (fixture.keys.command.iter().map(|key| (key, true)))
+        .chain(fixture.keys.other.iter().map(|key| (key, false)))
+    {
+        for mask in 0..16 {
+            let shortcut = MenuShortcut {
+                key: key.clone(),
+                mods: modifiers
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| mask & (1 << index) != 0)
+                    .map(|(_, modifier)| *modifier)
+                    .collect(),
+            };
+            let has_command = shortcut
+                .mods
+                .iter()
+                .any(|modifier| matches!(modifier, MenuModifier::Cmd | MenuModifier::Ctrl));
+            let expected = if fixture.reserved.contains(&shortcut) {
+                reserved_seen += 1;
+                Err(MenuBarError::DuplicateShortcut)
+            } else if needs_command && !has_command {
+                Err(MenuBarError::Shortcut)
+            } else {
+                Ok(())
+            };
+            assert_eq!(with_shortcut(&shortcut), expected, "{shortcut:?}");
+        }
+    }
+    // Every reserved binding is a valid shortcut of the key set, met exactly once.
+    assert_eq!(reserved_seen, fixture.reserved.len());
+    for shortcut in &fixture.refused {
+        assert_eq!(
+            with_shortcut(shortcut),
+            Err(MenuBarError::Shortcut),
+            "{shortcut:?}"
+        );
+    }
+    // The printable half is complete: no other single ASCII character is a key.
+    for character in ' '..='~' {
+        let key = character.to_string();
+        assert_eq!(
+            MenuShortcut {
+                key: key.clone(),
+                mods: vec![MenuModifier::Cmd],
+            }
+            .is_valid(),
+            fixture.keys.command.contains(&key),
+            "{key:?}"
+        );
+    }
+}

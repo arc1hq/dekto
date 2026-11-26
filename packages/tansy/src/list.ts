@@ -215,23 +215,40 @@ const rowStyles = StyleSheet.create({ horizontal: { flexDirection: "row" } });
 /** Rows a windowed List mounts before native asks for any, as in React Native. */
 const DEFAULT_INITIAL_NUM_TO_RENDER = 10;
 
+/**
+ * The sticky item rows of `stickyHeaderIndices`. Development refuses indices that
+ * are not sorted, unique integers inside the data. Production, where native would
+ * refuse the whole list, keeps the ones inside the data, sorted and unique; indices
+ * that are already valid are used as given.
+ */
+function stickyRows(
+  indices: readonly number[],
+  count: number,
+): ListRowMetadata[] {
+  const inside = (index: number) =>
+    Number.isInteger(index) && index >= 0 && index < count;
+  let rows = indices;
+  if (
+    !indices.every(
+      (index, position) =>
+        inside(index) &&
+        (position === 0 || index > (indices[position - 1] as number)),
+    )
+  ) {
+    if (process.env.NODE_ENV !== "production")
+      throw new TypeError(
+        "stickyHeaderIndices must be sorted, unique and in range",
+      );
+    rows = [...new Set(indices)].filter(inside).sort((a, b) => a - b);
+  }
+  return rows.map((index) => ({ index, kind: "item", sticky: true }));
+}
+
 /** Declares rows and native list scrolling, optionally mounting only a reservoir. */
 export function List<T>(props: ListProps<T>): ReactNode {
-  const rowMetadata = props.stickyHeaderIndices?.map(
-    (index, position, indices) => {
-      if (
-        process.env.NODE_ENV !== "production" &&
-        (!Number.isInteger(index) ||
-          index < 0 ||
-          index >= props.data.length ||
-          (position > 0 && index <= (indices[position - 1] as number)))
-      )
-        throw new TypeError(
-          "stickyHeaderIndices must be sorted, unique and in range",
-        );
-      return { index, kind: "item" as const, sticky: true as const };
-    },
-  );
+  const rowMetadata =
+    props.stickyHeaderIndices &&
+    stickyRows(props.stickyHeaderIndices, props.data.length);
   return IndexedList({
     ...props,
     ...(rowMetadata ? { rowMetadata } : {}),
@@ -405,6 +422,18 @@ function usePlainRowSpace<T>(props: IndexedListProps<T>): PlainRowSpace {
   };
 }
 
+/**
+ * A React key for the row at `index` whose own key is already in `keys`: unused
+ * there, and added to it. An app key may itself contain NUL, so it lengthens
+ * until unused.
+ */
+function uniqueKey(keys: Set<string>, key: string, index: number): string {
+  let unique = `${key}\0${index}`;
+  while (keys.has(unique)) unique += "\0";
+  keys.add(unique);
+  return unique;
+}
+
 function renderList<T>(
   props: IndexedListProps<T>,
   declaration: ListDeclaration,
@@ -426,17 +455,22 @@ function renderList<T>(
   if (props.rowMetadata?.length) list.row_metadata = props.rowMetadata;
   if (props.overscan !== undefined) list.overscan = props.overscan;
   if (props.outline) list.outline = true;
-  const keys =
-    process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
+  // The React keys of this render's mounted rows. A repeated key makes React keep or
+  // drop the wrong children, so native's children and mounted runs disagree and
+  // native refuses the batch. Development refuses a repeat; production makes it
+  // unique, for one Set insertion per row when every key is unique.
+  const keys = new Set<string>();
   if (declaration.windowed) list.windowed = true;
   if (selection) list.selection = selection.config;
   const rowProps = props.horizontal ? { style: rowStyles.horizontal } : {};
   const renderRow = (item: T, index: number): ReactNode => {
-    const key = props.source.keyAt(index);
-    if (process.env.NODE_ENV !== "production" && keys) {
-      if (keys.has(key))
+    let key = props.source.keyAt(index);
+    const size = keys.size;
+    keys.add(key);
+    if (keys.size === size) {
+      if (process.env.NODE_ENV !== "production")
         throw new Error(`List keyExtractor returned duplicate key: ${key}`);
-      keys.add(key);
+      key = uniqueKey(keys, key, index);
     }
     return createElement(
       "View",

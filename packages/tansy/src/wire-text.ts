@@ -28,12 +28,23 @@ function fittingLength(text: string, limit: number): number {
   let bytes = 0;
   for (let index = 0; index < text.length; index++) {
     const unit = text.charCodeAt(index);
-    // A surrogate pair encodes to 4 bytes, 2 for each half.
-    bytes +=
-      unit < 0x80 ? 1 : unit < 0x800 || (unit & 0xf800) === 0xd800 ? 2 : 3;
+    bytes += unitBytes(unit);
     if (bytes > limit) return (unit & 0xfc00) === 0xdc00 ? index - 1 : index;
   }
   return text.length;
+}
+
+/** The UTF-8 bytes of one UTF-16 unit of well-formed text: a surrogate pair is 2 + 2. */
+function unitBytes(unit: number): number {
+  return unit < 0x80 ? 1 : unit < 0x800 || (unit & 0xf800) === 0xd800 ? 2 : 3;
+}
+
+/** The UTF-8 length of well-formed `text`. */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++)
+    bytes += unitBytes(text.charCodeAt(index));
+  return bytes;
 }
 
 /**
@@ -42,9 +53,16 @@ function fittingLength(text: string, limit: number): number {
  * repaired, never refused; the visible text is never cut.
  */
 export function spokenText(text: string): string {
-  const formed = wellFormed(text);
-  const end = fittingLength(formed, MAX_ACCESSIBILITY_TEXT_BYTES);
-  return end === formed.length ? formed : formed.slice(0, end);
+  return cutText(wellFormed(text), MAX_ACCESSIBILITY_TEXT_BYTES);
+}
+
+/**
+ * Well-formed `text` cut on a code point to at most `limit` UTF-8 bytes; `text` itself
+ * when it fits.
+ */
+export function cutText(text: string, limit: number): string {
+  const end = fittingLength(text, limit);
+  return end === text.length ? text : text.slice(0, end);
 }
 
 // Native turns every line break typed or pasted into an input into one LF (multiline)

@@ -1,12 +1,18 @@
 import { createContext, useContext, useInsertionEffect, useState } from "react";
-import type {
-  MenuBar,
-  MenuItem,
-  MenuModifier,
-  MenuRole,
-  Op,
-  WindowDeclaration,
+import {
+  MAX_MENU_LABEL_BYTES,
+  MAX_MENU_SHORTCUTS,
+  MAX_TOTAL_MENU_LABEL_BYTES,
+  MAX_WINDOW_TITLE_BYTES,
+  type MenuBar,
+  type MenuItem,
+  type MenuModifier,
+  type MenuRole,
+  type MenuShortcut,
+  type Op,
+  type WindowDeclaration,
 } from "./protocol.js";
+import { cutText, utf8Length, wellFormed } from "./wire-text.js";
 
 /** A custom command, native role, separator, or nested menu. IDs are application metadata. */
 export type MenuBarItem =
@@ -170,11 +176,77 @@ function useDeclarations(): Declarations {
   return context;
 }
 
-/** Declares the window's menu; the most recently mounted owner wins until unmount. */
+/**
+ * App text as native takes it in a title or menu label: each control character
+ * (C0, DEL, C1) becomes a space, a lone surrogate U+FFFD, and the text is cut on a
+ * code point to `limit` UTF-8 bytes. Anything else is converted with `String`.
+ */
+function declaredText(value: unknown, limit: number): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters native refuses.
+  const spaced = String(value).replace(/[\0-\x1f\x7f-\x9f]/g, " ");
+  return cutText(wellFormed(spaced), limit);
+}
+
+/**
+ * The canonical bindings native keeps for itself (tansy-core `MenuBar::validate`):
+ * cmd with q, h, m, w, z, x, c, v or a, cmd+alt+h and cmd+shift+z.
+ */
+const RESERVED = /^cmd\+(?:[qhmwzxcva]|alt\+h|shift\+z)$/;
+
+// Native's closed key set (tansy-core `MenuShortcut::is_valid`): printable keys and
+// space need cmd or ctrl, the others do not. fixtures/protocol/menu-shortcuts.json
+// pins both key sets and RESERVED against native.
+const COMMAND_KEY = /^(?:[a-z\d\-=[\]\\;',./`]|space)$/;
+const OTHER_KEY =
+  /^(?:f(?:[1-9]|1\d|20)|up|down|left|right|home|end|pageup|pagedown|escape|backspace|delete)$/;
+const MODIFIERS: MenuModifier[] = ["cmd", "ctrl", "alt", "shift"];
+
+/**
+ * Internal: parses an app shortcut into native's canonical form and records it in
+ * `used`, or throws a TypeError naming it for anything native refuses: malformed
+ * modifiers, an unknown key, a printable key or space without cmd or ctrl, a
+ * reserved binding, one already in `used`, or more than MAX_MENU_SHORTCUTS in all.
+ */
+export function menuShortcut(text: string, used: Set<string>): MenuShortcut {
+  const fail = (reason: string) =>
+    new TypeError(`Menu shortcut "${text}" ${reason}`);
+  if (used.size === MAX_MENU_SHORTCUTS)
+    throw new TypeError(`Menu has more than ${MAX_MENU_SHORTCUTS} shortcuts`);
+  const parts = text.toLowerCase().split("+");
+  const key = parts.pop() ?? "";
+  if (
+    parts.some((part) => !MODIFIERS.some((mod) => mod === part)) ||
+    new Set(parts).size !== parts.length
+  )
+    throw fail("has invalid modifiers");
+  const mods = MODIFIERS.filter((mod) => parts.includes(mod));
+  const command = COMMAND_KEY.test(key);
+  if (!command && !OTHER_KEY.test(key)) throw fail("has an unknown key");
+  if (command && !mods.includes("cmd") && !mods.includes("ctrl"))
+    throw fail("needs cmd or ctrl");
+  const canonical = [...mods, key].join("+");
+  if (RESERVED.test(canonical)) throw fail("is reserved by the system");
+  if (used.has(canonical)) throw fail("is used twice");
+  used.add(canonical);
+  return { key, mods };
+}
+
+/**
+ * Declares the window's menu; the most recently mounted owner wins until unmount.
+ * Labels are repaired as `declaredText` says, and an empty one becomes a space. A
+ * shortcut native refuses, or labels over 64 KiB in all, throw here at render.
+ */
 export function useMenuBar(spec: MenuBarSpec): void {
   const context = useDeclarations();
   const handlers: (() => void)[] = [];
+  const shortcuts = new Set<string>();
   let count = 0;
+  let bytes = 0;
+  function label(value: unknown): string {
+    const text = declaredText(value, MAX_MENU_LABEL_BYTES) || " ";
+    bytes += utf8Length(text);
+    return text;
+  }
   function items(source: readonly MenuBarItem[], depth: number): MenuItem[] {
     if (depth > 4) throw new TypeError("Menu nesting exceeds four levels");
     return source.map((entry) => {
@@ -182,27 +254,20 @@ export function useMenuBar(spec: MenuBarSpec): void {
       if ("role" in entry) return { role: entry.role };
       if ("type" in entry) return { separator: true };
       if ("items" in entry)
-        return { label: entry.label, items: items(entry.items, depth + 1) };
+        return {
+          label: label(entry.label),
+          items: items(entry.items, depth + 1),
+        };
       const item = handlers.length;
       handlers.push(entry.onSelect);
-      let shortcut: { key: string; mods: MenuModifier[] } | undefined;
-      if (entry.shortcut !== undefined) {
-        const parts = entry.shortcut.toLowerCase().split("+");
-        const key = parts.pop() ?? "";
-        const order: MenuModifier[] = ["cmd", "ctrl", "alt", "shift"];
-        if (
-          parts.some((part) => !order.some((mod) => mod === part)) ||
-          new Set(parts).size !== parts.length
-        )
-          throw new TypeError("Invalid menu shortcut modifiers");
-        shortcut = { key, mods: order.filter((mod) => parts.includes(mod)) };
-      }
       return {
         item,
-        label: entry.label,
+        label: label(entry.label),
         checked: entry.checked ?? false,
         disabled: entry.disabled ?? false,
-        ...(shortcut ? { shortcut } : {}),
+        ...(entry.shortcut === undefined
+          ? {}
+          : { shortcut: menuShortcut(entry.shortcut, shortcuts) }),
       };
     });
   }
@@ -213,19 +278,29 @@ export function useMenuBar(spec: MenuBarSpec): void {
     menus: (spec.menus ?? []).map((entry) =>
       typeof entry === "string"
         ? { standard: entry }
-        : { label: entry.label, items: items(entry.items, 1) },
+        : { label: label(entry.label), items: items(entry.items, 1) },
     ),
   };
+  if (bytes > MAX_TOTAL_MENU_LABEL_BYTES)
+    throw new TypeError(
+      `Menu labels total ${bytes} UTF-8 bytes; native takes ${MAX_TOTAL_MENU_LABEL_BYTES}`,
+    );
   useDeclaration(context.menu, { value, handlers });
 }
 
-/** Declares a title and edited dot; final unmount restores the native launch title. */
+/**
+ * Declares a title and edited dot; final unmount restores the native launch title.
+ * The title is repaired as `declaredText` says, to at most MAX_WINDOW_TITLE_BYTES.
+ */
 export function useWindowTitle(
   title: string,
   options: { edited?: boolean } = {},
 ): void {
   useDeclaration(useDeclarations().title, {
-    value: { title, edited: options.edited ?? false },
+    value: {
+      title: declaredText(title, MAX_WINDOW_TITLE_BYTES),
+      edited: options.edited ?? false,
+    },
     handlers: [],
   });
 }

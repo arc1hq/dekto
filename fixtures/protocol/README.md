@@ -199,3 +199,13 @@ declarations: absent, 1, N and the 65,535 upper bound; every ellipsis mode; zero
 negative, fractional, huge, string, null and container errors; wrong case and unknown
 keys; rejection on non-Text kinds and non-map values; and set, keep and reset
 serialization. The TS, core and QuickJS suites all consume it.
+
+`menu-shortcuts.json` holds no steps. It lists native's closed shortcut key set
+(`keys.command`, the printable keys and `space`, which need cmd or ctrl, and
+`keys.other`, which do not), the bindings native reserves (`reserved`) and shortcuts
+outside the key set (`refused`), each in the wire shape `{key, mods}`. `useMenuBar`
+mirrors the key set and the reserved bindings so that it refuses a shortcut at render
+instead of sending one native refuses. tansy-core's `menu_bar` integration test checks
+native's side (every key under every modifier set, each reserved binding a
+`duplicate_shortcut`, each refused entry a `shortcut`, and no other single ASCII
+character a key); `menu-bar.test.ts` checks the hook's side the same way.

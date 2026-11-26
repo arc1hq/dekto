@@ -1,0 +1,193 @@
+{
+  "roots": [],
+  "steps": [],
+  "keys": {
+    "command": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "t",
+      "u",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z",
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "-",
+      "=",
+      "[",
+      "]",
+      "\\",
+      ";",
+      "'",
+      ",",
+      ".",
+      "/",
+      "`",
+      "space"
+    ],
+    "other": [
+      "f1",
+      "f2",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+      "f8",
+      "f9",
+      "f10",
+      "f11",
+      "f12",
+      "f13",
+      "f14",
+      "f15",
+      "f16",
+      "f17",
+      "f18",
+      "f19",
+      "f20",
+      "up",
+      "down",
+      "left",
+      "right",
+      "home",
+      "end",
+      "pageup",
+      "pagedown",
+      "escape",
+      "backspace",
+      "delete"
+    ]
+  },
+  "reserved": [
+    {
+      "key": "q",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "h",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "m",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "w",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "z",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "x",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "c",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "v",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "a",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "h",
+      "mods": ["cmd", "alt"]
+    },
+    {
+      "key": "z",
+      "mods": ["cmd", "shift"]
+    }
+  ],
+  "refused": [
+    {
+      "key": "enter",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "return",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "tab",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "plus",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "+",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "f0",
+      "mods": []
+    },
+    {
+      "key": "f21",
+      "mods": []
+    },
+    {
+      "key": "f01",
+      "mods": []
+    },
+    {
+      "key": "f",
+      "mods": []
+    },
+    {
+      "key": "page_up",
+      "mods": []
+    },
+    {
+      "key": "esc",
+      "mods": []
+    },
+    {
+      "key": "ab",
+      "mods": ["cmd"]
+    },
+    {
+      "key": "é",
+      "mods": ["cmd"]
+    }
+  ]
+}

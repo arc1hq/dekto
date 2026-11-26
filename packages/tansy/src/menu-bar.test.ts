@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
-import { PROTOCOL_VERSION } from "./protocol.js";
+import { readFixture } from "./fixture.test-helper.js";
+import { menuShortcut } from "./menu-bar.js";
+import { type MenuShortcut, PROTOCOL_VERSION } from "./protocol.js";
 import { eventSchema, reasonSchema } from "./protocol.schema.js";
 import { isBatch } from "./validate.js";
 
@@ -243,4 +245,60 @@ test("at most 128 shortcuts across app items and nested menus", () => {
   expect(
     reasonSchema.parse({ code: "menu_bar", root: 0, reason: "shortcut_count" }),
   ).toEqual({ code: "menu_bar", root: 0, reason: "shortcut_count" });
+});
+
+test("the hook refuses exactly the shortcuts native refuses (shared fixture)", () => {
+  // tansy-core's menu_bar test reads the same file and checks native's side.
+  const fixture = readFixture<{
+    keys: { command: string[]; other: string[] };
+    reserved: MenuShortcut[];
+    refused: MenuShortcut[];
+  }>("protocol/menu-shortcuts.json");
+  const text = ({ key, mods }: MenuShortcut) => [...mods, key].join("+");
+  const accepts = (shortcut: string) => {
+    try {
+      return menuShortcut(shortcut, new Set());
+    } catch (error) {
+      expect(error).toBeInstanceOf(TypeError);
+      return undefined;
+    }
+  };
+  const reserved = new Set(fixture.reserved.map(text));
+  const modifiers = ["cmd", "ctrl", "alt", "shift"] as const;
+  for (const [keys, needsCommand] of [
+    [fixture.keys.command, true],
+    [fixture.keys.other, false],
+  ] as const)
+    for (const key of keys)
+      for (let mask = 0; mask < 16; mask++) {
+        const mods = modifiers.filter((_, index) => mask & (1 << index));
+        const shortcut = { key, mods };
+        const refused =
+          reserved.has(text(shortcut)) || (needsCommand && !(mask & 3));
+        const parsed = accepts(text(shortcut));
+        expect(parsed, text(shortcut)).toEqual(refused ? undefined : shortcut);
+        if (parsed)
+          expect(
+            valid(declaration([{ ...command(1), shortcut: parsed }])),
+          ).toBe(true);
+      }
+  for (const shortcut of fixture.refused)
+    expect(accepts(text(shortcut)), text(shortcut)).toBeUndefined();
+  // The printable half is complete; the hook lowercases, so "cmd+A" is cmd+a.
+  for (let code = 0x20; code < 0x7f; code++) {
+    const character = String.fromCharCode(code);
+    expect(accepts(`cmd+${character}`) !== undefined, character).toBe(
+      fixture.keys.command.includes(character.toLowerCase()) &&
+        !reserved.has(`cmd+${character.toLowerCase()}`),
+    );
+  }
+  // Modifiers in any order and case name one binding, so the second is used twice.
+  const used = new Set<string>();
+  expect(menuShortcut("Shift+Cmd+N", used)).toEqual({
+    key: "n",
+    mods: ["cmd", "shift"],
+  });
+  expect(() => menuShortcut("cmd+shift+n", used)).toThrow(
+    '"cmd+shift+n" is used twice',
+  );
 });

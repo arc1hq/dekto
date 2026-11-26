@@ -155,11 +155,9 @@ export class RowSpace {
     let last: number | null = null;
     for (const key of keys) {
       const row = found.get(key);
-      if (row === undefined) {
-        if (process.env.NODE_ENV !== "production")
-          throw new TypeError(`List selection names an unknown key: ${key}`);
-        continue;
-      }
+      // A key with no row is ignored in every build: the app may still name a
+      // selected row it has just deleted, which is ordinary, not a mistake.
+      if (row === undefined) continue;
       rows.push(row);
       last = row;
     }
