@@ -12,6 +12,7 @@ import { Component, createElement as h, useContext, useState } from "react";
 import * as tansy from "./src/index.ts";
 import { RootPortalContext } from "./src/modal.ts";
 const { render, Text, View } = tansy;
+const tokens = [{ target: null }, { target: null }];
 class Boundary extends Component {
   state = { failed: null };
   static getDerivedStateFromError(error) { return { failed: String(error) } }
@@ -78,6 +79,11 @@ const cases = {
   // value: [host type, props]
   host: ([type, props]) => h(type, props),
   layer: (layer) => h(Portal, { layer }),
+  // value: [token index, label]: a raw View anchoring a portal popover by token, as a
+  // component would, but with a token it can switch, which no public component does.
+  anchored: ([index, label]) => h(View, null,
+    h("View", { anchor: tokens[index], accessibilityLabel: label }),
+    h(Portal, { layer: { popover: { anchor: tokens[index], initial_focus: "first" } } })),
 };
 let set;
 function App({ first, wrapped }) {
@@ -442,5 +448,180 @@ describe.each(flavours)("%s", (flavour) => {
         },
       );
     });
+  });
+});
+
+// f12 (trap-0 A25): accessibility text through untyped code. A number or bigint is
+// spoken as React renders it, `String()`; any other non-string is refused at render,
+// naming the app's prop. Falsy values stay "no text", as before.
+describe.each(flavours)(
+  "%s: accessibility text that is not a string",
+  (flavour) => {
+    const hosts: readonly (readonly [string, Record<string, unknown>])[] = [
+      ["View", {}],
+      ["Text", { children: "x" }],
+      ["TextInput", {}],
+    ];
+    const texts = [
+      "accessibilityLabel",
+      "aria-label",
+      "accessibilityHint",
+      "tooltip",
+    ] as const;
+    const huge = 10n ** 5000n;
+    /** What a value is sent as: the same batches as this string, or absence. */
+    const coerced: readonly (readonly [unknown, string | undefined])[] = [
+      [12, "12"],
+      [-1.5, "-1.5"],
+      [12n, "12"],
+      // Cut to MAX_ACCESSIBILITY_TEXT_BYTES like any long text.
+      [huge, String(huge)],
+      [0, undefined],
+      [-0, undefined],
+      [Number.NaN, undefined],
+      [0n, undefined],
+      [false, undefined],
+    ];
+    const refused: readonly unknown[] = [true, {}, Symbol("label")];
+
+    describe.each(hosts)("on %s", (type, base) => {
+      const at = (moment: "mount" | "update", prop: string, value: unknown) =>
+        play(flavour, [
+          ...(moment === "update"
+            ? [["element", [type, { ...base, [prop]: "ok" }]] as const]
+            : []),
+          ["element", [type, { ...base, [prop]: value }]],
+        ]);
+
+      describe.each(["mount", "update"] as const)("on %s", (moment) => {
+        test.each(texts)("%s coerces a number or bigint", (prop) => {
+          for (const [value, text] of coerced) {
+            const { sent, fallback, refused: native } = at(moment, prop, value);
+            expect(fallback).toBeUndefined();
+            expect(native).toEqual([]);
+            expect(sent).toBe(at(moment, prop, text).sent);
+          }
+        });
+
+        test.each(texts)("%s refuses any other non-string", (prop) => {
+          for (const value of refused) {
+            const {
+              unknown,
+              fallback,
+              refused: native,
+            } = at(moment, prop, value);
+            expect(unknown).toEqual([]);
+            expect(native).toEqual([]);
+            expect(fallback).toBe(`TypeError: ${prop} must be a string`);
+          }
+        });
+      });
+    });
+
+    // These have a numeric `length`, so they take the fast path every string label
+    // takes, which checks no type: they are refused at the same place, but by the
+    // engine's own TypeError, which names no prop.
+    test.each([
+      ["a function", () => "x"],
+      ["an array", ["x"]],
+    ])("%s is refused too", (_, value) => {
+      for (const moment of [
+        [],
+        [["element", ["View", { tooltip: "ok" }]]],
+      ] as const) {
+        const { unknown, fallback, refused } = play(flavour, [
+          ...moment,
+          ["element", ["View", { tooltip: value }]],
+        ]);
+        expect(unknown).toEqual([]);
+        expect(refused).toEqual([]);
+        expect(fallback).toMatch(/^TypeError: /);
+      }
+    });
+
+    test("the refusal names the alias that was read", () => {
+      const named = (props: Record<string, unknown>) =>
+        play(flavour, [["element", ["View", props]]]).fallback;
+      expect(named({ accessibilityLabel: "a", "aria-label": {} })).toBe(
+        "TypeError: aria-label must be a string",
+      );
+      expect(named({ accessibilityLabel: {}, "aria-label": undefined })).toBe(
+        "TypeError: accessibilityLabel must be a string",
+      );
+      expect(named({ accessibilityLabel: {}, "aria-label": null })).toBe(
+        "TypeError: accessibilityLabel must be a string",
+      );
+    });
+
+    test("a number label that equals its string sends no patch", () => {
+      const { realm } = play(flavour, [
+        ["element", ["View", { accessibilityLabel: "12" }]],
+        ["element", ["View", { accessibilityLabel: 12 }]],
+        ["element", ["View", { accessibilityLabel: 12n }]],
+      ]);
+      expect(realm.batches).toHaveLength(1);
+    });
+  },
+);
+// f12: a refused update changes nothing in the emitter. Here a List's accessibility
+// label is refused in the same commit that changes its selection: before f12 the
+// failed update had already queued the selection request, so that commit's batch still
+// carried a `set_list_selection` for a View whose own patch never went out. The row
+// space case is a guard: the update dropped the committed rows too, which no batch shows
+// because the fallback then destroys the list.
+describe.each(flavours)("%s: a refused List update", (flavour) => {
+  const list = {
+    data: ["a", "b"],
+    keyExtractor: String,
+    renderItem: () => null,
+    itemExtent: 20,
+    selectionMode: "single",
+    onSelectionChange() {},
+    accessibilityLabel: "ok",
+  };
+  /** The list ops of every batch after the first, which mounted the list. */
+  const later = (change: Record<string, unknown>) => {
+    const { realm, unknown, fallback, refused } = play(flavour, [
+      ["element", ["List", list]],
+      ["element", ["List", { ...list, ...change }]],
+    ]);
+    expect(unknown).toEqual([]);
+    expect(refused).toEqual([]);
+    return {
+      fallback,
+      ops: realm.batches
+        .slice(1)
+        .flatMap(({ ops }) => ops)
+        .flatMap(({ op }) =>
+          op === "set_list_selection" || op === "list_rows" ? [op] : [],
+        ),
+    };
+  };
+
+  test.each([
+    ["a new selection", { selection: ["b"] }, "set_list_selection"],
+    ["a windowed row space", { windowed: true }, "list_rows"],
+  ] as const)("with %s sends none of it", (_, change, op) => {
+    expect(later(change)).toEqual({ fallback: undefined, ops: [op] });
+    expect(later({ ...change, accessibilityLabel: {} })).toEqual({
+      fallback: "TypeError: accessibilityLabel must be a string",
+      ops: [],
+    });
+  });
+});
+
+// The anchor token is the one state change `update` makes before its checks: a popover
+// in the same commit resolves its anchor through the token at flush, so the token must
+// name this element even when the element's own update is refused. Set after the checks,
+// it named nothing and flush threw an internal invariant.
+describe.each(flavours)("%s: a refused update of an anchor", (flavour) => {
+  test("still anchors a popover that switched to its new token", () => {
+    const { unknown, fallback, refused } = play(flavour, [
+      ["anchored", [0, "ok"]],
+      ["anchored", [1, {}]],
+    ]);
+    expect(unknown).toEqual([]);
+    expect(refused).toEqual([]);
+    expect(fallback).toBe("TypeError: accessibilityLabel must be a string");
   });
 });

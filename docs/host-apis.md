@@ -32,7 +32,10 @@ In production a List's repeated `keyExtractor` keys get keys of their own and
 render. Values only a developer writes throw a JS error at render, which an error
 boundary above catches: one Text string or input text over 1 MiB, a `maxLength` that
 is not an integer from 0 to 1,048,576, a menu shortcut native refuses, menu labels over
-64 KiB in all, and `accessibilityRole="searchbox"` outside a TextInput. Many other prop
+64 KiB in all, and `accessibilityRole="searchbox"` outside a TextInput. An
+accessibility label, hint or tooltip that untyped code (`any`, JSON) passes as a number
+or bigint is spoken as `String()` writes it; any other non-string throws at render,
+naming the prop unless it is a function or an array. Many other prop
 limits throw at render too, and services reject an oversized request with `too_large`.
 
 Limits apps can still reach that JS does not check, so a value over one stops the
@@ -43,6 +46,13 @@ list metadata rows; a SplitView with more than 256 panes; and the per-commit and
 retained totals of text (16 MiB), image data (32 MiB per commit, 64 MiB retained) and
 list metadata. When native refuses an app's value, the logged error names the public
 API it came through.
+
+Values of the wrong type that only untyped code can pass are not all checked either,
+and each stops the session: a string or `null` in `accessibilityState`, an unknown
+`accessibilityRole`, a non-boolean TextInput `editable`, `useWindowTitle`'s `edited`,
+a menu item's `checked` or Modal `visible`, an unknown menu item `role` or Modal
+`animationType`. A number as a window title or menu label, a bigint in either, a
+missing menu label and a number ComboBox item do not stop it.
 
 ## Appearance and window dimensions
 

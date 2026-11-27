@@ -17,8 +17,8 @@ test.each([
   // A repaired surrogate is 3 bytes, the size of U+FFFD.
   ["repaired, then cut", `${"a".repeat(4094)}\ud83d`, "a".repeat(4094)],
 ])("spoken %s", (_label, text, spoken) => {
-  expect(spokenText(text)).toBe(spoken);
-  expect(utf8Bytes(spokenText(text))).toBeLessThanOrEqual(4096);
+  expect(spokenText(text, "label")).toBe(spoken);
+  expect(utf8Bytes(spokenText(text, "label"))).toBeLessThanOrEqual(4096);
 });
 
 // spokenText skips the byte count for text of at most 1365 units (3 bytes each, 4095
@@ -33,13 +33,33 @@ test.each([
     `${"€".repeat(1364)}\ufffd`,
   ],
 ])("spoken %s", (_label, text, spoken) => {
-  expect(spokenText(text)).toBe(spoken);
-  expect(utf8Bytes(spokenText(text))).toBeLessThanOrEqual(4096);
+  expect(spokenText(text, "label")).toBe(spoken);
+  expect(utf8Bytes(spokenText(text, "label"))).toBeLessThanOrEqual(4096);
 });
 
 test("well-formed text that fits is returned as is", () => {
   const text = "😀".repeat(1024);
-  expect(spokenText(text)).toBe(text);
+  expect(spokenText(text, "label")).toBe(text);
+});
+
+// f12: what untyped code may pass instead of a string.
+test.each([
+  ["a number", 12, "12"],
+  ["a fraction", -1.5, "-1.5"],
+  ["a bigint", 12n, "12"],
+  ["a bigint over the limit", 10n ** 5000n, "1".padEnd(4096, "0")],
+])("spoken %s as String() writes it", (_label, value, spoken) => {
+  expect(spokenText(value as unknown as string, "label")).toBe(spoken);
+});
+
+test.each([
+  ["a boolean", true],
+  ["an object", {}],
+  ["a symbol", Symbol("x")],
+])("spoken text refuses %s, naming the prop", (_label, value) => {
+  expect(() => spokenText(value as unknown as string, "tooltip")).toThrow(
+    new TypeError("tooltip must be a string"),
+  );
 });
 
 test.each([

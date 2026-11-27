@@ -50,14 +50,31 @@ export function utf8Length(text: string): number {
 /**
  * Declared (spoken) text as native takes it: well-formed, then cut on a code point to
  * MAX_ACCESSIBILITY_TEXT_BYTES. It is app data, such as a name in a label, so it is
- * repaired, never refused; the visible text is never cut.
+ * repaired, never refused; the visible text is never cut. Untyped code may pass a
+ * number or bigint, which is spoken as `String()` writes it, as React renders a number
+ * child. A boolean, a symbol or an object without a numeric `length` throws a
+ * TypeError naming `name`, the app's prop; a function, an array or another object with
+ * a numeric `length` takes the fast path and throws the engine's own TypeError there,
+ * which names no prop.
  */
-export function spokenText(text: string): string {
+export function spokenText(text: string, name: string): string {
   // Every label of every update passes here, and in QuickJS the calls below cost about
-  // 1% of a 10k-node commit; short well-formed text, the common case, skips them.
+  // 1% of a 10k-node commit; short well-formed text, the common case, skips them. A
+  // number, bigint, boolean or plain object has no numeric `length`, so it fails the
+  // test and reaches the check below without costing a string anything.
   return text.length * 3 <= MAX_ACCESSIBILITY_TEXT_BYTES && text.isWellFormed()
     ? text
-    : cutText(wellFormed(text), MAX_ACCESSIBILITY_TEXT_BYTES);
+    : cutText(
+        typeof text === "string" ? wellFormed(text) : coercedText(text, name),
+        MAX_ACCESSIBILITY_TEXT_BYTES,
+      );
+}
+
+/** `String(value)` for a number or bigint (always well-formed); a TypeError otherwise. */
+function coercedText(value: unknown, name: string): string {
+  if (typeof value === "number" || typeof value === "bigint")
+    return String(value);
+  throw new TypeError(`${name} must be a string`);
 }
 
 /**

@@ -1176,6 +1176,11 @@ export function createEmitter(
   ): void {
     const props =
       instance.type === "TextInput" ? inputProps(declared) : declared;
+    // The one change made before the checks, which can throw: a popover in this
+    // commit resolves its anchor through the token at flush, so the token must name this
+    // element, which exists, even when the element's own update is refused.
+    if (props.anchor && props.anchor !== instance.props.anchor)
+      props.anchor.target = instance;
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
@@ -1192,6 +1197,14 @@ export function createEmitter(
         `${instance.type} cannot carry layer; render a Modal instead`,
       );
     if (props.layer !== undefined) validateLayer(type, props.layer);
+    // Computed with the checks, before this update changes any other state: it throws
+    // for a value native would refuse, and a boundary above must find nothing
+    // half-applied.
+    const accessibility = accessibilityDeclaration(props);
+    const accessibilityChanged = !accessibilityEqual(
+      accessibility,
+      instance.accessibility,
+    );
     const outlineRowChanged = !sameOutlineRow(
       props.outlineRow,
       instance.props.outlineRow,
@@ -1209,8 +1222,6 @@ export function createEmitter(
       instance.props.splitPane,
     );
     const previousHandle = instance.props.splitPaneHandle;
-    if (props.anchor && props.anchor !== instance.props.anchor)
-      props.anchor.target = instance;
     const focusGroup = normalizeFocusGroup(instance.type, props.focusGroup);
     const oldFocusGroup = normalizeFocusGroup(
       instance.type,
@@ -1330,28 +1341,8 @@ export function createEmitter(
         list?.outline !== previousList?.outline ||
         !sameSelectionConfig(list?.selection, previousList?.selection) ||
         !sameRowMetadata(list?.row_metadata, previousList?.row_metadata));
-    // Native drops a non-windowed list's row space with its selection.
-    if (
-      list?.windowed !== previousList?.windowed ||
-      (!list?.windowed &&
-        (list?.selection === undefined) !==
-          (previousList?.selection === undefined))
-    )
-      committedRows.delete(instance);
-    if (instance.type === "View" && instance.id !== null && props.rows)
-      pendingRows.add(instance);
-    if (instance.type === "View" && instance.id !== null) {
-      if (props.listSelectionRequest)
-        pendingSelections.set(instance, props.listSelectionRequest);
-      else pendingSelections.delete(instance);
-    }
     const scrollChanged =
       instance.type === "View" && scroll !== (instance.props.scroll ?? "none");
-    const accessibility = accessibilityDeclaration(props);
-    const accessibilityChanged = !accessibilityEqual(
-      accessibility,
-      instance.accessibility,
-    );
     const inputPatch: PropsPatch = {};
     if (
       instance.type === "ActivityIndicator" &&
@@ -1491,6 +1482,23 @@ export function createEmitter(
         inputPatch.load = { set: Boolean(props.onLoad) };
       if (Boolean(props.onError) !== Boolean(instance.props.onError))
         inputPatch.error = { set: Boolean(props.onError) };
+    }
+    // These state changes come after every check above that can throw, so a refused
+    // update leaves the row space and the selection request as they were.
+    // Native drops a non-windowed list's row space with its selection.
+    if (
+      list?.windowed !== previousList?.windowed ||
+      (!list?.windowed &&
+        (list?.selection === undefined) !==
+          (previousList?.selection === undefined))
+    )
+      committedRows.delete(instance);
+    if (instance.type === "View" && instance.id !== null && props.rows)
+      pendingRows.add(instance);
+    if (instance.type === "View" && instance.id !== null) {
+      if (props.listSelectionRequest)
+        pendingSelections.set(instance, props.listSelectionRequest);
+      else pendingSelections.delete(instance);
     }
     instance.props = props;
     if (props.splitPaneHandle !== previousHandle && instance.id !== null) {

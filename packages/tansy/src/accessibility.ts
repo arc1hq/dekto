@@ -17,7 +17,12 @@ import { spokenText } from "./wire-text.js";
  *
  * Each text (label, hint, tooltip, value text) is app data, so it is repaired rather
  * than refused: a lone surrogate becomes U+FFFD and text over 4096 UTF-8 bytes is cut
- * on a code point.
+ * on a code point. A label, hint or tooltip that untyped code (`any`, JSON) passes as
+ * a number or bigint is spoken as `String()` writes it; `0`, `NaN` and `0n` mean none,
+ * like an empty string. A boolean, a symbol or a plain object there, and a value text
+ * that is not a string, throws a TypeError at render that names the prop, where an
+ * error boundary above can recover; a function or an array throws there too, with a
+ * TypeError that names no prop.
  */
 export interface AccessibilityProps {
   /**
@@ -66,7 +71,8 @@ export interface HostAccessibilityProps
 export function accessibilityDeclaration(
   props: HostAccessibilityProps,
 ): Accessibility | undefined {
-  const label = props["aria-label"] ?? props.accessibilityLabel;
+  const ariaLabel = props["aria-label"];
+  const label = ariaLabel ?? props.accessibilityLabel;
   const hidden = props["aria-hidden"] ?? props.accessibilityElementsHidden;
   const declared = props.accessibilityState;
   const role = props.accessibilityRole;
@@ -94,9 +100,13 @@ export function accessibilityDeclaration(
     result.live = props.accessibilityLiveRegion;
   }
   if (role !== undefined) result.role = role;
-  if (label) result.label = spokenText(label);
-  if (hint) result.hint = spokenText(hint);
-  if (tooltip) result.tooltip = spokenText(tooltip);
+  if (label)
+    result.label = spokenText(
+      label,
+      ariaLabel == null ? "accessibilityLabel" : "aria-label",
+    );
+  if (hint) result.hint = spokenText(hint, "accessibilityHint");
+  if (tooltip) result.tooltip = spokenText(tooltip, "tooltip");
   if (value) result.value = value;
   if (hidden) result.hidden = true;
   if (declared) {
@@ -159,7 +169,8 @@ function canonicalValue(
   if (value.text !== undefined && typeof value.text !== "string")
     throw new TypeError("accessibility value text must be a string");
   const result: AccessibilityValue = {};
-  if (value.text) result.text = spokenText(value.text);
+  if (value.text)
+    result.text = spokenText(value.text, "accessibilityValue.text");
   const { now, min, max } = value;
   if (now !== undefined || min !== undefined || max !== undefined) {
     if (

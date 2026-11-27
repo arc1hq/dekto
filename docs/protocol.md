@@ -595,6 +595,14 @@ other overlay. Its target rules and the `drop` declaration are in
   the remaining batch text budget before copying. The JS package never sends a longer
   one or a lone surrogate: `accessibilityDeclaration` replaces each lone surrogate with
   U+FFFD, then cuts the text to the cap on a code point (`wire-text.ts` `spokenText`).
+  It never sends a non-string either: a label, hint or tooltip that untyped app code
+  passes as a number or bigint is sent as `String()` writes it (then cut like any
+  text), and `0`, `NaN`, `0n` and `false` declare nothing, as an empty string does. A
+  boolean, a symbol or an object without a numeric `length`, and a `value.text` that is
+  not a string, throws a TypeError at render (`createInstance`, or the emitter's
+  `update` before it changes any state) that names the prop, such as
+  `accessibilityLabel must be a string`; a function or an array throws at the same
+  place, with the engine's own TypeError, which names no prop.
 - `tooltip` (v25) is the text native shows in a tooltip while the pointer rests on the
   node. It has the same decode rules, canonical form, budgets and whole-object patch as
   `label` and `hint`; a declaration with only a tooltip is not empty and is stored.
