@@ -23,8 +23,8 @@ use crate::{
     style,
 };
 use gpui::{
-    App, Bounds, ContentMask, Font, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString,
-    TextAlign, TextRun, Window, WindowTextSystem, fill, px,
+    App, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign,
+    TextRun, Window, WindowTextSystem, fill, px,
 };
 use std::ops::Range;
 use tansy_core::{
@@ -57,7 +57,8 @@ struct Look {
     color: Hsla,
     /// The placeholder colour, before opacity.
     placeholder_color: Hsla,
-    weight: FontWeight,
+    /// Family and weight, built once per restyle: value, placeholder and caret shape with it.
+    font: Font,
     placeholder: SharedString,
 }
 
@@ -74,7 +75,7 @@ impl Look {
             color: explicit.unwrap_or(ink.label),
             placeholder_color: explicit
                 .map_or(ink.placeholder, |color| color.opacity(PLACEHOLDER_ALPHA)),
-            weight: style::weight(style.font_weight),
+            font: style::font(style.font_family, style::weight(style.font_weight)),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
     }
@@ -437,10 +438,7 @@ impl InputState {
         };
         let run = TextRun {
             len: content.len(),
-            font: Font {
-                weight: self.look.weight,
-                ..Font::default()
-            },
+            font: self.look.font.clone(),
             color: color.opacity(opacity),
             background_color: None,
             underline: None,
@@ -2180,10 +2178,7 @@ impl MultilineState {
     }
 
     fn font(look: &Look) -> Font {
-        Font {
-            weight: look.weight,
-            ..Font::default()
-        }
+        look.font.clone()
     }
 
     /// A cold realization reads live core text before its first measurement.

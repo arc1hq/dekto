@@ -1,6 +1,6 @@
-# Tansy protocol version 53
+# Tansy protocol version 54
 
-This is the wire contract between the JS bundle and the native host at protocol version 53
+This is the wire contract between the JS bundle and the native host at protocol version 54
 (`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":53}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":54}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 53,
+  "version": 54,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -815,6 +815,7 @@ is `undefined`, as an update resets it.
 | color                                        | Color                                                                                 | inherited or the system label colour      |
 | font_size                                    | nonnegative points                                                                    | inherited or 14                           |
 | font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
+| font_family                                  | `"system"`, `"monospace"`                                                             | inherited or system                       |
 | line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
 | text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
 | overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
@@ -830,6 +831,7 @@ is `undefined`, as an update resets it.
 - `overflow` (v5): `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
 - Text fields inherit through nested Text only.
+- `font_family` (v54) names a generic family, never a font: `"system"` is the platform UI font and `"monospace"` the platform's monospaced UI font (on macOS what `NSFont.monospacedSystemFont` returns, SF Mono, with its own Regular, Medium, Semibold and Bold faces). Any other value, including a font name, a different case, `null` or a number, fails decode with `unknown variant` or `expected string`; JS throws `Text style.fontFamily: invalid value <value>` at commit. Like `font_weight` it is a text key: View rejects it in JS (`unsupported on View`), Text and TextInput apply it, nested Text inherits it span by span, and every overlay (hover, pressed, focus, drop, selected, inactive) may set it. A change is a layout change (`NodeChange::layout_style`): it reshapes and remeasures the paragraph or input. Stepper's date field stores it without effect, as it does other kinds' text keys.
 - An absent `color` (v51) is not black. The root of an unset colour chain (a Text whose own style and every enclosing Text leave it unset) draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. Nested Text with no colour inherits its parent span's ink, whichever it is. Opacity still multiplies the ink. A TextInput without `color` draws its value (single-line and multiline), caret and marked-text underline in the same label colour, as an editable `NSTextField` does on screen, and its placeholder in `NSColor.placeholderTextColor` (black at 0.5 in Light, white at 140/255 in Dark); a TextInput with an explicit `color` draws its placeholder in that colour at half its alpha in both appearances. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. JS sends a declared colour as its value and never elides one equal to an old default. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.**
 - The window itself, unless the native host sets `Options.background` (optional, unset by default), is filled, including unoccupied space, with `NSColor.windowBackgroundColor` resolved under the window's effective appearance (white in Light, `[30, 30, 30]` in Dark), so an app with no background of its own needs no text colour. A host that sets `Options.background` gets exactly that colour in every appearance, white included; text it draws there follows the rule above.
 - Native caches both inks and the window fill per window, resolved with the selection colours (outside render, layout and paint), and re-resolves them when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. A change re-reads every paragraph and input: their run colours change and they repaint in the same frame as the fill, with no relayout and no JS involvement. The inks and their measured values are in [appearance](gpui/components/appearance.md#default-text-inks).
@@ -3339,7 +3341,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":53,"ops":[]}`. Both fields are required.
+A Batch is `{"version":54,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3369,7 +3371,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 53,
+  "version": 54,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3566,7 +3568,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":53}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":54}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3706,3 +3708,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 51      | No wire field: a Text with no `color` draws the system label colour ([Style values](#style-values))                                                                                                                                      | Yes: an absent `color` changes what native draws                                              |
 | 52      | View `focus_entry` ([Entry cell](#entry-cell))                                                                                                                                                                                           | No                                                                                            |
 | 53      | The `inactive_style` overlay ([Style overlays](#style-overlays))                                                                                                                                                                         | No                                                                                            |
+| 54      | The `font_family` style field, `"system"` or `"monospace"` ([Style values](#style-values))                                                                                                                                               | No                                                                                            |

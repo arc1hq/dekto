@@ -25,6 +25,14 @@ An explicit style colour wins for the value and keeps its placeholder at
 preview, multiline rows) read. A flip changes `Look`, so the palette refresh drops the
 input's shapes and multiline rows.
 
+## Monospace family
+
+`font_family: "monospace"` on a TextInput (and so on SearchField's input) shapes the
+value, placeholder, reorder preview and multiline rows with the macOS monospaced system
+font ([text](text.md#monospace-family)). `Look::of` builds the `gpui::Font` once per
+restyle from the family and weight, and every shaping and line-wrapper site clones it,
+so caret, selection and hit testing read the same glyph positions as paint.
+
 ## Selection emphasis
 
 A TextInput's selection uses the active system colour

@@ -193,6 +193,10 @@ const invalid: [string, unknown][] = [
   ["fontWeight", "600"],
   ["fontWeight", 600],
   ["fontWeight", "SemiBold"],
+  ["fontFamily", "Menlo"],
+  ["fontFamily", "Monospace"],
+  ["fontFamily", null],
+  ["fontFamily", 1],
   ["textAlign", "left"],
   ["flexDirection", "reverse"],
   ["alignItems", "baseline"],
@@ -500,7 +504,6 @@ const unsupportedKeys = [
   "experimental_backgroundImage",
   "filter",
   "flexWrap",
-  "fontFamily",
   "fontStyle",
   "fontVariant",
   "includeFontPadding",
@@ -666,6 +669,7 @@ const supportedValues = {
   color: "#000",
   fontSize: 1,
   fontWeight: "bold",
+  fontFamily: "monospace",
   lineHeight: 1,
   textAlign: "center",
 } as const satisfies Record<Declared, unknown>;
@@ -675,6 +679,7 @@ test("every declared style key has a runtime handler", () => {
       "color",
       "fontSize",
       "fontWeight",
+      "fontFamily",
       "lineHeight",
       "textAlign",
     ].includes(key)
@@ -696,4 +701,19 @@ test("semibold normalizes for text and interaction overlays", () => {
   ).toEqual({
     font_weight: "semibold",
   });
+});
+
+test("fontFamily normalizes for text, inputs and interaction overlays", () => {
+  expect(normalizeStyle({ fontFamily: "monospace" }, "Text")).toEqual({
+    font_family: "monospace",
+  });
+  expect(normalizeStyle({ fontFamily: "system" }, "TextInput")).toEqual({
+    font_family: "system",
+  });
+  expect(
+    normalizeOverlay({}, { fontFamily: "monospace" }, "Text", "hoverStyle"),
+  ).toEqual({ font_family: "monospace" });
+  expect(() =>
+    normalizeStyle({ fontFamily: "monospace" } as never, "View"),
+  ).toThrow(new TypeError("View style.fontFamily: unsupported on View"));
 });

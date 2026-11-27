@@ -1,8 +1,8 @@
 # Text
 
-This file covers two parts of Text's native rendering: line limits (`number_of_lines`,
-`ellipsize_mode`, protocol v41) and the default ink of text that declares no colour
-(protocol v51). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
+This file covers three parts of Text's native rendering: line limits (`number_of_lines`,
+`ellipsize_mode`, protocol v41), the default ink of text that declares no colour
+(protocol v51) and the monospace family (`font_family`, protocol v54). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
 [protocol](../../protocol.md#text-props).
@@ -74,3 +74,33 @@ its colours and keeps the measured size. Truncated and hidden paragraphs pick up
 too.
 
 Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
+
+## Monospace family
+
+- `font_family` is `"system"` (the default) or `"monospace"`, never a font name. It
+  inherits through nested Text like `font_weight`: `paragraph::styled` carries it on each
+  span and builds every run's `gpui::Font` with `style::font`, so a monospace span inside
+  a system paragraph shapes only its own runs. Size and line height stay the
+  paragraph root's.
+- `"monospace"` is the family `NSFont.monospacedSystemFont` reports,
+  `.AppleSystemUIFontMonospaced` (SF Mono), in `style::MONOSPACE_FAMILY`. GPUI's
+  `AppleTextSystem::load_family` passes the name through `font_name_with_fallbacks`
+  unchanged and font-kit's `SystemSource::select_family_by_name` loads it, with Regular,
+  Medium, Semibold and Bold faces among others. GPUI's weight matching picks the same
+  face for `normal` and `medium` in this family as in the system family; `semibold` and
+  `bold` each get their own. The public name "SF Mono" is not installed system-wide
+  (GPUI's `font_id` reports no font found), and Menlo is not used. Checked on macOS
+  26.5.1 with a scratch program on the main thread at the pinned GPUI: the platform text
+  system resolves the family directly (no fallback) in all four weights, and at 14 pt
+  "iiii", "WWWW" and "mmmm" each shape 34.62 pt wide, against 13.23, 53.59 and 48.13 pt
+  in the system font.
+- Measurement, wrapping, truncation and paint all shape the paragraph's runs, so they use
+  one font. A family change changes a run's `Font`, which `ParagraphState` treats as a
+  shaping change (`Rebuild::Remeasure`); a hover, pressed, focus or inactive overlay that
+  sets it remeasures the same way (`overlay::reach` counts it as text, and
+  `restyle_overlay` invalidates list rows as for `font_weight`).
+- The run's font is built when the paragraph is rebuilt, never per frame; the family is a
+  static string, and GPUI caches the face it resolves per `Font`.
+- Tests shape through `tests::font_family::FamilyAdvances`, a text system whose
+  monospace face has one advance for every glyph and whose system face does not,
+  because GPUI's test shaper advances every glyph alike in every font.

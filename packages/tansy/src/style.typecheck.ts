@@ -59,6 +59,7 @@ const textKeys: TextStyle = {
   color: "#fff",
   fontSize: 12,
   fontWeight: "semibold",
+  fontFamily: "monospace",
   lineHeight: 14,
   textAlign: "center",
 };
@@ -86,8 +87,16 @@ const inlineView: ViewProps = {
   style: { height: 30, borderTopColor: "#000" },
 };
 const inlineText: TextProps = {
-  // @ts-expect-error: fontFamily is unsupported in an inline object.
+  // @ts-expect-error: fontStyle is unsupported in an inline object.
+  style: { color: "#000", fontStyle: "italic" },
+};
+const fontName: TextProps = {
+  // @ts-expect-error: fontFamily takes a generic family, never a font name.
   style: { color: "#000", fontFamily: "Inter" },
+};
+const viewFamily: ViewProps = {
+  // @ts-expect-error: fontFamily is a text key, so View rejects it.
+  style: { height: 30, fontFamily: "monospace" },
 };
 const inlineHover: ViewProps = {
   // @ts-expect-error: overlays share the style type, so shadowColor fails there too.
@@ -132,6 +141,8 @@ export const styleTypeChecks = [
   reported,
   inlineView,
   inlineText,
+  fontName,
+  viewFamily,
   inlineHover,
   spreadView,
   spreadText,

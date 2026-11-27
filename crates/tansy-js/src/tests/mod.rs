@@ -196,6 +196,7 @@ mod decode_paths;
 mod delivery;
 mod encode_own;
 mod environment;
+mod font_family;
 mod host;
 mod list;
 mod log;

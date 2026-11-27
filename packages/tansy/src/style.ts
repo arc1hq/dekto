@@ -210,8 +210,6 @@ export interface UnsupportedStyle {
   /** Unsupported in Tansy. */
   experimental_backgroundImage?: never;
   /** Unsupported in Tansy. */
-  fontFamily?: never;
-  /** Unsupported in Tansy. */
   fontStyle?: never;
   /** Unsupported in Tansy. */
   fontVariant?: never;
@@ -297,6 +295,7 @@ export interface ViewStyle extends LayoutStyle {
   color?: never;
   fontSize?: never;
   fontWeight?: never;
+  fontFamily?: never;
   lineHeight?: never;
   textAlign?: never;
 }
@@ -305,6 +304,8 @@ export interface TextStyle extends LayoutStyle {
   color?: string;
   fontSize?: number;
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  /** A generic family, not a font name: "monospace" is the system monospaced font. */
+  fontFamily?: "system" | "monospace";
   lineHeight?: number;
   textAlign?: "start" | "center" | "end";
 }
@@ -601,6 +602,11 @@ handlers.fontWeight = (output, value, component, key) => {
       invalid(component, key, value);
   }
 };
+handlers.fontFamily = (output, value, component, key) => {
+  if (value !== "system" && value !== "monospace")
+    invalid(component, key, value);
+  output.font_family = value;
+};
 handlers.textAlign = (output, value, component, key) => {
   switch (value) {
     case "start":
@@ -682,6 +688,7 @@ const textKeys = new Set([
   "color",
   "fontSize",
   "fontWeight",
+  "fontFamily",
   "lineHeight",
   "textAlign",
 ]);

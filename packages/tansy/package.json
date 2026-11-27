@@ -7,7 +7,7 @@
   "sideEffects": false,
   "exports": "./src/index.ts",
   "tansyRunner": {
-    "protocol": 53,
+    "protocol": 54,
     "hostInterface": 3
   },
   "scripts": {

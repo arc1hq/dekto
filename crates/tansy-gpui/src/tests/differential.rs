@@ -186,6 +186,10 @@ fn style() -> impl Strategy<Value = Style> {
         maybe(color()),
         maybe(nonnegative(0..160)),
         maybe(font_weight()),
+        maybe(prop_oneof![
+            Just(tansy_core::FontFamily::System),
+            Just(tansy_core::FontFamily::Monospace),
+        ]),
         maybe(nonnegative(0..192)),
         maybe(prop_oneof![
             Just(TextAlign::Start),
@@ -198,7 +202,7 @@ fn style() -> impl Strategy<Value = Style> {
             (direction, justify, align, gap, padding, margin),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
-            (color, font_size, font_weight, line_height, text_align),
+            (color, font_size, font_weight, font_family, line_height, text_align),
         )| Style {
             direction,
             justify,
@@ -223,6 +227,7 @@ fn style() -> impl Strategy<Value = Style> {
             color,
             font_size,
             font_weight,
+            font_family,
             line_height,
             text_align,
             // The element renderer predates clipping, so it is no oracle for overflow,

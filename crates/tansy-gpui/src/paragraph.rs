@@ -2,7 +2,7 @@ use crate::{
     overlay::{self, Activity},
     style,
 };
-use gpui::{Font, TextRun};
+use gpui::TextRun;
 use std::ops::Range;
 use tansy_core::{Kind, NodeId, NodeKind, NodeRef};
 
@@ -33,6 +33,8 @@ struct Span<'a> {
     node: NodeRef<'a>,
     color: gpui::Hsla,
     weight: gpui::FontWeight,
+    /// Inherited like `weight`; `None` is the system family.
+    family: Option<tansy_core::FontFamily>,
     target: Option<NodeId>,
     hover: Option<NodeId>,
     context_menu: Option<NodeId>,
@@ -75,6 +77,7 @@ pub(crate) fn styled(
         node,
         color: ink,
         weight: gpui::FontWeight::NORMAL,
+        family: None,
         target: None,
         hover: None,
         context_menu: None,
@@ -96,6 +99,8 @@ pub(crate) fn styled(
                     .map_or(span.color, style::color);
                 let weight = overlay::field(props, active, |style| style.font_weight)
                     .map_or(span.weight, |value| style::weight(Some(value)));
+                let family =
+                    overlay::field(props, active, |style| style.font_family).or(span.family);
                 let target = innermost(props.press, node.id(), span.target);
                 let context_menu = innermost(props.context_menu, node.id(), span.context_menu);
                 // The paragraph itself is hovered through its own region, not a range.
@@ -117,6 +122,7 @@ pub(crate) fn styled(
                     node: child,
                     color,
                     weight,
+                    family,
                     target,
                     hover,
                     context_menu,
@@ -149,10 +155,7 @@ impl Paragraph {
         self.runs.push(TextRun {
             len: content.len(),
             color: span.color.opacity(span.opacity),
-            font: Font {
-                weight: span.weight,
-                ..Default::default()
-            },
+            font: style::font(span.family, span.weight),
             #[cfg(test)]
             underline: crate::tests::probe::underline(),
             ..Default::default()

@@ -35,6 +35,7 @@ export function TextSection(): ReactNode {
         <Text style={{ fontSize: 14 }}>14pt</Text>
         <Text style={{ fontSize: 20 }}>20pt</Text>
         <Text style={{ fontSize: 28, fontWeight: "bold" }}>28pt</Text>
+        <Text style={{ fontSize: 14, fontFamily: "monospace" }}>mono</Text>
       </View>
       {(["start", "center", "end"] as const).map((textAlign) => (
         <Text

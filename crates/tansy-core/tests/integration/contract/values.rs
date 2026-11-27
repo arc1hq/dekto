@@ -705,3 +705,20 @@ fn font_weights_round_trip_with_exact_spellings() {
         assert!(serde_json::from_value::<FontWeight>(invalid).is_err());
     }
 }
+
+#[test]
+fn font_families_are_exactly_the_two_generic_names() {
+    for (family, spelling) in [
+        (FontFamily::System, "system"),
+        (FontFamily::Monospace, "monospace"),
+    ] {
+        assert_eq!(json!(family), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<FontFamily>(json!(spelling)).unwrap(),
+            family
+        );
+    }
+    for invalid in [json!("Monospace"), json!("Menlo"), json!(""), json!(0)] {
+        assert!(serde_json::from_value::<FontFamily>(invalid).is_err());
+    }
+}

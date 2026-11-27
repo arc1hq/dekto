@@ -247,6 +247,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
         color,
         font_size,
         font_weight,
+        font_family,
         line_height,
         text_align,
         overflow,
@@ -281,6 +282,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
         text: color.is_some()
             || font_size.is_some()
             || font_weight.is_some()
+            || font_family.is_some()
             || line_height.is_some()
             || text_align.is_some()
             || opacity.is_some(),

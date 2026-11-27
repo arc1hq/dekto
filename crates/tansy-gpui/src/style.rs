@@ -1,4 +1,4 @@
-use gpui::{FontWeight, Hsla, TextAlign, rgba};
+use gpui::{Font, FontWeight, Hsla, SharedString, TextAlign, rgba};
 use tansy_core as core;
 
 #[expect(
@@ -19,6 +19,28 @@ pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
         Some(core::FontWeight::Medium) => FontWeight::MEDIUM,
         Some(core::FontWeight::Semibold) => FontWeight::SEMIBOLD,
         Some(core::FontWeight::Bold) => FontWeight::BOLD,
+    }
+}
+
+/// The family `NSFont.monospacedSystemFont` reports on macOS (SF Mono, in Regular,
+/// Medium, Semibold and Bold). GPUI loads it by this name through font-kit; the public
+/// "SF Mono" name is not installed system-wide, so Menlo is not needed as a stand-in.
+pub(crate) const MONOSPACE_FAMILY: &str = ".AppleSystemUIFontMonospaced";
+
+/// The GPUI font of a run: the system UI font unless the style names `monospace`.
+/// The family is a static name, so building a font allocates no string, and GPUI's
+/// text system caches the face it resolves per `Font`.
+pub(crate) fn font(family: Option<core::FontFamily>, weight: FontWeight) -> Font {
+    let font = Font {
+        weight,
+        ..Font::default()
+    };
+    match family {
+        None | Some(core::FontFamily::System) => font,
+        Some(core::FontFamily::Monospace) => Font {
+            family: SharedString::new_static(MONOSPACE_FAMILY),
+            ..font
+        },
     }
 }
 

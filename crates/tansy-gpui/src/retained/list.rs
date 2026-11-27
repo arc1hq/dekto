@@ -619,8 +619,7 @@ fn bound_row(state: &Windowed, id: NodeId) -> LogicalRow {
         .unwrap_or_else(|| unreachable!("core children are bound"))
 }
 
-/// Whether a windowed list's rows take measured extents (an estimate) or the
-/// declared fixed extent.
+/// Whether a windowed list's rows take measured extents (an estimate) or the declared fixed extent.
 fn measured_extent(extent: tansy_core::ListExtent) -> bool {
     matches!(extent, tansy_core::ListExtent::Estimated(_))
 }
@@ -5672,6 +5671,7 @@ fn inherited_metrics(style: &tansy_core::Style) -> tansy_core::Style {
     tansy_core::Style {
         font_size: style.font_size,
         font_weight: style.font_weight,
+        font_family: style.font_family,
         line_height: style.line_height,
         ..tansy_core::Style::default()
     }

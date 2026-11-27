@@ -1,14 +1,21 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
-    Acknowledgement, Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FocusGroup,
-    FocusGroupActivation, FocusGroupOrientation, FontWeight, ItemExtent, Justify, Kind, Layer,
-    LayerAnimation, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
-    MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer, NodeId, NonNegative, Op, Opacity,
-    Overflow, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
-    PopoverLayer, PopoverNavigation, PopoverSide, Position, Props, PropsPatch, Scroll,
-    SignedLength, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration,
-    TransitionEasing, ValueError, editing::Utf16Offset,
+    Acknowledgement, Batch, Checked, Color, Edges, Finite, FocusGroup, FocusGroupActivation,
+    FocusGroupOrientation, ItemExtent, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
+    MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
+    NodeId, NonNegative, Op, Opacity, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
+    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Scroll,
+    SignedLength, Style, TextInputPatch, TextSelection, TransitionDuration, TransitionEasing,
+    ValueError, editing::Utf16Offset,
+};
+
+// A path the host bench resolves too: it includes this file with `#[path]`.
+#[path = "decode/style_values.rs"]
+mod style_values;
+
+use style_values::{
+    align, cursor, direction, font_family, font_weight, justify, overflow, position, text_align,
 };
 
 /// The keys of one scan list that an object carries, one bit per key in list order.
@@ -538,6 +545,7 @@ keys! {
     color,
     opacity,
     font_weight,
+    font_family,
     text_align,
     overflow,
     transition_duration,
@@ -3565,6 +3573,7 @@ impl Decoder<'_> {
                 color,
                 opacity,
                 font_weight,
+                font_family,
                 text_align,
                 overflow,
                 cursor,
@@ -3696,6 +3705,10 @@ impl Decoder<'_> {
             result.font_weight =
                 Some(font_weight(self.get(&object, &self.keys.font_weight)?).field("font_weight")?);
         }
+        if present.has(style::font_family) {
+            result.font_family =
+                Some(font_family(self.get(&object, &self.keys.font_family)?).field("font_family")?);
+        }
         if present.has(style::text_align) {
             result.text_align =
                 Some(text_align(self.get(&object, &self.keys.text_align)?).field("text_align")?);
@@ -3768,71 +3781,6 @@ fn chevron_direction(value: Value<'_>) -> Result<tansy_core::ChevronDirection, D
     match text(value, 32)?.as_str() {
         "down" => Ok(tansy_core::ChevronDirection::Down),
         "up_down" => Ok(tansy_core::ChevronDirection::UpDown),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "row" => Ok(Direction::Row),
-        "column" => Ok(Direction::Column),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn justify(value: Value<'_>) -> Result<Justify, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "start" => Ok(Justify::Start),
-        "center" => Ok(Justify::Center),
-        "end" => Ok(Justify::End),
-        "space_between" => Ok(Justify::SpaceBetween),
-        "space_around" => Ok(Justify::SpaceAround),
-        "space_evenly" => Ok(Justify::SpaceEvenly),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn align(value: Value<'_>) -> Result<Align, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "start" => Ok(Align::Start),
-        "center" => Ok(Align::Center),
-        "end" => Ok(Align::End),
-        "stretch" => Ok(Align::Stretch),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "normal" => Ok(FontWeight::Normal),
-        "medium" => Ok(FontWeight::Medium),
-        "semibold" => Ok(FontWeight::Semibold),
-        "bold" => Ok(FontWeight::Bold),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn position(value: Value<'_>) -> Result<Position, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "relative" => Ok(Position::Relative),
-        "absolute" => Ok(Position::Absolute),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn overflow(value: Value<'_>) -> Result<Overflow, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "visible" => Ok(Overflow::Visible),
-        "hidden" => Ok(Overflow::Hidden),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn cursor(value: Value<'_>) -> Result<Cursor, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "default" => Ok(Cursor::Default),
-        "pointer" => Ok(Cursor::Pointer),
-        "text" => Ok(Cursor::Text),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
@@ -3968,15 +3916,6 @@ fn input_enter(value: Value<'_>) -> Result<tansy_core::InputEnter, DecodeError> 
     match text(value, 16)?.as_str() {
         "newline" => Ok(tansy_core::InputEnter::Newline),
         "submit" => Ok(tansy_core::InputEnter::Submit),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "start" => Ok(TextAlign::Start),
-        "center" => Ok(TextAlign::Center),
-        "end" => Ok(TextAlign::End),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

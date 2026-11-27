@@ -116,6 +116,18 @@ pub enum FontWeight {
     Bold,
 }
 
+/// Generic text families. A font name never reaches the wire, so a bundle cannot
+/// name a font the host lacks.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FontFamily {
+    /// The platform's proportional UI font.
+    System,
+    /// The platform's monospaced UI font, every glyph one advance wide.
+    Monospace,
+}
+
 /// Dimensions use points, finite nonnegative percentages, or intrinsic sizing.
 #[derive(Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -327,6 +339,8 @@ style! {
     pub font_size: Option<NonNegative> => decode_style_font_size => "decode_style_font_size",
     /// Text weight 400, 500, 600 or 700; inherits, otherwise normal.
     pub font_weight: Option<FontWeight> => decode_style_font_weight => "decode_style_font_weight",
+    /// Generic text family; inherits, otherwise system.
+    pub font_family: Option<FontFamily> => decode_style_font_family => "decode_style_font_family",
     /// Text line height in logical points; inherits, otherwise 1.2 times font size.
     pub line_height: Option<NonNegative> => decode_style_line_height => "decode_style_line_height",
     /// Paragraph inline alignment; inherits, otherwise start.
@@ -393,6 +407,7 @@ impl Style {
             // Text metrics: shaping and line breaks.
             font_size,
             font_weight,
+            font_family,
             line_height,
             // Paint only: positions glyphs within lines already broken.
             text_align: _,
@@ -421,6 +436,7 @@ impl Style {
             && *border_width == other.border_width
             && *font_size == other.font_size
             && *font_weight == other.font_weight
+            && *font_family == other.font_family
             && *line_height == other.line_height
             && *overflow == other.overflow
     }

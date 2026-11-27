@@ -25,6 +25,7 @@ import {
   clipboardRequestSchema,
   environmentSchema,
   eventSchema,
+  fontFamily,
   fontWeight,
   layer,
   propsPatch,
@@ -1190,16 +1191,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(53);
+    expect(PROTOCOL_VERSION).toBe(54);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 52 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 53 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 53, ops: [] })).toBe(true);
+    expect(isBatch({ version: 54, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1660,6 +1661,16 @@ describe("props only some host kinds carry", () => {
       ).toBe(`TypeError: ${error}`);
     }
   });
+});
+
+test("font families are exactly the two generic names", () => {
+  for (const family of ["system", "monospace"]) {
+    const decoded = fontFamily.parse(JSON.parse(JSON.stringify(family)));
+    expect(JSON.stringify(decoded)).toBe(JSON.stringify(family));
+  }
+  for (const family of ["Monospace", "Menlo", "", null, 0]) {
+    expect(fontFamily.safeParse(family).success).toBe(false);
+  }
 });
 
 test("font weights preserve exact spellings through decode and encode", () => {

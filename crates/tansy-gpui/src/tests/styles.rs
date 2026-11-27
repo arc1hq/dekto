@@ -35,6 +35,7 @@ fn style_defaults_and_families() -> TestResult {
         color: Some([7, 8, 9, 255].into()),
         font_size: Some(number),
         font_weight: Some(tansy_core::FontWeight::Bold),
+        font_family: Some(tansy_core::FontFamily::Monospace),
         line_height: Some(number),
         text_align: Some(tansy_core::TextAlign::End),
         overflow: None,

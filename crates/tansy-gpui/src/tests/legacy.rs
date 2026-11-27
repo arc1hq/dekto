@@ -48,6 +48,7 @@ pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
             .into(),
         ),
         font_weight: Some(style::weight(style.font_weight)),
+        font_family: Some(style::font(style.font_family, gpui::FontWeight::NORMAL).family),
         line_height: Some(style.line_height.map_or_else(
             || relative(1.2),
             |value| px(style::number(value.get())).into(),

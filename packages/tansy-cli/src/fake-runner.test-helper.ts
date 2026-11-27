@@ -90,7 +90,7 @@ function run(socketPath: string, manual: boolean): void {
     type: "hello",
     line_protocol: 1,
     runner: "0.0.0",
-    protocol: 53,
+    protocol: 54,
     host_interface: 3,
   });
   answer({ type: "window" });

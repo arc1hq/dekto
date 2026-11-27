@@ -246,6 +246,16 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.FontFamily] extends [Exact<z.infer<typeof Schema.fontFamily>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.fontFamily>>] extends [Wire.FontFamily]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.Length] extends [Exact<z.infer<typeof Schema.length>>] ? true : false
   >,
   Assert<

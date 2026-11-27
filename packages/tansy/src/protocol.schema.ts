@@ -66,6 +66,7 @@ export const justify = z.enum([
 export const align = z.enum(["start", "center", "end", "stretch"]);
 export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "semibold", "bold"]);
+export const fontFamily = z.enum(["system", "monospace"]);
 export const overflow = z.enum(["visible", "hidden"]);
 export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
 const listIndex = z.int().min(0).max(0xffffffff);
@@ -336,6 +337,7 @@ export const styleSchema = z
     color,
     font_size: nonnegative,
     font_weight: fontWeight,
+    font_family: fontFamily,
     line_height: nonnegative,
     text_align: textAlign,
     overflow,

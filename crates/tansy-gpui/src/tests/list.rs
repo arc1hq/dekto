@@ -2,8 +2,8 @@
 use super::{fixtures::*, *};
 use tansy_core::{Color, ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch};
 
-const LIST: u64 = 65_536;
-const FIRST: u64 = 65_537;
+pub(super) const LIST: u64 = 65_536;
+pub(super) const FIRST: u64 = 65_537;
 
 fn config(
     axis: ListAxis,
@@ -55,7 +55,7 @@ fn rows(count: u64, axis: ListAxis, overscan: Option<f64>) -> Result<Vec<Op>, Bo
     Ok(ops)
 }
 
-fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal: bool) {
+pub(super) fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal: bool) {
     let delta = if horizontal {
         point(px(-distance), px(0.0))
     } else {
@@ -2806,7 +2806,7 @@ fn a_horizontal_list_anchors_along_its_own_axis() -> TestResult {
     Ok(())
 }
 
-fn estimated_commit(
+pub(super) fn estimated_commit(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,
     ops: Vec<Op>,
@@ -3025,7 +3025,7 @@ fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> Te
     Ok(())
 }
 
-fn measured_text_rows() -> Result<Vec<Op>, Box<dyn Error>> {
+pub(super) fn measured_text_rows() -> Result<Vec<Op>, Box<dyn Error>> {
     let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
     for op in &mut ops {
         if let Op::Create {

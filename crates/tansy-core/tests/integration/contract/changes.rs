@@ -921,6 +921,10 @@ fn layout_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
+            font_family: Some(FontFamily::Monospace),
+            ..Style::default()
+        },
+        Style {
             line_height: Some(four),
             ..Style::default()
         },
