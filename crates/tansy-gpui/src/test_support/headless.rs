@@ -206,6 +206,22 @@ impl PaintedBounds {
 #[error("headless display scale must be finite and positive")]
 pub struct InvalidScale;
 
+/// The oldest unanswered prompt GPUI's test platform holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingAlert {
+    /// The prompt's message, the alert's title.
+    pub title: String,
+    /// The prompt's detail text; empty when the alert has none.
+    pub detail: String,
+}
+
+/// The oldest unanswered prompt on `context`'s test platform.
+fn pending_alert(context: &VisualTestContext) -> Option<PendingAlert> {
+    context
+        .pending_prompt()
+        .map(|(title, detail)| PendingAlert { title, detail })
+}
+
 /// Platform calls the default menu bar's app-level items made. A headless window
 /// counts them instead of hiding or quitting, which GPUI's test platform cannot do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -453,8 +469,8 @@ impl Headless {
     /// Title and detail (empty when absent) of the oldest unanswered test-platform
     /// prompt this window's controller presented.
     #[must_use]
-    pub fn pending_alert(&self) -> Option<(String, String)> {
-        self.context.pending_prompt()
+    pub fn pending_alert(&self) -> Option<PendingAlert> {
+        pending_alert(&self.context)
     }
 
     /// Answers the oldest unanswered prompt with the button labelled `label`, then
@@ -1388,13 +1404,24 @@ pub(crate) fn record_restyle() {
 }
 
 /// Pending layout request and measured settling hold for a list.
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListScrollState {
-    /// An intent is waiting for layout.
+    /// An accepted `scroll_list` request waits for the list's next layout.
     pub waiting: bool,
-    /// A measured intent is still settling.
+    /// A measured list keeps re-solving an index or end scroll while its rows settle;
+    /// a newer navigation or user scroll ends it.
     pub holding: bool,
+}
+
+/// Windowed-list logical index work on the calling thread so far; callers bound the
+/// difference between two reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogicalWork {
+    /// Chunks an edit of the index pushed or took, one step each.
+    pub chunk_steps: usize,
+    /// Batched measurement writes (`set_extents` calls). Counted in this crate's own
+    /// tests only: 0 in a `test-support` build.
+    pub extent_passes: usize,
 }
 
 /// O(1) logical chunk storage information for checking logarithmic bounds.
@@ -1416,10 +1443,8 @@ impl Headless {
 
     /// Reads waiting and holding state without changing layout.
     pub fn list_scroll_state(&mut self, list: NodeId) -> ListScrollState {
-        self.context.update(|_, cx| {
-            let (waiting, holding) = self.view.read(cx).renderer.list_scroll_state(list);
-            ListScrollState { waiting, holding }
-        })
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.list_scroll_state(list))
     }
 
     /// Returns and clears the number of nodes restyled for an interaction state

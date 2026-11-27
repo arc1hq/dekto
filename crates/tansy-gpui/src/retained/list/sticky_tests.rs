@@ -806,7 +806,7 @@ fn measured_million_rows_ten_thousand_sections_selection_is_logarithmic() -> Tes
                         let offset =
                             main_axis(surface.renderer.list_offset(id(LIST)), geometry.axis);
                         let comparisons = super::super::list_sticky::comparison_count();
-                        let (chunks, _) = super::super::list_logical::work_counters();
+                        let chunks = super::super::list_logical::work_counters().chunk_steps;
                         surface.renderer.update_sticky(
                             &surface.tree,
                             id(LIST),
@@ -815,7 +815,9 @@ fn measured_million_rows_ten_thousand_sections_selection_is_logarithmic() -> Tes
                             window.scale_factor(),
                         );
                         assert!(super::super::list_sticky::comparison_count() - comparisons <= 64);
-                        assert!(super::super::list_logical::work_counters().0 - chunks <= 512);
+                        assert!(
+                            super::super::list_logical::work_counters().chunk_steps - chunks <= 512
+                        );
                     });
                 });
             }

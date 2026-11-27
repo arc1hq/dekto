@@ -75,13 +75,6 @@ pub(crate) struct LogicalRowState {
     pub(crate) remembered_bytes: usize,
 }
 
-/// Logical-index chunk steps and batched measurement writes on one test thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LogicalWork {
-    pub(crate) chunk_steps: usize,
-    pub(crate) extent_passes: usize,
-}
-
 impl Renderer {
     /// Takes the span-walk work since the preceding call on this test thread.
     pub(crate) fn take_windowed_span_work() -> usize {
@@ -192,12 +185,8 @@ impl Renderer {
     }
 
     /// Logical-index chunk steps and batched measurement writes on this test thread.
-    pub(crate) fn logical_work() -> LogicalWork {
-        let (chunk_steps, extent_passes) = super::super::list_logical::work_counters();
-        LogicalWork {
-            chunk_steps,
-            extent_passes,
-        }
+    pub(crate) fn logical_work() -> crate::headless::LogicalWork {
+        super::super::list_logical::work_counters()
     }
 
     /// Whole logical-index snapshots taken on this test thread.

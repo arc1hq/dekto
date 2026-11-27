@@ -824,7 +824,7 @@ impl Renderer {
     ) -> f64 {
         #[cfg(any(test, feature = "test-support"))]
         let before = (
-            super::list_logical::work_counters().0,
+            super::list_logical::work_counters().chunk_steps,
             RowIndex::prefix_walks(),
             SCROLL_PLACEMENTS.with(|count| count.replace(0)),
         );
@@ -890,7 +890,7 @@ impl Renderer {
         #[cfg(any(test, feature = "test-support"))]
         SCROLL_WORK.with(|work| {
             work.set(ScrollWork {
-                chunk_steps: super::list_logical::work_counters().0 - before.0,
+                chunk_steps: super::list_logical::work_counters().chunk_steps - before.0,
                 prefix_walks: RowIndex::prefix_walks() - before.1,
                 placements: SCROLL_PLACEMENTS.with(|count| count.replace(before.2)),
             });
@@ -1054,11 +1054,11 @@ impl Renderer {
 
     /// Requests waiting for layout and holds settling, for tests.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn list_scroll_state(&self, id: NodeId) -> (bool, bool) {
-        (
-            self.lists.scrolls.contains_key(&id),
-            self.focus.scroll_holds.contains_key(&id),
-        )
+    pub(crate) fn list_scroll_state(&self, id: NodeId) -> crate::headless::ListScrollState {
+        crate::headless::ListScrollState {
+            waiting: self.lists.scrolls.contains_key(&id),
+            holding: self.focus.scroll_holds.contains_key(&id),
+        }
     }
 }
 

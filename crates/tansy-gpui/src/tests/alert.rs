@@ -1,4 +1,5 @@
 use super::*;
+use crate::headless::PendingAlert;
 use crate::prompt::{Answer, Controller, EndSheet, Presented, Presenter, Spec};
 use crate::session::Submissions;
 use gpui::{PromptButton, PromptLevel, WindowHandle};
@@ -496,7 +497,10 @@ fn headless_presents_through_the_native_prompt_after_earlier_commits() -> TestRe
     native.apply_pending()?;
     assert_eq!(
         native.pending_alert(),
-        Some(("Delete item?".into(), "This cannot be undone.".into()))
+        Some(PendingAlert {
+            title: "Delete item?".into(),
+            detail: "This cannot be undone.".into(),
+        })
     );
     assert!(native.painted_bounds(id(65536)).is_some());
     assert!(native.take_alert_results().is_empty());

@@ -411,8 +411,11 @@ The first three rules below hold in every crate of the workspace; the window tes
 - The duplicate-test-helper report in `scripts/check-repo.mjs` (report-only) counts as
   test files `tests.rs`, `<topic>_tests.rs`, anything under a `tests/` or
   `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`. It skips
-  empty bodies (no-op trait methods), and a method groups only with methods of the same
-  `impl` self type, so one-line accessors on different harnesses are not copies.
+  empty bodies (no-op trait methods). A trait-impl method groups with the same trait's
+  methods on any type, so three `Drop` guards with one body are a copy. An inherent
+  method with a one-line body groups only with methods of the same `impl` self type,
+  so one-line accessors on different harnesses are not copies; a longer body groups
+  across types.
 
 ### Test hooks in production files
 
@@ -447,11 +450,14 @@ to one line where it sits:
   `retained/a11y/debug_tests.rs` and `retained/selection/debug_tests.rs` hold the
   date field, accessibility snapshot and text selection accessors;
   `retained/list/debug_tests.rs`
-  holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
-  `LogicalRowState` and `LogicalWork`; `retained/input/debug_tests.rs` holds the text
+  holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow` and
+  `LogicalRowState`; `retained/input/debug_tests.rs` holds the text
   input accessors with `PaintedInput` and `PaintedMultiline`; `retained/text/debug_tests.rs`
   holds the paragraph accessors with `PaintedLines` and `PaintedSelection`. Tests under
   `src/tests/` import them through the `use crate::retained::{…}` line in `src/tests.rs`.
+  An accessor gated `any(test, feature = "test-support")` is compiled where no
+  `debug_tests.rs` is, so it returns a `headless` struct instead (`ListScrollState`,
+  `LogicalWork`).
 
 `pnpm check:repo` ratchets both kinds of hook in the production files (every
 `src/**/*.rs` that the duplicate-test-helper report above does not count as a test
@@ -472,6 +478,8 @@ reads what the retained renderer drew. It provides:
   `from_parts`;
 - `commit`, `read` and `update`; after `parking()`, `commit` and `update` also run the
   executor until parked;
+- `handler`, which calls the surface as the platform input handler would, outside any
+  frame; `support::platform_call` does the same for a harness with its own window;
 - probes for painted bounds, fills, paths, accessibility, counters, hover, press and
   focus;
 - the clock: `wake`, `advance`, `step`;

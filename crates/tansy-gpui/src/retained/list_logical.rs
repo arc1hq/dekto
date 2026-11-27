@@ -69,11 +69,11 @@ pub(super) fn prefix_queries() -> usize {
 
 /// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn work_counters() -> (usize, usize) {
-    (
-        CHUNK_STEPS.with(std::cell::Cell::get),
-        EXTENT_PASSES.with(std::cell::Cell::get),
-    )
+pub(super) fn work_counters() -> crate::headless::LogicalWork {
+    crate::headless::LogicalWork {
+        chunk_steps: CHUNK_STEPS.with(std::cell::Cell::get),
+        extent_passes: EXTENT_PASSES.with(std::cell::Cell::get),
+    }
 }
 
 /// Whole-index snapshots (copies) made on this test thread so far, for renderer

@@ -256,7 +256,7 @@ fn untouched_selectable_list_does_no_index_work_and_twenty_thousand_row_insert_i
     apply_selection(&mut tree, &mut renderer, ops)?;
     let candidates = CANDIDATE_INSERTS.with(std::cell::Cell::get);
     let before = INDEX_WORK.with(std::cell::Cell::get);
-    let chunks = super::super::list_logical::work_counters().0;
+    let chunks = super::super::list_logical::work_counters().chunk_steps;
     let mut unrelated = Vec::new();
     for index in 130_000..150_000 {
         unrelated.push(Op::Create {
@@ -267,7 +267,10 @@ fn untouched_selectable_list_does_no_index_work_and_twenty_thousand_row_insert_i
     apply_selection(&mut tree, &mut renderer, unrelated)?;
     assert_eq!(CANDIDATE_INSERTS.with(std::cell::Cell::get), candidates);
     assert_eq!(INDEX_WORK.with(std::cell::Cell::get), before);
-    assert_eq!(super::super::list_logical::work_counters().0, chunks);
+    assert_eq!(
+        super::super::list_logical::work_counters().chunk_steps,
+        chunks
+    );
     let added = NodeId::new(160_000)?;
     let changes = tree.apply(Batch {
         version: tansy_core::PROTOCOL_VERSION,
@@ -296,10 +299,10 @@ fn untouched_selectable_list_does_no_index_work_and_twenty_thousand_row_insert_i
             )?,
         ],
     })?;
-    let chunks = super::super::list_logical::work_counters().0;
+    let chunks = super::super::list_logical::work_counters().chunk_steps;
     // Isolate the selection index: the renderer's existing layout index has separate costs.
     renderer.refresh_selectable_lists(&tree, &changes);
-    let touched = super::super::list_logical::work_counters().0 - chunks;
+    let touched = super::super::list_logical::work_counters().chunk_steps - chunks;
     assert!(touched < 16, "one insertion touched {touched} chunks");
     index_matches_rebuild(&tree, &renderer, list);
     Ok(())

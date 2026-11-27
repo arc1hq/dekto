@@ -113,15 +113,6 @@ impl Pair {
         self.read(|surface| surface.renderer.focused_input(&surface.tree))
     }
 
-    fn handler<R>(
-        &mut self,
-        call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
-    ) -> R {
-        let entity = self.entity.clone();
-        self.cx
-            .update(|window, cx| entity.update(cx, |surface, cx| call(surface, window, cx)))
-    }
-
     /// The input method sets marked text over the mark (or the selection).
     fn mark(&mut self, text: &str) {
         let caret = text.encode_utf16().count();

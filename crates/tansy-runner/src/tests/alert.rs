@@ -1,4 +1,5 @@
 use super::*;
+use tansy_gpui::headless::PendingAlert;
 
 /// Hang guard only: a correct run receives each output without waiting on time.
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -57,7 +58,10 @@ fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_q
     native.apply_pending()?;
     assert_eq!(
         native.pending_alert(),
-        Some(("Delete?".into(), "Gone.".into()))
+        Some(PendingAlert {
+            title: "Delete?".into(),
+            detail: "Gone.".into(),
+        })
     );
     native.answer_alert("Cancel");
     assert!(matches!(

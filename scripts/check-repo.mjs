@@ -1141,8 +1141,11 @@ export function checkFixtureVersions(repo) {
 
 // ---------------------------------------------------------------------------
 // E7′: the same helper copied into several test files. An empty body is no helper
-// (trait methods a test implements as no-ops), and a method groups only with methods of
-// the same `impl` type: a one-line `take_events` on two different harnesses is not a copy.
+// (trait methods a test implements as no-ops). A trait-impl method groups with the same
+// trait's methods, whatever type implements it: three `Drop` guards with one body are a
+// copy. An inherent method with a one-line body groups only with methods of the same
+// `impl` type: a one-line `take_events` on two different harnesses is not a copy, but a
+// longer body on several harnesses is.
 
 /** The index of the `}` that closes the `{` at `open` in masked Rust `code`. */
 function closingBrace(code, open) {
@@ -1155,8 +1158,11 @@ function closingBrace(code, open) {
   return close;
 }
 
-/** The self type an `impl` header names, without the impl's generics or `where`. */
-function implType(header) {
+/**
+ * The self type and the trait (`""` for an inherent impl) an `impl` header names,
+ * without the impl's generics or `where`.
+ */
+function implTarget(header) {
   let text = header.trim();
   if (text.startsWith("<")) {
     let angles = 0;
@@ -1169,10 +1175,13 @@ function implType(header) {
     text = text.slice(index + 1);
   }
   const [target = ""] = text.split(/\swhere\s/);
-  return (target.split(/\sfor\s/).at(-1) ?? "").replace(/\s+/g, "");
+  const parts = target.split(/\sfor\s/);
+  const type = (parts.at(-1) ?? "").replace(/\s+/g, "");
+  const trait = parts.length > 1 ? (parts[0] ?? "").replace(/\s+/g, "") : "";
+  return { type, trait };
 }
 
-/** Every `impl` block in masked Rust `code`: its body's span and self type. */
+/** Every `impl` block in masked Rust `code`: its body's span, self type and trait. */
 function rustImplBlocks(code) {
   const blocks = [];
   // An item-position `impl`; `-> impl Trait` and `x: impl Trait` follow other tokens.
@@ -1196,7 +1205,7 @@ function rustImplBlocks(code) {
     blocks.push({
       open,
       close: closingBrace(code, open),
-      type: implType(code.slice(start, open)),
+      ...implTarget(code.slice(start, open)),
     });
   }
   return blocks;
@@ -1241,10 +1250,17 @@ function rustFunctions(text) {
       .replace(/ ?([^\w\s"']) ?/g, "$1");
     // The innermost `impl` holding the fn; blocks are in source order, so the last
     // one that contains it is the innermost.
-    const owner = blocks.findLast(
+    const block = blocks.findLast(
       (block) => block.open < match.index && match.index < block.close,
     );
-    found.push({ name: match[1] ?? "", owner: owner?.type ?? "", body });
+    const lines = cleaned
+      .slice(open + 1, close)
+      .split("\n")
+      .filter((line) => line.trim() !== "").length;
+    let owner = "";
+    if (block?.trait) owner = `trait ${block.trait}`;
+    else if (block && lines <= 1) owner = `type ${block.type}`;
+    found.push({ name: match[1] ?? "", owner, body });
   }
   return found;
 }

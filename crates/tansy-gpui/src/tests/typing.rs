@@ -106,9 +106,7 @@ impl Field {
         &mut self,
         call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
     ) -> R {
-        let entity = self.entity.clone();
-        self.cx
-            .update(|window, cx| entity.update(cx, |surface, cx| call(surface, window, cx)))
+        super::support::platform_call(&mut self.cx, &self.entity, call)
     }
 
     pub(super) fn state(&mut self) -> State {

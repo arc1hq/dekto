@@ -140,16 +140,6 @@ impl Harness {
             .ok_or("edit state")?)
     }
 
-    /// Runs `call` as the platform input handler would, outside any frame.
-    fn handler<R>(
-        &mut self,
-        call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
-    ) -> R {
-        let entity = self.entity.clone();
-        self.cx
-            .update(|window, cx| entity.update(cx, |surface, cx| call(surface, window, cx)))
-    }
-
     /// The platform's caret query (`firstRectForCharacterRange` with an empty range
     /// at the head), answered inside the caller's handler call.
     fn query_caret(

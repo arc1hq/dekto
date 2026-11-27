@@ -13,6 +13,7 @@ use std::{
     time::Instant,
 };
 use tansy_core::{HostApiError, NodeId};
+use tansy_gpui::headless::PendingAlert;
 
 const COMMIT: &str = "const commit=()=>__tansy.commit({version:__tansy.startup.version,ops:[]});";
 
@@ -759,7 +760,10 @@ fn a_late_alert_answer_of_the_replaced_session_settles_nothing() -> TestResult {
     stage.native.settle();
     assert_eq!(
         stage.native.pending_alert(),
-        Some(("Old".into(), String::new()))
+        Some(PendingAlert {
+            title: "Old".into(),
+            detail: String::new(),
+        })
     );
     // The same request id: ids restart with the runtime.
     let held = stage.engines.hold_next();
@@ -779,7 +783,10 @@ fn a_late_alert_answer_of_the_replaced_session_settles_nothing() -> TestResult {
     );
     assert_eq!(
         stage.native.pending_alert(),
-        Some(("New".into(), String::new()))
+        Some(PendingAlert {
+            title: "New".into(),
+            detail: String::new(),
+        })
     );
     stage.native.answer_alert("New button");
     stage.wait(second, "log: answered button");

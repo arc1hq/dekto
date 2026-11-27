@@ -752,7 +752,7 @@ describe("duplicate test helpers", () => {
     expect([...result.errors, ...result.notices]).toEqual([]);
   });
 
-  it("groups a method only with methods of the same `impl` type", () => {
+  it("groups a one-line inherent method only with methods of the same `impl` type", () => {
     const method = (header) =>
       `${header} {\n    fn take_events(&mut self) -> Vec<Event> {\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n`;
     const different = withFiles({
@@ -762,12 +762,12 @@ describe("duplicate test helpers", () => {
     });
     const kept = checkDuplicateHelpers(different, ALLOW);
     expect([...kept.errors, ...kept.notices]).toEqual([]);
-    // The same `impl` type, under other generics, a trait or a `where` clause, still
-    // counts as one copied helper.
+    // The same `impl` type, under other generics or a `where` clause, still counts as
+    // one copied helper.
     const same = withFiles({
       "crates/tansy-gpui/src/tests/a.rs": method("impl Harness"),
       "crates/tansy-gpui/src/tests/b.rs": method(
-        "#[cfg(test)]\nimpl<'a> Drain for Harness where Self: 'a",
+        "#[cfg(test)]\nimpl<'a> Harness where Self: 'a",
       ),
       "crates/tansy-gpui/src/tests/c.rs": `fn other() -> impl Fn() { || {} }\n${method("impl Harness")}`,
     });
@@ -775,6 +775,58 @@ describe("duplicate test helpers", () => {
     expect([...copied.errors, ...copied.notices]).toEqual([
       "crates/tansy-gpui/src/tests/a.rs: fn take_events has the same body in 3 test files (crates/tansy-gpui/src/tests/a.rs, crates/tansy-gpui/src/tests/b.rs, crates/tansy-gpui/src/tests/c.rs); move it into a shared test-support module",
     ]);
+  });
+  it("groups a trait-impl method with the same trait's, whatever the type", () => {
+    const guard = (header) =>
+      `${header} {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}\n`;
+    const repo = withFiles({
+      "crates/tansy-gpui/tests/image_loading.rs": guard(
+        "impl Drop for TestRoot",
+      ),
+      "crates/tansy-runner/src/tests.rs": guard(
+        "impl Drop for ImageTestDirectory",
+      ),
+      "crates/tansy-runner/tests/dev.rs": guard(
+        "#[cfg(test)]\nimpl<'a> Drop for Directory<'a> where Self: 'a",
+      ),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([
+      "crates/tansy-gpui/tests/image_loading.rs: fn drop has the same body in 3 test files (crates/tansy-gpui/tests/image_loading.rs, crates/tansy-runner/src/tests.rs, crates/tansy-runner/tests/dev.rs); move it into a shared test-support module",
+    ]);
+    // Another trait's method of the same name and body is a different helper.
+    const other = withFiles({
+      "crates/tansy-gpui/tests/a.rs": guard("impl Drop for TestRoot"),
+      "crates/tansy-gpui/tests/b.rs": guard("impl Drop for Directory"),
+      "crates/tansy-gpui/tests/c.rs": guard("impl Cleanup for TestRoot"),
+    });
+    const kept = checkDuplicateHelpers(other, ALLOW);
+    expect([...kept.errors, ...kept.notices]).toEqual([]);
+  });
+
+  it("groups an inherent method of several lines across `impl` types", () => {
+    const method = (header) =>
+      `${header} {\n    fn handler<R>(&mut self, call: impl FnOnce(&mut Surface) -> R) -> R {\n        let entity = self.entity.clone();\n        self.cx\n            .update(|_, cx| entity.update(cx, |surface, _| call(surface)))\n    }\n}\n`;
+    const repo = withFiles({
+      "crates/tansy-gpui/src/tests/composition.rs": method("impl Pair"),
+      "crates/tansy-gpui/src/tests/multiline_scroll.rs": method("impl Harness"),
+      "crates/tansy-gpui/src/tests/typing.rs": method("impl Field"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([
+      "crates/tansy-gpui/src/tests/composition.rs: fn handler has the same body in 3 test files (crates/tansy-gpui/src/tests/composition.rs, crates/tansy-gpui/src/tests/multiline_scroll.rs, crates/tansy-gpui/src/tests/typing.rs); move it into a shared test-support module",
+    ]);
+    // A comment line in the body does not make a one-line body several lines long.
+    const commented = withFiles({
+      "crates/tansy-gpui/src/test_support/headless.rs":
+        "impl Headless {\n    fn take_events(&mut self) -> Vec<Event> {\n        // Oldest first.\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n",
+      "crates/tansy-gpui/src/tests/layer_motion.rs":
+        "impl View {\n    fn take_events(&mut self) -> Vec<Event> {\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n",
+      "crates/tansy-gpui/src/tests/typing.rs":
+        "impl Field {\n    fn take_events(&mut self) -> Vec<Event> { std::mem::take(&mut *self.events.borrow_mut()) }\n}\n",
+    });
+    const kept = checkDuplicateHelpers(commented, ALLOW);
+    expect([...kept.errors, ...kept.notices]).toEqual([]);
   });
 });
 

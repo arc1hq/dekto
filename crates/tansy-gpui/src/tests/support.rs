@@ -188,6 +188,15 @@ impl TestWindow {
         }
     }
 
+    /// Runs `call` as the platform input handler would, outside any frame. Nothing
+    /// settles or draws after it.
+    pub(crate) fn handler<R>(
+        &mut self,
+        call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
+    ) -> R {
+        platform_call(&mut self.cx, &self.entity, call)
+    }
+
     /// Takes every event the surface posted since the last take.
     pub(crate) fn take_events(&self) -> Vec<Event> {
         self.events.take()
@@ -500,6 +509,17 @@ macro_rules! test_window_harness {
 }
 
 pub(crate) use test_window_harness;
+
+/// Runs `call` on `entity`'s surface in `cx` as the platform input handler would,
+/// outside any frame, for a harness that holds its own window instead of a
+/// [`TestWindow`].
+pub(crate) fn platform_call<R>(
+    cx: &mut VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
+) -> R {
+    cx.update(|window, cx| entity.update(cx, |surface, cx| call(surface, window, cx)))
+}
 
 /// The node AccessKit's consumer `consumer` publishes for Tansy node `node`, if any.
 pub(crate) fn published(

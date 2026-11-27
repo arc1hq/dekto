@@ -6,6 +6,7 @@
     reason = "rows, viewports and alignments are whole or dyadic points, so float equality is exact by design"
 )]
 use super::{fixtures::*, *};
+use crate::headless::ListScrollState;
 use tansy_core::{
     EstimatedItemExtent, IndexTarget, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata,
     ListRowKind, ListRowMetadata, ListRowsRequest, ListRun, ListScroll, ListSplice, Overscan,
@@ -16,6 +17,24 @@ use tansy_core::{
 const OUTSIDE: u64 = 65_536;
 const LIST: u64 = 65_537;
 const FIRST: u64 = 65_538;
+
+/// No request waits for layout and no measured hold settles.
+const IDLE: ListScrollState = ListScrollState {
+    waiting: false,
+    holding: false,
+};
+
+/// A request waits for the list's next layout.
+const WAITING: ListScrollState = ListScrollState {
+    waiting: true,
+    holding: false,
+};
+
+/// A measured hold is settling.
+const HOLDING: ListScrollState = ListScrollState {
+    waiting: false,
+    holding: true,
+};
 
 type Events = Rc<RefCell<Vec<Event>>>;
 
@@ -221,7 +240,7 @@ fn offset(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> f
 }
 
 /// Whether a request waits for layout, and whether a measured hold is settling.
-fn state(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> (bool, bool) {
+fn state(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> ListScrollState {
     cx.update(|_, cx| entity.read(cx).renderer.list_scroll_state(id(LIST)))
 }
 
@@ -298,7 +317,7 @@ fn fixed_index_alignment_is_exact_and_clamps_at_both_ends() -> TestResult {
                 expected,
                 "row {row} at {position} shifted {shift}, windowed {windowed}"
             );
-            assert_eq!(state(cx, &entity), (false, false), "fixed lists never hold");
+            assert_eq!(state(cx, &entity), IDLE, "fixed lists never hold");
         }
     }
     Ok(())
@@ -395,9 +414,9 @@ fn a_hidden_list_keeps_the_latest_request_until_it_is_shown() -> TestResult {
     commit(cx, &entity, vec![to_index(20, 0.0, 0.0)?])?;
     commit(cx, &entity, vec![to_index(30, 0.0, 0.0)?])?;
     settle(cx)?;
-    assert_eq!(state(cx, &entity), (true, false), "a hidden list waits");
+    assert_eq!(state(cx, &entity), WAITING, "a hidden list waits");
     commit(cx, &entity, vec![hidden(false)])?;
-    assert_eq!(state(cx, &entity), (false, false));
+    assert_eq!(state(cx, &entity), IDLE);
     assert_eq!(offset(cx, &entity), 600.0, "the latest request wins");
     Ok(())
 }
@@ -408,7 +427,7 @@ fn a_destroyed_lists_waiting_request_is_dropped() -> TestResult {
     let (entity, cx, _) = open(&mut app, &Shape::fixed(10))?;
     commit(cx, &entity, vec![hidden(true)])?;
     commit(cx, &entity, vec![to_index(5, 0.0, 0.0)?])?;
-    assert_eq!(state(cx, &entity), (true, false));
+    assert_eq!(state(cx, &entity), WAITING);
     commit(
         cx,
         &entity,
@@ -420,7 +439,7 @@ fn a_destroyed_lists_waiting_request_is_dropped() -> TestResult {
             Op::Destroy { id: id(LIST) },
         ],
     )?;
-    assert_eq!(state(cx, &entity), (false, false));
+    assert_eq!(state(cx, &entity), IDLE);
     Ok(())
 }
 
@@ -749,15 +768,11 @@ fn a_measured_hold_keeps_a_centred_row_centred_and_settles() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx, _) = open(&mut app, &Shape::measured(2_000, 30.0, 1_000.0))?;
     commit(cx, &entity, vec![to_index(1_000, 0.5, 0.0)?])?;
-    assert_eq!(
-        state(cx, &entity),
-        (false, true),
-        "the hold outlives one frame"
-    );
+    assert_eq!(state(cx, &entity), HOLDING, "the hold outlives one frame");
     measured_target_is_centred(cx, &entity, 1_000);
     let frames = settle(cx)?;
     assert!(frames <= 16, "{frames} continuation frames");
-    assert_eq!(state(cx, &entity), (false, false), "a settled hold ends");
+    assert_eq!(state(cx, &entity), IDLE, "a settled hold ends");
     measured_target_is_centred(cx, &entity, 1_000);
     Ok(())
 }
@@ -773,7 +788,7 @@ fn a_target_measured_in_the_last_phase_corrects_for_its_own_extent() -> TestResu
         assert_eq!(top(cx, &entity, 1_000), Some(expected), "at {position}");
         settle(cx)?;
         assert_eq!(top(cx, &entity, 1_000), Some(expected), "at {position}");
-        assert_eq!(state(cx, &entity), (false, false));
+        assert_eq!(state(cx, &entity), IDLE);
     }
     Ok(())
 }
@@ -784,7 +799,7 @@ fn a_measured_end_request_keeps_the_end_through_corrections() -> TestResult {
     let (entity, cx, _) = open(&mut app, &Shape::measured(2_000, 30.0, 1_000.0))?;
     commit(cx, &entity, vec![to_end()])?;
     settle(cx)?;
-    assert_eq!(state(cx, &entity), (false, false));
+    assert_eq!(state(cx, &entity), IDLE);
     assert_eq!(top(cx, &entity, 1_999), Some(70.0));
     Ok(())
 }
@@ -829,9 +844,9 @@ fn user_input_newer_requests_and_splices_end_a_measured_hold() -> TestResult {
         let mut app = TestAppContext::single();
         let (entity, cx, _) = open(&mut app, &Shape::measured(2_000, 30.0, 1_000.0))?;
         commit(cx, &entity, vec![to_index(1_000, 0.5, 0.0)?])?;
-        assert_eq!(state(cx, &entity), (false, true), "{name}");
+        assert_eq!(state(cx, &entity), HOLDING, "{name}");
         end(cx, &entity)?;
-        assert_eq!(state(cx, &entity), (false, false), "{name} ends the hold");
+        assert_eq!(state(cx, &entity), IDLE, "{name} ends the hold");
         settle(cx)?;
     }
     Ok(())
@@ -860,7 +875,7 @@ fn a_windowed_hold_waits_for_its_row_and_survives_a_mount_only_commit() -> TestR
     assert_eq!(f64::from(offset(cx, &entity)), start - 40.0);
     assert_eq!(
         state(cx, &entity),
-        (false, true),
+        HOLDING,
         "the hold waits for JS without asking for frames"
     );
     let posted = ranges(&events);
@@ -891,13 +906,13 @@ fn a_windowed_hold_waits_for_its_row_and_survives_a_mount_only_commit() -> TestR
         |_| {},
         answer,
         |surface| {
-            kept = surface.renderer.list_scroll_state(id(LIST)).1;
+            kept = surface.renderer.list_scroll_state(id(LIST)).holding;
         },
     )?;
     assert!(kept, "a mount-only commit keeps the hold");
     let frames = settle(cx)?;
     assert!(frames <= 16, "{frames} continuation frames");
-    assert_eq!(state(cx, &entity), (false, false));
+    assert_eq!(state(cx, &entity), IDLE);
     measured_target_is_centred(cx, &entity, 500);
     Ok(())
 }
@@ -962,7 +977,7 @@ fn last_phase_measurement_finishes_alignment_before_releasing_hold() -> TestResu
     commit(cx, &entity, vec![to_index(1_000, 0.5, -100.0)?])?;
     settle(cx)?;
     let first = offset(cx, &entity);
-    assert_eq!(state(cx, &entity), (false, false));
+    assert_eq!(state(cx, &entity), IDLE);
     commit(cx, &entity, vec![to_index(1_000, 0.5, -100.0)?])?;
     settle(cx)?;
     assert_eq!(
@@ -998,7 +1013,7 @@ fn held_destination_priority_covers_windowed_and_sticky_lists() -> TestResult {
             assert!(computations.len() <= 32);
             assert!(admitted <= 512);
             settle(cx)?;
-            assert_eq!(state(cx, &entity), (false, false));
+            assert_eq!(state(cx, &entity), IDLE);
         }
     }
     Ok(())
@@ -1023,7 +1038,7 @@ fn measured_alignment_settles_exactly_at_both_positions_and_the_last_row() -> Te
                     commit(cx, &entity, vec![to_index(row, position, view_offset)?])?;
                     settle(cx)?;
                     let first = offset(cx, &entity);
-                    assert_eq!(state(cx, &entity), (false, false));
+                    assert_eq!(state(cx, &entity), IDLE);
                     commit(cx, &entity, vec![to_index(row, position, view_offset)?])?;
                     settle(cx)?;
                     assert_eq!(

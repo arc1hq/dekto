@@ -155,8 +155,8 @@ impl Sessions {
     /// Title and detail (empty when absent) of the oldest unanswered prompt, whichever
     /// session presented it: the test platform has no sheet a replacement could end.
     #[must_use]
-    pub fn pending_alert(&self) -> Option<(String, String)> {
-        self.context.pending_prompt()
+    pub fn pending_alert(&self) -> Option<super::PendingAlert> {
+        super::pending_alert(&self.context)
     }
 
     /// Answers the oldest unanswered prompt with the button labelled `label`, then

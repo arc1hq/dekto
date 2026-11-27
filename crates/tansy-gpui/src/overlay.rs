@@ -20,8 +20,14 @@ use tansy_core::{Cursor, Props, Style};
 pub(crate) struct Activity {
     /// The node's window is not key (v53): `inactive_style` applies.
     pub(crate) inactive: bool,
+    /// The node is the focus target of a key window and shows its ring, as it is
+    /// focus-visible or a text field: `focus_style` applies.
     pub(crate) focused: bool,
+    /// The pointer's hover target is the node or one of its descendants:
+    /// `hover_style` applies.
     pub(crate) hovered: bool,
+    /// A held primary-button press or Space key will deliver to the node or to one of
+    /// its descendants: `pressed_style` applies.
     pub(crate) pressed: bool,
     /// The node is the resolved target of a file drag over the window.
     pub(crate) drop_target: bool,
