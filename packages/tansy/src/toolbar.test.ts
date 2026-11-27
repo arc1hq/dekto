@@ -311,8 +311,9 @@ for (const scheme of ["light", "dark"] as const)
       },
     );
     // NSToolbar item text in an inactive window: 178 Light, 110 Dark; the bordered
-    // symbol keeps about 40% of its contrast. The disabled item's 0.5 opacity
-    // composes with both, as AppKit's dimmer disabled ink does (218 and 66).
+    // symbol keeps about 40% of its contrast. The disabled item's opacity (AppKit's
+    // disabled control ink over its label ink, 63/216) composes with both, as AppKit's
+    // dimmer disabled ink does (218 and 66).
     const label = created(runtime.batches).find(
       (node) => node.props.style?.font_size === 13,
     );
@@ -419,6 +420,9 @@ test("disabled mount exposes disabled semantics with no native interaction", () 
   );
   const item = withRole(runtime.batches, "button")[0];
   expect(item?.props.accessibility?.state).toEqual({ disabled: true });
+  // AppKit's disabled control ink over its label ink (look-1): the #1d1d1f label
+  // draws at 189 on white, where desk-1 measured AppKit's disabled toolbar label at 191.
+  expect(item?.props.style?.opacity).toBe(0.2917);
   expect(item?.props.press).toBeUndefined();
   expect(item?.props.focusable).toBeUndefined();
   expect(item?.props.hover_style).toBeUndefined();

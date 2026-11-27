@@ -1,7 +1,7 @@
 import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import type { FocusProps } from "./focus-props.js";
 import {
   Pressable,
@@ -25,7 +25,7 @@ interface ToggleProps
   > {
   /**
    * Removes press and Tab focus and declares the disabled state; the control is
-   * drawn at half opacity.
+   * drawn faded, so unset label text takes AppKit's disabled control ink.
    */
   disabled?: boolean;
   /** Style of the pressable row that holds the control and its children. */
@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     cursor: "pointer",
   },
-  disabled: { opacity: 0.5, cursor: "default" },
+  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
   box: {
     width: 16,
     height: 16,
@@ -626,6 +626,10 @@ const buttonStyles = StyleSheet.create({
     cursor: "pointer",
   },
   title: { color: "#ffffff", fontSize: 13 },
+  // Not AppKitOpacity.DISABLED: the title is white on the accent, not the label ink,
+  // so that opacity would leave it at about 1.4:1. AppKit's disabled push button is a
+  // grey title on a light face, a look Button does not draw yet.
+  disabled: { opacity: 0.5, cursor: "default" },
 });
 
 /** Darken RGB while preserving alpha, including for custom translucent accents. */
@@ -655,7 +659,7 @@ export function Button(props: ButtonProps): ReactNode {
     style: [
       buttonStyles.body,
       { backgroundColor: color },
-      disabled && styles.disabled,
+      disabled && buttonStyles.disabled,
     ],
   };
   if (!disabled) {

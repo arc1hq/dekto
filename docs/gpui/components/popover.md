@@ -221,12 +221,14 @@ the outer layer and is appended after it when it opens in a later commit, so it 
 valid.
 
 The default box has a 1 pt border, radius 8 and padding 12. Its fill is white (255) in
-Light and `#242424` (36) in Dark: the offscreen `.popover` material blended over the 30
-window, so a text field's opaque 30 bezel fill differs from the panel (checked by
-`examples/gallery/src/text-ink.test.tsx`). The border is the separator of each
-appearance, as Menu's and Picker's: `#c6c6c8` in Light and `NSColor.separatorColor`,
-white at 25/255, in Dark. Unset text takes the native label ink. A `backgroundColor` or
-`borderColor` in `style` applies in both appearances.
+Light and `#191919` (25) in Dark: a real NSPopover captured on screen in Dark over the 30
+window (desk-1, macOS 26.5, 2x) is 25, with a field's opaque 30 bezel fill inside it, so a
+text field differs from the panel (checked by `examples/gallery/src/text-ink.test.tsx`).
+The border is `#c6c6c8` in Light, as Menu's and Picker's, and `#575757` (87) in Dark, the
+same as Dark Menu's: the NSPopover's rim is a 1 px outer line of 4 inside which 1 pt
+reads 91 and 83 on every side, and Tansy draws that inner 1 pt, opaque. Unset text takes
+the native label ink, about 13:1 on the Dark panel. A `backgroundColor` or `borderColor`
+in `style` applies in both appearances.
 
 ## Invariants
 

@@ -327,6 +327,9 @@ describe("the screen", () => {
         shrink: 0,
       });
       expect(part?.style.font_weight).toBe(line.style.font_weight);
+      // In the line's monospaced font, so the underline sits under what it marks.
+      expect(part?.style.font_family).toBe("monospace");
+      expect(part?.style.font_family).toBe(line.style.font_family);
     }
     expect(before && content(before)).toBe("  ");
     expect(marked && content(marked)).toBe("throw");
@@ -391,7 +394,7 @@ describe("the screen", () => {
       window: { width, height: 300, scale: 2, font_scale: 1 as const },
     });
     const { texts, realm } = await shown([{ ...thrown, excerpt }], window(400));
-    const cutText = "…((sum, order) => sum + order.lines.length, 0";
+    const cutText = "…, order) => sum + order.lines.length, 0";
     expect(texts).toContain(`${cutText};`);
     expect(texts).toContain(cutText);
     expect(texts).toContain("  return <Text>{total}</Text>;");
@@ -421,15 +424,21 @@ describe("the screen", () => {
     expect(box.style.padding).toEqual([10, 10, 10, 10]);
     expect(code.style.gap).toBe(10);
     const padded = 2 * 16 + 2 * 10 + 10;
-    // A digit, bold in the line of the place, is at most 8.33 points wide.
-    expect(sourceWidth(400, 1)).toBeLessThanOrEqual(400 - padded - 8.34);
-    expect(sourceWidth(400, 1)).toBeGreaterThan(400 - padded - 9);
+    // A digit, bold in the line of the place, is one SF Mono advance: 7.418 points.
+    expect(sourceWidth(400, 1)).toBeLessThanOrEqual(400 - padded - 7.42);
+    expect(sourceWidth(400, 1)).toBeGreaterThan(400 - padded - 8);
+    // Numbers and code are monospaced, so columns line up and the mark sits under
+    // the characters it marks.
     expect(find("2").style).toMatchObject({
       font_size: 12,
       font_weight: "bold",
+      font_family: "monospace",
       color: [196, 0, 26, 255],
     });
-    expect(find("function Row() {").style.font_size).toBe(12);
+    expect(find("function Row() {").style).toMatchObject({
+      font_size: 12,
+      font_family: "monospace",
+    });
   });
 
   test("shows the first line of a message bold and what follows regular", async () => {

@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { RootPortalContext } from "./modal.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
@@ -275,13 +275,13 @@ const MenuContext = createContext<{
   highlight: ViewStyle;
 } | null>(null);
 
-// Dark values (PICKER-DARK, offscreen AppKit probe; docs/gpui/components/menu.md,
-// "Appearance"): the panel is NSVisualEffectView's `.menu` material as AppKit
-// draws it offscreen behind a window (66; the real vibrant panel was not measured),
-// its border and separators are NSColor.separatorColor (white at 25/255), text and
-// marks NSColor.labelColor (white at 216/255) and the highlight
-// NSColor.selectedContentBackgroundColor (0,89,209). The ink is explicit, not the
-// native unset label ink, so a flip repaints the panel and its text in the same batch.
+// Dark values (docs/gpui/components/menu.md, "Appearance"): desk-1 measured a real
+// NSPopUpButton menu on screen in Dark over the 30 window (macOS 26.5, 2x): panel 25,
+// separators 57, a 1 pt inner rim of 87 inside a 1 px outer line of 4 (Tansy draws the
+// inner rim only), and the highlight (49,94,195). Separator and rim are opaque, so they
+// read the same on the darker panel. Text and marks are NSColor.labelColor (white at
+// 216/255). The ink is explicit, not the native unset label ink, so a flip repaints the
+// panel and its text in the same batch.
 const styles = StyleSheet.create({
   menu: {
     backgroundColor: "#ffffff",
@@ -292,8 +292,8 @@ const styles = StyleSheet.create({
     minWidth: 160,
   },
   darkMenu: {
-    backgroundColor: "#424242",
-    borderColor: AppKitColor.SEPARATOR_DARK,
+    backgroundColor: AppKitColor.POPUP_PANEL_DARK,
+    borderColor: AppKitColor.POPUP_RIM_DARK,
   },
   item: {
     flexDirection: "row",
@@ -306,18 +306,18 @@ const styles = StyleSheet.create({
   // each highlight is a fill the resting ink reads on: dark text on a pale accent in
   // Light, the label ink on the selection accent in Dark.
   highlight: { backgroundColor: "#d5e3fb" },
-  darkHighlight: { backgroundColor: "#0059d1" },
+  darkHighlight: { backgroundColor: "#315ec3" },
   // The Light panel keeps the black that was the Text default before v51.
   ink: { color: "#000000" },
   darkInk: { color: AppKitColor.LABEL_DARK },
-  disabled: { opacity: 0.4 },
+  disabled: { opacity: AppKitOpacity.DISABLED },
   mark: { width: 20, alignItems: "center" },
   separator: {
     height: 1,
     marginVertical: 4,
     backgroundColor: AppKitColor.SEPARATOR_LIGHT,
   },
-  darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
+  darkSeparator: { backgroundColor: "#393939" },
 });
 
 /**

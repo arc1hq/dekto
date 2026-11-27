@@ -12,8 +12,11 @@ pass through. Role is fixed to `button`; the other props are `onPress`, `disable
 `color`. The accent defaults to #007AFF with white 13 pt text, radius 6 and padding 4
 vertical, 12 horizontal. Hover and press darken the accent's RGB to 90% and 80%,
 preserving alpha. A reserved transparent 2 pt border turns pale blue (#99caff) as the
-focus ring without moving content. Disabled buttons use half opacity and the default
-cursor, declare disabled, and drop press interest, focus and every interaction overlay,
+focus ring without moving content. Disabled buttons use half opacity, not the shared disabled opacity
+([appearance](appearance.md#disabled-controls)): their title is white on the accent, so that
+opacity would leave it at about 1.4:1 (AppKit draws a disabled push button as a grey
+182 title on a 245 face, which Button does not draw yet). They take the default cursor,
+declare disabled, and drop press interest, focus and every interaction overlay,
 so presses already queued have no handler. Equal declarations, replacement callbacks
 included, emit no batch.
 
@@ -69,7 +72,9 @@ each in sRGB. Readings on macOS 26:
 - A selected NSButton radio is an accent disc with a white dot. Tansy keeps its own design
   in both appearances: an accent ring and an 8 pt accent dot.
 - Disabled: off faces drop to 13/255, filled states to about 111/255 with marks at 183/255,
-  and the NSSwitch thumb stays at 219 to 233/255. Tansy keeps half opacity on the row.
+  and the NSSwitch thumb stays at 219 to 233/255. Tansy fades the row by the shared
+  disabled opacity, 0.2917, so the unset label draws in `disabledControlTextColor`
+  ([appearance](appearance.md#disabled-controls)); the faces fade with it.
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
   (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change.
   Tansy draws the key look.

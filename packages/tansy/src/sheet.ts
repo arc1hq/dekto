@@ -1,5 +1,6 @@
 import { createElement, type ReactNode, useContext, useRef } from "react";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import { type ModalProps, RootPortalContext, useLayerStatus } from "./modal.js";
 import type { HostProps } from "./shadow-tree.js";
 import type { StyleInput, ViewStyle } from "./style.js";
@@ -46,7 +47,10 @@ export function Sheet(props: SheetProps): ReactNode {
     accessibilityRole: props.accessibilityRole ?? "dialog",
     style: [
       {
-        backgroundColor: scheme === "dark" ? "#2b2b2b" : "#ffffff",
+        // desk-1 measured an AppKit sheet on screen in Dark (macOS 26.5, 2x): its panel
+        // is 30 over a 30 window, the Dark window colour, and Light is 255.
+        backgroundColor:
+          scheme === "dark" ? AppKitColor.BACKGROUND_DARK : "#ffffff",
         borderRadius: 26,
         padding: 20,
         flexDirection: "column",

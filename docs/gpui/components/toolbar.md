@@ -22,8 +22,10 @@ make it a checkbox. A `selected` that is neither a boolean nor null (only untype
 passes one) throws `TypeError: selected must be a boolean` at render. Icon-only items are 36×36 points in a unified bar (strip height at
 least 52) and 30×24 in a compact one, with radius 6 and a reserved 2 point transparent
 border that becomes the `#99caff` focus ring. Hover, pressed and selected backgrounds
-follow the colour scheme. A disabled item has opacity 0.5, no `onPress`, no focus and
-no interaction overlays.
+follow the colour scheme. A disabled item has the shared disabled opacity, 0.2917
+([appearance](appearance.md#disabled-controls)), no `onPress`, no focus and no
+interaction overlays. Its `#1d1d1f` label then reads 189 on white, where desk-1 measured
+AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
 
 `ToolbarSpacer` is non-interactive space, 8 points or flexible (`flexGrow: 1`); empty
 space stays part of the bar's drag region. App title text is the app's own Text child,
@@ -64,8 +66,9 @@ bordered symbol dims like text.
 (110) in Dark on its label Text, AppKit's bordered item ink, and
 `inactiveStyle.opacity` 0.4 on its icon Image, the bordered symbol's contrast ratio
 (0.43 Light, 0.40 Dark): a bitmap cannot be recoloured, and an item is a button, so it
-follows the bordered symbol. A disabled item keeps its 0.5 opacity, which composes to
-216.5 Light and 70 Dark against AppKit's 218 and 66. The item box and the bar declare
+follows the bordered symbol. A disabled item keeps its 0.2917 opacity, which composes to
+about 232 Light and 53 Dark against AppKit's 218 and 66: the shared disabled opacity
+matches AppKit's active disabled label and is lighter than its inactive one. The item box and the bar declare
 nothing; the bezel change belongs to AppKit's glass bezel, which Tansy's items do not
 draw. Title text is app-owned and dims only when the app declares it, for example
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }` (AppKit's 86 and 183).

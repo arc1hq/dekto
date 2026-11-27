@@ -6,7 +6,9 @@ over retained `hidden` content, with no wire type of its own.
 `title` takes text or a React node (give a node an `accessibilityLabel`). `expanded`
 with `onExpandedChange` controls expansion; `defaultExpanded` (false) makes it
 uncontrolled; combining the two throws. `onExpandedChange` reports the requested boolean
-in either mode. `disabled` removes header press and focus and dims the header. `style`,
+in either mode. `disabled` removes header press and focus and fades the header by the shared disabled
+opacity, so an unset title draws in AppKit's disabled control ink
+([appearance](appearance.md#disabled-controls)). `style`,
 `headerStyle` and `contentStyle` style the group and its two wrappers. `markStyle`
 styles the ▸/▾ mark Text, named like RadioGroup's `labelStyle`; unset, the mark sends no
 style and follows the system label colour, so an app that draws its own light surface in

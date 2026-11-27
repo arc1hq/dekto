@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { type Creation, created } from "./batch-styles.test-helper.js";
+import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
@@ -547,7 +548,7 @@ test("a disabled item is neither focusable nor pressable", () => {
     role: "menuitem",
     state: { disabled: true },
   });
-  expect(item.props.style?.opacity).toBe(0.4);
+  expect(item.props.style?.opacity).toBe(0.2917);
   runtime.press(item.id);
   expect(calls).toEqual([]);
 });
@@ -938,24 +939,47 @@ const LIGHT_MENU = {
   separator: [198, 198, 200, 255],
 };
 
-// PICKER-DARK's offscreen probe: the `.menu` material's offscreen fill (66),
-// separatorColor (white at 25), labelColor (white at 216) and
-// selectedContentBackgroundColor (0,89,209).
+// desk-1's on-screen capture of a real NSPopUpButton menu in Dark over the 30 window:
+// panel 25, a 1 pt inner rim of 87, separators 57 and the highlight (49,94,195); text
+// and marks are labelColor (white at 216).
 const DARK_MENU = {
   panel: {
     ...PANEL,
-    background: [66, 66, 66, 255],
-    border_color: [255, 255, 255, 25],
+    background: [25, 25, 25, 255],
+    border_color: [87, 87, 87, 255],
   },
   title: [255, 255, 255, 216],
   mark: [255, 255, 255, 216],
   disabled: [255, 255, 255, 216],
   highlights: [
-    { background: [0, 89, 209, 255] },
-    { background: [0, 89, 209, 255] },
+    { background: [49, 94, 195, 255] },
+    { background: [49, 94, 195, 255] },
   ],
-  separator: [255, 255, 255, 25],
+  separator: [57, 57, 57, 255],
 };
+
+/** `values` as one colour; fails unless there are four. */
+function rgba(values: readonly number[]): Rgba {
+  expect(values).toHaveLength(4);
+  const [red = 0, green = 0, blue = 0, alpha = 0] = values;
+  return [red, green, blue, alpha];
+}
+
+test("the Dark menu's ink reads at least 4.5:1 on its panel and on its highlight", () => {
+  const ink = rgba(DARK_MENU.title);
+  const panel = rgba(DARK_MENU.panel.background);
+  expect(contrast(over(ink, panel), panel)).toBeGreaterThanOrEqual(4.5);
+  for (const highlight of DARK_MENU.highlights) {
+    const background = rgba(highlight.background);
+    expect(contrast(over(ink, background), background)).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  }
+  // The default menu sends exactly these colours.
+  const runtime = realm(script, "dark");
+  runtime.page(lookMenu);
+  expect(menuLook(runtime.batches)).toEqual(DARK_MENU);
+});
 
 test.each([
   ["light", LIGHT_MENU],

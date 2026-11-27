@@ -31,9 +31,8 @@ interface PopoverOptions
   onRequestClose?: () => void;
   /**
    * Style of the popover box, over the default bordered box: white with a #c6c6c8
-   * border in Light, and #242424, NSPopover's material over the Dark window colour,
-   * with the Dark separator (white at 25/255) in Dark. A `backgroundColor` or
-   * `borderColor` here is used in both.
+   * border in Light, and #191919, NSPopover's panel over the Dark window colour, with
+   * a #575757 rim in Dark. A `backgroundColor` or `borderColor` here is used in both.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -47,14 +46,13 @@ export interface PopoverProps extends PopoverOptions {
 }
 
 // Light is `NSColor.windowBackgroundColor`, 255, as Modal's opaque fill. NSPopover's
-// panel is a vibrant material whose Dark value depends on what is behind it: 20 on
-// screen over a black desktop (CUA-6). Offscreen (DARK-POLISH) only the within-window
-// blend of the `.popover` material composites, a proxy for the real behind-window one:
-// 27 over black, 36 over the 30 window, 40 over 40. Dark takes 36, the value over the
-// window colour, so a field, whose NSTextField bezel fill stays an opaque 30 inside the
-// material, is not the panel's colour. Text with no colour follows the system label
-// colour (v51), near-white in Dark, so the panel keeps its text readable. The border is
-// each appearance's separator, as Menu's and Picker's.
+// panel is a vibrant material whose Dark value depends on what is behind it. desk-1
+// measured a real NSPopover on screen in Dark over the 30 window (macOS 26.5, 2x):
+// panel 25, a field's NSTextField bezel fill an opaque 30 inside it, and a 1 pt inner
+// rim of 87 inside a 1 px outer line of 4 (Tansy draws the inner rim, opaque, as Menu
+// does). Text with no colour follows the system label colour (v51), near-white in
+// Dark, so the panel keeps its text readable. The Light border is the Light separator,
+// as Menu's and Picker's.
 const box = {
   borderWidth: 1,
   borderRadius: 8,
@@ -69,8 +67,8 @@ const styles = StyleSheet.create({
   },
   dark: {
     ...box,
-    borderColor: AppKitColor.SEPARATOR_DARK,
-    backgroundColor: "#242424",
+    borderColor: AppKitColor.POPUP_RIM_DARK,
+    backgroundColor: AppKitColor.POPUP_PANEL_DARK,
   },
 });
 

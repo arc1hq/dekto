@@ -1,5 +1,5 @@
 import { createElement, type ReactNode, useState } from "react";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
   type StyleInput,
@@ -49,7 +49,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     cursor: "pointer",
   },
-  disabled: { opacity: 0.5, cursor: "default" },
+  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
   content: { paddingLeft: 24 },
 });
 

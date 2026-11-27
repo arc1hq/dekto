@@ -349,7 +349,7 @@
                 "direction": "row",
                 "align": "center",
                 "border_radius": 4,
-                "opacity": 0.4,
+                "opacity": 0.2917,
                 "padding": [3, 12, 3, 0]
               },
               "accessibility": {

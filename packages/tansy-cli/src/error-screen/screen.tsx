@@ -62,6 +62,9 @@ const styles = StyleSheet.create({
   // A mark at the end of the longest line is in view too.
   sourceContent: { paddingRight: LAYOUT.markWidth },
   small: { fontSize: LAYOUT.codeFontSize, lineHeight: 18 },
+  // Code and its line numbers, so that columns line up and the mark sits under the
+  // characters it marks.
+  monospace: { fontFamily: "monospace" },
   marked: { fontWeight: "bold" },
   mark: {
     position: "absolute",
@@ -161,6 +164,7 @@ function Excerpt({ excerpt }: { excerpt: ScreenExcerpt }): ReactNode {
               key={number}
               style={[
                 styles.small,
+                styles.monospace,
                 mark === null
                   ? { color: colors.muted }
                   : [styles.marked, { color: colors.failure }],
@@ -179,7 +183,14 @@ function Excerpt({ excerpt }: { excerpt: ScreenExcerpt }): ReactNode {
             {lines.map(({ number, text, mark }) => (
               <View key={number}>
                 {mark !== null && <Mark mark={mark} color={colors.failure} />}
-                <Text selectable style={[styles.small, { color: colors.text }]}>
+                <Text
+                  selectable
+                  style={[
+                    styles.small,
+                    styles.monospace,
+                    { color: colors.text },
+                  ]}
+                >
                   {text === "" ? " " : text}
                 </Text>
               </View>
@@ -192,13 +203,18 @@ function Excerpt({ excerpt }: { excerpt: ScreenExcerpt }): ReactNode {
 }
 
 /**
- * Underlines what is marked of the line it lies behind. Tansy has no underlined and no
- * monospaced text, so the line's own text, drawn in no colour, puts the underline in its place
- * and gives it its width.
+ * Underlines what is marked of the line it lies behind. Tansy has no underlined text, so the
+ * line's own text, drawn in no colour in the same monospaced font, puts the underline in its
+ * place and gives it its width, also where a character falls back to a wider font.
  */
 function Mark(props: { mark: ScreenMark; color: string }): ReactNode {
   const { before, marked } = props.mark;
-  const text = [styles.small, styles.markPart, { color: NOTHING }];
+  const text = [
+    styles.small,
+    styles.monospace,
+    styles.markPart,
+    { color: NOTHING },
+  ];
   return (
     <View style={styles.mark} accessibilityElementsHidden>
       <Text style={text}>{before}</Text>

@@ -154,19 +154,21 @@ on-screen points where they exist.
 
 Full ink tables are in each component's doc; this is the reasoning from the table above.
 
-- **[Popover](popover.md).** Dark `#242424` (36) is the within-window `.popover` blend over
-  the 30 window, a proxy (NSPopover blends behind its window, which draws only a fallback
-  offscreen), not the over-black 20. Light stays `#ffffff`; the offscreen 241 is a
-  fallback, not evidence. A field's 30 fill on the 36 panel is a small step (about
-  1.06:1), as on AppKit's material. The Dark border is the Dark separator, white at
-  25/255 (`#ffffff19`, dark-1); Light keeps `#c6c6c8`.
+- **[Popover](popover.md) and [Menu](menu.md).** A real NSPopover and a real
+  NSPopUpButton menu, captured on screen in Dark over the 30 window (desk-1, macOS 26.5,
+  2x), are both 25, so the Dark panels are `#191919`, with an opaque 1 pt rim of
+  `#575757` (87, the inner pixels inside AppKit's 1 px outer line of 4). The offscreen
+  within-window `.popover` blend (36) was a proxy and is replaced. Light Popover stays
+  `#ffffff`; the offscreen 241 is a fallback, not evidence. A field's opaque 30 fill
+  sits 5 levels above the 25 panel, as on AppKit's.
 - [SearchField](search-field.md), [ComboBox](combobox.md), [Menu](menu.md),
   [Picker](picker.md) (including `highlightColor`), SegmentedControl
   ([Tabs](tabs.md#segmentedcontrol-colours)), Checkbox, Switch and RadioGroup
   ([Button](button.md#checkbox-switch-and-radiogroup-colours)) and
   [ProgressBar](progress-bar.md#appearance) state their own choices.
-- **[Sheet](sheet.md).** The Dark panel is `#2b2b2b` (43) in `packages/tansy/src/sheet.ts`.
-  The offscreen `.sheet` material over the 30 window reads 30; the panel was not changed.
+- **[Sheet](sheet.md).** The Dark panel is `#1e1e1e` (30) in `packages/tansy/src/sheet.ts`:
+  an AppKit sheet captured on screen in Dark over a 30 window is 30 (desk-1), as the
+  offscreen `.sheet` material read. Unset text draws at 221 on it, about 12:1.
 
 ## Gallery
 
@@ -174,9 +176,33 @@ In Dark, `examples/gallery/src/kit.tsx` uses NSBox's 40 for cards (`DARK_CARD`),
 fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's line on
 the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
 
-Unprobed on screen: the Dark Popover beside a real NSPopover; the SearchField's lines (243
-and 49 expected); NSAlert's glass panel against the 30 dialogs; the 47 border against an
-`NSTextField` on an `NSBox`; a System Settings flip repainting fill and text together.
+Unprobed on screen: Tansy's new Dark Popover, Menu and Sheet beside the AppKit captures;
+the SearchField's lines (243 and 49 expected); NSAlert's glass panel against the 30
+dialogs; the 47 border against an `NSTextField` on an `NSBox`; a System Settings flip
+repainting fill and text together.
+
+## Disabled controls
+
+A disabled Checkbox, Switch, RadioGroup item, DisclosureGroup header, Picker
+trigger, SegmentedControl segment, Menu item and Toolbar item fades its whole row by one
+shared opacity, `AppKitOpacity.DISABLED` in `packages/tansy/src/appkit-palette.ts`:
+0.2917, which is `NSColor.disabledControlTextColor` (black at 63/255 under `aqua`, white
+at 63/255 under `darkAqua`, a headless NSColor probe on macOS 26.5) over `labelColor`
+(216/255). Text in the unset label ink then draws exactly in AppKit's disabled control
+ink: 192 on white (desk-1 measured AppKit's disabled field text at 191, the named colour
+at 192 and a disabled button title at 182 on its 245 face) and 86 on the 30 Dark window.
+Before, Tansy's disabled text read 147 on white and 131 on a 40 card. Button keeps half opacity: its
+title is white on the accent ([button](button.md)).
+
+Text with its own opaque ink fades from that ink: Menu's and Picker's Light `#000000`
+reaches 181, SegmentedControl's `#222222` 190 and a Toolbar label's `#1d1d1f` 189 on
+white (AppKit's disabled toolbar label: 191). Colour does not inherit from a View, so an
+opacity on the row is the only treatment that reaches labels an app passes as children.
+The same opacity fades faces, marks and tracks, which were not measured against AppKit
+(AppKit keeps a disabled off face at 13/255 and a filled one at about 111/255,
+[button](button.md#checkbox-switch-and-radiogroup-colours)). A TextInput with
+`editable={false}` keeps the label ink, as a non-editable `NSTextField` does. A disabled
+DateCalendar keeps opacity 0.5 over its own measured day inks.
 
 ## Invariants
 

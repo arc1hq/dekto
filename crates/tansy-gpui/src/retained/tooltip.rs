@@ -21,14 +21,21 @@ const WRAP_WIDTH: Pixels = px(300.0);
 /// At most this many rows are drawn, counting hard and wrapped lines.
 const MAX_ROWS: usize = 20;
 
-const FONT_SIZE: Pixels = px(12.0);
+/// `NSFont.toolTipsFont(ofSize: 0)`, the `AppKit` tooltip font: 11 pt on macOS 26.5.
+/// desk-1 measured a real `NSToolTip` box at 165×19 pt on screen (2x) for a string Tansy
+/// drew 180×23 pt in 12 pt.
+const FONT_POINTS: f32 = 11.0;
+
+const FONT_SIZE: Pixels = px(FONT_POINTS);
 
 /// The protocol's default line height factor at the tooltip's font size.
-const LINE_HEIGHT: f32 = 12.0 * crate::style::DEFAULT_LINE_HEIGHT;
+const LINE_HEIGHT: f32 = FONT_POINTS * crate::style::DEFAULT_LINE_HEIGHT;
 
 const PADDING_X: f32 = 8.0;
 
-const PADDING_Y: f32 = 4.0;
+/// With an 11 pt line (13 pt on whole device pixels at 1x and 2x) this makes a one-line
+/// box 19 pt tall, as desk-1 measured the `NSToolTip`, rim included.
+const PADDING_Y: f32 = 3.0;
 
 /// Gap below the frozen pointer point, so the box clears the arrow cursor.
 const OFFSET: Pixels = px(18.0);
@@ -37,8 +44,11 @@ const BORDER: Pixels = px(1.0);
 
 const RADIUS: Pixels = px(4.0);
 
-const BACKGROUND: Hsla = hsla(0.0, 0.0, 0.97, 1.0);
+/// The Light `NSToolTip` fill: desk-1 measured 233 on screen beside a real tooltip
+/// (macOS 26.5, 2x), opaque, the same in a capture of the tooltip window alone.
+const BACKGROUND: Hsla = hsla(0.0, 0.0, 233.0 / 255.0, 1.0);
 
+/// 191: desk-1 measured the same 191 rim line on a real Light `NSToolTip`.
 const BORDER_COLOUR: Hsla = hsla(0.0, 0.0, 0.75, 1.0);
 
 const TEXT_COLOUR: Hsla = hsla(0.0, 0.0, 0.1, 1.0);

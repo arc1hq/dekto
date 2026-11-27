@@ -340,7 +340,7 @@ test("disabled trigger has no activation or focus and declares disabled", () => 
     disabled: true,
     expanded: false,
   });
-  expect(trigger.props.style?.opacity).toBe(0.5);
+  expect(trigger.props.style?.opacity).toBe(0.2917);
   runtime.press(trigger.id);
   key(runtime, "down");
   expect(runtime.batches).toHaveLength(1);
@@ -1191,12 +1191,14 @@ const LIGHT_OPEN = {
     undefined,
   ],
 };
+// The open list is Menu's: desk-1's on-screen NSPopUpButton menu in Dark, panel 25 and
+// highlight (49,94,195).
 const DARK_OPEN = {
-  panel: [66, 66, 66, 255],
+  panel: [25, 25, 25, 255],
   item: [255, 255, 255, 216],
   highlights: [
-    { background: [0, 89, 209, 255] },
-    { background: [0, 89, 209, 255] },
+    { background: [49, 94, 195, 255] },
+    { background: [49, 94, 195, 255] },
     undefined,
   ],
 };

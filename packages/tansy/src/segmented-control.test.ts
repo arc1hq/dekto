@@ -113,6 +113,12 @@ test("StrictMode segments declare labelled radio states, disabled focus and hidd
     true,
     undefined,
   ]);
+  // Only the disabled segment fades, by AppKit's disabled control ink (look-1).
+  expect(radios.map((node) => node.props.style?.opacity)).toEqual([
+    undefined,
+    undefined,
+    0.2917,
+  ]);
   expect(
     created(runtime.batches).filter((node) => node.props.accessibility?.hidden),
   ).toHaveLength(5);

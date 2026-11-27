@@ -4,6 +4,7 @@ import {
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Op, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -251,7 +252,7 @@ test.each(["light", "dark", null] as const)(
       accessibility: { role: "dialog", label: "A" },
       style: {
         background:
-          scheme === "dark" ? [43, 43, 43, 255] : [255, 255, 255, 255],
+          scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255],
         border_radius: 26,
         padding: [20, 20, 20, 20],
         direction: "column",
@@ -264,9 +265,20 @@ test.each(["light", "dark", null] as const)(
     );
     expect(texts.length).toBeGreaterThan(0);
     for (const text of texts) expect(text.style?.color).toBeUndefined();
+    // That label colour (black or white at 216/255) reads well over either panel:
+    // desk-1 saw 221 on the AppKit sheet's 30 in Dark.
+    const panel = (onlyLayer(runtime.batches[0]).props.style?.background ?? [
+      0, 0, 0, 0,
+    ]) as Rgba;
+    const label = scheme === "dark" ? WHITE_LABEL : BLACK_LABEL;
+    expect(contrast(over(label, panel), panel)).toBeGreaterThan(7);
     expect(runtime.errors).toEqual([]);
   },
 );
+
+const WHITE_LABEL = [255, 255, 255, 216] as const;
+
+const BLACK_LABEL = [0, 0, 0, 216] as const;
 
 test("caller style overrides defaults and aria-label wins", () => {
   const runtime = realm();
@@ -421,7 +433,7 @@ test("appearance changes patch the panel background without reopening it", () =>
       props: {
         style: {
           set: {
-            background: [43, 43, 43, 255],
+            background: [30, 30, 30, 255],
             border_radius: 26,
             padding: [20, 20, 20, 20],
             direction: "column",

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { type Creation, createdViews } from "./batch-styles.test-helper.js";
+import { contrast, over } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
@@ -192,16 +193,25 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
 });
 
 // v51 text with no colour is near-white in Dark, so the default panel follows the
-// appearance: white in Light, NSPopover's material over the Dark window (36) in Dark,
-// lighter than a field's opaque 30 bezel fill; an app's own panel colour is kept in both.
-// The border is the separator grey of each appearance: #c6c6c8 in Light, white at 25/255
-// in Dark, as Menu and Picker draw it.
+// appearance: white in Light, and in Dark a real NSPopover's panel over the 30 window as
+// desk-1 measured it on screen (25), darker than a field's opaque 30 bezel fill; an
+// app's own panel colour is kept in both. The border is #c6c6c8 in Light and, in Dark,
+// the NSPopover's 1 pt inner rim (87), the same as Menu's.
+const DARK_PANEL = [25, 25, 25, 255] as const;
+
+test("the Dark panel keeps unset text at least 4.5:1 and differs from a field", () => {
+  // NSColor.labelColor in Dark, which unset text draws in.
+  const label = [255, 255, 255, 216] as const;
+  expect(contrast(over(label, DARK_PANEL), DARK_PANEL)).toBeGreaterThan(4.5);
+  // NSTextField's opaque Dark bezel fill.
+  expect(DARK_PANEL).not.toEqual([30, 30, 30, 255]);
+});
+
 test.each(["light", "dark", null] as const)(
   "the default panel follows the %s appearance and an app background wins",
   (scheme) => {
-    const panel = scheme === "dark" ? [36, 36, 36, 255] : [255, 255, 255, 255];
-    const border =
-      scheme === "dark" ? [255, 255, 255, 25] : [198, 198, 200, 255];
+    const panel = scheme === "dark" ? DARK_PANEL : [255, 255, 255, 255];
+    const border = scheme === "dark" ? [87, 87, 87, 255] : [198, 198, 200, 255];
     const runtime = realm(script, scheme);
     runtime.page({ visible: true, accessibilityLabel: "Rename" });
     expect(onlyLayer(runtime.batches[0]).props.style).toEqual({

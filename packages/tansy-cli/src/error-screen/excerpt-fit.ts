@@ -5,8 +5,15 @@ import { LAYOUT } from "./layout.js";
 // that runs this has no `Intl`, and only what it has of regular expressions: what is marked
 // comes from the CLI.
 
-/** More than the widest digit has in bold. */
-const DIGIT_WIDTH = 8.5;
+/**
+ * More than one advance of the monospaced font at `LAYOUT.codeFontSize`: SF Mono's is
+ * 7.418 points at 12 in every weight (CoreText, macOS 26.5), so it is every ASCII
+ * character's width, digits in bold included.
+ */
+const ADVANCE = 7.5;
+
+/** What a character the monospaced font has no glyph for counts as: an emoji, 17 points. */
+const FALLBACK = 17;
 
 /**
  * How many points of a source line are in view in a window of `windowWidth` points, beside
@@ -17,7 +24,7 @@ export function sourceWidth(windowWidth: number, digits: number): number {
   return (
     windowWidth -
     2 * (contentPadding + excerptPadding) -
-    digits * DIGIT_WIDTH -
+    digits * ADVANCE -
     numberGap
   );
 }
@@ -64,9 +71,9 @@ function indentationOf(line: string): number {
 }
 
 /**
- * At least how wide `text` is in the system font at `LAYOUT.codeFontSize`, in points: each
- * character counts as the widest of its kind with any kerning after it. Of those that are not
- * ASCII that is an emoji; a few scripts have wider ones.
+ * At least how wide `text` is in the monospaced font at `LAYOUT.codeFontSize`, in points:
+ * an ASCII character is one advance, and any other counts as an emoji, the widest a
+ * fallback font draws (a few scripts have wider ones).
  */
 export function widthOf(text: string): number {
   let width = 0;
@@ -75,11 +82,7 @@ export function widthOf(text: string): number {
 }
 
 function characterWidth(character: string): number {
-  if (character < " " || character > "~") return 17;
-  if (/[ !'(),./:;I[\\\]fijlrt{|}]/.test(character)) return 5;
-  if (/[%@MWmw]/.test(character)) return 12;
-  const isUpperCase = character >= "A" && character <= "Z";
-  return isUpperCase || character === "&" ? 9.5 : 8;
+  return character < " " || character > "~" ? FALLBACK : ADVANCE;
 }
 
 /** The longest end of `text` that is at most `width` points wide. */

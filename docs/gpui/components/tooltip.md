@@ -58,10 +58,10 @@ Replacing or clearing the deadline drops the old task. Headless `advance_clock(m
 | Property   | Light                                      | Dark                  |
 | ---------- | ------------------------------------------ | --------------------- |
 | Text ink   | HSL lightness 0.1                          | white at 216/255      |
-| Background | HSL lightness 0.97 (97% white)             | grey 39               |
-| Border     | 1 pt, HSL lightness 0.75                   | 1 pt, white at 25/255 |
-| Font       | 12 pt, default family                      | same                  |
-| Padding    | 4 pt vertical, 8 pt horizontal             | same                  |
+| Background | grey 233                                   | grey 39               |
+| Border     | 1 pt, HSL lightness 0.75 (191)             | 1 pt, white at 25/255 |
+| Font       | 11 pt, default family                      | same                  |
+| Padding    | 3 pt vertical, 8 pt horizontal             | same                  |
 | Radius     | 4 pt, no shadow                            | same                  |
 | Wrap width | 300 pt                                     | same                  |
 | Rows       | at most 20, hard and wrapped lines counted | same                  |
@@ -79,9 +79,20 @@ The Dark values come from an offscreen probe (DARK-1): an `NSVisualEffectView` o
 30, draws 39 (the same probe reads the `.popover` material as Popover's 36, and 27 over
 black). The probe draws no border, so the border is `NSColor.separatorColor` in Dark,
 white at 25/255, the package's Dark separator. The ink is `toolTipTextColor` under
-`darkAqua`, white at 216/255, which equals the Dark `labelColor`. The Light column is
-the shipped box, kept as it was; the same probe draws the Light material as 233 over a
-white window, against the box's 247. Size is the shaped text plus padding, rounded up
+`darkAqua`, white at 216/255, which equals the Dark `labelColor`.
+
+The Light fill, the font and the size come from a real NSToolTip captured on screen
+beside Tansy's (desk-1, macOS 26.5, 2x). Its Light fill is an opaque 233, also in a
+capture of the tooltip window alone (the offscreen probe drew the same 233), and its rim
+is 191, as Tansy's. Its font is `NSFont.toolTipsFont(ofSize: 0)`, 11 pt (a headless
+probe), and its box for "Tooltip text Hamburgefonstiv" is 165×19 pt, rim included, where
+Tansy's 12 pt box was 180×23. At 11 pt with 3 pt vertical padding a one-line box is
+19 pt tall (a 13 pt line on whole device pixels at 1x and 2x). Not changed, and
+recorded: the Light text ink (AppKit's thin 11 pt glyphs read 70 against Tansy's 26), the
+Light rim's outer 217 pixel, and the Dark rim (AppKit: a 15 outer line and a 71 inner
+highlight, against Tansy's 60 over 39), since one 1 pt line cannot draw two tones. The
+Dark fill matches within one level (AppKit 38 over the 30 window). Size is the shaped
+text plus padding, rounded up
 to device pixels and clamped to the window; text that still overflows is clipped to the
 box.
 

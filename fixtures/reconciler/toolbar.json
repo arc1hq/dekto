@@ -185,7 +185,7 @@
                 "border_width": 2,
                 "border_color": [0, 0, 0, 0],
                 "background": [0, 0, 0, 0],
-                "opacity": 0.5,
+                "opacity": 0.2917,
                 "padding": [0, 8, 0, 8]
               }
             },

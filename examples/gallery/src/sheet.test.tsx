@@ -325,7 +325,7 @@ test("Show alert… opens the native alert over the open sheet", async () => {
 
 test.each([
   ["light", [255, 255, 255, 255], [29, 27, 22, 255]],
-  ["dark", [43, 43, 43, 255], [241, 243, 245, 255]],
+  ["dark", [30, 30, 30, 255], [241, 243, 245, 255]],
 ] as const)(
   "the %s sheet heading contrasts with the panel",
   (scheme, panel, ink) => {

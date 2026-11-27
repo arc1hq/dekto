@@ -52,4 +52,30 @@ export enum AppKitColor {
 
   /** The Light text-field bezel line as ComboBox measured it on screen (CUA-3): 243. */
   BEZEL_LINE_LIGHT = "#f3f3f3",
+
+  /**
+   * RGB 25: a real NSMenu's and NSPopover's Dark panel over the 30 window, as desk-1
+   * measured them on screen beside AppKit (macOS 26.5, 2x). Both are vibrant materials;
+   * this is their value over the Dark window colour.
+   */
+  POPUP_PANEL_DARK = "#191919",
+
+  /**
+   * RGB 87: the 1 pt inner rim of that NSMenu and NSPopover in Dark (desk-1: device
+   * pixels 91 and 83 inside a 1 px outer line of 4). Opaque, so it reads the same over
+   * any panel fill.
+   */
+  POPUP_RIM_DARK = "#575757",
+}
+
+/** Internal: opacities that more than one component applies for the same AppKit role. */
+export enum AppKitOpacity {
+  /**
+   * A disabled control's opacity: `NSColor.disabledControlTextColor` (black or white at
+   * 63/255 under aqua and darkAqua, a headless NSColor probe on macOS 26.5) over
+   * `labelColor` (216/255), 63/216. Text in the unset label ink then draws exactly in
+   * the disabled ink, 192 on white as desk-1 measured AppKit's, and 86 on the 30 Dark
+   * window.
+   */
+  DISABLED = 0.2917,
 }

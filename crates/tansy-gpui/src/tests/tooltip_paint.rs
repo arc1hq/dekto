@@ -216,6 +216,16 @@ fn box_sits_bottom_start_below_the_frozen_pointer_point() -> TestResult {
 }
 
 #[test]
+fn a_one_line_box_is_as_tall_as_appkits_11_point_tooltip() -> TestResult {
+    // desk-1 measured a real NSToolTip 19 pt tall, rim included; its font,
+    // `NSFont.toolTipsFont(ofSize: 0)`, is 11 pt.
+    assert_eq!(super::FONT_SIZE, px(11.0));
+    let (mut cx, _) = shown_at("Bold (⌘B)", 200.0, 100.0, 10.0, 10.0)?;
+    assert_eq!(tooltip_box(&mut cx)?.size.height, px(19.0));
+    Ok(())
+}
+
+#[test]
 fn box_flips_above_near_the_bottom_edge_and_snaps_at_the_right_edge() -> TestResult {
     let (mut cx, _) = shown_at("near the bottom", 640.0, 480.0, 10.0, 470.0)?;
     let flipped = tooltip_box(&mut cx)?;
@@ -259,7 +269,7 @@ fn placement_arithmetic_rounds_to_device_pixels_and_survives_degenerate_windows(
     let text = size(px(50.3), px(14.0));
     let placed = layout_box(text, point(px(10.3), px(20.2)), window, 2.0);
     assert_eq!(placed.origin, point(px(10.5), px(38.0)));
-    assert_eq!(placed.size, size(px(66.5), px(22.0)));
+    assert_eq!(placed.size, size(px(66.5), px(20.0)));
     for empty in [
         Bounds::default(),
         Bounds {
@@ -710,15 +720,16 @@ fn bits(levels: [f32; 4]) -> [u32; 4] {
 }
 
 #[test]
-fn the_palette_follows_the_window_appearance_and_light_keeps_its_colours() {
+fn the_palette_follows_the_window_appearance_and_light_takes_the_appkit_fill() {
     assert_eq!(Palette::of(WindowAppearance::Light), Palette::Light);
     assert_eq!(Palette::of(WindowAppearance::VibrantLight), Palette::Light);
     assert_eq!(Palette::of(WindowAppearance::Dark), Palette::Dark);
     assert_eq!(Palette::of(WindowAppearance::VibrantDark), Palette::Dark);
-    // Light is the shipped box, unchanged.
+    // Light: AppKit's NSToolTip fill as desk-1 measured it on screen (233) and its 191
+    // rim; the ink is the shipped one.
     let light = Palette::Light.colors();
-    assert_eq!(light.background, gpui::hsla(0.0, 0.0, 0.97, 1.0));
-    assert_eq!(light.border, gpui::hsla(0.0, 0.0, 0.75, 1.0));
+    assert_eq!(levels(light.background), bits([233.0, 233.0, 233.0, 255.0]));
+    assert_eq!(levels(light.border), bits([191.0, 191.0, 191.0, 255.0]));
     assert_eq!(light.text, gpui::hsla(0.0, 0.0, 0.1, 1.0));
     // Dark: the `.toolTip` material over the Dark window colour, the Dark separator and
     // the Dark label ink.

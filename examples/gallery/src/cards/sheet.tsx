@@ -27,7 +27,7 @@ function RenameSheetBody(props: {
   const styles = useStyles();
   const [size, setSize] = useState<string | number>("Medium");
   const [alertResult, setAlertResult] = useState("none");
-  // Sheet's default panel is #2b2b2b in Dark, so this content keeps its own inks
+  // Sheet's default panel is #1e1e1e in Dark, so this content keeps its own inks
   // rather than the gallery's pinned black (./ink.tsx).
   const dark = useColorScheme() === "dark";
   const ink = { color: dark ? "#f1f3f5" : "#1d1b16" };

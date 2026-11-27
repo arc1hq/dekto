@@ -286,7 +286,7 @@ test("a disabled Checkbox has no press or focus and declares disabled", () => {
       id: row,
       props: {
         style: {
-          set: expect.objectContaining({ opacity: 0.5, cursor: "default" }),
+          set: expect.objectContaining({ opacity: 0.2917, cursor: "default" }),
         },
         focus_style: "reset",
         press: { set: false },
@@ -441,7 +441,7 @@ test("a disabled Switch has no press or focus and declares disabled", () => {
   const nodes = created(runtime.batches[0]);
   const props = nodes.get(find(runtime.batches[0], role("switch")));
   expect(props).toMatchObject({
-    style: { opacity: 0.5 },
+    style: { opacity: 0.2917 },
     accessibility: { state: { checked: true, disabled: true } },
   });
   expect(props).not.toHaveProperty("press");

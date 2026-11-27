@@ -179,6 +179,8 @@ test("disabled headers have no press or focus and reject stale activation", () =
   });
   expect(header(runtime).props).toMatchObject({
     accessibility: { state: { disabled: true, expanded: false } },
+    // AppKit's disabled control ink for the unset label title (look-1).
+    style: { opacity: 0.2917 },
   });
   expect(header(runtime).props.press).not.toBe(true);
   expect(header(runtime).props.focusable).not.toBe(true);

@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
   type StyleInput,
@@ -66,7 +66,7 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  disabled: { opacity: 0.5, cursor: "default" },
+  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
   text: { color: "#222222" },
   darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },

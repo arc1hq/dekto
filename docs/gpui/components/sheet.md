@@ -38,7 +38,10 @@ point for style transitions and ActivityIndicator ([appearance](appearance.md)).
 
 ## Layout and placement
 
-The sheet layer View is the panel. `layout::sheet_style` takes it out of the root's
+The sheet layer View is the panel. Its default fill (`packages/tansy/src/sheet.ts`) is
+white in Light and `#1e1e1e` (30) in Dark: desk-1 captured an AppKit sheet on screen in
+Dark over a 30 window (macOS 26.5, 2x) at 30, where Tansy's had been 43. Unset text draws
+in the label ink, 221 on it, about 12:1. `layout::sheet_style` takes it out of the root's
 flex flow like a popover (absolute, auto insets, zero margin, no grow or shrink, auto
 basis, no `align_self`) and caps the maximum size to the window minus `SHEET_MARGIN`
 (20 points) on every side. A declared width, height and minimum are honoured; a

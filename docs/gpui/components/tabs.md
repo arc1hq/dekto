@@ -31,14 +31,14 @@ SegmentedControl (`packages/tansy/src/segmented-control.ts`) takes its inks from
 `controlAccentColor`, `#007AFF`) fills the selected segment and draws the focus ring in
 both.
 
-| Part                                        | Light       | Dark             |
-| ------------------------------------------- | ----------- | ---------------- |
-| Track                                       | `#e5e5ea`   | white at 20/255  |
-| Separator, 1 pt, hidden beside the selected | `#c6c6c8`   | white at 25/255  |
-| Unselected label                            | `#222222`   | white at 216/255 |
-| Selected fill                               | `tintColor` | same             |
-| Selected label                              | white       | same             |
-| Disabled segment                            | opacity 0.5 | same             |
+| Part                                        | Light          | Dark             |
+| ------------------------------------------- | -------------- | ---------------- |
+| Track                                       | `#e5e5ea`      | white at 20/255  |
+| Separator, 1 pt, hidden beside the selected | `#c6c6c8`      | white at 25/255  |
+| Unselected label                            | `#222222`      | white at 216/255 |
+| Selected fill                               | `tintColor`    | same             |
+| Selected label                              | white          | same             |
+| Disabled segment                            | opacity 0.2917 | same             |
 
 The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 (`.selectOne`, `.automatic` style, `fillEqually`, three segments, the first selected)
@@ -60,7 +60,8 @@ put on screen.
 
 Two AppKit states are not followed, in either appearance. A disabled control fades the
 selected fill to 123/255 and the unselected label to 78/255 (81 in Light) and leaves the
-track and separators; Tansy keeps opacity 0.5 on a disabled segment. In a window that is
+track and separators; Tansy fades a disabled segment by the shared disabled opacity,
+0.2917 ([appearance](appearance.md#disabled-controls)). In a window that is
 not key, AppKit draws the selected segment as label ink at 50/255 with a label-ink label;
 Tansy draws the key look. Not checked on screen: the Dark control beside a real
 NSSegmentedControl.

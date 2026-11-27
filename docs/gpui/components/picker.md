@@ -97,15 +97,15 @@ The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in b
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
 wide, value and chevron 8 pt apart.
 
-| Part         | Light         | Dark                                               |
-| ------------ | ------------- | -------------------------------------------------- |
-| Face         | `#ffffff`     | white at 20/255 (`#ffffff14`): 47 on the 30 window |
-| Border       | `#c6c6c8`     | white at 25/255 (`separatorColor`)                 |
-| Focus border | `#007aff`     | `#007aff` (`controlAccentColor`)                   |
-| Value text   | `#000000`     | white at 216/255 (`labelColor`)                    |
-| Placeholder  | `#808080`     | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron      | black, opaque | white at 216/255                                   |
-| Disabled     | opacity 0.5   | opacity 0.5                                        |
+| Part         | Light          | Dark                                               |
+| ------------ | -------------- | -------------------------------------------------- |
+| Face         | `#ffffff`      | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Border       | `#c6c6c8`      | white at 25/255 (`separatorColor`)                 |
+| Focus border | `#007aff`      | `#007aff` (`controlAccentColor`)                   |
+| Value text   | `#000000`      | white at 216/255 (`labelColor`)                    |
+| Placeholder  | `#808080`      | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron      | black, opaque  | white at 216/255                                   |
+| Disabled     | opacity 0.2917 | opacity 0.2917                                     |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
 a child View. Dark is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw

@@ -170,10 +170,12 @@ screen:
 The screen is a React app of the command's own, built on the `tansy` and the `react` that the
 app's entry resolves. If it cannot be built, because the app has no `tansy`, that is said once
 and errors are in the terminal only. It shows less than the terminal, which has everything;
-control characters and lone surrogates are shown as U+FFFD and tabs as four blanks. Tansy has
-no monospaced font, so its code is proportional. The marked place is underlined and in view
-in any window: if it does not fit, the lines lose the indentation they share, and then its own
-line is cut at the start, with "…".
+control characters and lone surrogates are shown as U+FFFD and tabs as four blanks. Its code
+and line numbers are monospaced (`fontFamily: "monospace"`, SF Mono on macOS), so columns line
+up and the underline sits under the characters it marks. The marked place is underlined and in
+view in any window: if it does not fit, the lines lose the indentation they share, and then its
+own line is cut at the start, with "…". The cut assumes 7.5 points for each ASCII character
+(SF Mono's advance at 12 points is 7.418) and 17 for any other.
 
 ## Processes and threads
 

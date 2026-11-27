@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
 import type { Chevron } from "./protocol.js";
@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
   },
   // NSColor.controlAccentColor is the same in both appearances.
   focus: { borderColor: AppKitColor.ACCENT },
-  disabled: { opacity: 0.5, cursor: "default" },
+  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
   // The Light face keeps the black that was the Text default before v51. Dark takes
   // NSColor.labelColor (white at 216/255: 223 on the 47 face, AppKit's ink) as an
   // explicit colour, so the face, text and chevron flip in one batch.

@@ -5,7 +5,7 @@ import {
   useContext,
 } from "react";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
+import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { Image, type ImageProps, Pressable, Text, View } from "./renderer.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 import { useTitlebar } from "./titlebar.js";
@@ -138,7 +138,7 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         borderWidth: 2,
         borderColor: "transparent",
         backgroundColor: props.selected ? background : "transparent",
-        opacity: disabled ? 0.5 : 1,
+        opacity: disabled ? AppKitOpacity.DISABLED : 1,
       },
     },
     props.icon &&

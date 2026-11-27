@@ -10,33 +10,26 @@ import type { MappedError } from "./mapped-error.js";
 import { screenData } from "./screen-data.js";
 
 /**
- * How far each character from U+0020 to U+007E moves the next at most, kerning included, in
- * the system font at 12 points: measured with CoreText on macOS 26.5, rounded up.
+ * How far each character moves the next, kerning included, in the monospaced font (SF Mono)
+ * at 12 points: measured with CoreText on macOS 26.5, rounded up. Every ASCII character
+ * moves it as far, 7.418 points, in every weight.
  */
-const ASCII_ADVANCES = `
-  3.38 3.74 5.74 7.56 7.56 11.11 8.54 3.57 4.94 4.59 5.67 7.56 4.04 5.67 4.04 3.84
-  7.92 5.57 7.25 7.70 7.73 7.60 7.82 7.07 7.84 8.00 3.63 3.63 7.56 7.56 7.56 6.16
-  11.02 8.09 7.89 8.77 8.72 7.39 6.99 8.96 9.15 3.45 6.70 7.91 6.82 10.73 9.15 9.26
-  7.92 9.26 8.14 7.65 7.84 9.09 8.33 11.85 8.27 8.04 7.94 4.94 4.13 4.59 7.56 7.94
-  6.00 6.63 7.38 6.95 7.38 6.86 4.52 7.67 7.07 2.97 2.96 6.52 3.04 10.45 7.01 7.09
-  7.33 7.67 4.93 6.29 4.36 7.18 6.51 9.30 6.53 6.52 6.47 4.94 3.11 4.59 7.56`;
+const ASCII_ADVANCE = 7.42;
 
 /** The same for some others, up to the widest anybody is likely to write. */
 const ADVANCES = new Map([
-  ...ASCII_ADVANCES.trim()
-    .split(/\s+/)
-    .map((advance, index): [string, number] => [
-      String.fromCharCode(0x20 + index),
-      Number(advance),
-    ]),
-  ["é", 6.86],
-  ["…", 9.66],
-  ["—", 10.49],
+  ...Array.from({ length: 95 }, (_, index): [string, number] => [
+    String.fromCharCode(0x20 + index),
+    ASCII_ADVANCE,
+  ]),
+  ["é", 7.42],
+  ["…", 7.42],
+  ["—", 7.42],
   ["日", 11.92],
-  ["Ж", 12.25],
-  ["\uFFFD", 12.41],
-  ["Œ", 13.63],
-  ["Ǆ", 16.66],
+  ["Ж", 7.42],
+  ["\uFFFD", 7.23],
+  ["Œ", 7.42],
+  ["Ǆ", 7.42],
   ["😀", 17],
 ]);
 
@@ -98,8 +91,8 @@ const WINDOWS = [0, 60, 200, 320, 400, 640, 1000, 1800];
 
 describe("the width that is assumed", () => {
   test("is what the window leaves beside the numbers", () => {
-    expect(sourceWidth(400, 2)).toBe(400 - 2 * 16 - 2 * 10 - 2 * 8.5 - 10);
-    expect(sourceWidth(400, 5)).toBe(sourceWidth(400, 2) - 3 * 8.5);
+    expect(sourceWidth(400, 2)).toBe(400 - 2 * 16 - 2 * 10 - 2 * 7.5 - 10);
+    expect(sourceWidth(400, 5)).toBe(sourceWidth(400, 2) - 3 * 7.5);
     expect(sourceWidth(1000, 2)).toBe(sourceWidth(400, 2) + 600);
   });
 
@@ -115,7 +108,7 @@ describe("the width that is assumed", () => {
   test("of code is not much more than what it is drawn with", () => {
     const code =
       "const total = orders.reduce((sum, order) => sum + order.lines.length, 0);";
-    expect(widthOf(code) / drawnWidth(code)).toBeLessThan(1.3);
+    expect(widthOf(code) / drawnWidth(code)).toBeLessThan(1.02);
   });
 });
 
@@ -144,20 +137,20 @@ describe("the place is in view in a window of", () => {
 
   test("any size, with a mark of its own at the end of the line", () => {
     const source = `${"m".repeat(10)}«`;
-    expect(fit(source, windowFor(124))).toMatchObject({
+    expect(fit(source, windowFor(79))).toMatchObject({
       before: "m".repeat(10),
     });
-    expect(fit(source, windowFor(123)).before).toMatch(/^…m+$/);
+    expect(fit(source, windowFor(78)).before).toMatch(/^…m+$/);
   });
 
   test("any size, beside the longest of the numbers", () => {
     const at = (firstLine: number) => {
-      const lines = excerpt([`${"W".repeat(25)}«;`, "x"], ";").map(
+      const lines = excerpt([`${"W".repeat(41)}«;`, "x"], ";").map(
         (line, index) => ({ ...line, number: `${firstLine + index}` }),
       );
       return fitExcerpt(lines, 400)[0]?.text;
     };
-    expect(at(998)).toBe(`${"W".repeat(25)};`);
+    expect(at(998)).toBe(`${"W".repeat(41)};`);
     expect(at(999)).toMatch(/^…W+;$/);
   });
 
@@ -176,7 +169,7 @@ describe("nothing is cut", () => {
     const before = `    ${"x".repeat(30)} `;
     const others = [`    ${"y".repeat(200)}`, ""];
     const after = " ".repeat(200);
-    const fits = 5 * 5 + 30 * 8 + 12;
+    const fits = 36 * 7.5;
     const at = (width: number) =>
       fit(`${before}«W${after}`, windowFor(width), { marked: "W", others });
     expect(at(fits)).toEqual({ before, after, others });
@@ -239,12 +232,12 @@ describe("nothing is cut", () => {
   test("but the start of the place's line in 400 points", () => {
     expect(seenIn("syntax", 400).shown).toEqual([
       "function App() {",
-      "…((sum, order) => sum + order.lines.length, 0;",
+      "…, order) => sum + order.lines.length, 0;",
       "  return <Text>{total}</Text>;",
     ]);
     expect(seenIn("render", 400).shown).toEqual([
       "function Total({ order }: { order: Order | undefined }) {",
-      '… fit?"; const sum = order.lines.reduce((all, line) => all + line.amount, 0);',
+      '…fit?"; const sum = order.lines.reduce((all, line) => all + line.amount, 0);',
       `  return <Text>{\`\${label} \${sum}\`}</Text>;`,
     ]);
   });
@@ -266,8 +259,8 @@ describe("the indentation the lines have in common", () => {
     const source = `${" ".repeat(60)}${"m".repeat(10)}«`;
     const at = (width: number) =>
       fit(source, windowFor(width), { others }).before;
-    expect(at(124)).toBe("m".repeat(10));
-    expect(at(123)).toMatch(/^…m+$/);
+    expect(at(79)).toBe("m".repeat(10));
+    expect(at(78)).toMatch(/^…m+$/);
   });
 
   test("stays if the place is in view with it", () => {
@@ -313,17 +306,16 @@ describe("the start of the place's line", () => {
     // Beside the sign, which counts as an emoji.
     const before = (after: string) =>
       fit(`${"a".repeat(100)}«${after}`, windowFor(200)).before;
-    const sign = (length: number) => `…${"a".repeat(Math.floor(length / 8))}`;
+    const sign = (length: number) => `…${"a".repeat(Math.floor(length / 7.5))}`;
     expect(before(" b".repeat(100))).toBe(sign(100 - 17));
-    expect(before("; c")).toBe(sign(200 - 18 - 17));
+    expect(before("; c")).toBe(sign(200 - 3 * 7.5 - 17));
     expect(before("")).toBe(sign(200 - 4 - 17));
     // Exactly, and by the characters next to the place.
-    const { before: mixed } = fit(
-      `${"W".repeat(50)}${"l".repeat(9)}«`,
-      windowFor(90),
-    );
-    expect(90 - 4 - 17).toBe(2 * 12 + 9 * 5);
-    expect(mixed).toBe(`…WW${"l".repeat(9)}`);
+    const mixed = (window: number) =>
+      fit(`${"W".repeat(50)}${"l".repeat(7)}«`, windowFor(window)).before;
+    expect(88.5 - 4 - 17).toBe(9 * 7.5);
+    expect(mixed(88.5)).toBe(`…WW${"l".repeat(7)}`);
+    expect(mixed(88.4)).toBe(`…W${"l".repeat(7)}`);
   });
 
   test("is cut once, and none of the other lines is", () => {
@@ -339,7 +331,7 @@ describe("the start of the place's line", () => {
   test("is never cut inside a character", () => {
     const source = `${"x".repeat(40)}${"😀".repeat(40)}«;`;
     const { before } = fit(source, 374.5, { marked: ";" });
-    expect(sourceWidth(374.5, 2)).toBe(295.5);
+    expect(sourceWidth(374.5, 2)).toBe(297.5);
     expect(before).toBe(`…${"😀".repeat(16)}`);
   });
 });

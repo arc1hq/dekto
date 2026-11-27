@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { created, currentStyles } from "./batch-styles.test-helper.js";
+import { over } from "./contrast.test-helper.js";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -284,3 +285,36 @@ test("ProgressBar canonicalizes -0 before anything reaches the wire", () => {
   expect(Object.is(runtime.progressNow(-0), 0)).toBe(true);
   expect(runtime.errors).toEqual([]);
 });
+
+// AppKit's disabled control ink, `NSColor.disabledControlTextColor`, is black or white
+// at 63/255 under aqua and darkAqua (a headless NSColor probe, macOS 26.5); desk-1
+// measured disabled AppKit text at 191 and 192 on white. A disabled toggle fades its
+// row, so its label, drawn in the unset label ink (216/255), lands on that ink.
+test.each([
+  ["light", [0, 0, 0, 216], [255, 255, 255, 255], 192],
+  ["dark", [255, 255, 255, 216], [30, 30, 30, 255], 86],
+] as const)(
+  "a disabled %s toggle's unset label draws in AppKit's disabled control ink",
+  (scheme, label, window, ink) => {
+    const runtime = realm(scheme);
+    const disabled = { disabled: true };
+    runtime.panel({
+      checkbox: disabled,
+      switch: disabled,
+      radio: { enabled: false },
+    });
+    const styles = currentStyles(runtime.batches);
+    const [panel] = childrenOf(runtime.batches).get(0) ?? [];
+    const rows = childrenOf(runtime.batches).get(panel ?? -1) ?? [];
+    const radios = childrenOf(runtime.batches).get(rows[6] ?? -1) ?? [];
+    const toggles = [...rows.slice(0, 5), ...radios];
+    expect(toggles).toHaveLength(7);
+    for (const row of toggles) {
+      const opacity = styles.get(row)?.opacity;
+      expect(opacity).toBe(0.2917);
+      const drawn = over(label, window, opacity);
+      expect(drawn.slice(0, 3).map(Math.round)).toEqual([ink, ink, ink]);
+    }
+    expect(runtime.errors).toEqual([]);
+  },
+);
