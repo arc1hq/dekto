@@ -3,10 +3,11 @@
 //! affect.
 //!
 //! The protocol's merge is `style`, then `inactive_style` while the window is not key
-//! (v53), `focus_style` while focused, `hover_style` while hovered, `pressed_style`
-//! while pressed, `selected_style` while the nearest list row is selected in an
-//! emphasized list and `drop_style` while the node is the resolved target of a file
-//! drag, each set field overriding the one before.
+//! (v53), `focus_style` while the node is the focus target of a key window and is
+//! focus-visible or a text field (the renderer's `shows_ring_on`), `hover_style` while
+//! hovered, `pressed_style` while pressed, `selected_style` while the nearest list row
+//! is selected in an emphasized list and `drop_style` while the node is the resolved
+//! target of a file drag, each set field overriding the one before.
 use std::borrow::Cow;
 use tansy_core::{Cursor, Props, Style};
 

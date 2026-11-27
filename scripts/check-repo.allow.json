@@ -3,7 +3,7 @@
     "crates/tansy-core/src/protocol.rs": 2344,
     "crates/tansy-gpui/src/application.rs": 2041,
     "crates/tansy-gpui/src/retained/date_field.rs": 2017,
-    "crates/tansy-gpui/src/retained/input.rs": 3091,
+    "crates/tansy-gpui/src/retained/input.rs": 2954,
     "crates/tansy-gpui/src/retained/list.rs": 6001,
     "crates/tansy-gpui/src/retained/list_anchor/tests.rs": 2728,
     "crates/tansy-gpui/src/retained/list_logical.rs": 2418,
@@ -31,7 +31,7 @@
   ],
   "layoutPending": [],
   "gpuiTestHooks": {
-    "cfgTest": 307,
+    "cfgTest": 295,
     "testCount": 73
   }
 }

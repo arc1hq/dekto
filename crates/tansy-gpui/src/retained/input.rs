@@ -182,33 +182,6 @@ fn live_offset(scroll: Option<&super::scroll::ScrollState>) -> Pixels {
     scroll.map_or(Pixels::ZERO, |scroll| px(scroll.drawing_offset().y))
 }
 
-/// What the last paint drew, for tests.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-pub(crate) struct PaintedInput {
-    pub(crate) text: SharedString,
-    pub(crate) placeholder: bool,
-    pub(crate) color: Hsla,
-    pub(crate) clip: Bounds<Pixels>,
-    pub(crate) origin: Point<Pixels>,
-    pub(crate) selection: Option<Bounds<Pixels>>,
-    /// The colour the selection quad was filled with, opacity applied.
-    pub(crate) selection_color: Hsla,
-    pub(crate) caret: Option<Bounds<Pixels>>,
-    pub(crate) underline: Option<Bounds<Pixels>>,
-    pub(crate) scroll: Pixels,
-    pub(crate) line: std::sync::Arc<gpui::LineLayout>,
-}
-
-/// A multiline input's selection quads, their fill and its caret, for tests.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-pub(crate) struct PaintedMultiline {
-    pub(crate) selection: Vec<Bounds<Pixels>>,
-    pub(crate) fill: Hsla,
-    pub(crate) caret: Option<Bounds<Pixels>>,
-}
-
 /// Only the focused input compares this key after paint; frame numbers and mark
 /// decoration do not affect the coordinates the platform queries.
 #[derive(PartialEq)]
@@ -241,7 +214,7 @@ pub(super) struct InputState {
     scroll_key: Option<ScrollKey>,
     placement: Option<Placement>,
     #[cfg(test)]
-    pub(super) painted: Option<PaintedInput>,
+    pub(super) painted: Option<debug_tests::PaintedInput>,
 }
 
 impl InputState {
@@ -531,20 +504,6 @@ impl InputState {
         nearest_grapheme(&shaped.line, text, local)
     }
 
-    /// Window x of the caret before UTF-16 offset `offset`. Test-only: tests probe the
-    /// painted line geometry through it; no production path asks for a bare caret x.
-    #[cfg(test)]
-    pub(super) fn x_for_utf16(
-        &self,
-        edit: &EditState,
-        frame: u64,
-        offset: Utf16Offset,
-    ) -> Option<Pixels> {
-        let (placement, shaped) = self.current(edit, frame)?;
-        let bytes = editing::utf16_to_utf8(edit.text(), offset);
-        Some(Self::x_for_byte(placement, shaped, bytes.0))
-    }
-
     /// The UTF-16 offset of the grapheme boundary closest to window x `x`.
     pub(super) fn utf16_for_x(
         &self,
@@ -635,15 +594,6 @@ impl InputState {
             edit.text(),
             editing::grapheme_range(edit.text(), live).start,
         ))
-    }
-
-    /// The caret bar at the selection head in window coordinates. `None` when the
-    /// latest frame did not paint the current text. Test-only: tests observe the
-    /// painted caret through it; IME placement goes through the range bounds instead.
-    #[cfg(test)]
-    pub(super) fn caret_bounds(&self, edit: &EditState, frame: u64) -> Option<Bounds<Pixels>> {
-        let (placement, shaped) = self.current(edit, frame)?;
-        Some(Self::caret_rect(placement, shaped, edit.selection().head.0))
     }
 
     /// `AppKit` must refresh after layout or caret movement changes the painted geometry.
@@ -796,7 +746,7 @@ impl InputState {
         }
         #[cfg(test)]
         {
-            self.painted = Some(PaintedInput {
+            self.painted = Some(debug_tests::PaintedInput {
                 text: shaped.line.text.clone(),
                 placeholder: shaped.placeholder,
                 color: shaped.color,
@@ -836,16 +786,6 @@ impl PreviewRow {
             window,
             cx,
         );
-    }
-
-    /// The row's text, window origin and run colour, for tests.
-    #[cfg(test)]
-    pub(super) fn painted(&self) -> super::debug_tests::PreviewText {
-        super::debug_tests::PreviewText {
-            text: self.line.text.clone(),
-            origin: self.origin,
-            color: self.color,
-        }
     }
 }
 
@@ -1177,19 +1117,6 @@ impl Renderer {
         }
         state.index_for_point(edit, self.frame, point)
     }
-
-    /// `InputState::range_bounds` of input `id` against the latest frame.
-    #[cfg(test)]
-    pub(crate) fn input_range_bounds(
-        &self,
-        tree: &Tree,
-        id: NodeId,
-        range: Range<Utf16Offset>,
-    ) -> Option<Bounds<Pixels>> {
-        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
-        state.range_bounds(tree.edit_state(id)?, self.frame, range)
-    }
-
     /// Queues a `change_text` snapshot of input `id` when it subscribes or is
     /// controlled: a controlled input's JS wrapper needs every revision to compute its
     /// `set_input_state` requests, with or without a user handler. Call after any
@@ -1467,65 +1394,6 @@ impl Renderer {
             self.post_text_change(tree, id, false);
         }
         changed
-    }
-
-    /// Number of post-paint coordinate refreshes requested for this input.
-    #[cfg(test)]
-    pub(crate) fn input_coordinate_invalidations(&self, id: NodeId) -> Option<u64> {
-        Some(
-            self.nodes
-                .get(self.nodes.slot(id)?)
-                .input_ref()?
-                .coordinate_invalidations,
-        )
-    }
-
-    /// What input `id` drew in the latest frame it painted.
-    #[cfg(test)]
-    pub(crate) fn painted_input(&self, id: NodeId) -> Option<PaintedInput> {
-        self.nodes
-            .get(self.nodes.slot(id)?)
-            .input_ref()?
-            .painted
-            .clone()
-    }
-
-    /// What multiline input `id` paints for its selection and caret, from its latest
-    /// recording.
-    #[cfg(test)]
-    pub(crate) fn painted_multiline_selection(&self, id: NodeId) -> Option<PaintedMultiline> {
-        self.nodes
-            .get(self.nodes.slot(id)?)
-            .input_ref()?
-            .multiline
-            .as_ref()?
-            .painted_selection()
-    }
-
-    /// `InputState::x_for_utf16` against the latest frame.
-    #[cfg(test)]
-    pub(crate) fn input_x_for_utf16(
-        &self,
-        tree: &Tree,
-        id: NodeId,
-        offset: usize,
-    ) -> Option<Pixels> {
-        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
-        state.x_for_utf16(tree.edit_state(id)?, self.frame, Utf16Offset(offset))
-    }
-
-    /// `InputState::utf16_for_x` against the latest frame.
-    #[cfg(test)]
-    pub(crate) fn input_utf16_for_x(&self, tree: &Tree, id: NodeId, x: Pixels) -> Option<usize> {
-        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
-        Some(state.utf16_for_x(tree.edit_state(id)?, self.frame, x)?.0)
-    }
-
-    /// `InputState::caret_bounds` against the latest frame.
-    #[cfg(test)]
-    pub(crate) fn input_caret_bounds(&self, tree: &Tree, id: NodeId) -> Option<Bounds<Pixels>> {
-        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
-        state.caret_bounds(tree.edit_state(id)?, self.frame)
     }
 }
 
@@ -2224,7 +2092,10 @@ impl MultilineState {
             let line = self.row_line(edit, head_range.clone(), look, text);
             line.x_for_index(head - head_range.start)
         });
-        #[expect(clippy::cast_precision_loss, reason = "row count, byte-limited, exact")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "page rows, viewport height over line height: exact below 2^24 rows"
+        )]
         let travel = if matches!(motion, Motion::PageUp | Motion::PageDown) {
             step as f32 * line_height
         } else {
@@ -2640,17 +2511,6 @@ impl MultilineState {
         let mut color = frame.selection;
         color.a *= frame.opacity;
         color
-    }
-
-    /// What the latest recording paints for the selection and caret.
-    #[cfg(test)]
-    fn painted_selection(&self) -> Option<PaintedMultiline> {
-        let frame = self.frame.as_ref()?;
-        Some(PaintedMultiline {
-            selection: self.rows.iter().filter_map(|row| row.selection).collect(),
-            fill: Self::selection_fill(frame),
-            caret: self.caret,
-        })
     }
 
     /// All IME rectangles pass through this content-to-window mapping, which applies the
@@ -3089,3 +2949,6 @@ mod multiline_scroll_tests;
 #[cfg(test)]
 #[path = "../tests/multiline_keys.rs"]
 mod multiline_keys_tests;
+
+#[cfg(test)]
+pub(crate) mod debug_tests;

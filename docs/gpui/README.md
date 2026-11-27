@@ -442,8 +442,9 @@ to one line where it sits:
   `TableRegistry`, `TableAccessibility`, `DraggedPanes`, `DateCursor`);
   `retained/list/debug_tests.rs`
   holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
-  `LogicalRowState` and `LogicalWork`. Tests under `src/tests/` import them through
-  the `use crate::retained::{…}` line in `src/tests.rs`.
+  `LogicalRowState` and `LogicalWork`; `retained/input/debug_tests.rs` holds the text
+  input accessors with `PaintedInput` and `PaintedMultiline`. Tests under `src/tests/`
+  import them through the `use crate::retained::{…}` line in `src/tests.rs`.
 
 `pnpm check:repo` ratchets both kinds of hook in the production files (every
 `src/**/*.rs` that the duplicate-test-helper report above does not count as a test

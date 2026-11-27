@@ -80,7 +80,7 @@ pub(crate) use {
     debug_tests::{
         DraggedPanes, PaintOps, PreviewText, RecordedPath, TableAccessibility, TableRegistry,
     },
-    input::{PaintedInput, PaintedMultiline},
+    input::debug_tests::{PaintedInput, PaintedMultiline},
     list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},
     text::TruncationStats,
 };
