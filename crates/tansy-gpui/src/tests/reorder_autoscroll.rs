@@ -8,15 +8,13 @@
 )]
 use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
+use crate::retained::{GapRows, ReorderProbe};
 use gpui::{Pixels, Point};
 use std::time::Duration;
 use tansy_core::{
     ItemExtent, ListAxis, ListConfig, ListExtent, ListRowsRequest, ListRun, ListSplice, Patch,
     PropsPatch, Scroll,
 };
-
-/// The logical rows before and after a drag's gap.
-type GapRows = (Option<u32>, Option<u32>);
 
 // A batch must create IDs in increasing order: containers take the lower ones.
 const OUTER: u64 = 65_536;
@@ -147,7 +145,7 @@ impl Window {
         let start = self.at(30.0)?;
         self.press(start);
         self.drag(start + point(px(0.0), px(4.0)));
-        if !matches!(self.probe(), Some((true, _))) {
+        if !matches!(self.probe(), Some(ReorderProbe { dragging: true, .. })) {
             return Err("the press did not become a drag".into());
         }
         Ok(())
@@ -182,12 +180,12 @@ impl Window {
         });
     }
 
-    fn probe(&mut self) -> Option<(bool, Option<GapRows>)> {
+    fn probe(&mut self) -> Option<ReorderProbe> {
         self.read(|surface| surface.renderer.reorder_probe())
     }
 
     fn gap(&mut self) -> Option<GapRows> {
-        self.probe().and_then(|(_, gap)| gap)
+        self.probe().and_then(|probe| probe.gap)
     }
 
     fn offset(&mut self, node: u64) -> f64 {
@@ -241,7 +239,13 @@ fn a_still_pointer_in_the_band_inside_the_list_scrolls_and_the_gap_follows() -> 
     window.drag(pointer);
     assert!(window.autoscrolling());
     // Content point 85: the upper half of row 4.
-    assert_eq!(window.gap(), Some((Some(3), Some(4))));
+    assert_eq!(
+        window.gap(),
+        Some(GapRows {
+            before: Some(3),
+            after: Some(4)
+        })
+    );
     // The frame the move drew starts the clock and moves nothing.
     assert_eq!(window.offset(LIST), 0.0);
     let mut expected = [
@@ -261,7 +265,14 @@ fn a_still_pointer_in_the_band_inside_the_list_scrolls_and_the_gap_follows() -> 
         );
         // The gap moved with the content under the still pointer, in the same frame.
         let gap = expected.next().ok_or("expected gaps")?;
-        assert_eq!(window.gap(), Some((gap.0, gap.1)), "step {step}");
+        assert_eq!(
+            window.gap(),
+            Some(GapRows {
+                before: gap.0,
+                after: gap.1
+            }),
+            "step {step}"
+        );
     }
     // A long stall moves one capped step.
     let before = window.offset(LIST);
@@ -278,7 +289,7 @@ fn a_still_pointer_in_the_band_inside_the_list_scrolls_and_the_gap_follows() -> 
             _ => None,
         })
         .collect();
-    assert_eq!(posted, [(1, gap.0.ok_or("gap before a row")?)]);
+    assert_eq!(posted, [(1, gap.before.ok_or("gap before a row")?)]);
     Ok(())
 }
 
@@ -394,9 +405,15 @@ fn autoscroll_stops_on_leaving_the_band_release_and_the_extent() -> TestResult {
     }
     assert_eq!(window.offset(LIST), 300.0);
     assert!(!window.autoscrolling());
-    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
     // At the extent the gap is the last one, from the clamped pointer.
-    assert_eq!(window.gap(), Some((Some(19), None)));
+    assert_eq!(
+        window.gap(),
+        Some(GapRows {
+            before: Some(19),
+            after: None
+        })
+    );
     Ok(())
 }
 
@@ -490,7 +507,13 @@ fn a_windowed_list_posts_coalesced_pinned_ranges_and_keeps_placeholders() -> Tes
         "{offset}"
     );
     // The gap is found among placeholders: content 1,295 is row 64's lower half.
-    assert_eq!(window.gap(), Some((Some(64), Some(65))));
+    assert_eq!(
+        window.gap(),
+        Some(GapRows {
+            before: Some(64),
+            after: Some(65)
+        })
+    );
     let posted = ranges(&window.take_events());
     assert!(!posted.is_empty(), "the list asked for rows");
     assert!(
@@ -519,7 +542,7 @@ fn no_drag_means_no_autoscroll_steps_or_frames() -> TestResult {
     window
         .cx
         .simulate_mouse_down(pointer, MouseButton::Left, Modifiers::default());
-    assert_eq!(window.probe(), Some((false, None)), "armed");
+    assert_eq!(window.probe(), Some(ReorderProbe::ARMED), "armed");
     window.drag(pointer + point(px(0.0), px(1.0)));
     assert_eq!(window.steps(), None, "an armed press has no autoscroll");
     assert!(!window.autoscrolling());

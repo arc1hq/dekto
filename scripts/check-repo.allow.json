@@ -7,12 +7,12 @@
     "crates/tansy-gpui/src/retained/list_anchor/tests.rs": 2728,
     "crates/tansy-gpui/src/retained/list_logical.rs": 2418,
     "crates/tansy-gpui/src/retained/mod.rs": 2124,
-    "crates/tansy-gpui/src/retained/paint.rs": 3146,
+    "crates/tansy-gpui/src/retained/paint.rs": 3144,
     "crates/tansy-gpui/src/tests/accessibility.rs": 2203,
     "crates/tansy-gpui/src/tests/date_keys.rs": 2199,
     "crates/tansy-gpui/src/tests/list.rs": 6564,
     "crates/tansy-gpui/src/tests/popover.rs": 2960,
-    "crates/tansy-gpui/src/tests/reorder.rs": 2823,
+    "crates/tansy-gpui/src/tests/reorder.rs": 2822,
     "crates/tansy-js/src/decode.rs": 4463,
     "crates/tansy-js/src/tests/decode.rs": 2437,
     "packages/tansy/src/controls.test.ts": 2775,
@@ -30,7 +30,7 @@
   ],
   "layoutPending": [],
   "gpuiTestHooks": {
-    "cfgTest": 282,
+    "cfgTest": 281,
     "testCount": 73
   }
 }

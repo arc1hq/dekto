@@ -736,6 +736,46 @@ describe("duplicate test helpers", () => {
     });
     expect([...result.errors, ...result.notices]).toEqual([]);
   });
+
+  it("skips empty bodies, such as trait methods a test implements as no-ops", () => {
+    const observer =
+      "impl Observer for Recorder {\n    fn focus_moved(&mut self, _: NodeId) {}\n}\n";
+    const repo = withFiles({
+      "crates/tansy-gpui/src/retained/a11y/tests.rs": observer,
+      "crates/tansy-gpui/src/retained/a11y/semantics_tests.rs": observer,
+      "crates/tansy-gpui/src/tests/outline_a11y.rs": observer,
+      "packages/tansy/src/a.test.ts": "function noop() {}\n",
+      "packages/tansy/src/b.test.ts": "function noop() {\n}\n",
+      "packages/tansy/src/c.test.ts": "function noop() { }\n",
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([]);
+  });
+
+  it("groups a method only with methods of the same `impl` type", () => {
+    const method = (header) =>
+      `${header} {\n    fn take_events(&mut self) -> Vec<Event> {\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n`;
+    const different = withFiles({
+      "crates/tansy-gpui/src/test_support/headless.rs": method("impl Headless"),
+      "crates/tansy-gpui/src/tests/layer_motion.rs": method("impl View"),
+      "crates/tansy-gpui/src/tests/typing.rs": method("impl Harness"),
+    });
+    const kept = checkDuplicateHelpers(different, ALLOW);
+    expect([...kept.errors, ...kept.notices]).toEqual([]);
+    // The same `impl` type, under other generics, a trait or a `where` clause, still
+    // counts as one copied helper.
+    const same = withFiles({
+      "crates/tansy-gpui/src/tests/a.rs": method("impl Harness"),
+      "crates/tansy-gpui/src/tests/b.rs": method(
+        "#[cfg(test)]\nimpl<'a> Drain for Harness where Self: 'a",
+      ),
+      "crates/tansy-gpui/src/tests/c.rs": `fn other() -> impl Fn() { || {} }\n${method("impl Harness")}`,
+    });
+    const copied = checkDuplicateHelpers(same, ALLOW);
+    expect([...copied.errors, ...copied.notices]).toEqual([
+      "crates/tansy-gpui/src/tests/a.rs: fn take_events has the same body in 3 test files (crates/tansy-gpui/src/tests/a.rs, crates/tansy-gpui/src/tests/b.rs, crates/tansy-gpui/src/tests/c.rs); move it into a shared test-support module",
+    ]);
+  });
 });
 
 describe("stage tags in comments", () => {

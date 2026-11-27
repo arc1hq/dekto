@@ -1,7 +1,7 @@
 //! Native outline chrome (O-N2): the leading gutter, disclosure triangles and their
 //! pointer slot, through the production element in GPUI's test window, with real
 //! pinned Taffy laying rows out.
-use crate::retained::RecordedPath;
+use crate::retained::{DisclosureSlot, RecordedPath};
 use crate::tests::id;
 use crate::tests::support::{TestWindow, test_window_harness};
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, point, px};
@@ -9,8 +9,8 @@ use std::error::Error;
 use tansy_core::{
     Batch, Cursor, Disclosure, DisclosureAction, DisclosureInput, Edges, Event, EventKind,
     ItemExtent, Kind, Layer, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
-    ListRowsRequest, ListRun, ListSplice, ModalLayer, NodeId, NonNegative, Op, OutlineRow, Patch,
-    Props, PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode, SelectionRange, Style,
+    ListRowsRequest, ListRun, ListSplice, ModalLayer, NonNegative, Op, OutlineRow, Patch, Props,
+    PropsPatch, SelectionConfig, SelectionHighlight, SelectionMode, SelectionRange, Style,
     ViewDeclarations, ViewPatch,
 };
 
@@ -224,7 +224,7 @@ impl Window {
         Ok(())
     }
 
-    fn slots(&mut self) -> Vec<(NodeId, Bounds<Pixels>)> {
+    fn slots(&mut self) -> Vec<DisclosureSlot> {
         self.read(|surface| surface.renderer.hits.painted_disclosures())
     }
 
@@ -381,11 +381,13 @@ fn chevrons_follow_the_committed_declaration_at_one_and_two_device_pixels() -> T
         assert_eq!(paths.len(), 2, "scale {scale}");
         let slots = window.slots();
         assert_eq!(
-            slots.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+            slots.iter().map(|slot| slot.node).collect::<Vec<_>>(),
             vec![id(ROW), id(ROW + 2)]
         );
-        for (RecordedPath { bounds, color, .. }, ((_, slot), (index, level))) in
-            paths.iter().zip(slots.iter().zip([(0_u32, 1_u32), (1, 2)]))
+        for (
+            RecordedPath { bounds, color, .. },
+            (DisclosureSlot { bounds: slot, .. }, (index, level)),
+        ) in paths.iter().zip(slots.iter().zip([(0_u32, 1_u32), (1, 2)]))
         {
             assert_eq!(
                 *color,
@@ -440,11 +442,11 @@ fn chevrons_and_slots_are_clipped_by_the_list() -> TestResult {
     let slots = window.slots();
     let first = slots
         .iter()
-        .find(|(row, _)| *row == id(ROW))
+        .find(|slot| slot.node == id(ROW))
         .ok_or("row 0 is still partly visible")?;
-    assert_eq!(first.1.origin.y, px(0.0));
-    assert_eq!(first.1.size.height, px(10.0));
-    assert!(slots.iter().all(|(_, slot)| list.contains(&slot.origin)));
+    assert_eq!(first.bounds.origin.y, px(0.0));
+    assert_eq!(first.bounds.size.height, px(10.0));
+    assert!(slots.iter().all(|slot| list.contains(&slot.bounds.origin)));
     Ok(())
 }
 
@@ -648,7 +650,7 @@ fn placeholders_get_no_slot_and_row_content_still_selects() -> TestResult {
         window
             .slots()
             .iter()
-            .all(|(row, _)| *row == id(ROW) || *row == id(ROW + 2))
+            .all(|slot| slot.node == id(ROW) || slot.node == id(ROW + 2))
     );
     // A press on mounted branch content past the slot selects it as before.
     window.click((100.0, EXTENT / 2.0));

@@ -78,8 +78,8 @@ pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 #[cfg(test)]
 pub(crate) use {
     debug_tests::{
-        DateRowProbe, DraggedPanes, PaintOps, PreviewText, RecordedPath, TableAccessibility,
-        TableRegistry, TruncationStats,
+        ClippedDateRow, DateRowProbe, DisclosureSlot, DraggedPanes, GapRows, PaintOps, PreviewText,
+        RecordedPath, ReorderProbe, TableAccessibility, TableRegistry, TruncationStats,
     },
     input::debug_tests::{PaintedInput, PaintedMultiline},
     list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},

@@ -597,7 +597,10 @@ fn reorder_drag(stage: &mut Stage) -> TestResult {
     }
     assert!(matches!(
         stage.read(|surface| surface.renderer.reorder_probe()),
-        Some((true, Some(_)))
+        Some(crate::retained::ReorderProbe {
+            dragging: true,
+            gap: Some(_)
+        })
     ));
     Ok(())
 }

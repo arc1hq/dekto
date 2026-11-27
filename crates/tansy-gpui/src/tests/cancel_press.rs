@@ -624,7 +624,7 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
                 .read(cx)
                 .renderer
                 .reorder_probe()
-                .map(|probe| probe.0)),
+                .map(|probe| probe.dragging)),
             Some(dragging),
         );
         harness.posted();

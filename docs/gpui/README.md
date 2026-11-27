@@ -410,7 +410,9 @@ The first three rules below hold in every crate of the workspace; the window tes
   `[[example]]` entry in `Cargo.toml` sets `test = true`.
 - The duplicate-test-helper report in `scripts/check-repo.mjs` (report-only) counts as
   test files `tests.rs`, `<topic>_tests.rs`, anything under a `tests/` or
-  `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`.
+  `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`. It skips
+  empty bodies (no-op trait methods), and a method groups only with methods of the same
+  `impl` self type, so one-line accessors on different harnesses are not copies.
 
 ### Test hooks in production files
 
@@ -440,7 +442,8 @@ to one line where it sits:
   it. `retained/debug_tests.rs` holds the renderer-wide accessors and the values that
   sibling modules' accessors return (`PaintOps`, `RecordedPath`, `PreviewText`,
   `TableRegistry`, `TableAccessibility`, `DraggedPanes`, `DateCursor`, `DateRowProbe`,
-  `TruncationStats`); `retained/date_field/debug_tests.rs`,
+  `ClippedDateRow`, `ReorderProbe`, `GapRows`, `DisclosureSlot`, `TruncationStats`);
+  `retained/date_field/debug_tests.rs`,
   `retained/a11y/debug_tests.rs` and `retained/selection/debug_tests.rs` hold the
   date field, accessibility snapshot and text selection accessors;
   `retained/list/debug_tests.rs`

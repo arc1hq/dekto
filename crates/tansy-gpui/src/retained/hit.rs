@@ -306,11 +306,14 @@ impl HitIndex {
 
     /// The disclosure slots the latest frame recorded, in paint order.
     #[cfg(test)]
-    pub(super) fn painted_disclosures(&self) -> Vec<(NodeId, Bounds<Pixels>)> {
+    pub(super) fn painted_disclosures(&self) -> Vec<super::debug_tests::DisclosureSlot> {
         self.regions
             .iter()
             .filter(|region| region.role == Role::Disclosure)
-            .map(|region| (region.node, region.bounds))
+            .map(|region| super::debug_tests::DisclosureSlot {
+                node: region.node,
+                bounds: region.bounds,
+            })
             .collect()
     }
 

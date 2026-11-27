@@ -196,12 +196,12 @@ impl Field {
     fn text(&mut self) -> Vec<String> {
         self.read(|surface| surface.renderer.recorded_date_rows())
             .into_iter()
-            .map(|(row, _)| row.text)
+            .map(|recorded| recorded.row.text)
             .collect()
     }
 
     fn segment_centre(&mut self, segment: DateSegment) -> Result<Point<Pixels>, Box<dyn Error>> {
-        let (rects, _) = self
+        let rects = self
             .read(|surface| surface.renderer.date_segments(id(DATE)))
             .ok_or("recorded segments")?;
         Ok(rects.get(segment).center())

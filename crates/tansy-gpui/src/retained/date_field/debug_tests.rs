@@ -3,7 +3,7 @@
 use super::{Buffer, DateRow, PerSegment};
 use crate::retained::{
     Renderer,
-    debug_tests::{DateCursor, DateRowProbe},
+    debug_tests::{ClippedDateRow, DateCursor, DateRowProbe},
 };
 use gpui::{Bounds, Pixels};
 use tansy_core::{DateSegment, NodeId, PendingDigits};
@@ -33,6 +33,14 @@ impl DateRow {
             runs,
         }
     }
+
+    /// The row's probe with the clip a recording paints it under, for tests.
+    pub(crate) fn probe_under(&self, clip: Bounds<Pixels>) -> ClippedDateRow {
+        ClippedDateRow {
+            row: self.probe(),
+            clip,
+        }
+    }
 }
 
 impl Renderer {
@@ -58,14 +66,10 @@ impl Renderer {
         true
     }
 
-    /// Date leaf `id`'s segment rectangles from its latest recording, in window points,
-    /// with the pattern's segment order. Presses hit-test against them.
-    pub(crate) fn date_segments(
-        &self,
-        id: NodeId,
-    ) -> Option<(PerSegment<Bounds<Pixels>>, [DateSegment; 3])> {
-        let segments = self.date_fields.leaves.get(&id)?.segments?;
-        Some((segments, self.date_fields.format.order))
+    /// Date leaf `id`'s segment rectangles from its latest recording, in window points.
+    /// Presses hit-test against them.
+    pub(crate) fn date_segments(&self, id: NodeId) -> Option<PerSegment<Bounds<Pixels>>> {
+        self.date_fields.leaves.get(&id)?.segments
     }
 
     /// The focused date leaf's cursor and buffer, for tests.

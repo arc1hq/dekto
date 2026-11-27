@@ -11,7 +11,7 @@ use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
 use crate::application::environment::NativeLocale;
 use crate::locale::Captured;
-use crate::retained::DateRowProbe;
+use crate::retained::{ClippedDateRow, DateRowProbe};
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
 use gpui::{Hsla, Pixels};
 use std::cell::Cell;
@@ -190,14 +190,14 @@ impl Window {
         })
     }
 
-    fn rows(&mut self) -> Vec<(DateRowProbe, Bounds<Pixels>)> {
+    fn rows(&mut self) -> Vec<ClippedDateRow> {
         self.read(|surface| surface.renderer.recorded_date_rows())
     }
 
     fn row(&mut self) -> Result<DateRowProbe, Box<dyn Error>> {
         let rows = self.rows();
         match rows.as_slice() {
-            [(row, _)] => Ok(row.clone()),
+            [ClippedDateRow { row, .. }] => Ok(row.clone()),
             _ => Err(format!("one date row: {rows:?}").into()),
         }
     }
@@ -207,7 +207,6 @@ impl Window {
         node: u64,
     ) -> Option<crate::retained::date_field::PerSegment<Bounds<Pixels>>> {
         self.read(|surface| surface.renderer.date_segments(id(node)))
-            .map(|(segments, _)| segments)
     }
 
     fn set_value(&mut self, node: u64, value: f64) -> TestResult {
@@ -304,7 +303,8 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
     assert_eq!(work.shapes, 1);
     let rows = window.rows();
     assert!(
-        rows.iter().any(|(row, _)| row.text == "12/31/2026"),
+        rows.iter()
+            .any(|recorded| recorded.row.text == "12/31/2026"),
         "{rows:?}"
     );
     Ok(())
@@ -393,14 +393,15 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     );
     let rows = window.rows();
     assert!(
-        rows.iter().all(|(row, _)| row.text == "11/15/2026"),
+        rows.iter()
+            .all(|recorded| recorded.row.text == "11/15/2026"),
         "no 7 in the value: {rows:?}"
     );
     window.set_value(DATE, day(2027, 7, 17))?;
     let rows = window.rows();
     assert!(
         rows.iter()
-            .any(|(row, _)| row.text == "\u{1d7d5}/1\u{1d7d5}/202\u{1d7d5}"),
+            .any(|recorded| recorded.row.text == "\u{1d7d5}/1\u{1d7d5}/202\u{1d7d5}"),
         "{rows:?}"
     );
     // A time-zone republish carries an equal locale: nothing re-measures or reshapes.
@@ -671,7 +672,11 @@ fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResul
         ],
     )?;
     let rows = window.rows();
-    let [(arrowed, _), (field, _)] = rows.as_slice() else {
+    let [
+        ClippedDateRow { row: arrowed, .. },
+        ClippedDateRow { row: field, .. },
+    ] = rows.as_slice()
+    else {
         return Err(format!("two date rows: {rows:?}").into());
     };
     // With arrows, unchanged: 2 pt in, the 15.5 pt line box centred in the 26 pt leaf
@@ -798,7 +803,7 @@ fn text_and_fill_clip_to_the_leaf_inside_the_clip_in_effect() -> TestResult {
     )?;
     window.key("tab");
     let rows = window.rows();
-    let [(_, clip)] = rows.as_slice() else {
+    let [ClippedDateRow { clip, .. }] = rows.as_slice() else {
         return Err(format!("one row: {rows:?}").into());
     };
     // The parent's padding box ends at 50.
@@ -1138,7 +1143,7 @@ fn declared_colour_and_disabled_ink_replace_the_label_ink() -> TestResult {
         ],
     )?;
     let rows = window.rows();
-    let inks: Vec<_> = rows.iter().map(|(row, _)| uniform(row)).collect();
+    let inks: Vec<_> = rows.iter().map(|recorded| uniform(&recorded.row)).collect();
     assert_eq!(
         inks,
         [Some(crate::style::color(red)), Some(LIGHT.disabled_ink)]

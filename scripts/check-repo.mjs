@@ -1140,7 +1140,67 @@ export function checkFixtureVersions(repo) {
 }
 
 // ---------------------------------------------------------------------------
-// E7′: the same helper copied into several test files.
+// E7′: the same helper copied into several test files. An empty body is no helper
+// (trait methods a test implements as no-ops), and a method groups only with methods of
+// the same `impl` type: a one-line `take_events` on two different harnesses is not a copy.
+
+/** The index of the `}` that closes the `{` at `open` in masked Rust `code`. */
+function closingBrace(code, open) {
+  let braces = 0;
+  let close = open;
+  for (; close < code.length; close++) {
+    if (code[close] === "{") braces++;
+    else if (code[close] === "}" && --braces === 0) break;
+  }
+  return close;
+}
+
+/** The self type an `impl` header names, without the impl's generics or `where`. */
+function implType(header) {
+  let text = header.trim();
+  if (text.startsWith("<")) {
+    let angles = 0;
+    let index = 0;
+    for (; index < text.length; index++) {
+      if (text[index] === "<") angles++;
+      else if (text[index] === ">" && text[index - 1] !== "-" && --angles === 0)
+        break;
+    }
+    text = text.slice(index + 1);
+  }
+  const [target = ""] = text.split(/\swhere\s/);
+  return (target.split(/\sfor\s/).at(-1) ?? "").replace(/\s+/g, "");
+}
+
+/** Every `impl` block in masked Rust `code`: its body's span and self type. */
+function rustImplBlocks(code) {
+  const blocks = [];
+  // An item-position `impl`; `-> impl Trait` and `x: impl Trait` follow other tokens.
+  for (const match of code.matchAll(
+    /(?:^|[;{}\]])\s*(?:unsafe\s+)?impl(?!\w)/g,
+  )) {
+    const start = match.index + match[0].length;
+    let depth = 0;
+    let open = -1;
+    for (let index = start; index < code.length; index++) {
+      const char = code[index];
+      if (char === "(" || char === "[") depth++;
+      else if (char === ")" || char === "]") depth--;
+      else if (depth === 0 && char === ";") break;
+      else if (depth === 0 && char === "{") {
+        open = index;
+        break;
+      }
+    }
+    if (open === -1) continue;
+    blocks.push({
+      open,
+      close: closingBrace(code, open),
+      type: implType(code.slice(start, open)),
+    });
+  }
+  return blocks;
+}
 
 function rustFunctions(text) {
   const spans = lexRust(text);
@@ -1154,6 +1214,7 @@ function rustFunctions(text) {
   }
   const code = masked.join("");
   const cleaned = clean.join("");
+  const blocks = rustImplBlocks(code);
   const found = [];
   for (const match of code.matchAll(/(?<!\w)fn\s+([A-Za-z_]\w*)/g)) {
     let depth = 0;
@@ -1173,17 +1234,17 @@ function rustFunctions(text) {
       }
     }
     if (open === -1) continue;
-    let braces = 0;
-    let close = open;
-    for (; close < code.length; close++) {
-      if (code[close] === "{") braces++;
-      else if (code[close] === "}" && --braces === 0) break;
-    }
+    const close = closingBrace(code, open);
     const body = cleaned
       .slice(open, close + 1)
       .replace(/\s+/g, " ")
       .replace(/ ?([^\w\s"']) ?/g, "$1");
-    found.push({ name: match[1] ?? "", body });
+    // The innermost `impl` holding the fn; blocks are in source order, so the last
+    // one that contains it is the innermost.
+    const owner = blocks.findLast(
+      (block) => block.open < match.index && match.index < block.close,
+    );
+    found.push({ name: match[1] ?? "", owner: owner?.type ?? "", body });
   }
   return found;
 }
@@ -1275,8 +1336,9 @@ export function checkDuplicateHelpers(repo, allow) {
     const functions = path.endsWith(".rs")
       ? rustFunctions(text)
       : typeScriptFunctions(text, path);
-    for (const { name, body } of functions) {
-      const key = `${name}\u0000${body}`;
+    for (const { name, owner = "", body } of functions) {
+      if (/^\{\s*\}$/.test(body)) continue;
+      const key = `${name}\u0000${owner}\u0000${body}`;
       let group = groups.get(key);
       if (!group) {
         group = { name, files: new Set() };

@@ -68,6 +68,54 @@ pub(crate) struct DateRowProbe {
     pub(crate) runs: Vec<(std::ops::Range<usize>, gpui::Hsla)>,
 }
 
+/// One date row a recording queued.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClippedDateRow {
+    pub(crate) row: DateRowProbe,
+    /// The clip the row paints under.
+    pub(crate) clip: Bounds<Pixels>,
+}
+
+/// A running reorder press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReorderProbe {
+    /// False while the press is only armed.
+    pub(crate) dragging: bool,
+    /// The rows around the drag's gap, once it has one.
+    pub(crate) gap: Option<GapRows>,
+}
+
+impl ReorderProbe {
+    /// A press that has armed and not yet dragged.
+    pub(crate) const ARMED: Self = Self {
+        dragging: false,
+        gap: None,
+    };
+
+    /// A drag whose gap lies between logical rows `before` and `after`.
+    pub(crate) const fn drag(before: Option<u32>, after: Option<u32>) -> Self {
+        Self {
+            dragging: true,
+            gap: Some(GapRows { before, after }),
+        }
+    }
+}
+
+/// The logical rows before and after a reorder gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GapRows {
+    pub(crate) before: Option<u32>,
+    pub(crate) after: Option<u32>,
+}
+
+/// One disclosure slot a frame recorded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DisclosureSlot {
+    /// The row the disclosure belongs to.
+    pub(crate) node: NodeId,
+    pub(crate) bounds: Bounds<Pixels>,
+}
+
 /// Truncation work on one test thread since the last `take_truncation_stats`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TruncationStats {

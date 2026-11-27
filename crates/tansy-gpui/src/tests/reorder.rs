@@ -5,6 +5,7 @@
 //! requests and the frame a drag paints.
 use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
+use crate::retained::ReorderProbe;
 use gpui::{Hsla, Pixels, Point, ScrollDelta, ScrollEvent};
 use tansy_core::{
     Color, EstimatedItemExtent, ItemExtent, Layer, ListAxis, ListConfig, ListExtent, ListRowKind,
@@ -12,9 +13,6 @@ use tansy_core::{
     PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, PropsPatch,
     Reorder, ReorderInput,
 };
-
-/// The logical rows before and after a drag's gap.
-type GapRows = (Option<u32>, Option<u32>);
 
 /// A modal created before the page, which then mounts inside it.
 const OUTER_LAYER: u64 = 65_536;
@@ -216,7 +214,7 @@ impl Window {
     }
 
     /// `None` without a session; else whether it drags and the rows around its gap.
-    fn probe(&mut self) -> Option<(bool, Option<GapRows>)> {
+    fn probe(&mut self) -> Option<ReorderProbe> {
         self.read(|surface| surface.renderer.reorder_probe())
     }
 
@@ -268,12 +266,12 @@ fn a_release_inside_the_threshold_is_an_ordinary_press() -> TestResult {
     let mut window = Window::fixed(5, true)?;
     let start = window.list(30.0)?;
     window.press(start);
-    assert_eq!(window.probe(), Some((false, None)), "the press arms");
+    assert_eq!(window.probe(), Some(ReorderProbe::ARMED), "the press arms");
     assert_eq!(window.pressed().last(), Some(&id(row(1))));
     // 3.9 points diagonally: under the 4-point threshold.
     let near = start + point(px(2.4), px(3.0));
     window.drag(near);
-    assert_eq!(window.probe(), Some((false, None)));
+    assert_eq!(window.probe(), Some(ReorderProbe::ARMED));
     assert_eq!(window.pressed().last(), Some(&id(row(1))));
     window.release(near);
     let events = window.take_events();
@@ -289,7 +287,7 @@ fn past_the_threshold_the_press_becomes_a_drag_that_completes_no_press() -> Test
     let start = window.list(30.0)?;
     window.press(start);
     window.drag(start + point(px(0.0), px(4.0)));
-    assert_eq!(window.probe(), Some((true, Some((Some(1), Some(2))))));
+    assert_eq!(window.probe(), Some(ReorderProbe::drag(Some(1), Some(2))));
     assert!(window.pressed().is_empty(), "the drag ended the press");
     // Dropped where it started: the order is unchanged, so nothing is posted.
     window.release(start);
@@ -339,7 +337,8 @@ fn gaps_follow_row_midpoints_and_clamp_at_the_ends() -> TestResult {
     window.drag(start + point(px(0.0), px(4.0)));
     let beside = start + point(px(300.0), px(40.0));
     window.drag(beside);
-    assert_eq!(window.probe(), Some((true, None)));
+    let probe = window.probe().ok_or("a running drag")?;
+    assert!(probe.dragging && probe.gap.is_none(), "{probe:?}");
     window.release(beside);
     assert!(reorders(&window.take_events()).is_empty());
     Ok(())
@@ -455,7 +454,7 @@ fn cancelled(cancel: &str) -> TestResult {
     window.drag(end);
     assert_eq!(
         window.probe(),
-        Some((true, Some((Some(4), None)))),
+        Some(ReorderProbe::drag(Some(4), None)),
         "{cancel}"
     );
     assert!(
@@ -593,7 +592,7 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
     if dragging {
         window.drag(start + point(px(0.0), px(10.0)));
     }
-    assert_eq!(window.probe().map(|(active, _)| active), Some(dragging));
+    assert_eq!(window.probe().map(|probe| probe.dragging), Some(dragging));
     window.take_events();
     if command {
         window.base.cx.update(|_, cx| {
@@ -784,7 +783,7 @@ fn a_dragged_source_outside_the_range_is_pinned_and_skips_the_travel_rule() -> T
         window.press(start);
         if drag {
             window.drag(start + point(px(0.0), px(4.0)));
-            assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+            assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
         }
         window.take_events();
         // Ten points of travel, well under a viewport: row 5 leaves the range.
@@ -989,7 +988,7 @@ fn preview_above_cover(mut window: Window) -> TestResult {
     window.drag(start + point(px(0.0), px(4.0)));
     let end = cover.origin + point(px(60.0), px(50.0));
     window.drag(end);
-    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
     let expected = Bounds {
         origin: source.origin + (end - start),
         size: source.size,
@@ -1156,7 +1155,7 @@ fn dragged_out_of_window(
     let end = start + point(px(0.0), px(4.0));
     window.drag(end);
     wheel(&mut window, end, 400.0);
-    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
     let expected = Bounds {
         origin: source.origin + (end - start),
         size: source.size,
@@ -1296,7 +1295,7 @@ fn a_source_without_layout_previews_as_a_placeholder() -> TestResult {
                 ..PropsPatch::default()
             },
         )])?;
-        assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+        assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
         let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
         assert!(!realized.contains(&id(row(1))), "{name}: {realized:?}");
         let quads = window.quads();
@@ -1387,7 +1386,7 @@ fn review_escape_cancels_an_armed_reorder() -> TestResult {
     let mut window = Window::fixed(5, true)?;
     let start = window.list(30.0)?;
     window.press(start);
-    assert_eq!(window.probe(), Some((false, None)));
+    assert_eq!(window.probe(), Some(ReorderProbe::ARMED));
     window.key("escape", true);
     window.key("escape", false);
     let end = window.list(95.0)?;
@@ -1413,7 +1412,7 @@ fn review_gap_follows_list_relocation_at_still_pointer() -> TestResult {
     window.press(start);
     let end = window.list(55.0)?;
     window.drag(end);
-    assert_eq!(window.probe(), Some((true, Some((Some(2), Some(3))))));
+    assert_eq!(window.probe(), Some(ReorderProbe::drag(Some(2), Some(3))));
     window.commit(vec![patch(
         SPACER,
         PropsPatch {
@@ -1430,7 +1429,7 @@ fn review_gap_follows_list_relocation_at_still_pointer() -> TestResult {
     );
     assert_eq!(
         window.probe(),
-        Some((true, Some((Some(1), Some(2))))),
+        Some(ReorderProbe::drag(Some(1), Some(2))),
         "the list moved 20 points down under the still pointer"
     );
     let accent = gpui::hsla(0.58, 0.9, 0.55, 1.0);
@@ -1661,7 +1660,7 @@ mod pointer_selection {
                 selected(&mut window),
                 [SelectionRange { start: 0, count: 2 }]
             );
-            assert_eq!(window.probe(), Some((false, None)));
+            assert_eq!(window.probe(), Some(ReorderProbe::ARMED));
             let at = window.list(if drag { 55.0 } else { 5.0 })?;
             if drag {
                 window.drag(at);
@@ -2102,7 +2101,7 @@ mod pointer_selection {
         down(&mut window, 5.0, Modifiers::default(), 1)?;
         let dragged = window.list(55.0)?;
         window.drag(dragged);
-        assert!(window.probe().is_some_and(|(dragging, _)| dragging));
+        assert!(window.probe().is_some_and(|probe| probe.dragging));
         window.key("escape", true);
         window.key("escape", false);
         assert_eq!(window.probe(), None);
@@ -2724,7 +2723,7 @@ fn the_in_place_dim_multiplies_onto_an_animated_opacity() -> TestResult {
         .background_executor
         .advance_clock(std::time::Duration::from_millis(500));
     window.cx.update(gpui::Window::simulate_next_frame);
-    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
     // The animation shows 0.75; in place the dim makes it 0.4 of that, and the
     // preview 0.75 of it.
     let in_place = row_alpha(&mut window, source);

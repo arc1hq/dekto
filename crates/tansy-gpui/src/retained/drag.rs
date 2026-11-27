@@ -602,17 +602,20 @@ pub(super) fn preview_frame(session: Option<&mut ReorderSession>) -> Option<Prev
     })
 }
 
-/// The logical rows before and after a reorder gap, for tests.
-#[cfg(test)]
-pub(crate) type GapRows = (Option<u32>, Option<u32>);
-
 #[cfg(test)]
 impl Renderer {
     /// Whether a reorder press is dragging, and the rows around its gap, while one runs.
-    pub(crate) fn reorder_probe(&self) -> Option<(bool, Option<GapRows>)> {
+    pub(crate) fn reorder_probe(&self) -> Option<super::debug_tests::ReorderProbe> {
+        use super::debug_tests::{GapRows, ReorderProbe};
         Some(match self.reorder.as_deref()? {
-            ReorderSession::Armed { .. } => (false, None),
-            ReorderSession::Dragging { gap, .. } => (true, gap.map(|gap| (gap.before, gap.after))),
+            ReorderSession::Armed { .. } => ReorderProbe::ARMED,
+            ReorderSession::Dragging { gap, .. } => ReorderProbe {
+                dragging: true,
+                gap: gap.map(|gap| GapRows {
+                    before: gap.before,
+                    after: gap.after,
+                }),
+            },
         })
     }
 
