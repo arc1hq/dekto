@@ -1,5 +1,6 @@
-//! Uncaught React errors in development bundles, with the real reconciler: each reaches native
-//! as one exception that carries React's component stack.
+//! Uncaught React errors, with the real reconciler: in development bundles each reaches native
+//! as one exception that carries React's component stack; in production bundles as the
+//! thrown value itself, after a console line.
 
 use super::*;
 use serde_json::{Value as Json, json};
@@ -181,7 +182,7 @@ fn an_uncaught_error_is_one_exception_with_both_stacks() -> TestResult {
 }
 
 #[test]
-fn what_react_itself_does_is_the_same_with_and_without_the_exception() -> TestResult {
+fn what_react_itself_does_is_the_same_in_development_and_production() -> TestResult {
     // Mounts, fails in an update, and mounts something else afterwards.
     let body = "
       const [step, setStep] = useState(1);
@@ -203,7 +204,7 @@ fn what_react_itself_does_is_the_same_with_and_without_the_exception() -> TestRe
     };
     assert_eq!(messages(&production), ["Tansy React error Error: update"]);
     assert_eq!(messages(&development), [""; 0]);
-    assert_eq!(production.exceptions().len(), 0);
+    assert_eq!(production.exception().message, "update");
     assert_eq!(development.exception().message, "update");
     Ok(())
 }
@@ -290,10 +291,20 @@ fn null_is_heap_exhaustion_and_no_exception() -> TestResult {
 }
 
 #[test]
-fn production_reports_no_exception() -> TestResult {
+fn production_logs_the_error_and_throws_it_again_as_it_is() -> TestResult {
     let run = Run::of(THROWS_ERROR, true, true)?;
-    assert!(run.exceptions().is_empty(), "{:?}", run.outputs);
-    assert_eq!(run.console().len(), 1);
+    let thrown = run.exception();
+    assert_eq!(thrown.message, "row 2");
+    assert_eq!(thrown.name.as_deref(), Some("TypeError"));
+    assert!(!thrown.rejection);
+    // Its own stack: React's component stack is on the console line only.
+    assert!(!thrown.stack.contains(HEADING), "{}", thrown.stack);
+    let console = run.console();
+    let first = console.iter().filter_map(|text| text.lines().next());
+    assert_eq!(
+        first.collect::<Vec<_>>(),
+        ["Tansy React error TypeError: row 2"]
+    );
     Ok(())
 }
 

@@ -466,6 +466,21 @@ impl Headless {
         std::mem::take(&mut *self.alert_results.borrow_mut())
     }
 
+    /// Draws a frame, then returns where it drew the notice that the app stopped
+    /// ([`crate::Handle::show_stopped`]); `None` when it drew none.
+    pub fn stop_notice(&mut self) -> Option<PaintedBounds> {
+        // The update's end draws the frame it made necessary.
+        self.context
+            .update(|_, cx| self.view.update(cx, |_, cx| cx.notify()));
+        let bounds = self.context.debug_bounds(crate::stopped::NOTICE)?;
+        Some(PaintedBounds {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        })
+    }
+
     /// Title and detail (empty when absent) of the oldest unanswered test-platform
     /// prompt this window's controller presented.
     #[must_use]

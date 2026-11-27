@@ -1,6 +1,7 @@
-//! The notice a window shows over the last frame of an app that stopped because of an
-//! uncaught error ([`crate::Handle::show_stopped`]). Without it the frame only freezes
-//! and the person using the app is told nothing.
+//! The notice a window shows over the last frame of an app that stopped: because of an
+//! uncaught error, or because its JavaScript stopped or never started
+//! ([`crate::Handle::show_stopped`], [`crate::Handle::try_show_stopped`]). Without it the
+//! frame only freezes and the person using the app is told nothing.
 //!
 //! It is one GPUI `div` the surface adds after its retained element, so it is drawn over
 //! the frame and every root layer, and it is built only once the app stopped: the

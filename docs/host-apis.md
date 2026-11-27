@@ -235,8 +235,11 @@ and stack and the app goes on. So is a throw inside a promise callback (`.then`,
 `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
-(`busy`) in a `setTimeout`. Its window then keeps its last frame and says that the app
-stopped because of an error; under `tansy dev` the error screen shows it instead.
+(`busy`) in a `setTimeout`. So does an error a component throws while it renders that no
+error boundary catches, in production as in development: React has unmounted the app's
+tree, so the window is empty. Its window then keeps its last frame and says that the app
+stopped because of an error; under `tansy dev` the error screen shows it instead. Every
+other stop of the app's JavaScript says so the same way.
 
 ## Native packager policy
 

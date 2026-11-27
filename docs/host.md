@@ -27,7 +27,7 @@ A non-writable, non-configurable property. Its own members are non-writable.
 | `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots, environment }`. Roots are already registered.                                                                                                                                                                                                                                       |
 | `acknowledge` | `(ack: Acknowledgement) => void`                                       | Call exactly once before the first commit, with the protocol version the JS side implements. Throws `Error` if the version differs from `startup.version` or if called twice. A version mismatch stops the session.                                                                                                                |
 | `commit`      | `(batch: Batch) => void`                                               | Decodes the batch synchronously and queues it for the main thread. Returns before it is applied. Throws `TypeError` (message names the path and reason) if decoding fails; throws `Error` if called before `acknowledge`, re-entrantly from inside a decode, or after the session has stopped. A decode failure stops the session. |
-| `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught and will not rethrow; the renderer passes every error React reports. The engine's out-of-memory values stop the session and native logs them (see Heap exhaustion); any other value is ignored. Never throws.                                                                               |
+| `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught; the renderer passes every error React reports, before it throws an uncaught one again (see Heap exhaustion). The engine's out-of-memory values stop the session and native logs them; any other value is ignored. Never throws.                                                            |
 | `listen`      | `(handlers: { event(e: Event): void; fatal(e: Fatal): void }) => void` | Registers the receivers for native messages, replacing any previous registration. Events that arrive with no listener are dropped.                                                                                                                                                                                                 |
 
 `Fatal` is one of:
@@ -263,6 +263,13 @@ fatal line reports the stop.
   line and React's component stack. If the session stops before that task runs, the bundle's
   `fatal` handler logs the error. Errors a boundary catches or React recovers from, `null`
   and stopped sessions are not thrown again.
+- In production bundles the renderer hands an uncaught React error to `caught` and logs it
+  (`Tansy React error`, the value and React's component stack) at once, then throws the
+  value itself again, as it is, from an immediate, so native reports it as an ordinary
+  exception and the session fails as for any other: React has already unmounted the root,
+  and a session that went on would show an empty window. The error is printed twice (the
+  console line, then the exception), so a session that stops before that task runs has still
+  logged it. Errors a boundary catches or React recovers from, and `null`, are only logged.
 - A bundle that keeps running on a full heap without letting a failure reach native
   (it catches failures and never hands them to `caught`, QuickJS absorbs them, or
   React retries its own error handling) is stopped by a watchdog. QuickJS checks for
@@ -372,15 +379,19 @@ latch of the session that made them, and nothing of a replaced session reaches a
   transport stops, its engine is interrupted and a helper thread joins it, then the new
   engine starts and `Started` precedes everything it reports. A load the window refuses
   lets the waiting reports through.
-- A session fails when an exception escapes a task or a microtask, when its JS stops
-  (decode, version, apply, heap exhaustion) or when its engine cannot start. An unhandled
-  promise rejection is reported and does not fail it. When an exception fails the session
-  of a process that runs one bundle (`tansy-runner <bundle.js>`), the window keeps its
-  last frame and says over it "This app stopped because of an error." (in the window's
-  own inks; [window.md](gpui/components/window.md#stop-notice)). The exception's text is
-  printed to standard error only. A stop of another kind still freezes the frame without
-  a notice. `tansy-runner --dev` never shows the notice: the command's error screen
-  replaces the session.
+- A session fails when an exception escapes a task or a microtask (in a production bundle
+  too an uncaught React render error is one, see Heap exhaustion), when its JS stops
+  (decode, version, apply, heap exhaustion, engine failure) or when its engine cannot
+  start. An unhandled promise rejection is reported and does not fail it. When the session
+  of a process that runs one bundle (`tansy-runner <bundle.js>`) fails, for any of these
+  reasons, the window keeps its last frame and says over it "This app stopped because of
+  an error." (in the window's own inks;
+  [window.md](gpui/components/window.md#stop-notice)). Why is printed to standard error
+  only. A batch the window rejects is announced in the main-thread turn that rejected it,
+  without waiting for JS, which may never return to take the rejection in; every other
+  stop is announced by the JS thread behind the batches it queued before. A shutdown is no
+  failure and shows nothing. `tansy-runner --dev` never shows the notice: the command's
+  error screen replaces the session.
 - A session that fails, or whose engine cannot start, keeps its queue open, so the window
   goes on holding the last frame of the session before (the renderer's 2 s bound starts
   again with each replacement). The failed engine's commits and alerts are dropped and its

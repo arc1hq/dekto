@@ -79,7 +79,7 @@ fn ready(output: &Output) -> bool {
     matches!(output, Output::Ready)
 }
 
-fn stopped(output: &Output) -> bool {
+pub(super) fn stopped(output: &Output) -> bool {
     matches!(output, Output::Stopped(_))
 }
 
@@ -170,7 +170,7 @@ fn a_stop_prints_its_reason_and_fails_the_process() -> TestResult {
 }
 
 /// Refuses every engine.
-fn no_engine() -> Rc<Spawn> {
+pub(super) fn no_engine() -> Rc<Spawn> {
     Rc::new(|_, _| Err(tansy_js::Error::Limits))
 }
 

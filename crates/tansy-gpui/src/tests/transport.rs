@@ -35,6 +35,36 @@ fn bounded_transport_preserves_cross_thread_order() -> TestResult {
     Ok(())
 }
 
+#[::core::prelude::v1::test]
+fn a_stop_notice_from_the_main_thread_never_waits_for_queue_space() -> TestResult {
+    let (sender, receiver) = async_channel::bounded(1);
+    let (quit, _) = async_channel::bounded(1);
+    let handle = Handle::new(
+        sender,
+        quit,
+        std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
+    );
+    handle.try_show_stopped()?;
+    assert!(matches!(
+        handle.try_show_stopped(),
+        Err(NoticeRefused::Full)
+    ));
+    assert!(matches!(receiver.try_recv()?, crate::Command::Stopped));
+    assert!(
+        receiver.try_recv().is_err(),
+        "the refused notice was not queued"
+    );
+    handle.close_submissions();
+    assert!(matches!(
+        handle.try_show_stopped(),
+        Err(NoticeRefused::Closed)
+    ));
+    Ok(())
+}
+
 #[gpui::test]
 fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));

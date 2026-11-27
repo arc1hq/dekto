@@ -109,19 +109,29 @@ describe("an uncaught React error in development", () => {
       const { realm, logged, api } = start(code);
       const error = new api.Error("broken row");
       let reported = 0;
-      const caught = Array.prototype.push.bind(realm.caught);
+      const caught = realm.host.caught;
       realm.host.caught = (value) => {
-        reported = realm.uncaught.length;
+        reported = realm.uncaught.length + realm.rethrown.length;
         caught(value);
       };
       api.error(error);
       realm.drain();
       expect(realm.caught).toEqual([error]);
       expect(reported).toBe(0);
-      return { logged, uncaught: realm.uncaught, batches: realm.batches };
+      return {
+        logged,
+        uncaught: realm.uncaught,
+        rethrown: realm.rethrown,
+        batches: realm.batches,
+      };
     });
     expect(seen).toEqual([
-      { logged: [], uncaught: [expect.anything()], batches: [] },
+      {
+        logged: [],
+        uncaught: [expect.anything()],
+        rethrown: [],
+        batches: [],
+      },
       {
         logged: [
           [
@@ -131,6 +141,7 @@ describe("an uncaught React error in development", () => {
           ],
         ],
         uncaught: [],
+        rethrown: [expect.objectContaining({ message: "broken row" })],
         batches: [],
       },
     ]);
@@ -331,12 +342,88 @@ describe("nothing is rethrown for", () => {
     expect(logged).toEqual([fatal, line("too late")]);
     expect(realm.uncaught).toEqual([]);
   });
+});
 
-  test("an uncaught error in production", () => {
-    const { realm, api } = start(production);
-    api.error(new api.Error("broken row"));
+describe("an uncaught React error in production", () => {
+  const line = (error: unknown) => [
+    "Tansy React error",
+    error,
+    { componentStack: expect.any(String) },
+  ];
+
+  test("is logged and thrown again, as it is, from a task of its own", () => {
+    const { realm, logged, api } = start(production);
+    const error = new api.Error("broken row");
+    api.error(error);
     realm.drain();
+    expect(realm.rethrown).toEqual([error]);
+    expect(realm.caught).toEqual([error]);
+    expect(logged).toEqual([line(error)]);
     expect(realm.uncaught).toEqual([]);
+  });
+
+  test.each([
+    ["a string", () => "text"],
+    ["undefined", () => undefined],
+    ["a frozen error", (api: Api) => api.frozen()],
+    [
+      "an error none of whose properties can be read",
+      (api: Api) => api.hostile(["name", "message", "stack"]),
+    ],
+    ["a value nobody can read", (api: Api) => api.unreadable()],
+  ])("that is %s is thrown again as it is", (_, make) => {
+    const { realm, logged, api } = start(production);
+    const value = make(api);
+    api.error(value);
+    realm.drain();
+    expect(realm.rethrown).toHaveLength(1);
+    expect(realm.rethrown[0]).toBe(value);
+    expect(logged).toHaveLength(1);
+  });
+
+  test("is logged at once, so a session that stops before the task runs still says it", () => {
+    const { realm, logged, api } = start(production);
+    const rethrows: (() => void)[] = [];
+    const { setImmediate } = realm.globals;
+    realm.host.caught = () => {
+      realm.globals.setImmediate = (task: () => void) => {
+        rethrows.push(task);
+        realm.globals.setImmediate = setImmediate;
+      };
+    };
+    const error = new api.Error("first");
+    api.error(error);
+    realm.drain();
+    expect(rethrows).toHaveLength(1);
+    expect(logged).toEqual([line(error)]);
+  });
+
+  test.each([
+    [
+      "an error a boundary catches",
+      (api: Api) => api.bounded(new api.Error("bounded")),
+    ],
+    ["an error React recovers from", (api: Api) => api.flaky(1)],
+  ])("is not, and nothing is thrown again for %s", (_, run) => {
+    const { realm, logged, api } = start(production);
+    run(api);
+    realm.drain();
+    expect(realm.rethrown).toEqual([]);
     expect(realm.caught).toHaveLength(1);
+    expect(logged).toHaveLength(1);
+    expect(realm.batches).toHaveLength(1);
+  });
+
+  test("is not thrown again when it is null, the engine's heap-exhaustion signal", () => {
+    const { realm, logged, api } = start(production);
+    api.error(null);
+    realm.drain();
+    expect(realm.rethrown).toEqual([]);
+    expect(realm.caught).toEqual([null]);
+    expect(logged).toEqual([
+      [
+        "Tansy React error: out of memory (JS heap exhausted; engine threw null)",
+      ],
+    ]);
   });
 });

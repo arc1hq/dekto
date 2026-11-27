@@ -339,18 +339,25 @@ by the bound, and compares every primitive of the held frame with the last one;
 
 ## Stop notice
 
-When an uncaught exception fails the app of a process that runs one bundle, the window
-keeps the app's last frame and says over it "This app stopped because of an error."
-(`stopped::STOPPED_TEXT`). Before, the frame froze and nothing told the person using the
-app. The runner asks for it (`Handle::show_stopped`, from the JS thread, on the session's
-first failure by an exception); `tansy-runner --dev` never does, as the command's error
-screen replaces the session, and nor does an unhandled rejection, which does not stop the
-app ([host.md](../../host.md#sessions-in-the-runner)).
+When the app of a process that runs one bundle stops for any reason but shutdown, the
+window keeps the app's last frame and says over it "This app stopped because of an error."
+(`stopped::STOPPED_TEXT`): an uncaught exception, including a production React render
+error no boundary caught, a stop of its JavaScript (a batch it cannot decode, a protocol
+version mismatch, heap exhaustion, an engine failure), a batch the window rejects, or an
+engine that could not start. Before, the frame froze and nothing told the person using the
+app. The runner asks for it once per session; `tansy-runner --dev` never does, as the
+command's error screen replaces the session, and nor does an unhandled rejection, which
+does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
 
-- **Ordering.** The request is `Command::Stopped` on the session's command FIFO, sent
-  with a blocking send so a full queue delays it but never drops it. The commits and
-  alerts queued before it apply first, so it covers the frame the app drew last. A held
-  session ([held frame](#held-frame)) is shown for it, as for an alert.
+- **Ordering.** The request is `Command::Stopped` on the session's command FIFO. From the
+  JS thread (an exception or a stop of its JavaScript) `Handle::show_stopped` sends it
+  with a blocking send, so a full queue delays it but never drops it, and the commits and
+  alerts queued before it apply first, so it covers the frame the app drew last. From the
+  main thread (a rejected batch, in the turn that rejected it, or an engine that could not
+  start) `Handle::try_show_stopped` sends it without waiting. A full queue refuses that
+  one; only a running JS thread fills the queue, and that thread asks again with a
+  blocking send when it takes the rejection in. A held session
+  ([held frame](#held-frame)) is shown for it, as for an alert.
 - **Drawing.** `Surface::show_stopped` sets `Surface::stopped`, once, and asks for a
   frame. `Surface::render` adds `Surface::stop_notice` after the retained element, so it
   is drawn over the frame and every root layer. It is one GPUI `div` (module `stopped`):
@@ -373,7 +380,7 @@ app ([host.md](../../host.md#sessions-in-the-runner)).
   display.
 
 `tests/stopped.rs` covers the drawn notice, its inks and an appearance change after the
-stop; tansy-runner's `tests/uncaught.rs` covers the whole process.
+stop; tansy-runner's `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
 
 ## Root layer order
 

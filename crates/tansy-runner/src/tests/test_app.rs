@@ -6,6 +6,15 @@ use std::{error::Error, path::Path, process::Command};
 /// imports from `packages/tansy` as the reconciler goldens do. Returns the classic
 /// development script.
 pub(super) fn bundle(entry: &str) -> Result<String, Box<dyn Error>> {
+    build(entry, false)
+}
+
+/// [`bundle`], as the production script.
+pub(super) fn production(entry: &str) -> Result<String, Box<dyn Error>> {
+    build(entry, true)
+}
+
+fn build(entry: &str, production: bool) -> Result<String, Box<dyn Error>> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/tests")
@@ -15,7 +24,7 @@ pub(super) fn bundle(entry: &str) -> Result<String, Box<dyn Error>> {
         import { readFileSync } from "node:fs";
         import { build } from "esbuild";
         import { hostDefines, hostPlugins } from "./scripts/bundle.mjs";
-        const [entry, resolveDir] = process.argv.slice(1);
+        const [entry, resolveDir, mode] = process.argv.slice(1);
         const result = await build({
           stdin: { contents: readFileSync(entry, "utf8"), resolveDir, sourcefile: entry },
           bundle: true,
@@ -23,8 +32,9 @@ pub(super) fn bundle(entry: &str) -> Result<String, Box<dyn Error>> {
           format: "iife",
           platform: "neutral",
           target: "es2023",
+          minify: mode === "production",
           conditions: ["default"],
-          define: hostDefines(false),
+          define: hostDefines(mode === "production"),
           plugins: hostPlugins(),
         });
         process.stdout.write(result.outputFiles[0].text);
@@ -36,6 +46,11 @@ pub(super) fn bundle(entry: &str) -> Result<String, Box<dyn Error>> {
         .arg(script)
         .arg(&entry)
         .arg(&package)
+        .arg(if production {
+            "production"
+        } else {
+            "development"
+        })
         .output()
         .map_err(|error| format!("running node to bundle the test app: {error}"))?;
     if !output.status.success() {

@@ -168,6 +168,11 @@ export interface RealmRecords {
    * `drain` goes on after one; anything else a task throws is thrown by `drain`.
    */
   readonly uncaught: UncaughtReport[];
+  /**
+   * Values a production bundle threw again from a task after it handed them to `caught`:
+   * its uncaught React errors, as they are. Like the native loop, `drain` goes on after one.
+   */
+  readonly rethrown: unknown[];
   /** Globals the bundle read but the realm lacks, with `trackMissing`. */
   readonly missing: Set<string>;
   /** Delayed timers waiting for `fire`, with `delayedTimers`. */
@@ -405,6 +410,9 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
   const warnings: unknown[][] = [];
   const caught: unknown[] = [];
   const uncaught: UncaughtReport[] = [];
+  const rethrown: unknown[] = [];
+  /** Every value the host's `caught` received, whatever `options.caught` says. */
+  const reported = new Set<unknown>();
   const missing = new Set<string>();
   const tasks = new Map<number, () => void>();
   const timers = new Map<number, DelayedTimer>();
@@ -429,6 +437,11 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
       try {
         entry[1]();
       } catch (error) {
+        // First: a rethrown value's own getters may throw.
+        if (reported.has(error)) {
+          rethrown.push(error);
+          continue;
+        }
         if (!isUncaughtReport(error)) throw error;
         uncaught.push(error);
         errors.push(["Tansy React error", error]);
@@ -452,6 +465,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
     warnings,
     caught,
     uncaught,
+    rethrown,
     missing,
     timers,
     globals,
@@ -462,6 +476,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
     startup,
     acknowledge() {},
     caught(value) {
+      reported.add(value);
       if (options.caught === "errors") errors.push([value]);
       else caught.push(value);
     },

@@ -88,6 +88,7 @@ impl Session {
                 reporter: Arc::new(Reporter::new(number, settings.observer.clone())),
                 failed: Arc::default(),
                 stopping: Arc::default(),
+                announced: Arc::default(),
                 measurement,
                 development: settings.development,
                 announces: settings.scope == Scope::Single,
@@ -156,6 +157,7 @@ impl Session {
             Ok(runtime) => self.phase = Phase::Running(LiveSession { runtime, renderer }),
             Err(error) => {
                 self.outputs.failed.store(true, Ordering::Release);
+                self.outputs.announce_now(&renderer);
                 self.phase = Phase::NotStarted(renderer);
                 self.stopped(Stop::NotStarted(error));
             }
@@ -241,6 +243,8 @@ impl Session {
         self.stopped(Stop::Rejected(error.clone()));
         self.refresh_failure();
         if let Phase::Failed(live) = &self.phase {
+            // Here, not when JS takes the stop in: its JS may never return to do so.
+            self.outputs.announce_now(&live.renderer);
             // Stopped means JS already failed; the retained native frame stays frozen.
             if let Err(failure) = live.runtime.apply_error(error) {
                 self.warn(format!("fatal delivery: {failure}"));
@@ -352,11 +356,13 @@ pub(crate) struct Outputs {
     pub(crate) failed: Arc<AtomicBool>,
     /// The session is ending: later outputs are dropped.
     pub(crate) stopping: Arc<AtomicBool>,
+    /// The window was told that the app stopped.
+    announced: Arc<AtomicBool>,
     measurement: Option<Timings>,
     development: bool,
-    /// Whether the window says that the app stopped when an uncaught exception fails the
-    /// session. Only a process that runs one session does: under `tansy dev` the
-    /// command's error screen replaces the session instead.
+    /// Whether the window says that the app stopped when the session fails, for any
+    /// reason but shutdown. Only a process that runs one session does: under `tansy dev`
+    /// the command's error screen replaces the session instead.
     announces: bool,
 }
 
@@ -387,20 +393,17 @@ impl Outputs {
             } => {
                 // A rejection nobody handled is only reported: the app goes on, as React
                 // Native's release builds do. An exception ends it.
-                let ended = !rejection && self.fail();
+                if !rejection {
+                    self.fail();
+                }
                 self.reporter.report(Report::Exception {
                     name,
                     message,
                     stack,
                     rejection,
                 });
-                // Behind every batch queued before it, so the frame it covers is the last.
-                if ended
-                    && self.announces
-                    && let Err(error) = handle.show_stopped()
-                {
-                    self.reporter
-                        .report(Report::Warning(format!("stop notice discarded: {error}")));
+                if !rejection {
+                    self.announce(handle);
                 }
             }
             Output::Stopped(reason) if reason != StopReason::Shutdown => {
@@ -409,6 +412,7 @@ impl Outputs {
                     reason,
                     development: self.development,
                 }));
+                self.announce(handle);
             }
             Output::Ready => {
                 if let Some(timings) = &self.measurement {
@@ -444,10 +448,40 @@ impl Outputs {
     /// Fails the session. Its engine may go on: its commits and alerts are discarded and
     /// its host requests refused. Its queue stays open, so a window that still shows the
     /// last frame of the session before goes on waiting, for the session that follows or
-    /// until the renderer's bound, instead of showing nothing. Returns whether this call
-    /// failed it, rather than an earlier failure.
-    fn fail(&self) -> bool {
-        !self.failed.swap(true, Ordering::AcqRel)
+    /// until the renderer's bound, instead of showing nothing.
+    fn fail(&self) {
+        self.failed.store(true, Ordering::Release);
+    }
+
+    /// Tells the window that the app stopped, on the JS thread, unless it was told: behind
+    /// every batch queued before, so the frame it covers is the last.
+    fn announce(&self, handle: &tansy_gpui::Handle) {
+        if self.announces
+            && !self.announced.swap(true, Ordering::AcqRel)
+            && let Err(error) = handle.show_stopped()
+        {
+            self.reporter
+                .report(Report::Warning(format!("stop notice discarded: {error}")));
+        }
+    }
+
+    /// [`Outputs::announce`] on the main thread, which never waits for queue space. Only a
+    /// running JS thread fills the queue, and it announces the stop when it takes the
+    /// failure in, so a full queue leaves the notice to it. One that never returns to its
+    /// loop never takes it in, and its window then shows no notice.
+    pub(crate) fn announce_now(&self, handle: &tansy_gpui::Handle) {
+        if !self.announces || self.announced.load(Ordering::Acquire) {
+            return;
+        }
+        match handle.try_show_stopped() {
+            Ok(()) => self.announced.store(true, Ordering::Release),
+            Err(tansy_gpui::NoticeRefused::Full) => {}
+            Err(error @ tansy_gpui::NoticeRefused::Closed) => {
+                self.announced.store(true, Ordering::Release);
+                self.reporter
+                    .report_main(Report::Warning(format!("stop notice discarded: {error}")));
+            }
+        }
     }
 
     /// The first milestones and timings of applied batches, for the main thread.

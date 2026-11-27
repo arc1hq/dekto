@@ -874,7 +874,16 @@ function session(host: Host) {
       null,
       "",
       process.env.NODE_ENV === "production"
-        ? report
+        ? (error, info) => {
+            report(error, info);
+            // React has unmounted the root. Thrown again, as it is, from a task of its
+            // own, it ends the session as any uncaught exception does, and its window
+            // says so; `null` stops the session itself.
+            if (error !== null)
+              setImmediate(() => {
+                throw error;
+              });
+          }
         : reportUncaught(host, report, () => stopped),
       report,
       report,

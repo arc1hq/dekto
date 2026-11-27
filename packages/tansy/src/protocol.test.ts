@@ -1356,7 +1356,13 @@ function emitter() {
       api.render(type, props);
       for (let count = 0; tasks.length; count++) {
         if (count > 1000) throw new Error("Task queue failed to settle");
-        tasks.shift()?.();
+        try {
+          tasks.shift()?.();
+        } catch (error) {
+          // The bundle throws an uncaught React error again after `caught`; native
+          // reports it and goes on.
+          if (!caught.includes(error)) throw error;
+        }
       }
     },
   };

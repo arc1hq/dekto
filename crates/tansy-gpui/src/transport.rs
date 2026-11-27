@@ -176,6 +176,17 @@ pub enum AlertSubmitError {
 #[error("renderer is closed")]
 pub struct NoticeClosed;
 
+/// The window could not be told at once that its app stopped.
+#[derive(Debug, thiserror::Error)]
+pub enum NoticeRefused {
+    /// The bounded queue has no free slot.
+    #[error("renderer queue is full")]
+    Full,
+    /// The application has stopped receiving work, so the window is closing or gone.
+    #[error("renderer is closed")]
+    Closed,
+}
+
 /// One unit of renderer work. Commits and alerts share one bounded FIFO, so an alert is
 /// presented only after every commit submitted before it has been applied.
 pub(crate) enum Command {
@@ -187,8 +198,8 @@ pub(crate) enum Command {
     Link(crate::linking::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
-    /// The app stopped because of an error: the window keeps its last frame and says so
-    /// over it. Never changes the tree or its revision.
+    /// The app stopped: the window keeps its last frame and says so over it. Never
+    /// changes the tree or its revision.
     Stopped,
 }
 
@@ -316,10 +327,9 @@ impl Handle {
     }
 
     /// Waits for queue space and tells the window, behind every earlier commit and alert,
-    /// that its app stopped because of an error. From then on the window shows a notice
-    /// over its last frame that says so, until it closes. Call only from a worker
-    /// (normally the JS thread), never the main/UI thread; closing the renderer wakes a
-    /// blocked call.
+    /// that its app stopped. From then on the window shows a notice over its last frame
+    /// that says so, until it closes. Call only from a worker (normally the JS thread),
+    /// never the main/UI thread; closing the renderer wakes a blocked call.
     ///
     /// # Errors
     /// Returns [`NoticeClosed`] if the renderer stops receiving.
@@ -327,6 +337,21 @@ impl Handle {
         self.commands
             .send_blocking(Command::Stopped)
             .map_err(|_| NoticeClosed)
+    }
+
+    /// [`Handle::show_stopped`] without waiting, for the main thread: a full queue
+    /// refuses it, and nothing is queued.
+    ///
+    /// # Errors
+    /// Returns [`NoticeRefused::Full`] when the bounded queue has no free slot and
+    /// [`NoticeRefused::Closed`] once the renderer stops receiving.
+    pub fn try_show_stopped(&self) -> Result<(), NoticeRefused> {
+        self.commands
+            .try_send(Command::Stopped)
+            .map_err(|error| match error {
+                async_channel::TrySendError::Full(_) => NoticeRefused::Full,
+                async_channel::TrySendError::Closed(_) => NoticeRefused::Closed,
+            })
     }
 
     /// Try-submits clipboard work behind earlier commits without blocking JS.

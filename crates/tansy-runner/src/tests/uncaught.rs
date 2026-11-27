@@ -98,11 +98,11 @@ fn a_throw_in_a_promise_callback_rejects_its_promise_and_the_app_goes_on() -> Te
 }
 
 /// A 100 × 100 box, node 65,536, mounted by the script itself.
-const MOUNT: &str = "__tansy.commit({version:__tansy.startup.version,ops:[
+pub(super) const MOUNT: &str = "__tansy.commit({version:__tansy.startup.version,ops:[
     {op:'create',id:65536,kind:{view:{style:{width:{points:100},height:{points:100}}}}},
     {op:'append',parent:0,child:65536}]});";
 
-fn exception(output: &Output) -> bool {
+pub(super) fn exception(output: &Output) -> bool {
     matches!(output, Output::Exception { .. })
 }
 
@@ -113,7 +113,7 @@ fn printed_first(printed: &Printed, prefix: &str) -> bool {
 }
 
 /// Whether `notice` lies inside the 640 × 480 test window and has room for its text.
-fn inside_the_window(notice: PaintedBounds) -> bool {
+pub(super) fn inside_the_window(notice: PaintedBounds) -> bool {
     notice.x >= 0.0
         && notice.y >= 0.0
         && notice.x + notice.width <= 640.0
