@@ -44,6 +44,11 @@ function run(socketPath: string, manual: boolean): void {
   socket.on("error", () => process.exit(3));
   const tell = (event: RunnerEvent) =>
     socket.write(`${JSON.stringify(event)}\n`);
+  // A CLI that has gone fails the next write. The runner then writes nothing more and fails
+  // nothing else (`write_to` in crates/tansy-runner/src/dev/output.rs); the fake does the
+  // same, and goes on to hear the end of its input, which is what a test of a dead CLI
+  // listens for. Later writes, `leave`'s too, still call back, with the failure.
+  process.stdout.on("error", () => {});
   const write = (line: string) => process.stdout.write(`${line}\n`);
   const answer = (message: object) => write(JSON.stringify(message));
   // Leaves only once the test and the CLI have been told everything.
