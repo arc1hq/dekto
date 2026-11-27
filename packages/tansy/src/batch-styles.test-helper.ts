@@ -2,7 +2,8 @@ import type { Batch, Props } from "./protocol.js";
 
 /**
  * Readers of the Views and Texts a sequence of batches creates and the style each holds
- * after them, for tests that check which colours a component draws. Dev-only: nothing
+ * after them, for tests that check which nodes a component creates and which colours
+ * it draws. Dev-only: nothing
  * in the package entry reaches this file.
  */
 
@@ -23,6 +24,16 @@ export function created(batches: (Batch | undefined)[]): Creation[] {
             : undefined;
       if (props) found.push({ id: op.id, props });
     }
+  return found;
+}
+
+/** Every created View of `batches`, in creation order, with its props. */
+export function createdViews(batches: (Batch | undefined)[]): Creation[] {
+  const found: Creation[] = [];
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if (op.op === "create" && "view" in op.kind)
+        found.push({ id: op.id, props: op.kind.view });
   return found;
 }
 

@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import { type Creation, createdViews } from "./batch-styles.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Props } from "./protocol.js";
+import type { Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // Exercise the public component through the real reconciler and schema-checked batches.
@@ -53,17 +54,6 @@ function realm() {
       realm.event({ node, kind: "press", priority: "discrete" });
     },
   };
-}
-
-type Creation = { id: number; props: Props };
-/** Every created View of `batches`, in creation order, with its props. */
-function createdViews(batches: (Batch | undefined)[]): Creation[] {
-  const found: Creation[] = [];
-  for (const batch of batches)
-    for (const op of batch?.ops ?? [])
-      if (op.op === "create" && "view" in op.kind)
-        found.push({ id: op.id, props: op.kind.view });
-  return found;
 }
 
 function header(runtime: ReturnType<typeof realm>): Creation {

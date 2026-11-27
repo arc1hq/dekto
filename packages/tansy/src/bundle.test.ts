@@ -38,6 +38,34 @@ test("the minimal { View, render } app stays within its total gzip budget", asyn
   expect(minimal.bytesFrom("placement.ts", "compound-children.ts")).toBe(0);
 });
 
+/**
+ * Minified `name=<numeric expression>` declarations whose name occurs nowhere else in
+ * `code`. esbuild drops an unused numeric literal but keeps an unused arithmetic
+ * initialiser such as `32*1024*1024`, so a limit written that way costs every app.
+ */
+function unreadNumericDeclarations(code: string): string[] {
+  const declaration =
+    /(?:\bvar |\blet |\bconst |,)([A-Za-z_$][\w$]*)=([0-9][\w.*+/<>() -]*?)(?=[,;])/g;
+  const unread: string[] = [];
+  for (const [text, name] of code.matchAll(declaration)) {
+    if (name === undefined) throw new Error(`no name in ${text}`);
+    const uses = code.match(
+      new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g"),
+    );
+    if (uses?.length === 1) unread.push(text);
+  }
+  return unread;
+}
+
+test("the minimal app carries no numeric constant it never reads", async () => {
+  const minimal = await measure(MINIMAL_APP);
+  expect(unreadNumericDeclarations(minimal.code)).toEqual([]);
+  // The scan sees a declaration esbuild keeps: without this it could pass vacuously.
+  expect(unreadNumericDeclarations("var a=1,bb=2*3;f(a);")).toEqual([
+    ",bb=2*3",
+  ]);
+});
+
 test("the AppKit palette inlines at every use and puts no bytes in the package build", async () => {
   // A use esbuild cannot inline (the enum read as a value) would emit the enum object,
   // which every app built with that component would pay for.

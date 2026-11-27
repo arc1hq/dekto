@@ -212,7 +212,9 @@ export type FocusGroup =
  * View props. `scroll` is View-only. The effective style is `style`, then
  * `inactive_style` while the window is not key (v53), then `focus_style` while
  * focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed,
- * each field overriding the one before; native evaluates every state, JS is never told.
+ * then `selected_style` while its row is selected and emphasized, then `drop_style`
+ * while it is the resolved drop target, each field overriding the one before; native
+ * evaluates every state, JS is never told.
  */
 export interface Props {
   window_drag?: true;
@@ -421,8 +423,10 @@ export interface ImageErrorEvent {
 export const MAX_IMAGE_PATH_BYTES = 4096;
 export const MAX_IMAGE_DATA_BYTES =
   "data:image/jpeg;base64,".length + Math.ceil((8 * 1024 * 1024) / 3) * 4;
-export const MAX_BATCH_IMAGE_BYTES = 32 * 1024 * 1024;
-export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
+// Literals, not `32 * 1024 * 1024`: esbuild keeps an unused arithmetic initialiser
+// in every app bundle but drops an unused literal.
+export const MAX_BATCH_IMAGE_BYTES = 33_554_432; // 32 MiB
+export const MAX_TOTAL_IMAGE_BYTES = 67_108_864; // 64 MiB
 /** Native leaf; absent animating means true. Color defaults natively to gray. */
 export interface ActivityIndicatorNodeProps extends LeafNodeProps {
   animating?: boolean;
@@ -744,7 +748,7 @@ export interface ListRangeEvent {
 export const MAX_DROP_FILES = 256;
 export const MAX_DROP_NAME_BYTES = 1024;
 export const MAX_DROP_PATH_BYTES = 4096;
-export const MAX_DROP_BYTES = 256 * 1024;
+export const MAX_DROP_BYTES = 262_144; // 256 KiB, a literal so unused apps drop it
 export const MAX_DROP_HANDLES = 4096;
 export interface DroppedFile {
   name: string;
@@ -925,7 +929,7 @@ export const MAX_KEY_BYTES = 32;
 export const MAX_TEXT_BYTES = 1_048_576;
 
 /** Maximum logical row count, independent of mounted children. */
-export const MAX_LIST_COUNT = 1 << 24;
+export const MAX_LIST_COUNT = 16_777_216; // 2^24, a literal so unused apps drop it
 /** Maximum mounted ranges per list_rows declaration. */
 export const MAX_LIST_RUNS = 16;
 /** Maximum logical edits per list_rows declaration. */

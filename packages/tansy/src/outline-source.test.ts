@@ -407,9 +407,15 @@ test("wide expansion visits only exposed rows and keeps unrelated structure shar
 
 test("outline modules reach an app bundle only when it uses OutlineList", async () => {
   // The minified app and the bytes each input contributes; tree-shaken inputs add 0.
+  // Both paths come from this file, not vitest's cwd: esbuild resolves the entry from
+  // `resolveDir` and keys the metafile relative to `absWorkingDir`.
   const bundleOf = async (app: string) => {
     const result = await build({
-      stdin: { contents: app, resolveDir: "packages/tansy/src" },
+      absWorkingDir: new URL("../../..", import.meta.url).pathname,
+      stdin: {
+        contents: app,
+        resolveDir: new URL(".", import.meta.url).pathname,
+      },
       bundle: true,
       write: false,
       minify: true,

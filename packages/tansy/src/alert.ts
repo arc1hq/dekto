@@ -49,6 +49,7 @@ function submit(
   if (buttons !== undefined && !Array.isArray(buttons))
     throw new TypeError("Alert buttons must be an array");
   const count = buttons?.length ?? 0;
+  // tansy-core `MAX_ALERT_BUTTONS`, pinned by rust-constants.test.ts.
   if (count > 3) throw new TypeError("Alert accepts at most three buttons");
   const nativeButtons: AlertRequest["buttons"][number][] = [];
   const callbacks: ((() => void) | undefined)[] = [];

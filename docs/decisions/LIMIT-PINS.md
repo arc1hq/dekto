@@ -48,8 +48,13 @@ bundle, and the pin keeps that literal equal to Rust.
   retained ones splits it and costs every app bytes (4 B measured). `protocol.ts` keeps
   the limits that only validation uses at the end of the file, after every constant a
   bundle retains.
-- With esbuild 0.28.2 an unused `export const X = 2 ** 50` stayed in every bundle
-  (9 B), so `protocol.ts` writes `1_125_899_906_842_624`.
+- With esbuild 0.28.2 an unused `export const` with an arithmetic initialiser stays in
+  every bundle; an unused numeric literal is dropped. `2 ** 50` cost 9 B, so
+  `protocol.ts` writes `1_125_899_906_842_624`; `MAX_BATCH_IMAGE_BYTES`,
+  `MAX_TOTAL_IMAGE_BYTES`, `MAX_DROP_BYTES` and `MAX_LIST_COUNT` were `32 * 1024 * 1024`,
+  `64 * 1024 * 1024`, `256 * 1024` and `1 << 24` and cost the minimal app 27 B gzip
+  until they became literals (tidy-2). `bundle.test.ts` ("the minimal app carries no
+  numeric constant it never reads") fails when one comes back.
 - Editing a module that is in the bundle can change esbuild's minified-name assignment.
   That has moved gzip by up to about 20 B either way with no change in raw size.
 - `crates/tansy-js/src/decode.rs` decodes the window title, menus, menu depth and menu

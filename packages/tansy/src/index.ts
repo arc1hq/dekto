@@ -52,7 +52,7 @@ export type {
   DroppedFileHandle,
   FileDropEvent,
 } from "./events.js";
-export type { Fatal, Host, HostApiErrorCode } from "./host.js";
+export type { HostApiErrorCode } from "./host.js";
 export { Linking } from "./linking.js";
 export {
   List,

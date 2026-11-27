@@ -174,6 +174,12 @@ const PACKAGE_PINS: readonly Pin[] = [
     "MAX_OUTLINE_LEVEL",
   ),
   pin(
+    "alert MAX_ALERT_BUTTONS",
+    () => readPackageLiteral("alert.ts", /if \(count > ([^)]+)\)/),
+    "alert.rs",
+    "MAX_ALERT_BUTTONS",
+  ),
+  pin(
     "table HOLDING_PRIORITY",
     () => readPackageConstant("HOLDING_PRIORITY"),
     "split.rs",
