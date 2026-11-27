@@ -747,15 +747,28 @@ other overlay. Its target rules and the `drop` declaration are in
   `undefined` member does not count. `Pressable` defaults `accessibilityRole` to
   `"button"`. `accessibilityRole: "grid"` is in the `AccessibilityRole` union and the
   schema. The emitter sends the canonical declaration, so equal props emit no patch.
+  JS never sends a role or state native would refuse to decode. A role outside the
+  closed list above (`null` and inherited object keys such as `"constructor"`
+  included) throws `TypeError("Unknown accessibilityRole <value>")`; a truthy
+  `accessibilityState` that is not an object throws
+  `accessibilityState must be an object`, and a falsy one (`false`, `0`, `""`)
+  declares nothing; a `selected` or `expanded` that is not a boolean, and a `checked`
+  that is neither a boolean nor `"mixed"`, throws naming the field, such as
+  `accessibilityState.selected must be a boolean`. `null` in `selected`, `checked` or
+  `expanded` declares nothing, as `undefined` does (React Native's reading);
+  `disabled` and `busy` stay truthiness flags. Each throw is at render
+  (`createInstance`), or in the emitter's `update` before it changes any state.
 
 The JS emitter never throws while it creates a node. Every check of a host element's
 own props runs in React's `createInstance` (render) or at the start of an update, before
 either changes anything: the host-kind rules for `split`, `split_pane`, `outline_row`,
 `table`, `table_cell` and `chevron`, ActivityIndicator's container props and
 `animating`, Stepper's `press`, a layer declaration that is not an object (or a popover
-whose anchor is not an object), and a TextInput `value`, `default_value` or
+whose anchor is not an object), a TextInput `value`, `default_value` or
 `placeholder` that is not a string (a `value` of `null` is repaired to `""`, so the
-input is controlled and empty). The emitter gives a node its ID only as it pushes the
+input is controlled and empty), a TextInput `editable` that is not a boolean (`null`
+included), and an `accessibilityRole` or `accessibilityState` native would not decode
+(see [Accessibility](#accessibility)). The emitter gives a node its ID only as it pushes the
 node's `create`, so an error boundary that recovers never makes it `destroy` an ID
 native never had. A `slider` or `stepper` create declaration omits a field whose value
 is `undefined`, as an update resets it.
@@ -2005,6 +2018,11 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   closed.
 - Unknown fields inside `modal`, an array in place of `modal`, an unknown animation and
   non-boolean `open` (including `null`) fail decode in both languages.
+- The JS `Modal` never sends either: a `visible` that is not a boolean throws
+  `TypeError("visible must be a boolean")` at render (`Sheet` shares the check, for its
+  `sheet.open`), and an `animationType` other than the three throws
+  `Unknown animationType <value>`. A `null` `visible` or `animationType` takes its
+  default, as `undefined` does.
 - Native modal layout: a modal layer fills the window, as an absolutely positioned box
   with zero insets against the root. Its own size, min/max sizes, margin and flex-item
   fields are stored without effect; padding, direction, alignment, gap and decorations
@@ -2582,7 +2600,12 @@ Shortcuts are written by a developer, so the hook throws a `TypeError` at render
 the shortcut, for anything native refuses: malformed modifiers, a key outside the closed
 set, a printable key or `space` without cmd or ctrl, a reserved binding, a binding used
 twice (in any modifier order), or more than `MAX_MENU_SHORTCUTS`. Labels over
-`MAX_TOTAL_MENU_LABEL_BYTES` in all also throw at render, with their byte count. A throw
+`MAX_TOTAL_MENU_LABEL_BYTES` in all also throw at render, with their byte count. So do
+the values only untyped code can pass: a command's `checked` or `disabled` that is
+neither a boolean nor absent (`null` is absent, so false) throws
+`checked must be a boolean` or `disabled must be a boolean`, and a `role` outside the
+closed list or a string top-level entry other than `"edit"` and `"window"` throws
+`Unknown menu item role <value>` or `Unknown standard menu <value>`. A throw
 reaches the nearest error boundary. `fixtures/protocol/menu-shortcuts.json` pins the
 hook's key set and reserved bindings against native.
 
@@ -2595,7 +2618,8 @@ latest committed handlers without changing tokens. A changed declaration assigns
 fresh session-wide tokens to every command and drops all previous handlers.
 
 `useWindowTitle(title, { edited? })` follows the same ownership and equality
-rules, with `edited` defaulting to false. The title is repaired as menu labels are
+rules, with `edited` defaulting to false (`null` too); any other non-boolean `edited`
+throws `TypeError("edited must be a boolean")` at render. The title is repaired as menu labels are
 (controls to spaces, lone surrogates to U+FFFD, `String` for a non-string), cut on a
 code point to `MAX_WINDOW_TITLE_BYTES`; an empty title stays empty. Before any title
 owner mounts, the launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
@@ -3113,7 +3137,7 @@ Timers and separators are renderer concerns; core contains neither.
 - `placeholder`: string, default empty; patchable. Initial text (`default_value` or `value`) and placeholder reject CR, U+2028 and U+2029, and also LF in single-line mode, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes. The JS `TextInput` never sends one: it normalizes them as native typing does (see the JS contract below) and throws at render for text over `MAX_TEXT_BYTES` once normalized.
 - `multiline` (v21): optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000 (`MAX_MULTILINE_LINES`); minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit. Controlled revisions, selections, events and byte budgets are the same in both modes.
 - `combobox` (v44): optional exact object `{list?: NodeId, button?: NodeId}`. Both IDs decode by range only; dangling and self links and `{}` are legal. Null, arrays, unknown keys and wrong types fail decode. Single-line only: a create with `multiline`, or any non-keep combobox patch on a multiline input, returns `input_mode`. Keep preserves it, reset removes it, set replaces it. A real change sets `NodeChange::input`; equal values set nothing. Rollback restores the declaration. Native behaviour of the links is in [combobox](gpui/components/combobox.md).
-- `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
+- `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable. The JS `TextInput` (and the `SearchField` and `ComboBox` built on it) throws `TypeError("editable must be a boolean")` at render for any other value, `null` included, so it never sends one native would refuse.
 - `max_length_utf16`: optional integer in 0..=1,048,576, counted in UTF-16 code units (a surrogate pair is two). Like a browser `maxlength`, it bounds what is _added_: native insertions, initial text and `set_input_state` text. A patch that lowers it below the live text succeeds and keeps that text unchanged (no truncation, no error, no edit revision), because the user may have typed past the new limit before JS saw the edit; deletions are then always allowed, and an edit that inserts text is refused unless its result fits the limit. Reset removes the limit. An oversized limit, initial text over the limit at creation and request text over it return `input_text`. The JS `TextInput` throws at render for a `maxLength` that is not an integer in 0..=1,048,576 (`Infinity` included), so it never sends one native would refuse.
 - `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. The `change_text` and `submit` event shapes and their delivery are in [Events](#events).
 - **Mode is fixed at creation.** A create with `value` and a non-empty `default_value` returns `input_mode`; an empty `default_value` is its default and equals absence, so it never conflicts (serialized declarations always carry `default_value`, possibly empty). On a mounted input any `value` patch other than `"keep"` returns `input_mode`, in either mode, and so does a `default_value` set to a non-empty string on a controlled input. Later controlled values travel only as `set_input_state`. Remount to switch modes.

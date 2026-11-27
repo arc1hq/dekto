@@ -1,4 +1,5 @@
 import { createContext, useContext, useInsertionEffect, useState } from "react";
+import { unknownValue } from "./accessibility.js";
 import {
   MAX_MENU_LABEL_BYTES,
   MAX_MENU_SHORTCUTS,
@@ -187,6 +188,25 @@ function declaredText(value: unknown, limit: number): string {
   return cutText(wellFormed(spaced), limit);
 }
 
+/** Every menu role native decodes, as own keys, so a lookup costs one hash. */
+const MENU_ROLES: Record<MenuRole, true> = {
+  about: true,
+  hide: true,
+  hideOthers: true,
+  showAll: true,
+  quit: true,
+  undo: true,
+  redo: true,
+  cut: true,
+  copy: true,
+  paste: true,
+  selectAll: true,
+  minimize: true,
+  zoom: true,
+  close: true,
+  services: true,
+};
+
 /**
  * The canonical bindings native keeps for itself (tansy-core `MenuBar::validate`):
  * cmd with q, h, m, w, z, x, c, v or a, cmd+alt+h and cmd+shift+z.
@@ -234,7 +254,9 @@ export function menuShortcut(text: string, used: Set<string>): MenuShortcut {
 /**
  * Declares the window's menu; the most recently mounted owner wins until unmount.
  * Labels are repaired as `declaredText` says, and an empty one becomes a space. A
- * shortcut native refuses, or labels over 64 KiB in all, throw here at render.
+ * shortcut native refuses, or labels over 64 KiB in all, throw here at render, as do
+ * the values only untyped code can pass: an unknown role or standard menu, and a
+ * `checked` or `disabled` that is neither a boolean nor absent (null is absent).
  */
 export function useMenuBar(spec: MenuBarSpec): void {
   const context = useDeclarations();
@@ -251,20 +273,30 @@ export function useMenuBar(spec: MenuBarSpec): void {
     if (depth > 4) throw new TypeError("Menu nesting exceeds four levels");
     return source.map((entry) => {
       if (++count > 1000) throw new TypeError("Menu exceeds 1000 items");
-      if ("role" in entry) return { role: entry.role };
+      if ("role" in entry) {
+        if (!Object.hasOwn(MENU_ROLES, entry.role))
+          throw unknownValue("menu item role", entry.role);
+        return { role: entry.role };
+      }
       if ("type" in entry) return { separator: true };
       if ("items" in entry)
         return {
           label: label(entry.label),
           items: items(entry.items, depth + 1),
         };
+      const checked = entry.checked ?? false;
+      const disabled = entry.disabled ?? false;
+      if (typeof checked !== "boolean")
+        throw new TypeError("checked must be a boolean");
+      if (typeof disabled !== "boolean")
+        throw new TypeError("disabled must be a boolean");
       const item = handlers.length;
       handlers.push(entry.onSelect);
       return {
         item,
         label: label(entry.label),
-        checked: entry.checked ?? false,
-        disabled: entry.disabled ?? false,
+        checked,
+        disabled,
         ...(entry.shortcut === undefined
           ? {}
           : { shortcut: menuShortcut(entry.shortcut, shortcuts) }),
@@ -275,11 +307,13 @@ export function useMenuBar(spec: MenuBarSpec): void {
     throw new TypeError("Menu exceeds 16 top-level menus");
   const value: MenuBar = {
     app_items: items(spec.appItems ?? [], 1),
-    menus: (spec.menus ?? []).map((entry) =>
-      typeof entry === "string"
-        ? { standard: entry }
-        : { label: label(entry.label), items: items(entry.items, 1) },
-    ),
+    menus: (spec.menus ?? []).map((entry) => {
+      if (typeof entry !== "string")
+        return { label: label(entry.label), items: items(entry.items, 1) };
+      if (entry !== "edit" && entry !== "window")
+        throw unknownValue("standard menu", entry);
+      return { standard: entry };
+    }),
   };
   if (bytes > MAX_TOTAL_MENU_LABEL_BYTES)
     throw new TypeError(
@@ -291,16 +325,17 @@ export function useMenuBar(spec: MenuBarSpec): void {
 /**
  * Declares a title and edited dot; final unmount restores the native launch title.
  * The title is repaired as `declaredText` says, to at most MAX_WINDOW_TITLE_BYTES.
+ * `edited` defaults to false (null too); any other non-boolean throws a TypeError here.
  */
 export function useWindowTitle(
   title: string,
   options: { edited?: boolean } = {},
 ): void {
+  const edited = options.edited ?? false;
+  if (typeof edited !== "boolean")
+    throw new TypeError("edited must be a boolean");
   useDeclaration(useDeclarations().title, {
-    value: {
-      title: declaredText(title, MAX_WINDOW_TITLE_BYTES),
-      edited: options.edited ?? false,
-    },
+    value: { title: declaredText(title, MAX_WINDOW_TITLE_BYTES), edited },
     handlers: [],
   });
 }

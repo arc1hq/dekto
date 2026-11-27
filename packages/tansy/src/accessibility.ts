@@ -23,6 +23,10 @@ import { spokenText } from "./wire-text.js";
  * that is not a string, throws a TypeError at render that names the prop, where an
  * error boundary above can recover; a function or an array throws there too, with a
  * TypeError that names no prop.
+ *
+ * An `accessibilityRole` outside the catalogue, an `accessibilityState` that is not an
+ * object (a falsy one declares nothing), and a state field of the wrong type also throw a TypeError at render that
+ * names the prop. A null state field means "not declared", as `undefined` does.
  */
 export interface AccessibilityProps {
   /**
@@ -49,7 +53,10 @@ export interface AccessibilityProps {
    * now/min/max must all be supplied, finite, safe in magnitude and ordered.
    */
   accessibilityValue?: AccessibilityValue;
-  /** Declared widget state. Absent `selected`, `checked` and `expanded` mean "not applicable". */
+  /**
+   * Declared widget state. Absent or null `selected`, `checked` and `expanded` mean
+   * "not applicable"; a present one must be a boolean (`checked` may be `"mixed"`).
+   */
   accessibilityState?: AccessibilityState;
   /** Hides this node and its subtree from assistive technology only. */
   accessibilityElementsHidden?: boolean;
@@ -109,12 +116,31 @@ export function accessibilityDeclaration(
   if (tooltip) result.tooltip = spokenText(tooltip, "tooltip");
   if (value) result.value = value;
   if (hidden) result.hidden = true;
+  // A falsy state, such as `cond && { selected: true }`, declares nothing.
   if (declared) {
+    if (typeof declared !== "object")
+      throw new TypeError("accessibilityState must be an object");
+    // Native decodes these strictly; null is React Native's "not declared".
+    const { selected, checked, expanded } = declared;
     const state: AccessibilityState = {};
     if (declared.disabled) state.disabled = true;
-    if (declared.selected !== undefined) state.selected = declared.selected;
-    if (declared.checked !== undefined) state.checked = declared.checked;
-    if (declared.expanded !== undefined) state.expanded = declared.expanded;
+    if (selected != null) {
+      if (typeof selected !== "boolean")
+        throw new TypeError("accessibilityState.selected must be a boolean");
+      state.selected = selected;
+    }
+    if (checked != null) {
+      if (typeof checked !== "boolean" && checked !== "mixed")
+        throw new TypeError(
+          'accessibilityState.checked must be a boolean or "mixed"',
+        );
+      state.checked = checked;
+    }
+    if (expanded != null) {
+      if (typeof expanded !== "boolean")
+        throw new TypeError("accessibilityState.expanded must be a boolean");
+      state.expanded = expanded;
+    }
     if (declared.busy) state.busy = true;
     if (Object.keys(state).length) result.state = state;
   }
@@ -194,4 +220,50 @@ function canonicalValue(
     result.max = max === 0 ? 0 : max;
   }
   return Object.keys(result).length ? result : undefined;
+}
+
+/** Every role native decodes, as own keys, so a lookup costs one hash (validateRole). */
+const ROLES: Record<AccessibilityRole, true> = {
+  none: true,
+  button: true,
+  link: true,
+  text: true,
+  header: true,
+  image: true,
+  checkbox: true,
+  switch: true,
+  radio: true,
+  radiogroup: true,
+  tab: true,
+  tablist: true,
+  tabpanel: true,
+  list: true,
+  menu: true,
+  menuitem: true,
+  menuitemcheckbox: true,
+  menuitemradio: true,
+  toolbar: true,
+  alert: true,
+  searchbox: true,
+  textbox: true,
+  dialog: true,
+  alertdialog: true,
+  combobox: true,
+  progressbar: true,
+  grid: true,
+};
+
+/** Whether `role` is in native's closed catalogue; inherited keys are not. */
+export function isRole(role: unknown): role is AccessibilityRole {
+  return typeof role === "string" && Object.hasOwn(ROLES, role);
+}
+
+/**
+ * The TypeError for an enumerated prop given a value native does not decode: it names
+ * the prop and the value, a string quoted.
+ */
+export function unknownValue(prop: string, value: unknown): TypeError {
+  return new TypeError(
+    `Unknown ${prop} ${typeof value === "string" ? JSON.stringify(value) : String(value)}`,
+  );
 }

@@ -165,6 +165,7 @@ interface TextInputCommonProps
    */
   value?: string;
   placeholder?: string;
+  /** False makes the text read-only; a non-boolean throws a TypeError at render. */
   editable?: boolean;
   /**
    * Inclusive UTF-16 length limit on what is added, an integer from 0 to MAX_TEXT_BYTES

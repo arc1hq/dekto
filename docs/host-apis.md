@@ -47,12 +47,19 @@ retained totals of text (16 MiB), image data (32 MiB per commit, 64 MiB retained
 list metadata. When native refuses an app's value, the logged error names the public
 API it came through.
 
-Values of the wrong type that only untyped code can pass are not all checked either,
-and each stops the session: a string or `null` in `accessibilityState`, an unknown
-`accessibilityRole`, a non-boolean TextInput `editable`, `useWindowTitle`'s `edited`,
-a menu item's `checked` or Modal `visible`, an unknown menu item `role` or Modal
-`animationType`. A number as a window title or menu label, a bigint in either, a
-missing menu label and a number ComboBox item do not stop it.
+Values of the wrong type that only untyped code (`any`, JSON) can pass throw a
+TypeError at render that names the prop, which an error boundary above catches: a
+truthy `accessibilityState` that is not an object (a falsy one declares nothing), a
+`selected` or `expanded` in it that is not a boolean, a `checked` that is neither a
+boolean nor `"mixed"`, a TextInput `editable`, `useWindowTitle`'s `edited`, a menu
+item's `checked` or `disabled`, and a Modal or Sheet `visible` that is not a boolean
+(for example `accessibilityState.selected must be a boolean`); an unknown
+`accessibilityRole`, menu item `role`, standard menu name or Modal `animationType`
+throws naming the value too (`Unknown accessibilityRole "heading"`). `null` in an
+`accessibilityState` field declares nothing, as `undefined` does, and a `null`
+`edited`, menu item `checked` or `disabled`, Modal or Sheet `visible` or Modal
+`animationType` takes its default. A number as a window title or menu label, a bigint
+in either, a missing menu label and a number ComboBox item do not stop the session.
 
 ## Appearance and window dimensions
 

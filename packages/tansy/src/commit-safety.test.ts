@@ -23,6 +23,14 @@ class Boundary extends Component {
 function Portal(props) {
   return useContext(RootPortalContext)(h("Layer", { accessibilityLabel: "l", ...props }));
 }
+function Title({ options }) {
+  tansy.useWindowTitle("ok", options);
+  return null;
+}
+function Menus({ spec }) {
+  tansy.useMenuBar(spec);
+  return null;
+}
 const kinds = {
   Text: { children: "x" },
   TextInput: {},
@@ -79,6 +87,10 @@ const cases = {
   // value: [host type, props]
   host: ([type, props]) => h(type, props),
   layer: (layer) => h(Portal, { layer }),
+  // value: useWindowTitle's options, with the title "ok"
+  title: (options) => h(Title, { options }),
+  // value: a useMenuBar spec
+  menu: (spec) => h(Menus, { spec }),
   // value: [token index, label]: a raw View anchoring a portal popover by token, as a
   // component would, but with a token it can switch, which no public component does.
   anchored: ([index, label]) => h(View, null,
@@ -625,3 +637,257 @@ describe.each(flavours)("%s: a refused update of an anchor", (flavour) => {
     expect(fallback).toBe("TypeError: accessibilityLabel must be a string");
   });
 });
+
+// f13 (trap-0 A25, the rest): values only untyped code (`any`, JSON) can pass, which
+// native decodes strictly. Before f13 each reached native, which refused the whole
+// batch and stopped the session, a boundary above or not. Each is now refused at
+// render, or by `update` before it changes any state, with a TypeError that names the
+// app's prop (and, for an enumerated prop, the value).
+describe.each(flavours)(
+  "%s: untyped values native decodes strictly",
+  (flavour) => {
+    type Shown = readonly [string, unknown];
+    interface Row {
+      readonly name: string;
+      readonly show: (value: unknown) => Shown;
+      /** Valid values, each with a piece of the JSON its mount sends. */
+      readonly good: readonly (readonly [unknown, string])[];
+      readonly bad: readonly unknown[];
+      readonly message: (value: unknown) => string;
+    }
+    const view = (props: object): Shown => ["element", ["View", props]];
+    const state =
+      (field: string) =>
+      (value: unknown): Shown =>
+        view({ accessibilityState: { [field]: value } });
+    const command = (fields: object): Shown => [
+      "menu",
+      {
+        menus: [
+          { label: "File", items: [{ label: "x", onSelect() {}, ...fields }] },
+        ],
+      },
+    ];
+    const modal =
+      (type: string, prop: string) =>
+      (value: unknown): Shown => [
+        "element",
+        [type, { accessibilityLabel: "m", [prop]: value }],
+      ];
+    const shown = (value: unknown) =>
+      typeof value === "string" ? JSON.stringify(value) : String(value);
+    const boolean = (prop: string) => () =>
+      `TypeError: ${prop} must be a boolean`;
+    const unknownValue = (prop: string) => (value: unknown) =>
+      `TypeError: Unknown ${prop} ${shown(value)}`;
+    const notBooleans = [1, 0, "yes", "", {}];
+    const rows: readonly Row[] = [
+      ...(["selected", "expanded"] as const).map((field) => ({
+        name: `accessibilityState.${field}`,
+        show: state(field),
+        good: [
+          [true, `{"state":{"${field}":true}}`],
+          [false, `{"state":{"${field}":false}}`],
+        ] as const,
+        bad: notBooleans,
+        message: boolean(`accessibilityState.${field}`),
+      })),
+      {
+        name: "accessibilityState.checked",
+        show: state("checked"),
+        good: [
+          [true, '{"state":{"checked":true}}'],
+          [false, '{"state":{"checked":false}}'],
+          ["mixed", '{"state":{"checked":"mixed"}}'],
+        ],
+        bad: [...notBooleans, "half"],
+        message: () =>
+          'TypeError: accessibilityState.checked must be a boolean or "mixed"',
+      },
+      {
+        name: "accessibilityState",
+        show: (value) => view({ accessibilityState: value }),
+        good: [
+          [{ disabled: true }, '{"state":{"disabled":true}}'],
+          [{ busy: true }, '{"state":{"busy":true}}'],
+        ],
+        bad: [true, 1, "selected"],
+        message: () => "TypeError: accessibilityState must be an object",
+      },
+      {
+        name: "accessibilityRole",
+        show: (value) => view({ accessibilityRole: value }),
+        good: [
+          ["header", '"accessibility":{"role":"header"}'],
+          ["none", '"accessibility":{"role":"none"}'],
+          ["grid", '"accessibility":{"role":"grid"}'],
+        ],
+        // "constructor" is a key every object inherits, not a role.
+        bad: ["heading", "constructor", "", null, 1],
+        message: unknownValue("accessibilityRole"),
+      },
+      {
+        name: "editable",
+        show: (value) => ["element", ["TextInput", { editable: value }]],
+        good: [
+          [true, '"editable":true'],
+          [false, '"editable":false'],
+        ],
+        bad: [...notBooleans, null],
+        message: boolean("editable"),
+      },
+      {
+        name: "edited",
+        show: (value) => ["title", { edited: value }],
+        good: [
+          [true, '"title":"ok","edited":true'],
+          [false, '"title":"ok","edited":false'],
+        ],
+        bad: notBooleans,
+        message: boolean("edited"),
+      },
+      ...(["checked", "disabled"] as const).map((field) => ({
+        name: `menu item ${field}`,
+        show: (value: unknown) => command({ [field]: value }),
+        good: [
+          [true, `"${field}":true`],
+          [false, `"${field}":false`],
+        ] as const,
+        bad: notBooleans,
+        message: boolean(field),
+      })),
+      {
+        name: "menu item role",
+        show: (value) => [
+          "menu",
+          { menus: [{ label: "File", items: [{ role: value }] }] },
+        ],
+        good: [
+          ["copy", '"items":[{"role":"copy"}]'],
+          ["services", '"items":[{"role":"services"}]'],
+        ],
+        bad: ["reload", "constructor", null, 1],
+        message: unknownValue("menu item role"),
+      },
+      {
+        name: "standard menu",
+        show: (value) => ["menu", { menus: [value] }],
+        good: [
+          ["edit", '"menus":[{"standard":"edit"}]'],
+          ["window", '"menus":[{"standard":"window"}]'],
+        ],
+        bad: ["view", "constructor", ""],
+        message: unknownValue("standard menu"),
+      },
+      ...["Modal", "Sheet"].map((type) => ({
+        name: `${type} visible`,
+        show: modal(type, "visible"),
+        good: [[true, '"open":true']] as const,
+        bad: notBooleans,
+        message: boolean("visible"),
+      })),
+      {
+        name: "Modal animationType",
+        show: modal("Modal", "animationType"),
+        good: [
+          ["none", '"animation":"none"'],
+          ["fade", '"animation":"fade"'],
+          ["slide", '"animation":"slide"'],
+        ],
+        bad: ["flip", "constructor", 1],
+        message: unknownValue("animationType"),
+      },
+    ];
+
+    describe.each(rows)("$name", (row) => {
+      const [first] = row.good;
+      if (!first) throw new Error("a row needs a valid value");
+      test.each(["mount", "update"] as const)(
+        "a bad value is refused on %s, naming the prop",
+        (moment) => {
+          for (const value of row.bad) {
+            const { unknown, fallback, refused } = play(
+              flavour,
+              moment === "mount"
+                ? [row.show(value)]
+                : [row.show(first[0]), row.show(value)],
+            );
+            expect(unknown).toEqual([]);
+            expect(refused).toEqual([]);
+            expect(fallback).toBe(row.message(value));
+          }
+        },
+      );
+
+      test("each valid value is sent, at mount and on update", () => {
+        for (const [value, wire] of row.good) {
+          const mounted = play(flavour, [row.show(value)]);
+          expect(mounted.fallback).toBeUndefined();
+          expect(mounted.realm.errors).toEqual([]);
+          expect(mounted.sent).toContain(wire);
+          for (const [other] of row.good) {
+            const updated = play(flavour, [row.show(other), row.show(value)]);
+            expect(updated.fallback).toBeUndefined();
+            expect(updated.realm.errors).toEqual([]);
+          }
+        }
+      });
+    });
+
+    test("null in an accessibilityState field is not declared, as undefined is", () => {
+      const absent = play(flavour, [
+        view({}),
+        view({ accessibilityState: { expanded: true } }),
+        view({ accessibilityState: {} }),
+        view({ accessibilityState: { selected: false, checked: "mixed" } }),
+        view({ accessibilityState: { selected: false } }),
+      ]);
+      const nulled = play(flavour, [
+        view({ accessibilityState: null }),
+        view({ accessibilityState: { expanded: true } }),
+        view({
+          accessibilityState: { selected: null, checked: null, expanded: null },
+        }),
+        view({ accessibilityState: { selected: false, checked: "mixed" } }),
+        view({ accessibilityState: { selected: false, checked: null } }),
+      ]);
+      expect(nulled.fallback).toBeUndefined();
+      expect(nulled.realm.errors).toEqual([]);
+      expect(nulled.sent).toBe(absent.sent);
+    });
+
+    // A falsy state declares nothing, as before f13: `cond && { selected: true }` is a
+    // common way to write one.
+    test.each([false, 0, ""])(
+      "a falsy accessibilityState (%o) declares nothing",
+      (value) => {
+        const absent = play(flavour, [
+          view({}),
+          view({ accessibilityLabel: "a" }),
+        ]);
+        const falsy = play(flavour, [
+          view({ accessibilityState: value }),
+          view({ accessibilityLabel: "a", accessibilityState: value }),
+        ]);
+        expect(falsy.fallback).toBeUndefined();
+        expect(falsy.realm.errors).toEqual([]);
+        expect(falsy.sent).toBe(absent.sent);
+      },
+    );
+
+    // A guard: these already took null as their default, which must not change.
+    test.each([
+      ["edited", (value: unknown) => ["title", { edited: value }] as const],
+      ["menu item checked", (value: unknown) => command({ checked: value })],
+      ["menu item disabled", (value: unknown) => command({ disabled: value })],
+      ["Modal visible", modal("Modal", "visible")],
+      ["Sheet visible", modal("Sheet", "visible")],
+      ["Modal animationType", modal("Modal", "animationType")],
+    ] as const)("a null %s is its default", (_, show) => {
+      const nulled = play(flavour, [show(null)]);
+      expect(nulled.fallback).toBeUndefined();
+      expect(nulled.realm.errors).toEqual([]);
+      expect(nulled.sent).toBe(play(flavour, [show(undefined)]).sent);
+    });
+  },
+);

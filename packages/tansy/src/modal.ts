@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
+import { unknownValue } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import type { LayerAnimation } from "./protocol.js";
@@ -26,7 +27,8 @@ export interface ModalProps {
   children?: ReactNode;
   /**
    * Whether the modal is open. Closing keeps it mounted while native plays the exit
-   * animation; it unmounts when native reports `dismiss`. Defaults to true.
+   * animation; it unmounts when native reports `dismiss`. Defaults to true (null too);
+   * any other non-boolean throws a TypeError at render.
    */
   visible?: boolean;
   /**
@@ -35,7 +37,10 @@ export interface ModalProps {
    * system window colour, white in Light and #1e1e1e in Dark.
    */
   transparent?: boolean;
-  /** Native appearance and disappearance animation. Defaults to `"none"`. */
+  /**
+   * Native appearance and disappearance animation. Defaults to `"none"` (null too); any
+   * other value throws a TypeError at render.
+   */
   animationType?: LayerAnimation;
   /** Called when the user asks the topmost open modal to close (Escape). */
   onRequestClose?: () => void;
@@ -70,8 +75,14 @@ const layerStyles = StyleSheet.create({
  */
 type Status = "mounted" | "dismissed" | "unmounted";
 
-/** Shares the close-then-remove lifecycle of root dialog layers. @internal */
+/**
+ * Shares the close-then-remove lifecycle of root dialog layers. A `visible` that is
+ * not a boolean (only untyped code passes one) throws a TypeError here, at render:
+ * native decodes the layer's `open` strictly. @internal
+ */
 export function useLayerStatus(visible: boolean, onDismiss?: () => void) {
+  if (typeof visible !== "boolean")
+    throw new TypeError("visible must be a boolean");
   const [status, setStatus] = useState<Status>(
     visible ? "mounted" : "unmounted",
   );
@@ -103,11 +114,12 @@ export function Modal(props: ModalProps): ReactNode {
   const visible = props.visible ?? true;
   const status = useLayerStatus(visible, props.onDismiss);
   const dark = useColorScheme() === "dark";
+  const animation = props.animationType ?? "none";
+  if (animation !== "none" && animation !== "fade" && animation !== "slide")
+    throw unknownValue("animationType", animation);
   if (!status.mounted) return null;
   const host: HostProps = {
-    layer: {
-      modal: { animation: props.animationType ?? "none", open: visible },
-    },
+    layer: { modal: { animation, open: visible } },
     accessibilityRole: props.accessibilityRole ?? "dialog",
   };
   if (!props.transparent)

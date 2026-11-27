@@ -1,6 +1,8 @@
 import {
   accessibilityDeclaration,
   accessibilityEqual,
+  isRole,
+  unknownValue,
 } from "./accessibility.js";
 import type { Host } from "./host.js";
 import {
@@ -1770,11 +1772,15 @@ function equalLayer(
 }
 
 /**
- * Refuses `accessibilityRole="searchbox"` on any host but a TextInput, which native
- * rejects; the types allow it on TextInput alone.
+ * Refuses an `accessibilityRole` outside native's catalogue, which only untyped code
+ * can pass, and `"searchbox"` on any host but a TextInput, which native rejects; the
+ * types allow it on TextInput alone. An absent role costs one read.
  */
 export function validateRole(type: string, props: HostProps): void {
-  if (props.accessibilityRole === "searchbox" && type !== "TextInput")
+  const role = props.accessibilityRole;
+  if (role === undefined) return;
+  if (!isRole(role)) throw unknownValue("accessibilityRole", role);
+  if (role === "searchbox" && type !== "TextInput")
     throw new TypeError(`${type} cannot be a searchbox; render a SearchField`);
 }
 
@@ -1789,13 +1795,18 @@ export function inputProps(props: HostProps): HostProps {
 /** The text props a TextInput declares; each is a string when present. */
 const INPUT_TEXTS = ["value", "defaultValue", "placeholder"] as const;
 
-/** Rejects a TextInput text that is not a string: native decodes only strings. */
+/**
+ * Rejects a TextInput text that is not a string, and an `editable` that is not a
+ * boolean: native decodes both strictly, and only untyped code can pass either.
+ */
 export function validateInputText(props: HostProps): void {
   for (const name of INPUT_TEXTS) {
     const text = props[name];
     if (text !== undefined && typeof text !== "string")
       throw new TypeError(`TextInput ${name} must be a string`);
   }
+  if (props.editable !== undefined && typeof props.editable !== "boolean")
+    throw new TypeError("editable must be a boolean");
 }
 
 export function validateTextLines(type: string, props: HostProps): void {
