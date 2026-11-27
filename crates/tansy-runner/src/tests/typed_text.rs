@@ -170,26 +170,34 @@ impl crate::Observer for Silent {
     fn observe(&self, _: crate::Observation) {}
 }
 
-#[test]
-fn typed_text_reaches_native_as_text_it_accepts() -> Result {
+/// One typing run: the `typed_text.js` scenario, the keys typed one at a time, and the
+/// text native must hold afterwards.
+struct Typed {
+    scenario: &'static str,
+    keys: &'static str,
+    text: &'static str,
+}
+
+const fn typed(scenario: &'static str, keys: &'static str, text: &'static str) -> Typed {
+    Typed {
+        scenario,
+        keys,
+        text,
+    }
+}
+
+/// Types each case's keys into its scenario's field and asserts that the session
+/// survives and native holds the case's text, reporting every scenario at once.
+fn assert_typed(cases: &[Typed]) -> Result {
     let source = test_app::bundle("typed_text.js")?;
     let mut outcomes = Vec::new();
     let mut expected = Vec::new();
-    for (scenario, keys, text) in [
-        ("echo", "a\u{1F600}e\u{301}", "a\u{1F600}e\u{301}"),
-        ("echo_max", "a\u{1F600}bcd", "a\u{1F600}b"),
-        ("echo_text", "a\u{1F600}", "a\u{1F600}"),
-        // The app keeps "ab" and a lone high surrogate; the field holds U+FFFD.
-        ("slice", "ab\u{1F600}", "ab\u{FFFD}"),
-        ("slice_search", "ab\u{1F600}", "ab\u{FFFD}"),
-        ("initial", "\u{1F600}", "\u{1F600}"),
-        ("initial_button", "\u{1F600}", "\u{1F600}"),
-        // The app's "a\n" is one line: the field holds "a ".
-        ("unescape", "a\\n", "a "),
-        ("label", "abc", "abc"),
-        ("combo", "ab", "abc def"),
-        ("combo_crlf", "ab", "abc def"),
-    ] {
+    for &Typed {
+        scenario,
+        keys,
+        text,
+    } in cases
+    {
         let outcome = Harness::start(&source, scenario).and_then(|mut harness| {
             let typed = harness.type_keys(keys)?;
             assert_eq!(
@@ -203,4 +211,38 @@ fn typed_text_reaches_native_as_text_it_accepts() -> Result {
     }
     assert_eq!(outcomes, expected);
     Ok(())
+}
+
+#[test]
+fn typed_text_reaches_native_as_text_it_accepts() -> Result {
+    assert_typed(&[
+        typed("echo", "a\u{1F600}e\u{301}", "a\u{1F600}e\u{301}"),
+        typed("echo_max", "a\u{1F600}bcd", "a\u{1F600}b"),
+        typed("echo_text", "a\u{1F600}", "a\u{1F600}"),
+        // The app keeps "ab" and a lone high surrogate; the field holds U+FFFD.
+        typed("slice", "ab\u{1F600}", "ab\u{FFFD}"),
+        typed("slice_search", "ab\u{1F600}", "ab\u{FFFD}"),
+        typed("initial", "\u{1F600}", "\u{1F600}"),
+        typed("initial_button", "\u{1F600}", "\u{1F600}"),
+        // The app's "a\n" is one line: the field holds "a ".
+        typed("unescape", "a\\n", "a "),
+        typed("label", "abc", "abc"),
+        typed("combo", "ab", "abc def"),
+        typed("combo_crlf", "ab", "abc def"),
+    ])
+}
+
+#[test]
+fn app_text_over_max_length_is_shown_and_the_limit_bounds_only_typing() -> Result {
+    assert_typed(&[
+        // "1234" is the app's "1,234"; the fifth digit would add to it and is refused.
+        typed("digits", "12345", "1,234"),
+        // "ASSß" is four units, the app's "ASSSS" five; a further key is refused.
+        typed("upper", "a\u{df}\u{df}x", "ASSSS"),
+        typed("upper_search", "a\u{df}\u{df}x", "ASSSS"),
+        typed("lowered", "x", "abcd"),
+        // "a" lowers the limit to three and becomes "a!"; "a!b" fits, the app's "a!b!"
+        // does not, and "c" is refused.
+        typed("lowered_later", "abc", "a!b!"),
+    ])
 }

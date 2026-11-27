@@ -217,16 +217,7 @@ export function createNative() {
       throw new Refusal(`mode: ${tag} value and default_value`);
     checkDeclaration(tag, declared);
     const live = initial(tag, declared);
-    checkText(declared, live);
     nodes.set(op.id, { tag, declared, live, revision: 0 });
-  }
-
-  function checkText(declared: Declaration, live: Node["live"]): void {
-    if (
-      typeof live === "string" &&
-      live.length > Number(declared.max_length_utf16 ?? live.length)
-    )
-      throw new Refusal("input_text");
   }
 
   /** Applies one non-keep field, or refuses it. */
@@ -308,7 +299,6 @@ export function createNative() {
       throw new Refusal(`mode: ${op.op} on an uncontrolled ${target.tag}`);
     if (replies.has(op.id) || op.expected_revision > target.revision)
       throw new Refusal(`revision: ${op.op}`);
-    if (op.op === "set_input_state") checkText(target.declared, op.text);
     if (op.expected_revision < target.revision) {
       replies.add(op.id);
       return;

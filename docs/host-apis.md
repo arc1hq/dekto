@@ -37,9 +37,12 @@ accessibility label, hint or tooltip that untyped code (`any`, JSON) passes as a
 or bigint is spoken as `String()` writes it; any other non-string throws at render,
 naming the prop unless it is a function or an array. Many other prop
 limits throw at render too, and services reject an oversized request with `too_large`.
+A TextInput's `maxLength` bounds only what the user types, pastes or composes, as HTML's
+`maxlength` does: a `value` or `defaultValue` the app sets may be longer, and the field
+shows it unchanged.
 
 Limits apps can still reach that JS does not check, so a value over one stops the
-session: a TextInput `value` longer than its `maxLength`; more than 100,000 native
+session: more than 100,000 native
 operations in one commit (about 16,000 `View`-and-`Text` rows outside a windowed List;
 the logged error says how many it needed); a tree deeper than 256; more than 65,536
 list metadata rows; a SplitView with more than 256 panes; and the per-commit and

@@ -370,14 +370,10 @@ impl Tree {
         if input.value.is_none() {
             return Err(Reason::InputMode { id });
         }
+        // Text over `max_length_utf16` is accepted: the app sets it (a formatter, an
+        // uppercase ß), and the limit bounds only what the user adds (`EditState`).
         if let Some(text) = request.text() {
             validate_input_text(id, text, input.multiline.is_some())?;
-            if input
-                .max_length_utf16
-                .is_some_and(|limit| text.encode_utf16().count() > limit)
-            {
-                return Err(Reason::InputText { id });
-            }
         }
         // A second request could only name a revision this batch produced, which JS has
         // never observed; refusing it also bounds per-batch selection scans by the

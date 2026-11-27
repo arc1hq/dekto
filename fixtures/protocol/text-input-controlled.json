@@ -764,15 +764,19 @@
             "id": 65536,
             "expected_revision": 3,
             "text": "abcde"
+          },
+          {
+            "op": "destroy",
+            "id": 99999
           }
         ]
       },
       "error": {
         "level": "op",
-        "op": 2,
+        "op": 3,
         "reason": {
-          "code": "input_text",
-          "id": 65536
+          "code": "missing",
+          "id": 99999
         }
       }
     },
@@ -1242,15 +1246,19 @@
             "id": 65536,
             "expected_revision": 3,
             "text": "x😀y"
+          },
+          {
+            "op": "destroy",
+            "id": 99999
           }
         ]
       },
       "error": {
         "level": "op",
-        "op": 1,
+        "op": 2,
         "reason": {
-          "code": "input_text",
-          "id": 65536
+          "code": "missing",
+          "id": 99999
         }
       }
     },

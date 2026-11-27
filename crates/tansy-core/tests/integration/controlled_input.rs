@@ -120,9 +120,10 @@ fn controlled_value_obeys_the_default_value_string_rules() {
             Some((0, Reason::InputText { id: node(0) }))
         );
     }
+    // A limit does not relax the string rules.
     assert_eq!(
-        op_error(tree.apply(batch(vec![controlled(node(0), "😀", |props| {
-            props.max_length_utf16 = Some(1);
+        op_error(tree.apply(batch(vec![controlled(node(0), "a\nb", |props| {
+            props.max_length_utf16 = Some(10);
         })]))),
         Some((0, Reason::InputText { id: node(0) }))
     );
@@ -130,7 +131,7 @@ fn controlled_value_obeys_the_default_value_string_rules() {
         op_error(tree.apply(batch(vec![controlled(
             node(0),
             &"x".repeat(MAX_TEXT_BYTES + 1),
-            |_| {}
+            |props| props.max_length_utf16 = Some(1)
         )]))),
         Some((
             0,
@@ -480,17 +481,32 @@ fn replacement_text_obeys_input_limits_even_when_stale() -> TestResult {
     let before = tree.clone();
     // Expected 0 is stale (the field is at revision 1), but text rules do not depend on
     // how far native editing has advanced, so the outcome is deterministic.
-    for (text, reason) in [
-        ("😀a", Reason::InputText { id: node(0) }),
-        ("a\nb", Reason::InputText { id: node(0) }),
-    ] {
-        assert_eq!(
-            op_error(tree.apply(batch(vec![set(node(0), 0, Some(text), None)?]))),
-            Some((0, reason))
-        );
-        assert_eq!(tree, before);
-    }
-    // Within the limit: two UTF-16 units, one surrogate pair.
+    assert_eq!(
+        op_error(tree.apply(batch(vec![set(node(0), 0, Some("a\nb"), None)?]))),
+        Some((0, Reason::InputText { id: node(0) }))
+    );
+    assert_eq!(tree, before);
+    assert!(matches!(
+        op_error(tree.apply(batch(vec![set(
+            node(0),
+            0,
+            Some(&"x".repeat(MAX_TEXT_BYTES + 1)),
+            None
+        )?]))),
+        Some((
+            0,
+            Reason::Limit {
+                resource: Resource::TextBytes,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(tree, before);
+    // The limit bounds what the user adds, not what JS sets: stale text over it is
+    // answered like any stale request.
+    let changes = tree.apply(batch(vec![set(node(0), 0, Some("😀a"), None)?]))?;
+    assert_eq!(replies(&changes), [(node(0), InputReply::Resync)]);
+    assert_eq!(state(&tree, node(0))?.text(), "a");
     tree.apply(batch(vec![set(node(0), 1, Some("😀"), None)?]))?;
     assert_eq!(state(&tree, node(0))?.text(), "😀");
     Ok(())
@@ -784,15 +800,90 @@ fn a_limit_lowered_while_the_user_types_past_it_never_fails_the_batch() -> TestR
     );
     tree.edit_input(node(0), EditCommand::Backspace)?;
     assert_eq!(state(&tree, node(0))?.text(), "abc");
-    // JS controls request text, so text over the limit stays an error, even text
-    // equal to what the user may keep natively.
+    // JS may set text over the lowered limit, as a browser's `value` may exceed its
+    // `maxlength`; the limit still refuses what the user adds after it.
+    let changes = tree.apply(batch(vec![set(node(0), 3, Some("abcd"), None)?]))?;
+    assert_eq!(replies(&changes), [(node(0), InputReply::Ack)]);
+    assert_eq!(state(&tree, node(0))?.text(), "abcd");
+    tree.apply(batch(vec![set(node(0), 4, Some("ab"), None)?]))?;
+    assert_eq!(state(&tree, node(0))?.text(), "ab");
+    Ok(())
+}
+
+fn insert(tree: &mut Tree, text: &str) -> Result<editing::EditEffect, editing::InputEditError> {
+    tree.edit_input(node(0), EditCommand::Replace { range: None, text })
+}
+
+#[test]
+fn app_text_over_the_limit_applies_and_the_limit_bounds_only_what_the_user_adds() -> TestResult {
+    let refused = Err(editing::InputEditError::Edit(
+        editing::EditError::MaxLengthExceeded { limit: 2 },
+    ));
+    let mut tree = Tree::new();
+    // A value over the limit at creation is the app's text: shown unchanged.
+    tree.apply(batch(vec![controlled(node(0), "abcd", |props| {
+        props.max_length_utf16 = Some(2);
+    })]))?;
+    let edit = state(&tree, node(0))?;
+    assert_eq!((edit.text(), edit.revision()), ("abcd", 0));
+    assert_eq!(tree.text_bytes(), 4);
     let before = tree.clone();
+    assert_eq!(insert(&mut tree, "e"), refused);
+    assert_eq!(tree, before);
+    // The app formats what was typed past the limit (1234 → 1,234 under four units).
+    let changes = tree.apply(batch(vec![set(node(0), 0, Some("1,234"), None)?]))?;
+    assert_eq!(replies(&changes), [(node(0), InputReply::Ack)]);
+    let edit = state(&tree, node(0))?;
+    assert_eq!((edit.text(), edit.revision()), ("1,234", 1));
+    assert_eq!(edit.selection(), bytes(5, 5));
+    assert_eq!(tree.text_bytes(), 5);
+    // Counted in UTF-16 units: a surrogate pair is two.
+    tree.apply(batch(vec![set(node(0), 1, Some("😀😀"), None)?]))?;
+    assert_eq!(state(&tree, node(0))?.text(), "😀😀");
+    // Typing, paste and composition that insert are refused while over the limit;
+    // a replacement that removes more than it inserts is still an insertion.
+    let before = tree.clone();
+    assert_eq!(insert(&mut tree, "x"), refused);
     assert_eq!(
-        op_error(tree.apply(batch(vec![set(node(0), 3, Some("abcd"), None)?]))),
-        Some((0, Reason::InputText { id: node(0) }))
+        tree.edit_input(
+            node(0),
+            EditCommand::ReplaceAndMark {
+                range: None,
+                text: "か",
+                selected: None,
+            }
+        ),
+        refused
     );
     assert_eq!(tree, before);
-    tree.apply(batch(vec![set(node(0), 3, Some("ab"), None)?]))?;
+    tree.edit_input(node(0), EditCommand::SelectAll)?;
+    let selected = tree.clone();
+    assert_eq!(insert(&mut tree, "abc"), refused);
+    assert_eq!(tree, selected);
+    // Deletions always apply, and typing resumes once the result fits.
+    tree.edit_input(node(0), EditCommand::Backspace)?;
+    assert_eq!(state(&tree, node(0))?.text(), "");
+    insert(&mut tree, "ab")?;
+    assert_eq!(insert(&mut tree, "c"), refused);
+    Ok(())
+}
+
+#[test]
+fn a_batch_that_set_text_over_the_limit_and_then_failed_rolls_back() -> TestResult {
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![controlled(node(0), "ab", |props| {
+        props.max_length_utf16 = Some(2);
+    })]))?;
+    let before = tree.clone();
+    let missing = node(9);
+    assert_eq!(
+        op_error(tree.apply(batch(vec![
+            set(node(0), 0, Some("abcdef"), None)?,
+            Op::Destroy { id: missing },
+        ]))),
+        Some((1, Reason::Missing { id: missing }))
+    );
+    assert_eq!(tree, before);
     assert_eq!(state(&tree, node(0))?.text(), "ab");
     Ok(())
 }

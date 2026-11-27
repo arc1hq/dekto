@@ -389,15 +389,19 @@
                 "max_length_utf16": 1
               }
             }
+          },
+          {
+            "op": "destroy",
+            "id": 99999
           }
         ]
       },
       "error": {
         "level": "op",
-        "op": 1,
+        "op": 2,
         "reason": {
-          "code": "input_text",
-          "id": 65537
+          "code": "missing",
+          "id": 99999
         }
       }
     },

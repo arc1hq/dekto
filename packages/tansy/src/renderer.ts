@@ -170,9 +170,10 @@ interface TextInputCommonProps
   /**
    * Inclusive UTF-16 length limit on what is added, an integer from 0 to MAX_TEXT_BYTES
    * (1,048,576); anything else, `Infinity` included, throws at render. Like a
-   * browser `maxlength`, lowering it below the current text keeps that text; typing
-   * is then refused and deleting allowed until the text fits. A controlled `value`
-   * longer than the limit is an error.
+   * browser `maxlength`, it bounds only what the user types, pastes or composes: a
+   * `value` or `defaultValue` the app sets may be longer and is shown unchanged, and
+   * lowering the limit below the current text keeps that text. While the text is over
+   * the limit, typing is refused and deleting allowed until the text fits.
    */
   maxLength?: number;
   style?: StyleInput<TextStyle>;

@@ -81,7 +81,7 @@ pub enum EditError {
     /// The resulting text exceeds the per-field native byte budget.
     #[error("text exceeds {MAX_TEXT_BYTES} UTF-8 bytes")]
     TextTooLong,
-    /// The resulting text exceeds the configured UTF-16 budget.
+    /// An edit that inserts text would leave it over the configured UTF-16 limit.
     #[error("text exceeds the field's {limit} UTF-16 code unit limit")]
     MaxLengthExceeded {
         /// Configured inclusive UTF-16 length limit.
@@ -677,9 +677,10 @@ struct TextChange {
 }
 
 /// Owned mode-normalized text; all mutations are atomic and revisioned.
-/// The UTF-16 limit bounds insertions: after the tree lowers it below the live text,
-/// that text is kept, deletions still apply and any edit that inserts text is refused
-/// unless its result fits the limit.
+/// The UTF-16 limit bounds insertions only, like a browser `maxlength`: initial text,
+/// accepted controlled-input text and live text under a lowered limit may exceed it and
+/// are kept; deletions always apply and any edit that inserts text is refused unless
+/// its result fits the limit.
 /// IME endpoints may be scalar boundaries inside a grapheme. Native moves snap both
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
 /// Equality compares editing state only, not the renderer's pending damage.
@@ -733,33 +734,35 @@ impl Eq for EditState {}
 impl EditState {
     // Like a browser `maxlength`, a lowered limit never truncates or rejects the live
     // text: the user may have typed past it before JS sees the change, and failing the
-    // batch would stop the app. The limit then only refuses insertions (see `replace`).
+    // batch would stop the app. The limit only refuses insertions (see `replace`).
     pub(crate) fn set_max_length(&mut self, limit: Option<usize>) {
         self.max_length_utf16 = limit;
     }
 
     /// Initializes normalized text with a caret at EOF, no mark and revision zero.
     /// CRLF becomes one space; CR, LF, U+2028 and U+2029 each become one space.
-    /// Returns an error if normalized text exceeds either inclusive length limit.
+    /// Text longer than `max_length_utf16` is kept whole: the limit refuses only later
+    /// insertions.
     ///
     /// # Errors
-    /// Returns a length error if normalized text exceeds either limit.
+    /// Returns [`EditError::TextTooLong`] if normalized text exceeds `MAX_TEXT_BYTES`.
     pub fn new(text: &str, max_length_utf16: Option<usize>) -> Result<Self, EditError> {
         Self::new_with_multiline(text, max_length_utf16, false)
     }
 
-    /// Initializes text using LF separators in multiline mode and spaces otherwise.
+    /// Initializes text using LF separators in multiline mode and spaces otherwise. Text
+    /// longer than `max_length_utf16` is kept whole, as in [`Self::new`].
     ///
     /// # Errors
-    /// Returns a length error if normalized text exceeds either limit.
+    /// Returns [`EditError::TextTooLong`] if normalized text exceeds `MAX_TEXT_BYTES`.
     pub fn new_with_multiline(
         text: &str,
         max_length_utf16: Option<usize>,
         multiline: bool,
     ) -> Result<Self, EditError> {
+        // `normalize` refuses input over `MAX_TEXT_BYTES`, and normalizing never grows it.
         let text = normalize(text, multiline)?;
         let utf16_len = text.encode_utf16().count();
-        check_length(text.len(), utf16_len, max_length_utf16)?;
         Ok(Self {
             multiline,
             history: History::default(),
@@ -972,8 +975,9 @@ impl EditState {
     }
 
     /// Replaces the whole state for an accepted controlled-input request: `text` when
-    /// given (the caller validated it against every limit and it differs from the
-    /// current text), then `selection`, which must lie on scalar boundaries of the
+    /// given (the caller validated its bytes and line separators, and it differs from
+    /// the current text; it may exceed the UTF-16 limit, which bounds only what the user
+    /// adds), then `selection`, which must lie on scalar boundaries of the
     /// resulting text. Requires no mark: composition defers such requests. Advances the
     /// revision exactly once and returns what was replaced. An error changes nothing.
     pub(crate) fn replace_state(
@@ -984,12 +988,7 @@ impl EditState {
         debug_assert!(self.marked.is_none());
         debug_assert!(text.as_ref().is_none_or(|text| {
             *text != self.text
-                && check_length(
-                    text.len(),
-                    text.encode_utf16().count(),
-                    self.max_length_utf16,
-                )
-                .is_ok()
+                && text.len() <= MAX_TEXT_BYTES
                 && !text.contains(['\r', '\u{2028}', '\u{2029}'])
                 && (self.multiline || !text.contains('\n'))
         }));

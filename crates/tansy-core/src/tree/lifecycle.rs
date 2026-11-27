@@ -243,9 +243,11 @@ pub(super) fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Resul
     let initial = input.value.as_deref().unwrap_or(&input.default_value);
     validate_input_text(id, initial, input.multiline.is_some())?;
     validate_input_text(id, &input.placeholder, input.multiline.is_some())?;
+    // Initial text over the limit is the app's (old data, say) and is kept: the limit
+    // bounds only what the user adds (`EditState`).
     if input
         .max_length_utf16
-        .is_some_and(|limit| limit > MAX_TEXT_BYTES || initial.encode_utf16().count() > limit)
+        .is_some_and(|limit| limit > MAX_TEXT_BYTES)
     {
         return Err(Reason::InputText { id });
     }

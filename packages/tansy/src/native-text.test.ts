@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
-// Text an app shows that native could not take (trap-0 rows A1, A5, A6, A14, A15, A16):
+// Text an app shows that native could not take (trap-0 rows A1, A4, A5, A6, A14, A15, A16):
 // each value either reaches native in a form it accepts (`shown`) or throws at render,
 // where a boundary above it renders its fallback (`refused`). A refused batch would stop
 // the session for good, so no case may produce one.
@@ -38,6 +38,9 @@ const show = {
   inputPlaceholder: (value) => h(TextInput, { placeholder: value }),
   multiline: (value) => h(TextInput, { multiline: true, value }),
   inputMaxLength: (value) => h(TextInput, { maxLength: value }),
+  inputShort: (value) => h(TextInput, { value, maxLength: 3 }),
+  inputShortDefault: (value) => h(TextInput, { defaultValue: value, maxLength: 3 }),
+  searchShort: (value) => h(SearchField, { value, maxLength: 3 }),
   search: (value) => h(SearchField, { value }),
   combo: (value) => h(ComboBox, { items: ["a"], value }),
 };
@@ -107,6 +110,16 @@ const traps: Trap[] = [
   { name: "multiline", good: "ok", bad: OVER_TEXT, want: "refused" },
   ...[0, 1_048_576].map(
     (bad): Trap => ({ name: "inputMaxLength", good: 3, bad, want: "shown" }),
+  ),
+  // `maxLength` bounds what the user adds; text the app sets may be longer (A4).
+  ...["inputShort", "inputShortDefault", "searchShort"].flatMap(
+    (name): Trap[] =>
+      ["abcd", "a\u{1F600}b"].map((bad) => ({
+        name,
+        good: "abc",
+        bad,
+        want: "shown",
+      })),
   ),
   ...[
     Number.POSITIVE_INFINITY,
@@ -241,6 +254,17 @@ test.each([
 ])("a refused %s names the limit", (name, bad, message) => {
   expect(play("development", name, [bad]).caught).toEqual([message]);
 });
+
+test.each(["inputShort", "inputShortDefault", "searchShort"])(
+  "%s: text longer than maxLength reaches native as the app set it",
+  (name) => {
+    const { sent, refused, caught } = play("production", name, ["abcd"]);
+    expect(refused).toEqual([]);
+    expect(caught).toEqual([]);
+    expect(sent).toContain('"max_length_utf16":3');
+    expect(sent).toContain('"abcd"');
+  },
+);
 
 test.each(["production", "development"] as const)(
   "%s: a later defaultValue over 1 MiB is ignored, as native ignores it",

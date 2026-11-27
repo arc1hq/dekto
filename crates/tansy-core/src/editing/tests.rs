@@ -192,10 +192,15 @@ fn newline_policy_is_shared_by_initialization_and_both_insertions() -> Result<()
 
 #[test]
 fn limits_reject_whole_edits_without_changing_any_state() -> Result<(), EditError> {
+    // Initial text over the UTF-16 limit is kept; the limit refuses only insertions.
+    let mut short = EditState::new("😀", Some(1))?;
+    assert_eq!(short.text(), "😀");
+    let before = short.clone();
     assert_eq!(
-        EditState::new("😀", Some(1)),
+        short.replace_text_in_range(None, "a"),
         Err(EditError::MaxLengthExceeded { limit: 1 })
     );
+    assert_eq!(short, before);
     let oversized = "x".repeat(MAX_TEXT_BYTES + 1);
     assert_eq!(
         EditState::new(&oversized, None),

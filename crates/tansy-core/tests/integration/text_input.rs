@@ -874,6 +874,64 @@ fn a_lowered_limit_keeps_live_text_and_refuses_only_insertions() -> TestResult {
 }
 
 #[test]
+fn default_value_over_the_limit_is_kept_and_the_limit_bounds_only_insertions() -> TestResult {
+    use tansy_core::editing::{EditCommand, EditError, InputEditError};
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    // Old data longer than the limit is the app's text: shown unchanged.
+    tree.apply(batch(vec![input_with(id, "a😀cd", |props| {
+        props.max_length_utf16 = Some(2);
+    })]))?;
+    let edit = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!((edit.text(), edit.revision()), ("a😀cd", 0));
+    assert_eq!(tree.text_bytes(), 7);
+    let before = tree.clone();
+    assert_eq!(
+        tree.edit_input(
+            id,
+            EditCommand::Replace {
+                range: None,
+                text: "e"
+            }
+        ),
+        Err(InputEditError::Edit(EditError::MaxLengthExceeded {
+            limit: 2
+        }))
+    );
+    assert_eq!(tree, before);
+    tree.edit_input(id, EditCommand::Backspace)?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "a😀c");
+    // A later default_value is historical: one over the limit is validated and ignored.
+    tree.apply(batch(vec![patch_op(
+        id,
+        PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                default_value: Patch::Set("vwxyz".into()),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    )]))?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "a😀c");
+    // The limit relaxes no other rule: an oversized limit and a line break still fail.
+    let other = NodeId::new(FIRST_NODE_ID + 1)?;
+    let before = tree.clone();
+    for (text, limit) in [("x", MAX_TEXT_BYTES + 1), ("a\nb", 10)] {
+        assert!(matches!(
+            tree.apply(batch(vec![input_with(other, text, |props| {
+                props.max_length_utf16 = Some(limit);
+            })])),
+            Err(ApplyError::Op {
+                op: 0,
+                reason: Reason::InputText { id }
+            }) if id == other
+        ));
+        assert_eq!(tree, before);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_rejected_batch_restores_the_limit_it_lowered() -> TestResult {
     use tansy_core::editing::EditCommand;
     let id = NodeId::new(FIRST_NODE_ID)?;
