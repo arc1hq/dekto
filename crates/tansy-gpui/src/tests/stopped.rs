@@ -158,3 +158,18 @@ fn the_notice_follows_an_appearance_change_after_the_stop() -> TestResult {
     assert_eq!(fills(&mut window, notice), [NoticeInks::of(&dark).panel]);
     Ok(())
 }
+
+#[test]
+fn only_a_stopped_app_s_surface_hands_the_notice_to_its_accessibility_publication() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = TestWindow::new(&mut app, filled())?;
+    let handed =
+        |window: &mut TestWindow| window.handler(|surface, _, _| surface.stop_announcement());
+    assert!(
+        handed(&mut window).is_none(),
+        "a running app publishes no notice"
+    );
+    stop(&mut window);
+    assert_eq!(handed(&mut window), Some(crate::stopped::announcement()));
+    Ok(())
+}

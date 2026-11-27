@@ -32,7 +32,7 @@ fn check(harness: &mut Harness, builds: usize) {
     assert_eq!(actual.roots, fresh.roots);
     assert_eq!(actual.focus, fresh.focus);
     let mut root = Node::new(Role::Window);
-    actual.attach(&mut root);
+    actual.attach(&mut root, &[]);
     let mut nodes = actual.nodes.clone();
     nodes.push((accesskit::NodeId(0), root));
     let _consumer = accesskit_consumer::Tree::new(

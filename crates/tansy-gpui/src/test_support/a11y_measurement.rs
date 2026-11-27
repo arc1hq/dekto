@@ -149,7 +149,7 @@ impl Harness {
             accesskit::NodeId(hasher.finish())
         });
         let mut host = Node::new(Role::Group);
-        publication.attach(&mut host);
+        publication.attach(&mut host, &[]);
         let nodes = publication.nodes.len();
         self.shared.0.borrow_mut().targets = std::mem::take(&mut publication.targets);
         self.targets = self.shared.take_targets(true);

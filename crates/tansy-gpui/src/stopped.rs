@@ -11,9 +11,16 @@
 //! appearance change in Light and Dark without a commit. The text is fixed: an
 //! exception's message is the app's own text, of any length, and the terminal already
 //! shows it. There is no button: nothing restarts an app's JavaScript in its window.
+//!
+//! Assistive technology gets it from Tansy's own accessibility publication, not from
+//! the `div`: [`announcement`] is published after the retained tree's nodes under the
+//! surface's host (`retained::a11y::SharedSnapshot::emit`). A GPUI role on the `div`
+//! made its node a child of the host, whose children Tansy's publication replaces, so
+//! the node had no parent and AccessKit's consumer panicked on the update.
 use crate::{application::Surface, selection_colors::SelectionColors};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    accesskit::{self, Live, Role},
     div, px, relative,
 };
 
@@ -70,8 +77,6 @@ fn notice(inks: NoticeInks) -> impl IntoElement {
             div()
                 .id(NOTICE)
                 .debug_selector(|| NOTICE.to_owned())
-                .role(gpui::Role::Alert)
-                .aria_label(STOPPED_TEXT)
                 .max_w(relative(0.8))
                 .px(px(PADDING_X))
                 .py(px(PADDING_Y))
@@ -82,6 +87,17 @@ fn notice(inks: NoticeInks) -> impl IntoElement {
                 .line_height(px(LINE_HEIGHT))
                 .child(STOPPED_TEXT),
         )
+}
+
+/// The notice's accessibility node: an alert named by the fixed text. Its value is the
+/// same text and it is assertive, so the macOS adapter announces it when it appears
+/// (`accesskit_macos` 0.26.3 event.rs:236), and a later read of the window finds it.
+pub(crate) fn announcement() -> accesskit::Node {
+    let mut node = accesskit::Node::new(Role::Alert);
+    node.set_label(STOPPED_TEXT);
+    node.set_value(STOPPED_TEXT);
+    node.set_live(Live::Assertive);
+    node
 }
 
 impl Surface {
@@ -97,5 +113,10 @@ impl Surface {
     pub(crate) fn stop_notice(&self) -> Option<impl IntoElement + use<>> {
         self.stopped
             .then(|| notice(NoticeInks::of(self.renderer.selection_colors())))
+    }
+
+    /// The notice's accessibility node once the app stopped.
+    pub(crate) fn stop_announcement(&self) -> Option<accesskit::Node> {
+        self.stopped.then(announcement)
     }
 }

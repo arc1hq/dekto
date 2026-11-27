@@ -1477,7 +1477,7 @@ fn live_views_publish_without_a_role_label_value_or_geometry() {
 /// Its event generator and queued announcements are private; this checks the exact
 /// live/value predicate at that boundary without posting an `AppKit` notification.
 #[derive(Default)]
-struct LiveAnnouncements(Vec<String>);
+pub(super) struct LiveAnnouncements(pub(super) Vec<String>);
 
 impl accesskit_consumer::TreeChangeHandler for LiveAnnouncements {
     fn node_added(&mut self, node: &accesskit_consumer::Node<'_>) {

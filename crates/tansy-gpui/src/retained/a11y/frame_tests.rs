@@ -416,7 +416,7 @@ fn prepaint_bounds_match_paint_and_clipping_after_nested_scroll_at_scale_two()
 fn tests_update(snapshot: Snapshot) -> accesskit::TreeUpdate {
     let publication = snapshot.publish(|id| accesskit::NodeId(id.get()));
     let mut root = Node::new(Role::Window);
-    publication.attach(&mut root);
+    publication.attach(&mut root, &[]);
     let mut nodes = publication.nodes;
     nodes.push((accesskit::NodeId(0), root));
     accesskit::TreeUpdate {

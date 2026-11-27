@@ -1499,9 +1499,9 @@ impl Render for Surface {
         let host = self.edit_items(host, cx).child(element);
         let host = host.children(self.stop_notice());
         if let Some(snapshot) = snapshot {
-            let root = self.root;
+            let (root, notice) = (self.root, self.stop_announcement());
             let blur_surface = cx.entity().downgrade();
-            host.a11y_synthetic_children(move |builder| snapshot.emit(builder))
+            host.a11y_synthetic_children(move |builder| snapshot.emit(builder, notice))
                 // The host is the AccessKit focus while a node is its active
                 // descendant. Without a listener GPUI's fallback blurs the window.
                 .on_a11y_action(gpui::accesskit::Action::Blur, move |_, window, cx| {

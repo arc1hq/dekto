@@ -375,12 +375,39 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
   behaves as it did after the failure: native hover and press styles still show, and
   what would reach JS is dropped by the runner's failure latch. The window's own buttons,
   menus and Quit work.
-- **Accessibility.** The panel is an AccessKit `Alert` labelled with the text. Whether
-  VoiceOver announces it beside the surface's synthetic children was not verified on a
-  display.
+- **Accessibility.** Tansy publishes the notice in its own AccessKit tree, not through the
+  GPUI `div`, which carries no role. Once the app stopped, `Surface::stop_announcement`
+  hands `stopped::announcement` to `SharedSnapshot::emit`, which publishes it under the
+  surface's host after the retained tree's roots. It is an `Alert` whose label and value
+  are the text, assertive, with the host's bounds (the whole window), under a fixed
+  synthetic key (`retained::a11y::NOTICE_KEY`). The macOS adapter announces a node that
+  appears with a value and a live setting other than off
+  (`accesskit_macos-0.26.3/src/event.rs:236`). Every later frame republishes it under the
+  same id with the same value, so it is announced once (`event.rs:299`). A tree read finds
+  it as an `AXGroup` of subrole `AXApplicationAlert` titled with the text
+  (`accesskit_macos-0.26.3/src/node.rs:90`, `:238`, `:306`).
+  - **Why not the `div`.** On the pinned GPUI, an element with an id and a role pushes
+    its node as a child of the nearest node on the stack, here the host
+    (`crates/gpui/src/element.rs:437-450`, `crates/gpui/src/window/a11y.rs:429`). The host's
+    synthetic-children callback runs after its children's prepaint (`element.rs:483-507`).
+    The `div` had a role, and the callback replaced the host's children with Tansy's roots,
+    so the `div`'s node had no parent. AccessKit's consumer then panicked on the update
+    (`accesskit_consumer-0.38.0/src/tree.rs:307`): the runner exited with code 101 as soon
+    as any client had read the window. GPUI's `div` also has no live setter, so its node
+    could not be announced.
+  - **Element children.** `emit` keeps every node GPUI gave the host before the callback
+    as one of its children, after the roots and the notice
+    (`Publication::attach`), so no element node can lose its parent.
+  - **Tests.** GPUI's test platform never activates accessibility
+    (`crates/gpui/src/platform.rs:1441`), so `emit` runs against a model of the builder
+    (`HostBuilder`). The model is `retained/a11y/tests.rs` `GpuiHost`.
+  - **Not verified on screen.** Neither the announcement nor the absence of the panic was
+    checked with VoiceOver or an AX client on a display.
 
-`tests/stopped.rs` covers the drawn notice, its inks and an appearance change after the
-stop; tansy-runner's `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
+`tests/stopped.rs` covers the drawn notice, its inks, an appearance change after the stop
+and the node handed to the publication; `retained/a11y/tests.rs` covers the published
+notice and element children through AccessKit's consumer. tansy-runner's
+`tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
 
 ## Root layer order
 

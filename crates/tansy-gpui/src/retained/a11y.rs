@@ -214,17 +214,31 @@ impl SharedSnapshot {
         shared.targets.clear();
     }
 
-    pub(crate) fn emit(&self, builder: &mut A11ySubtreeBuilder<'_>) {
+    /// Publishes this frame's snapshot under the host, then `notice` (the stop notice's
+    /// node, while the app is stopped) as the host's last child. Every node GPUI made a
+    /// child of the host before this call stays one, so no node of the update is left
+    /// without a parent, which AccessKit's consumer rejects with a panic.
+    pub(crate) fn emit(&self, builder: &mut impl HostBuilder, notice: Option<Node>) {
         let mut shared = self.0.borrow_mut();
         if let Some(snapshot) = shared.snapshot.take() {
+            // GPUI runs this after the host's element children have pushed their own
+            // nodes onto it (crates/gpui/src/element.rs:437-507).
+            let elements = builder.parent_node().children().to_vec();
             let mut publication = snapshot.publish(|id| builder.synthetic_node_id(id));
+            if let Some(mut notice) = notice {
+                // The notice covers the window, as the host does.
+                if let Some(bounds) = builder.parent_node().bounds() {
+                    notice.set_bounds(bounds);
+                }
+                publication.push_root(builder.synthetic_node_id(NOTICE_KEY), notice);
+            }
             for (id, node) in publication.nodes.drain(..) {
                 let pushed = builder.push_child(id, node);
                 debug_assert!(pushed, "synthetic identities are unique within the host");
             }
             // push_child appends every node to the host. Overwrite that flat list
             // after all pushes, or descendants would have two parents.
-            publication.attach(builder.parent_node());
+            publication.attach(builder.parent_node(), &elements);
             shared.targets = publication.targets;
         }
     }
@@ -236,6 +250,39 @@ impl SharedSnapshot {
     pub(crate) fn take_targets(&self, active: bool) -> Vec<actions::Target> {
         let targets = std::mem::take(&mut self.0.borrow_mut().targets);
         if active { targets } else { Vec::new() }
+    }
+}
+
+/// The stop notice's synthetic key. No `ActionTarget` hashes the same (its `Hash`):
+/// core ids stay below `MAX_ID`, and row and divider keys hash more than one word.
+const NOTICE_KEY: u64 = u64::MAX - 2;
+
+/// What [`SharedSnapshot::emit`] uses of GPUI's subtree builder, so tests can run
+/// `emit` against a model of the builder: the test platform never activates
+/// accessibility, and only GPUI constructs a builder.
+pub(crate) trait HostBuilder {
+    /// A node id derived from the host's id and `key`, the same for the same pair.
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId;
+
+    /// Adds `node` to the update and appends `id` to the host's children; `false`,
+    /// and nothing added, when `id` is already in the update.
+    fn push_child(&mut self, id: accesskit::NodeId, node: Node) -> bool;
+
+    /// The host's own node.
+    fn parent_node(&mut self) -> &mut Node;
+}
+
+impl HostBuilder for A11ySubtreeBuilder<'_> {
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId {
+        A11ySubtreeBuilder::synthetic_node_id(self, key)
+    }
+
+    fn push_child(&mut self, id: accesskit::NodeId, node: Node) -> bool {
+        A11ySubtreeBuilder::push_child(self, id, node)
+    }
+
+    fn parent_node(&mut self) -> &mut Node {
+        A11ySubtreeBuilder::parent_node(self)
     }
 }
 
@@ -1528,8 +1575,16 @@ struct Publication {
 }
 
 impl Publication {
-    fn attach(&self, host: &mut Node) {
-        host.set_children(self.roots.clone());
+    /// Adds `node` after the tree's roots, as a child of the host.
+    fn push_root(&mut self, id: accesskit::NodeId, node: Node) {
+        self.nodes.push((id, node));
+        self.roots.push(id);
+    }
+
+    /// Makes the roots, then `elements` (the nodes GPUI's own elements gave the host),
+    /// the host's children, and points its active descendant at the focused node.
+    fn attach(&self, host: &mut Node, elements: &[accesskit::NodeId]) {
+        host.set_children([self.roots.as_slice(), elements].concat());
         if let Some(focus) = self.focus {
             host.set_active_descendant(focus);
         } else {

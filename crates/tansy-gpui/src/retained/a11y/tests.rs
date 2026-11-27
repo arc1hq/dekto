@@ -41,7 +41,7 @@ pub(super) fn update(snapshot: Snapshot) -> accesskit::TreeUpdate {
             .map(|(id, _)| *id)
             .collect::<Vec<_>>(),
     );
-    publication.attach(&mut host);
+    publication.attach(&mut host, &[]);
     let mut root = Node::new(Role::Window);
     root.set_children(vec![accesskit::NodeId(1)]);
     let mut nodes = publication.nodes;
@@ -328,4 +328,180 @@ fn unpublished_focus_falls_back_to_host_and_empty_snapshot_clears_children() {
             .count(),
         0
     );
+}
+
+/// GPUI's subtree builder as the pinned source behaves (crates/gpui/src/window/a11y.rs):
+/// an id hashes the host's id, then the key (:335), and a pushed child joins the
+/// update and is appended to the host's children (:447), as an element's node is (:429).
+struct GpuiHost {
+    id: accesskit::NodeId,
+    host: Node,
+    nodes: Vec<(accesskit::NodeId, Node)>,
+}
+
+impl GpuiHost {
+    /// The surface div's node with the bounds GPUI gives it (crates/gpui/src/element.rs:440),
+    /// once its element children pushed `elements` onto it.
+    fn new(elements: Vec<(accesskit::NodeId, Node)>) -> Self {
+        let mut host = Node::new(Role::Group);
+        host.set_bounds(accesskit::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 800.0,
+            y1: 600.0,
+        });
+        for (element, _) in &elements {
+            host.push_child(*element);
+        }
+        Self {
+            id: accesskit::NodeId(1),
+            host,
+            nodes: elements,
+        }
+    }
+
+    /// The window's update once `emit` ran: GPUI's root, the host and every pushed node.
+    fn update(self) -> accesskit::TreeUpdate {
+        let mut root = Node::new(Role::Window);
+        root.set_children(vec![self.id]);
+        let mut nodes = self.nodes;
+        nodes.extend([(accesskit::NodeId(0), root), (self.id, self.host)]);
+        accesskit::TreeUpdate {
+            tree_id: accesskit::TreeId::ROOT,
+            nodes,
+            tree: Some(accesskit::Tree::new(accesskit::NodeId(0))),
+            focus: self.id,
+        }
+    }
+}
+
+impl HostBuilder for GpuiHost {
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::default();
+        self.id.0.hash(&mut hasher);
+        key.hash(&mut hasher);
+        accesskit::NodeId(hasher.finish())
+    }
+
+    fn push_child(&mut self, id: accesskit::NodeId, node: Node) -> bool {
+        if self.nodes.iter().any(|(pushed, _)| *pushed == id) {
+            return false;
+        }
+        self.host.push_child(id);
+        self.nodes.push((id, node));
+        true
+    }
+
+    fn parent_node(&mut self) -> &mut Node {
+        &mut self.host
+    }
+}
+
+/// A snapshot of one button, the retained tree's only root.
+fn one_button() -> Snapshot {
+    let mut snapshot = Snapshot::default();
+    snapshot.append(
+        id(65_536),
+        Node::new(Role::Button),
+        actions::Actions::default(),
+        None,
+    );
+    snapshot
+}
+
+/// One surface frame: `snapshot` and `notice` emitted under a host GPUI gave
+/// `elements` first.
+fn host_frame(
+    snapshot: Snapshot,
+    elements: Vec<(accesskit::NodeId, Node)>,
+    notice: Option<Node>,
+) -> accesskit::TreeUpdate {
+    let shared = SharedSnapshot(Rc::new(RefCell::new(Shared {
+        snapshot: Some(FrameSnapshot::Fresh(snapshot)),
+        targets: Vec::new(),
+    })));
+    let mut host = GpuiHost::new(elements);
+    shared.emit(&mut host, notice);
+    host.update()
+}
+
+/// The host's children in the consumer, by tree-local id.
+fn host_children(consumer: &accesskit_consumer::Tree) -> Vec<accesskit::NodeId> {
+    consumer
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(1), accesskit::TreeId::ROOT)
+        .expect("the host is published")
+        .children()
+        .map(|child| child.locate().0)
+        .collect()
+}
+
+#[test]
+fn a_node_a_gpui_element_gave_the_host_keeps_its_parent_after_the_tree_is_published() {
+    let model = GpuiHost::new(Vec::new());
+    let button = model.synthetic_node_id(actions::ActionTarget::from(id(65_536)));
+    // A GPUI element with an id and a role under the host, as the stop notice's div was.
+    let element = accesskit::NodeId(2);
+    let mut alert = Node::new(Role::Alert);
+    alert.set_label("Stopped");
+    let mut consumer =
+        accesskit_consumer::Tree::new(host_frame(one_button(), Vec::new(), None), true);
+    consumer.update_and_process_changes(
+        host_frame(one_button(), vec![(element, alert)], None),
+        &mut Changes::default(),
+    );
+    assert_eq!(host_children(&consumer), [button, element]);
+    let published = consumer
+        .state()
+        .node_by_tree_local_id(element, accesskit::TreeId::ROOT)
+        .expect("the element's node is published");
+    assert_eq!(published.role(), Role::Alert);
+    assert_eq!(published.label().as_deref(), Some("Stopped"));
+}
+
+#[test]
+fn the_stop_notice_is_an_assertive_alert_after_the_tree_announced_once() {
+    use crate::stopped::{STOPPED_TEXT, announcement};
+    let model = GpuiHost::new(Vec::new());
+    let button = model.synthetic_node_id(actions::ActionTarget::from(id(65_536)));
+    let notice = model.synthetic_node_id(NOTICE_KEY);
+    let mut consumer =
+        accesskit_consumer::Tree::new(host_frame(one_button(), Vec::new(), None), true);
+    assert_eq!(host_children(&consumer), [button]);
+    let mut stopped = super::semantics_tests::LiveAnnouncements::default();
+    consumer.update_and_process_changes(
+        host_frame(one_button(), Vec::new(), Some(announcement())),
+        &mut stopped,
+    );
+    assert_eq!(stopped.0, [STOPPED_TEXT]);
+    assert_eq!(host_children(&consumer), [button, notice]);
+    let published = consumer
+        .state()
+        .node_by_tree_local_id(notice, accesskit::TreeId::ROOT)
+        .expect("the notice is published");
+    assert_eq!(published.role(), Role::Alert);
+    assert_eq!(published.label().as_deref(), Some(STOPPED_TEXT));
+    assert_eq!(published.live(), accesskit::Live::Assertive);
+    assert_eq!(
+        published.bounding_box(),
+        Some(accesskit::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 800.0,
+            y1: 600.0,
+        })
+    );
+    assert_eq!(
+        accesskit_consumer::common_filter(&published),
+        accesskit_consumer::FilterResult::Include
+    );
+    // Every later frame republishes it under the same id, so it is not announced again.
+    let mut later = super::semantics_tests::LiveAnnouncements::default();
+    consumer.update_and_process_changes(
+        host_frame(one_button(), Vec::new(), Some(announcement())),
+        &mut later,
+    );
+    assert!(later.0.is_empty(), "{:?}", later.0);
+    assert_eq!(host_children(&consumer), [button, notice]);
 }
