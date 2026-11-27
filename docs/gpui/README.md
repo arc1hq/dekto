@@ -439,12 +439,16 @@ to one line where it sits:
   positional tuple. A module with many of them keeps them in `debug_tests.rs` beside
   it. `retained/debug_tests.rs` holds the renderer-wide accessors and the values that
   sibling modules' accessors return (`PaintOps`, `RecordedPath`, `PreviewText`,
-  `TableRegistry`, `TableAccessibility`, `DraggedPanes`, `DateCursor`);
+  `TableRegistry`, `TableAccessibility`, `DraggedPanes`, `DateCursor`, `DateRowProbe`,
+  `TruncationStats`); `retained/date_field/debug_tests.rs`,
+  `retained/a11y/debug_tests.rs` and `retained/selection/debug_tests.rs` hold the
+  date field, accessibility snapshot and text selection accessors;
   `retained/list/debug_tests.rs`
   holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
   `LogicalRowState` and `LogicalWork`; `retained/input/debug_tests.rs` holds the text
-  input accessors with `PaintedInput` and `PaintedMultiline`. Tests under `src/tests/`
-  import them through the `use crate::retained::{…}` line in `src/tests.rs`.
+  input accessors with `PaintedInput` and `PaintedMultiline`; `retained/text/debug_tests.rs`
+  holds the paragraph accessors with `PaintedLines` and `PaintedSelection`. Tests under
+  `src/tests/` import them through the `use crate::retained::{…}` line in `src/tests.rs`.
 
 `pnpm check:repo` ratchets both kinds of hook in the production files (every
 `src/**/*.rs` that the duplicate-test-helper report above does not count as a test

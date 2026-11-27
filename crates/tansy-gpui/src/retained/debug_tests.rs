@@ -57,6 +57,26 @@ pub(crate) struct DateCursor {
     pub(crate) pending: Option<tansy_core::PendingDigits>,
 }
 
+/// What a test reads of a recorded date row.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DateRowProbe {
+    /// Each glyph's byte index and the x it paints at.
+    pub(crate) glyphs: Vec<(usize, Pixels)>,
+    pub(crate) text: String,
+    pub(crate) origin: Point<Pixels>,
+    pub(crate) line_height: Pixels,
+    pub(crate) runs: Vec<(std::ops::Range<usize>, gpui::Hsla)>,
+}
+
+/// Truncation work on one test thread since the last `take_truncation_stats`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TruncationStats {
+    /// Truncation shape calls.
+    pub(crate) shapes: usize,
+    /// Fallback searches.
+    pub(crate) fallbacks: usize,
+}
+
 impl Renderer {
     /// Whether the renderer draws the active window's look.
     pub(crate) fn shows_window_active(&self) -> bool {
@@ -156,7 +176,7 @@ impl Renderer {
     }
 
     /// Lines paragraph `id` was painted with, if it was painted in the latest frame.
-    pub(crate) fn painted_lines(&self, id: NodeId) -> Option<text::PaintedLines> {
+    pub(crate) fn painted_lines(&self, id: NodeId) -> Option<text::debug_tests::PaintedLines> {
         self.painted_bounds(id)?;
         self.nodes
             .get(self.nodes.slot(id)?)

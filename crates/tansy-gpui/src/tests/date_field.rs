@@ -11,7 +11,7 @@ use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
 use crate::application::environment::NativeLocale;
 use crate::locale::Captured;
-use crate::retained::date_field::DateRowProbe;
+use crate::retained::DateRowProbe;
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
 use gpui::{Hsla, Pixels};
 use std::cell::Cell;

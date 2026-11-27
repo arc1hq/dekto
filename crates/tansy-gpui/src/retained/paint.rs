@@ -304,7 +304,7 @@ impl Scratch {
     }
 
     /// Date rows of the latest recording with the clip each paints under.
-    fn recorded_date_rows(&self) -> Vec<(super::date_field::DateRowProbe, Bounds<Pixels>)> {
+    fn recorded_date_rows(&self) -> Vec<(super::debug_tests::DateRowProbe, Bounds<Pixels>)> {
         self.ops
             .iter()
             .filter_map(|op| match op {
@@ -930,7 +930,7 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn recorded_date_rows(
         &self,
-    ) -> Vec<(super::date_field::DateRowProbe, Bounds<Pixels>)> {
+    ) -> Vec<(super::debug_tests::DateRowProbe, Bounds<Pixels>)> {
         self.paint.recorded_date_rows()
     }
 }

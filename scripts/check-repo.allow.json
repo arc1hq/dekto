@@ -2,7 +2,6 @@
   "fileSize": {
     "crates/tansy-core/src/protocol.rs": 2344,
     "crates/tansy-gpui/src/application.rs": 2041,
-    "crates/tansy-gpui/src/retained/date_field.rs": 2017,
     "crates/tansy-gpui/src/retained/input.rs": 2954,
     "crates/tansy-gpui/src/retained/list.rs": 6001,
     "crates/tansy-gpui/src/retained/list_anchor/tests.rs": 2728,
@@ -31,7 +30,7 @@
   ],
   "layoutPending": [],
   "gpuiTestHooks": {
-    "cfgTest": 295,
+    "cfgTest": 282,
     "testCount": 73
   }
 }

@@ -133,7 +133,7 @@ pub(super) struct TextSelection {
     autoscroll: Option<Autoscroll>,
     /// What the latest paint of the owner drew, moved into `PaintedLines` after it.
     #[cfg(test)]
-    drawn: Option<super::text::PaintedSelection>,
+    drawn: Option<super::text::debug_tests::PaintedSelection>,
     /// Frames that did autoscroll work for this selection.
     #[cfg(test)]
     autoscroll_steps: usize,
@@ -221,7 +221,7 @@ impl TextSelection {
         }
         #[cfg(test)]
         {
-            self.drawn = Some(super::text::PaintedSelection {
+            self.drawn = Some(super::text::debug_tests::PaintedSelection {
                 rects: drawn,
                 color,
             });
@@ -545,39 +545,12 @@ impl Renderer {
     }
 }
 
-#[cfg(test)]
-impl Renderer {
-    /// Moves what the owner's text op drew this frame into its `PaintedLines`, which
-    /// the paragraph's own paint replaced after the selection quads were drawn.
-    pub(super) fn record_painted_selection(&mut self) {
-        let Some(selection) = &mut self.text_selection else {
-            return;
-        };
-        let drawn = selection.drawn.take();
-        if let Some(painted) = self
-            .nodes
-            .slot(selection.owner)
-            .and_then(|slot| self.nodes.get_mut(slot).paragraph_mut())
-            .and_then(|paragraph| paragraph.painted.as_mut())
-        {
-            painted.selection = drawn;
-        }
-    }
-
-    /// How many times the selection's fragments were computed since it was created.
-    pub(crate) fn selection_rect_computes(&self) -> Option<usize> {
-        Some(self.text_selection.as_ref()?.rects.computes)
-    }
-
-    /// Frames that did autoscroll work since the selection was created.
-    pub(crate) fn autoscroll_steps(&self) -> Option<usize> {
-        Some(self.text_selection.as_ref()?.autoscroll_steps)
-    }
-}
-
 fn finite(position: Point<Pixels>) -> bool {
     f32::from(position.x).is_finite() && f32::from(position.y).is_finite()
 }
+
+#[cfg(test)]
+mod debug_tests;
 
 #[cfg(test)]
 mod tests {

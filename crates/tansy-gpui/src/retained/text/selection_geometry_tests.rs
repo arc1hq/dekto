@@ -1,3 +1,4 @@
+use super::debug_tests::selection_rects;
 use super::*;
 use gpui::{FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, point, size};
 
