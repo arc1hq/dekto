@@ -111,6 +111,10 @@ tsconfig.json outside the app's directory are not followed, nor is a new file th
 over the one an import resolves to now; restart the command, or save a file that is in the
 bundle. A volume that sends no change events, such as a network volume, starts no builds, and
 the system may drop events when very many files change at once; the next save is heard again.
+So may the command itself, in the moment a build starts or stops reading a directory outside
+the app: a save then of a file that no build read, while builds fail, starts nothing until the
+next save. Saves of the files a build read, of assets and of the configuration are never lost
+that way.
 
 ## What a reload keeps
 

@@ -22,13 +22,18 @@ import {
   type BuildOutcome,
   Rebuilds,
   type WatchDirectory,
+  watchWithNode,
 } from "./rebuilds.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 // Real files, with the system's events and the builds in the test's hands. That the system
-// does send events is tested in dev.test.ts.
+// does send events is tested in dev.test.ts, and below for Node's watcher.
 
-type Watched = Parameters<WatchDirectory>[1] & { closed: boolean };
+type Watched = Parameters<WatchDirectory>[1] & {
+  closed: boolean;
+  /** Whether it hears changes. */
+  live: boolean;
+};
 
 class Bench {
   readonly root = temporaryDirectory();
@@ -37,8 +42,15 @@ class Bench {
   readonly failures: string[] = [];
   /** Builds that started. */
   builds = 0;
-  /** Whether the app was watched when the first one started. */
-  watchedFirst: boolean | null = null;
+  /** Whether the app was watched, and heard changes, when the first one started. */
+  watchedFirst: { readonly watched: boolean; readonly live: boolean } | null =
+    null;
+  /** Calls of `settle`. */
+  settles = 0;
+  /** Runs inside `settle`, before the watches hear changes. */
+  settling: () => void = () => {};
+  /** Events that a watch did not hear. */
+  unheard = 0;
   #version = 0;
   #running: PromiseWithResolvers<BuildOutcome> | null = null;
   readonly rebuilds: Rebuilds;
@@ -49,22 +61,37 @@ class Bench {
       app: this.app,
       build: () => {
         this.builds += 1;
-        this.watchedFirst ??= this.watches.has(this.app);
+        const app = this.watches.get(this.app);
+        this.watchedFirst ??= {
+          watched: app !== undefined,
+          live: app?.live === true,
+        };
         this.#running = Promise.withResolvers();
         return this.#running.promise;
       },
       failed: (message) => this.failures.push(message),
-      watchDirectory:
-        watchDirectory ??
-        ((directory, options) => {
-          const watched = { ...options, closed: false };
-          this.watches.set(directory, watched);
-          return {
-            close() {
-              watched.closed = true;
-            },
-          };
-        }),
+      watcher: {
+        // As on macOS, where one stream of the system serves every watch of a process and
+        // starts again when one opens or closes: until then no watch hears anything.
+        watch:
+          watchDirectory ??
+          ((directory, options) => {
+            this.#deafen();
+            const watched = { ...options, closed: false, live: false };
+            this.watches.set(directory, watched);
+            return {
+              close: () => {
+                watched.closed = true;
+                this.#deafen();
+              },
+            };
+          }),
+        settle: () => {
+          this.settles += 1;
+          this.settling();
+          for (const watched of this.watches.values()) watched.live = true;
+        },
+      },
     });
     onTestFinished(() => this.rebuilds.stop());
   }
@@ -79,13 +106,18 @@ class Bench {
     writeFileSync(this.path(name), text);
   }
 
-  /** The event for a path in the app, or in another watched directory. */
+  /** The event for a path in the app, or in another watched directory, if it is heard. */
   async event(name: string | null, directory = this.app): Promise<void> {
     const watched = this.watches.get(directory);
     if (watched === undefined || watched.closed)
       throw new Error(`${directory} is not watched`);
-    watched.changed(name);
+    if (watched.live) watched.changed(name);
+    else this.unheard += 1;
     await settled();
+  }
+
+  #deafen(): void {
+    for (const watched of this.watches.values()) watched.live = false;
   }
 
   /** Writes and sends the event. */
@@ -158,7 +190,7 @@ describe("builds", () => {
     bench.rebuilds.start();
     expect(bench.builds).toBe(1);
     expect(bench.watches.get(bench.app)).toMatchObject({ recursive: true });
-    expect(bench.watchedFirst).toBe(true);
+    expect(bench.watchedFirst).toEqual({ watched: true, live: true });
   });
 
   test("follow a change of a file that was read, saved in place", async () => {
@@ -568,6 +600,54 @@ describe("outside the app", () => {
     expect(bench.watches.get(lib)?.closed).toBe(false);
   });
 
+  test("a save while a directory starts to be watched again is one more build, though no watch hears it", async () => {
+    const bench = new Bench();
+    const shared = join(bench.root, "shared");
+    mkdirSync(shared);
+    writeFileSync(join(shared, "b.ts"), "b");
+    await bench.built("src/a.ts", "../shared/b.ts");
+    await bench.save("src/a.ts", "without shared");
+    await bench.end(["src/a.ts"]);
+    await bench.save("src/a.ts", "with shared again");
+    bench.settling = () => writeFileSync(join(shared, "b.ts"), "meanwhile");
+    await bench.end(["src/a.ts", "../shared/b.ts"]);
+    expect(bench.builds).toBe(3);
+    expect(bench.unheard).toBe(0);
+  });
+
+  test("a save once a directory is watched is heard, by it and by the app's watch", async () => {
+    const bench = new Bench();
+    const shared = join(bench.root, "shared");
+    mkdirSync(shared);
+    writeFileSync(join(shared, "b.ts"), "broken");
+    bench.write("src/a.ts", "a");
+    buildsStart("before all writes");
+    bench.rebuilds.start();
+    await bench.end(["src/a.ts", "../shared/b.ts"], false);
+    writeFileSync(join(shared, "b.ts"), "fixed");
+    await bench.event("b.ts", shared);
+    expect(bench.builds).toBe(2);
+    await bench.end(["src/a.ts", "../shared/b.ts"], false);
+    await bench.save("src/new.ts", "the fix");
+    expect(bench.builds).toBe(3);
+    expect(bench.unheard).toBe(0);
+  });
+
+  test("builds that watch nothing new or less do not wait for the watches", async () => {
+    const bench = new Bench();
+    const shared = join(bench.root, "shared");
+    mkdirSync(shared);
+    writeFileSync(join(shared, "b.ts"), "b");
+    await bench.built("src/a.ts", "../shared/b.ts");
+    expect(bench.settles).toBe(2);
+    await bench.save("src/a.ts", "changed");
+    await bench.end(["src/a.ts", "../shared/b.ts"]);
+    expect(bench.settles).toBe(2);
+    await bench.save("src/a.ts", "without shared");
+    await bench.end(["src/a.ts"]);
+    expect(bench.settles).toBe(3);
+  });
+
   test("a directory that is moved away names itself", async () => {
     const bench = new Bench();
     const lib = join(bench.root, "lib");
@@ -578,6 +658,42 @@ describe("outside the app", () => {
     await bench.event("lib", lib);
     expect(bench.builds).toBe(1);
   });
+});
+
+test("Node's watches hear every change made once they have settled", async () => {
+  // On macOS one FSEvents stream serves them all and starts again on another thread when a
+  // watch opens: without `settle`, a save at once is lost now and then, more often under load.
+  // A lost one leaves its wait to the test timeout.
+  const root = temporaryDirectory();
+  const watcher = watchWithNode(root);
+  const waiting = new Map<string, () => void>();
+  const failure = Promise.withResolvers<never>();
+  const watches: { close(): void }[] = [];
+  onTestFinished(() => {
+    for (const opened of watches) opened.close();
+  });
+  const directories: string[] = [];
+  for (let round = 0; round < 8; round += 1) {
+    const directory = join(root, `${round}`);
+    mkdirSync(directory);
+    directories.push(directory);
+    watches.push(
+      watcher.watch(directory, {
+        recursive: round === 0,
+        changed: (name) => waiting.get(join(directory, name ?? ""))?.(),
+        failed: (error) => failure.reject(error),
+      }),
+    );
+    watcher.settle();
+    const heard = directories.map((each) => {
+      const path = join(each, `saved in round ${round}`);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waiting.set(path, resolve);
+      writeFileSync(path, "");
+      return promise;
+    });
+    await Promise.race([Promise.all(heard), failure.promise]);
+  }
 });
 
 test("a directory that cannot be watched is reported, and builds go on", async () => {

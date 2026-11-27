@@ -24,15 +24,26 @@ interface Watch {
   close(): void;
 }
 
+/** How directories are watched. */
+export interface Watcher {
+  readonly watch: WatchDirectory;
+  /**
+   * Returns once every open watch hears the changes made from then on. Until then, after a
+   * watch has opened or closed, a change may be heard by none, in any watched directory.
+   */
+  readonly settle: () => void;
+}
+
 /** What {@link Rebuilds} needs of the world. */
 export interface RebuildOptions {
   /** The absolute directory of the app's package.json. */
   readonly app: string;
   /** Builds once. Never rejects. */
   readonly build: () => Promise<BuildOutcome>;
-  /** Called if a directory cannot be watched. */
+  /** Called if a directory cannot be watched, or the watches cannot settle. */
   readonly failed: (message: string) => void;
-  readonly watchDirectory?: WatchDirectory;
+  /** Node's, by default. */
+  readonly watcher?: Watcher;
 }
 
 /** What a file is, as far as a build can tell. */
@@ -56,6 +67,7 @@ const GONE: Stamp = { key: "", time: Number.NEGATIVE_INFINITY };
  */
 export class Rebuilds {
   readonly #options: RebuildOptions;
+  readonly #watcher: Watcher;
   readonly #assets: string;
   readonly #configuration: readonly string[];
   /** By directory. */
@@ -75,6 +87,7 @@ export class Rebuilds {
   constructor(options: RebuildOptions) {
     const { app } = options;
     this.#options = options;
+    this.#watcher = options.watcher ?? watchWithNode(app);
     this.#assets = join(app, "assets");
     this.#configuration = ["package.json", "tsconfig.json"].map((name) =>
       join(app, name),
@@ -85,6 +98,7 @@ export class Rebuilds {
   start(): void {
     // First, so that no change falls between what a build reads and what is watched.
     this.#watch(this.#options.app, true);
+    this.#settle();
     this.#request();
   }
 
@@ -110,43 +124,62 @@ export class Rebuilds {
       if (this.#stopped) return;
       this.#failing = !succeeded;
       this.#read = new Set(succeeded ? read : [...this.#read, ...read]);
-      this.#watchOutside();
+      // Before what was read is looked at, so that a change in between is heard or seen.
+      if (this.#watchOutside()) this.#settle();
       if (this.#mayHaveMissed() || (this.#failing && this.#dueOnFailure))
         this.#due = true;
     } while (this.#due);
     this.#building = false;
   }
 
-  /** Watches the directories of the files outside the app that were read, and no others. */
-  #watchOutside(): void {
+  /**
+   * Watches the directories of the files outside the app that were read, and no others.
+   * Says whether a watch opened or closed.
+   */
+  #watchOutside(): boolean {
     const { app } = this.#options;
     const outside = new Set(
       [...this.#read].filter((path) => !isBelow(path, app)).map(dirname),
     );
+    let changed = false;
     for (const [directory, opened] of this.#watches) {
       if (directory === app || outside.has(directory)) continue;
       opened.close();
       this.#watches.delete(directory);
+      changed = true;
     }
     for (const directory of outside)
-      if (!this.#watches.has(directory)) this.#watch(directory, false);
+      if (!this.#watches.has(directory)) {
+        this.#watch(directory, false);
+        changed = true;
+      }
+    return changed;
   }
 
   #watch(directory: string, recursive: boolean): void {
-    const { failed, watchDirectory = watchWithNode } = this.#options;
-    const fail = (error: unknown) =>
-      failed(error instanceof Error ? error.message : `${error}`);
     let opened: Watch = { close() {} };
     try {
-      opened = watchDirectory(directory, {
+      opened = this.#watcher.watch(directory, {
         recursive,
         changed: (name) => this.#changed(directory, name),
-        failed: fail,
+        failed: (error) => this.#failed(error),
       });
     } catch (error) {
-      fail(error);
+      this.#failed(error);
     }
     this.#watches.set(directory, opened);
+  }
+
+  #settle(): void {
+    try {
+      this.#watcher.settle();
+    } catch (error) {
+      this.#failed(error);
+    }
+  }
+
+  #failed(error: unknown): void {
+    this.#options.failed(error instanceof Error ? error.message : `${error}`);
   }
 
   /** Whether the build that has ended may have read a file before it changed. */
@@ -228,13 +261,20 @@ function isBelow(path: string, directory: string): boolean {
   return path.startsWith(directory + sep);
 }
 
-const watchWithNode: WatchDirectory = (
-  directory,
-  { recursive, changed, failed },
-) => {
-  const watcher = watch(directory, { recursive }, (_event, name) =>
-    changed(name),
-  );
-  watcher.on("error", failed);
-  return { close: () => watcher.close() };
-};
+/** Node's watches; `settle` opens and closes one more of `directory`, which has to be one. */
+export function watchWithNode(directory: string): Watcher {
+  return {
+    watch: (watched, { recursive, changed, failed }) => {
+      const watcher = watch(watched, { recursive }, (_event, name) =>
+        changed(name),
+      );
+      watcher.on("error", failed);
+      return { close: () => watcher.close() };
+    },
+    // On macOS libuv serves every directory watch of the process with one FSEvents stream.
+    // After a watch opens or closes it replaces that stream on another thread, which drops
+    // what the old one had not delivered and hears nothing until the new one has started.
+    // Closing a watch waits for that, so a watch that opens and closes is a barrier.
+    settle: () => watch(directory).close(),
+  };
+}
