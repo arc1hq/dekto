@@ -483,12 +483,20 @@ impl Headless {
         self.context.run_until_parked();
     }
 
-    /// Opens queued alerts, in order, until a commit is found and returns that commit.
+    /// Shows the stop notice, as the window does for a queued [`Command::Stopped`].
+    fn show_stopped(&mut self) {
+        self.context
+            .update(|_, cx| self.view.update(cx, Surface::show_stopped));
+    }
+
+    /// Opens queued alerts, and the stop notice, in order, until a commit is found and
+    /// returns that commit.
     fn next_commit(&mut self) -> Result<tansy_core::Batch, ApplyNextError> {
         loop {
             match self.receiver.try_recv() {
                 Ok(Command::Commit(batch)) => return Ok(batch),
                 Ok(Command::Alert(request)) => self.open_alert(request),
+                Ok(Command::Stopped) => self.show_stopped(),
                 Ok(Command::Link(pending)) => {
                     let result = self.context.update(|_, cx| {
                         self.view
@@ -688,6 +696,7 @@ impl Headless {
             match command {
                 Command::Commit(batch) => self.apply(batch)?,
                 Command::Alert(request) => self.open_alert(request),
+                Command::Stopped => self.show_stopped(),
                 Command::Link(pending) => {
                     let result = self.context.update(|_, cx| {
                         self.view

@@ -554,6 +554,13 @@ impl Element for SurfaceElement {
     }
 }
 
+impl super::Renderer {
+    /// The palette this renderer paints with, for what the surface draws beside it.
+    pub(crate) fn selection_colors(&self) -> &crate::selection_colors::SelectionColors {
+        &self.selection_look.colors
+    }
+}
+
 /// The frame a surface whose session stopped drew last, as the window's root view.
 /// Drawing it again, whatever asked for it (a resize, the pointer entering the window, the
 /// window becoming key), emits the same recording: it registers no listener, hitbox,

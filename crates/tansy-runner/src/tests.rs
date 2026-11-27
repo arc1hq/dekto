@@ -512,6 +512,8 @@ mod test_app;
 
 mod typed_text;
 
+mod uncaught;
+
 mod windowed;
 
 #[test]

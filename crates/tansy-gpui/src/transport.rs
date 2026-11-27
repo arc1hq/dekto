@@ -170,6 +170,12 @@ pub enum AlertSubmitError {
     Closed(AlertRequest),
 }
 
+/// The window could not be told that its app stopped: the application has stopped
+/// receiving work, so the window is closing or gone.
+#[derive(Debug, thiserror::Error)]
+#[error("renderer is closed")]
+pub struct NoticeClosed;
+
 /// One unit of renderer work. Commits and alerts share one bounded FIFO, so an alert is
 /// presented only after every commit submitted before it has been applied.
 pub(crate) enum Command {
@@ -181,6 +187,9 @@ pub(crate) enum Command {
     Link(crate::linking::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
+    /// The app stopped because of an error: the window keeps its last frame and says so
+    /// over it. Never changes the tree or its revision.
+    Stopped,
 }
 
 /// Startup failures reported without leaking native UI types.
@@ -297,10 +306,27 @@ impl Handle {
             .send_blocking(Command::Alert(request))
             .map_err(|error| match error.0 {
                 Command::Alert(request) => AlertSubmitError::Closed(request),
-                Command::Commit(_) | Command::Clipboard(_) | Command::Link(_) => {
+                Command::Commit(_)
+                | Command::Clipboard(_)
+                | Command::Link(_)
+                | Command::Stopped => {
                     unreachable!("the alert path sends only alerts")
                 }
             })
+    }
+
+    /// Waits for queue space and tells the window, behind every earlier commit and alert,
+    /// that its app stopped because of an error. From then on the window shows a notice
+    /// over its last frame that says so, until it closes. Call only from a worker
+    /// (normally the JS thread), never the main/UI thread; closing the renderer wakes a
+    /// blocked call.
+    ///
+    /// # Errors
+    /// Returns [`NoticeClosed`] if the renderer stops receiving.
+    pub fn show_stopped(&self) -> Result<(), NoticeClosed> {
+        self.commands
+            .send_blocking(Command::Stopped)
+            .map_err(|_| NoticeClosed)
     }
 
     /// Try-submits clipboard work behind earlier commits without blocking JS.
@@ -397,7 +423,7 @@ impl Handle {
 fn commit(command: Command) -> Batch {
     match command {
         Command::Commit(batch) => batch,
-        Command::Alert(_) | Command::Clipboard(_) | Command::Link(_) => {
+        Command::Alert(_) | Command::Clipboard(_) | Command::Link(_) | Command::Stopped => {
             unreachable!("the commit path sends only commits")
         }
     }

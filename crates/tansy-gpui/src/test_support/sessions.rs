@@ -152,6 +152,24 @@ impl Sessions {
         true
     }
 
+    /// Draws a frame, then returns where it drew the notice that the running session's
+    /// app stopped ([`crate::Handle::show_stopped`]); `None` when it drew none, or the
+    /// window shows no session's own surface.
+    pub fn stop_notice(&mut self) -> Option<super::PaintedBounds> {
+        // The update's end draws the frame it made necessary.
+        self.process
+            .window
+            .update(&mut self.context.cx, |_, _, cx| cx.notify())
+            .ok()?;
+        let bounds = self.context.debug_bounds(crate::stopped::NOTICE)?;
+        Some(super::PaintedBounds {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        })
+    }
+
     /// Title and detail (empty when absent) of the oldest unanswered prompt, whichever
     /// session presented it: the test platform has no sheet a replacement could end.
     #[must_use]

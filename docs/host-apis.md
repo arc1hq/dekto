@@ -143,6 +143,8 @@ text, image or synthesized file-path API.
 `getString(): Promise<string>` currently rejects `permission_denied` by default.
 Even with a native read grant it rejects `unavailable`: no bounded native clipboard
 reader has been established. These rejections never call the platform reader.
+A `getString()` or `setString()` whose rejection nobody catches is reported (in the
+terminal, and on the error screen under `tansy dev`) and the app goes on.
 
 Native Edit Copy/Paste and keyboard shortcuts are separate. They follow native focus
 and selection, work while JS is blocked, and do not route through these Promises or
@@ -159,6 +161,8 @@ handler. Invalid input rejects. A `true` result cannot guarantee a later open su
 it does not promise page loading, network success or a safe navigation destination.
 OS refusal rejects `open_failed`. The adapter is implemented on macOS; unsupported
 platforms reject `unavailable`.
+A rejection nobody catches is reported (in the terminal, and on the error screen under
+`tansy dev`) and the app goes on.
 
 HTTPS is allowed by default. HTTP and address-only mailto require native grants;
 file, javascript, data and custom schemes are always denied. Denied opens reject
@@ -225,6 +229,14 @@ token even though the reader remains unavailable. Sequential awaits can still hi
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
 results without running JS; a catch does not revive a stopped runtime.
+
+An uncaught rejection of Clipboard, Linking or `Alert.show` is reported with its message
+and stack and the app goes on. So is a throw inside a promise callback (`.then`, an
+`async` function): it rejects that callback's promise. An exception that escapes a task
+stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
+itself, for example by `Alert.alert` with invalid input or while another alert is open
+(`busy`) in a `setTimeout`. Its window then keeps its last frame and says that the app
+stopped because of an error; under `tansy dev` the error screen shows it instead.
 
 ## Native packager policy
 

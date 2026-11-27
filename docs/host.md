@@ -372,6 +372,15 @@ latch of the session that made them, and nothing of a replaced session reaches a
   transport stops, its engine is interrupted and a helper thread joins it, then the new
   engine starts and `Started` precedes everything it reports. A load the window refuses
   lets the waiting reports through.
+- A session fails when an exception escapes a task or a microtask, when its JS stops
+  (decode, version, apply, heap exhaustion) or when its engine cannot start. An unhandled
+  promise rejection is reported and does not fail it. When an exception fails the session
+  of a process that runs one bundle (`tansy-runner <bundle.js>`), the window keeps its
+  last frame and says over it "This app stopped because of an error." (in the window's
+  own inks; [window.md](gpui/components/window.md#stop-notice)). The exception's text is
+  printed to standard error only. A stop of another kind still freezes the frame without
+  a notice. `tansy-runner --dev` never shows the notice: the command's error screen
+  replaces the session.
 - A session that fails, or whose engine cannot start, keeps its queue open, so the window
   goes on holding the last frame of the session before (the renderer's 2 s bound starts
   again with each replacement). The failed engine's commits and alerts are dropped and its
@@ -380,8 +389,8 @@ latch of the session that made them, and nothing of a replaced session reaches a
   the running session's thread; an older one ends with the process.
 - `Observer::observe` is called on the main thread and on JS threads and must return
   promptly.
-- `tansy-runner <bundle.js>` exits 1 if its session failed. A `Host` process exits 1 only
-  if the process itself could not run.
+- `tansy-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
+  rejection alone. A `Host` process exits 1 only if the process itself could not run.
 
 `tansy-runner --dev` is such a `Host`; its lines are in
 [dev.md](dev.md#line-protocol-1). Threads of their own read and validate its stdin,
@@ -423,7 +432,11 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 - No task source can starve another: a bundle that re-queues an immediate or a 0 ms
   timer forever must not prevent native messages from being delivered, and the reverse.
 - An exception that escapes a task or a microtask, and an unhandled promise rejection,
-  are reported to native with message and stack. The loop continues.
+  are reported to native with message and stack. The loop continues. The runner fails
+  the session for an exception, not for a rejection: after an unhandled rejection the
+  app goes on, with its commits, events and host requests, as React Native's release
+  builds do ([Sessions in the runner](#sessions-in-the-runner)). A throw inside a promise
+  callback (`.then`, an `async` function) rejects that promise, so it is a rejection.
 - `commit` may wait for queue space when the main thread is far behind (backpressure). The main thread never waits on JS.
 
 ## Integer-keyed collections in the pinned engine

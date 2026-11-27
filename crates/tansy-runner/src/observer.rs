@@ -76,7 +76,8 @@ pub enum Report {
         /// The inspected arguments.
         text: String,
     },
-    /// An uncaught exception: the session is failed and keeps its last frame.
+    /// An uncaught exception, which fails the session (it keeps its last frame), or an
+    /// unhandled rejection, which does not: that session goes on.
     Exception {
         /// The name of a thrown `Error`.
         name: Option<String>,

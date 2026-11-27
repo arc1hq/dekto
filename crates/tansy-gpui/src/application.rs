@@ -136,6 +136,8 @@ pub(crate) struct Surface {
     pub(crate) root: NodeId,
     pub(crate) background: Option<tansy_core::Color>,
     pub(crate) failed: bool,
+    /// Its app stopped because of an error: the window says so over the frame and layers.
+    pub(crate) stopped: bool,
     pub(crate) event: EventCallback,
     pub(crate) retired: crate::transport::Retired,
     pub(crate) diagnostic: DiagnosticCallback,
@@ -257,6 +259,7 @@ impl Surface {
             root,
             background,
             failed: false,
+            stopped: false,
             event,
             retired: Box::new(|_| {}),
             diagnostic: Rc::new(|_| {}),
@@ -1492,12 +1495,9 @@ impl Render for Surface {
                 }
             });
         let host = self.window_items(host, window, cx);
-        let host = self
-            .edit_items(host, cx)
-            .child(crate::retained::SurfaceElement::new(
-                cx.entity(),
-                snapshot.clone(),
-            ));
+        let element = crate::retained::SurfaceElement::new(cx.entity(), snapshot.clone());
+        let host = self.edit_items(host, cx).child(element);
+        let host = host.children(self.stop_notice());
         if let Some(snapshot) = snapshot {
             let root = self.root;
             let blur_surface = cx.entity().downgrade();

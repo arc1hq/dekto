@@ -155,8 +155,9 @@ In the terminal:
   those of the files on disk.
 - Stacks in console text are mapped in place.
 
-The error screen replaces the app when a build fails, the first one too, and when a session
-fails: its first uncaught exception or rejection, or its stop. A good build, or `r`, loads the
+The error screen replaces the app when a build fails, the first one too, when a session
+fails (its first uncaught exception, or its stop) and when it reports an unhandled
+rejection, which does not fail it. A good build, or `r`, loads the
 app again. While a build fails `r` loads the last version that worked. These are never an error
 screen:
 
@@ -252,7 +253,7 @@ prints it.
 | `applied`      | `session`                                            | The first batch of the session was applied; once per session                                                          |
 | `load_failed`  | `session` `message`                                  | The bundle could not be read, or the window refused it; the session before goes on                                    |
 | `console`      | `session` `level` `text`                             | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                  |
-| `exception`    | `session` `message` `stack` `rejection`              | The session has failed and its last frame stays. `message` starts with the name of a thrown Error                     |
+| `exception`    | `session` `message` `stack` `rejection`              | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name     |
 | `stopped`      | `session` `reason` `detail`                          | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session |
 | `diagnostic`   | `text`                                               | Anything else worth a line in the terminal                                                                            |
 | `bye`          | `code`                                               | The last line of an orderly exit                                                                                      |

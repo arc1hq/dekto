@@ -511,7 +511,8 @@ pub(crate) struct Commands {
 
 impl Commands {
     /// Applies commits and opens alerts in submission order, so an alert is presented only
-    /// after every earlier commit applied. Alerts never touch the tree. After the window
+    /// after every earlier commit applied, and a stop notice only after every earlier
+    /// commit and alert. Alerts and notices never touch the tree. After the window
     /// goes, the remaining queue still drains so each queued alert resolves `window_closed`.
     pub(crate) async fn run(self, cx: &mut AsyncApp) {
         let mut executed = 0;
@@ -540,6 +541,11 @@ impl Commands {
                 self.applied(result.ok());
             }
             Command::Alert(request) => cx.update(|cx| self.alerts.open(request, cx)),
+            Command::Stopped => {
+                let _ = self
+                    .window
+                    .update(cx, |surface, _, cx| surface.show_stopped(cx));
+            }
             Command::Link(pending) => {
                 let result = self.host_request(|| {
                     self.window
@@ -627,9 +633,10 @@ struct Held {
 }
 
 impl Held {
-    /// Shows the session with its first commit, or without one when it opens an alert,
-    /// when it takes no more work (its channel closed, the window's end began) or after
-    /// [`HOLD`]. Host requests before that run at once; they need no surface.
+    /// Shows the session with its first commit, or without one when it opens an alert or
+    /// says it stopped, when it takes no more work (its channel closed, the window's end
+    /// began) or after [`HOLD`]. Host requests before that run at once; they need no
+    /// surface.
     async fn until_shown(mut self, commands: &Commands, cx: &mut AsyncApp) {
         let executor = cx.background_executor().clone();
         let deadline = executor.now() + HOLD;
@@ -661,9 +668,9 @@ impl Held {
                     commands.applied(result);
                     return;
                 }
-                Some(alert @ Command::Alert(_)) => {
+                Some(shown @ (Command::Alert(_) | Command::Stopped)) => {
                     cx.update(|cx| self.show(commands, None, cx));
-                    commands.execute(alert, cx);
+                    commands.execute(shown, cx);
                     return;
                 }
                 None => {
@@ -736,7 +743,7 @@ impl Stopped {
             match command {
                 Command::Clipboard(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Link(pending) => (pending.complete)(Err(HostApiError::Stopped)),
-                Command::Commit(_) | Command::Alert(_) => {}
+                Command::Commit(_) | Command::Alert(_) | Command::Stopped => {}
             }
         }
     }

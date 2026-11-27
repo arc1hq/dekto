@@ -5,7 +5,8 @@ A Tansy app has exactly one native window, opened by
 which can also replace the JS session in it
 ([session replacement](#session-replacement)). Sheets, modals, popovers, tooltips and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
 ([alert](alert.md)) and open no surface. Modules: `tansy_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
-`session` (`Process`, `run_process`, `run_sessions`), `retained::window_drag`, `retained::hit`
+`session` (`Process`, `run_process`, `run_sessions`), `stopped` (the
+[stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
 (`HitIndex::drag_hit`), `quit_event`, and the
 root-layer path in `retained::mod` and `retained::paint`.
 
@@ -335,6 +336,44 @@ reaches nobody, and one after it reaches the new session. `tests/session_states.
 replaces fifty sessions out of 25 awkward states, each once shown by its commit and once
 by the bound, and compares every primitive of the held frame with the last one;
 `tests/session_held.rs` covers the rest.
+
+## Stop notice
+
+When an uncaught exception fails the app of a process that runs one bundle, the window
+keeps the app's last frame and says over it "This app stopped because of an error."
+(`stopped::STOPPED_TEXT`). Before, the frame froze and nothing told the person using the
+app. The runner asks for it (`Handle::show_stopped`, from the JS thread, on the session's
+first failure by an exception); `tansy-runner --dev` never does, as the command's error
+screen replaces the session, and nor does an unhandled rejection, which does not stop the
+app ([host.md](../../host.md#sessions-in-the-runner)).
+
+- **Ordering.** The request is `Command::Stopped` on the session's command FIFO, sent
+  with a blocking send so a full queue delays it but never drops it. The commits and
+  alerts queued before it apply first, so it covers the frame the app drew last. A held
+  session ([held frame](#held-frame)) is shown for it, as for an alert.
+- **Drawing.** `Surface::show_stopped` sets `Surface::stopped`, once, and asks for a
+  frame. `Surface::render` adds `Surface::stop_notice` after the retained element, so it
+  is drawn over the frame and every root layer. It is one GPUI `div` (module `stopped`):
+  a window-filling wash in the palette's `sheet_backdrop` with a centred panel in
+  `window_background` that holds the text in the label ink, 13 pt system font on 16 pt
+  lines, padded 20 × 12 pt with a 10 pt radius and at most 80 % of the window wide (that
+  a narrow window wraps the text is not tested). It is built only once the app stopped: the retained
+  renderer's layout, paint and hit paths are unchanged and a running app's render pays
+  one `Option` test. The inks are read from `Renderer::selection_colors` at every render,
+  so the notice follows a later appearance change in Light and Dark; the label ink on the
+  window background passes WCAG AA in both fallback palettes.
+- **Text.** Fixed. An exception's message is the app's own text, of any length; the
+  terminal has it. There is no button: nothing restarts an app's JavaScript in its window.
+- **Input.** The notice has no listener and does not occlude, so the frozen frame below
+  behaves as it did after the failure: native hover and press styles still show, and
+  what would reach JS is dropped by the runner's failure latch. The window's own buttons,
+  menus and Quit work.
+- **Accessibility.** The panel is an AccessKit `Alert` labelled with the text. Whether
+  VoiceOver announces it beside the surface's synthetic children was not verified on a
+  display.
+
+`tests/stopped.rs` covers the drawn notice, its inks and an appearance change after the
+stop; tansy-runner's `tests/uncaught.rs` covers the whole process.
 
 ## Root layer order
 

@@ -363,10 +363,6 @@ fn a_failed_session_is_replaceable_and_does_not_decide_the_exit() -> TestResult 
             "exception: boom (rejection false)",
         ),
         (
-            "Promise.reject(Error('later'));".to_owned(),
-            "exception: later (rejection true)",
-        ),
-        (
             "try{__tansy.commit({bad:true})}catch{}".to_owned(),
             "stopped: invalid batch",
         ),
@@ -389,7 +385,7 @@ fn a_failed_session_is_replaceable_and_does_not_decide_the_exit() -> TestResult 
         assert_eq!(stage.native.inspect(|tree| tree.nodes().count()), Some(2));
     }
     // The rejection's own report comes first and carries the detail.
-    let rejected = stage.of(7);
+    let rejected = stage.of(5);
     let stops: Vec<_> = rejected
         .iter()
         .filter(|what| what.starts_with("stopped: "))
@@ -425,7 +421,9 @@ fn an_engine_that_cannot_start_is_reported_and_replaceable() -> TestResult {
     Ok(())
 }
 
-/// Scripts that fail their session before it shows anything, and how each is reported.
+/// Scripts that end in an error before they show anything, and how each is reported. The
+/// rejection does not fail its session, which then just shows nothing; under `tansy dev`
+/// each brings the error screen.
 const EARLY_FAILURES: [(&str, &str); 3] = [
     (
         "throw Error('early');",

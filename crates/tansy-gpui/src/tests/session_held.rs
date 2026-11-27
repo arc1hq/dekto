@@ -168,6 +168,20 @@ fn an_alert_before_the_first_commit_shows_its_session_first() -> TestResult {
 }
 
 #[test]
+fn a_stop_notice_before_the_first_commit_shows_its_session_with_the_notice() -> TestResult {
+    let mut stage = mounted()?;
+    let frame = stage.weak();
+    stage.replace();
+    stage.handle().show_stopped()?;
+    stage.park();
+    assert_shown_empty(&mut stage, &frame);
+    stage.redraw();
+    stage.park();
+    assert!(stage.cx.debug_bounds(crate::stopped::NOTICE).is_some());
+    Ok(())
+}
+
+#[test]
 fn a_quit_shows_the_held_session_and_quits_once() -> TestResult {
     type Quit = fn(&mut Stage);
     let quits: [Quit; 2] = [|stage| stage.handle().quit(), |stage| stage.replacer.quit()];

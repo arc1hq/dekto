@@ -18,13 +18,13 @@ use tansy_js::{ConsoleLevel, Output};
 
 /// A process that runs one bundle, what it prints, and a signal for each output of its
 /// engine that `signals` picks, sent once the output has been handled.
-struct Watched {
-    printed: Arc<Printed>,
-    settings: Settings,
-    signals: mpsc::Receiver<()>,
+pub(super) struct Watched {
+    pub(super) printed: Arc<Printed>,
+    pub(super) settings: Settings,
+    pub(super) signals: mpsc::Receiver<()>,
 }
 
-fn watched(signals: fn(&Output) -> bool) -> Watched {
+pub(super) fn watched(signals: fn(&Output) -> bool) -> Watched {
     let printed = Arc::new(Printed::default());
     let (signal, received) = mpsc::channel();
     let mut settings = Settings::of(printed.clone(), false, Scope::Single);
@@ -46,7 +46,7 @@ fn watched(signals: fn(&Output) -> bool) -> Watched {
 }
 
 /// `source` after [`HELLO`], on its first line.
-fn bundle(source: &str) -> Bundle {
+pub(super) fn bundle(source: &str) -> Bundle {
     Bundle::of(&format!("{HELLO}{source}"))
 }
 
@@ -120,6 +120,24 @@ fn an_exception_prints_its_stack_and_fails_the_process() -> TestResult {
         .unwrap_or_else(|| panic!("{text:?}"));
     assert!(stack.contains("app.js:2"), "{stack:?}");
     assert_eq!(outcome, Outcome::Failed);
+    Ok(())
+}
+
+#[test]
+fn an_unhandled_rejection_prints_its_stack_and_does_not_fail_the_process() -> TestResult {
+    let (lines, outcome) = printed(
+        "\nPromise.reject(Error('nobody'));",
+        &tansy_js::Limits::default(),
+        ready,
+    )?;
+    let [Line::Error(text)] = lines.as_slice() else {
+        panic!("one line: {lines:?}")
+    };
+    let stack = text
+        .strip_prefix("[exception] nobody\n")
+        .unwrap_or_else(|| panic!("{text:?}"));
+    assert!(stack.contains("app.js:2"), "{stack:?}");
+    assert_eq!(outcome, Outcome::Success);
     Ok(())
 }
 

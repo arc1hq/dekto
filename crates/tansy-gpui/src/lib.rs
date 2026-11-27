@@ -79,6 +79,7 @@ mod retained;
 mod scroller;
 mod selection_colors;
 mod session;
+mod stopped;
 mod style;
 mod transport;
 

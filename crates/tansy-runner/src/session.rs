@@ -90,6 +90,7 @@ impl Session {
                 stopping: Arc::default(),
                 measurement,
                 development: settings.development,
+                announces: settings.scope == Scope::Single,
             },
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
@@ -353,6 +354,10 @@ pub(crate) struct Outputs {
     pub(crate) stopping: Arc<AtomicBool>,
     measurement: Option<Timings>,
     development: bool,
+    /// Whether the window says that the app stopped when an uncaught exception fails the
+    /// session. Only a process that runs one session does: under `tansy dev` the
+    /// command's error screen replaces the session instead.
+    announces: bool,
 }
 
 impl Outputs {
@@ -380,13 +385,23 @@ impl Outputs {
                 stack,
                 rejection,
             } => {
-                self.fail();
+                // A rejection nobody handled is only reported: the app goes on, as React
+                // Native's release builds do. An exception ends it.
+                let ended = !rejection && self.fail();
                 self.reporter.report(Report::Exception {
                     name,
                     message,
                     stack,
                     rejection,
                 });
+                // Behind every batch queued before it, so the frame it covers is the last.
+                if ended
+                    && self.announces
+                    && let Err(error) = handle.show_stopped()
+                {
+                    self.reporter
+                        .report(Report::Warning(format!("stop notice discarded: {error}")));
+                }
             }
             Output::Stopped(reason) if reason != StopReason::Shutdown => {
                 self.fail();
@@ -429,9 +444,10 @@ impl Outputs {
     /// Fails the session. Its engine may go on: its commits and alerts are discarded and
     /// its host requests refused. Its queue stays open, so a window that still shows the
     /// last frame of the session before goes on waiting, for the session that follows or
-    /// until the renderer's bound, instead of showing nothing.
-    fn fail(&self) {
-        self.failed.store(true, Ordering::Release);
+    /// until the renderer's bound, instead of showing nothing. Returns whether this call
+    /// failed it, rather than an earlier failure.
+    fn fail(&self) -> bool {
+        !self.failed.swap(true, Ordering::AcqRel)
     }
 
     /// The first milestones and timings of applied batches, for the main thread.
