@@ -1,10 +1,12 @@
-//! Inactive-window, focus, hover, pressed and drop-target overlays: which one applies
-//! to a node, the style a node is drawn with, and what a change of overlay can affect.
+//! Inactive-window, focus, hover, pressed, selected and drop-target overlays: which one
+//! applies to a node, the style a node is drawn with, and what a change of overlay can
+//! affect.
 //!
 //! The protocol's merge is `style`, then `inactive_style` while the window is not key
 //! (v53), `focus_style` while focused, `hover_style` while hovered, `pressed_style`
-//! while pressed and `drop_style` while the node is the resolved target of a file drag,
-//! each set field overriding the one before.
+//! while pressed, `selected_style` while the nearest list row is selected in an
+//! emphasized list and `drop_style` while the node is the resolved target of a file
+//! drag, each set field overriding the one before.
 use std::borrow::Cow;
 use tansy_core::{Cursor, Props, Style};
 

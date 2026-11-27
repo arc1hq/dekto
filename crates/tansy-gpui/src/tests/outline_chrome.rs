@@ -1,6 +1,7 @@
 //! Native outline chrome (O-N2): the leading gutter, disclosure triangles and their
 //! pointer slot, through the production element in GPUI's test window, with real
 //! pinned Taffy laying rows out.
+use crate::retained::RecordedPath;
 use crate::tests::id;
 use crate::tests::support::{TestWindow, test_window_harness};
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, point, px};
@@ -383,7 +384,7 @@ fn chevrons_follow_the_committed_declaration_at_one_and_two_device_pixels() -> T
             slots.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
             vec![id(ROW), id(ROW + 2)]
         );
-        for ((bounds, _, color), ((_, slot), (index, level))) in
+        for (RecordedPath { bounds, color, .. }, ((_, slot), (index, level))) in
             paths.iter().zip(slots.iter().zip([(0_u32, 1_u32), (1, 2)]))
         {
             assert_eq!(
@@ -403,9 +404,9 @@ fn chevrons_follow_the_committed_declaration_at_one_and_two_device_pixels() -> T
         }
         // Collapsed points right (taller than wide); expanded points down.
         let tall = |bounds: &Bounds<Pixels>| bounds.size.height > bounds.size.width;
-        assert!(paths.first().is_some_and(|(bounds, ..)| tall(bounds)));
-        assert!(paths.get(1).is_some_and(|(bounds, ..)| !tall(bounds)));
-        assert!(paths.iter().all(|(bounds, ..)| {
+        assert!(paths.first().is_some_and(|path| tall(&path.bounds)));
+        assert!(paths.get(1).is_some_and(|path| !tall(&path.bounds)));
+        assert!(paths.iter().all(|RecordedPath { bounds, .. }| {
             f32::from(bounds.size.height.max(bounds.size.width)) <= 8.0 + 1e-3
         }));
         window.commit(vec![
@@ -413,8 +414,8 @@ fn chevrons_follow_the_committed_declaration_at_one_and_two_device_pixels() -> T
             patch_outline(1, Patch::Set(outline(2, true, false)?)),
         ])?;
         let paths = window.paths();
-        assert!(paths.first().is_some_and(|(bounds, ..)| !tall(bounds)));
-        assert!(paths.get(1).is_some_and(|(bounds, ..)| tall(bounds)));
+        assert!(paths.first().is_some_and(|path| !tall(&path.bounds)));
+        assert!(paths.get(1).is_some_and(|path| tall(&path.bounds)));
     }
     Ok(())
 }
@@ -431,7 +432,7 @@ fn chevrons_and_slots_are_clipped_by_the_list() -> TestResult {
     let list = window.bounds(LIST)?;
     let paths = window.paths();
     assert!(!paths.is_empty());
-    for (bounds, clip, _) in &paths {
+    for RecordedPath { bounds, clip, .. } in &paths {
         assert_eq!(*clip, list, "drawn under the list's clip");
         assert!(bounds.intersects(&list));
     }
@@ -771,7 +772,7 @@ fn chevron_palette_tracks_selected_emphasis_and_preserves_ordinary_rows() -> Tes
         window
             .paths()
             .into_iter()
-            .map(|(_, _, color)| color)
+            .map(|path| path.color)
             .collect::<Vec<_>>()
     };
     assert_eq!(

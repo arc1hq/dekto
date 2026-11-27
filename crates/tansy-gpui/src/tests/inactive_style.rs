@@ -271,6 +271,8 @@ fn a_rejected_batch_leaves_the_drawn_overlay_and_the_index_alone() -> TestResult
     Ok(())
 }
 
+// Headless counts restyles only under test-support.
+#[cfg(feature = "test-support")]
 #[::core::prelude::v1::test]
 fn a_window_that_declares_nothing_restyles_nothing_on_activation() -> TestResult {
     let mut native = crate::headless::Headless::new()?;

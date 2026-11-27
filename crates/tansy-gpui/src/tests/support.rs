@@ -18,7 +18,7 @@
 use super::{OpenActive, batch, id, surface};
 use crate::application::Surface;
 use crate::retained::{
-    Counters, Renderer,
+    Counters, RecordedPath, Renderer,
     a11y::{AccessibilityAction, ActionTarget, SharedSnapshot},
 };
 use gpui::{
@@ -217,8 +217,8 @@ impl TestWindow {
         })
     }
 
-    /// Every path the latest frame recorded: its bounds, clip and colour.
-    pub(crate) fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+    /// Every path the latest frame recorded, in paint order.
+    pub(crate) fn paths(&mut self) -> Vec<RecordedPath> {
         self.read(|surface| surface.renderer.recorded_paths())
     }
 

@@ -50,10 +50,13 @@ tansy-gpui's `selection_colors` are inactive on macOS, so neither the deny nor
   `check-repo` size ceiling a reason must stay short enough to keep one line.
 - `cargo clippy -p <crate>` also lints the workspace crates it depends on (tansy-runner
   pulls in tansy-gpui). Add `--no-deps` to lint one crate alone.
-- tansy-gpui's lib tests need its `test-support` feature, so
-  `cargo clippy -p tansy-gpui --all-targets` without `--all-features` does not compile.
-  Its expectations are checked by the `--all-features` build (every target) and the plain
-  lib build, the two clippy runs in `pnpm check`.
+- tansy-gpui's lib tests compile without its `test-support` feature, so
+  `cargo clippy -p tansy-gpui --all-targets` and `cargo test -p tansy-gpui` work without
+  `--all-features` (the targets with `required-features` are skipped). A test that needs a
+  feature-only `Headless` method carries `#[cfg(feature = "test-support")]`, or its whole
+  file does as an inner attribute, and drops out of the featureless build. Its
+  expectations are checked by the `--all-features` build (every target), the featureless
+  test build and the plain lib build, the three tansy-gpui clippy runs in `pnpm check`.
 - Where a reason in a file at its `check-repo` ceiling cannot fit one line, a two-lint cast
   suppression (`cast_possible_truncation` with `cast_sign_loss`) is split into one
   attribute per lint, each with its own short reason, instead of growing the file.

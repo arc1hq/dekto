@@ -155,11 +155,11 @@ fn paint_records_one_cached_path_in_the_declared_ink_centred_in_the_content_box(
     // starts at (20, 16.5), whole device pixels at 2x.
     assert_eq!(
         window.paths(),
-        vec![(
-            bounds(20.0, 16.5, 7.5, 4.5),
-            viewport,
-            crate::style::color(INK)
-        )]
+        vec![RecordedPath {
+            bounds: bounds(20.0, 16.5, 7.5, 4.5),
+            clip: viewport,
+            color: crate::style::color(INK),
+        }]
     );
     Ok(())
 }
@@ -185,7 +185,7 @@ fn inherited_opacity_scales_the_ink_and_a_zero_opacity_mark_records_nothing() ->
     let paths = window.paths();
     assert_eq!(paths.len(), 1);
     assert_eq!(
-        paths.first().map(|(_, _, color)| *color),
+        paths.first().map(|path| path.color),
         Some(crate::style::color(INK).opacity(0.5))
     );
     window.commit(vec![Op::Patch {
@@ -225,7 +225,7 @@ fn patches_change_the_ink_and_mark_and_reset_removes_both_paint_and_size() -> Te
     let colors = window
         .paths()
         .into_iter()
-        .map(|(bounds, _, color)| (bounds, color))
+        .map(|path| (path.bounds, path.color))
         .collect::<Vec<_>>();
     assert_eq!(
         colors,
@@ -241,7 +241,7 @@ fn patches_change_the_ink_and_mark_and_reset_removes_both_paint_and_size() -> Te
         window
             .paths()
             .into_iter()
-            .map(|(bounds, _, _)| bounds)
+            .map(|path| path.bounds)
             .collect::<Vec<_>>(),
         vec![bounds(10.0, 10.0, 7.5, 10.5)]
     );

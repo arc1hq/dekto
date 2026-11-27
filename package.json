@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "check": "pnpm check:repo && pnpm build && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace -- -D warnings && cargo test --workspace --all-features && biome check --error-on-warnings . && pnpm lint:directives && pnpm -r typecheck && vitest run",
+    "check": "pnpm check:repo && pnpm build && cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace -- -D warnings && cargo clippy -p tansy-gpui --tests -- -D warnings && cargo test --workspace --all-features && biome check --error-on-warnings . && pnpm lint:directives && pnpm -r typecheck && vitest run",
     "fix": "cargo fmt --all && biome check --write .",
     "lint:directives": "node scripts/check-directives.mjs",
     "check:repo": "node scripts/check-repo.mjs",

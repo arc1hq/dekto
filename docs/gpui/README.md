@@ -438,8 +438,9 @@ to one line where it sits:
 - **State accessors.** A test-only accessor returns a named-field struct, never a
   positional tuple. A module with many of them keeps them in `debug_tests.rs` beside
   it. `retained/debug_tests.rs` holds the renderer-wide accessors and the values that
-  sibling modules' accessors return (`PaintOps`, `PreviewText`, `TableRegistry`,
-  `TableAccessibility`, `DraggedPanes`, `DateCursor`); `retained/list/debug_tests.rs`
+  sibling modules' accessors return (`PaintOps`, `RecordedPath`, `PreviewText`,
+  `TableRegistry`, `TableAccessibility`, `DraggedPanes`, `DateCursor`);
+  `retained/list/debug_tests.rs`
   holds the list accessors with `Reveal`, `FocusState`, `RowWork`, `MeasuredRow`,
   `LogicalRowState` and `LogicalWork`. Tests under `src/tests/` import them through
   the `use crate::retained::{…}` line in `src/tests.rs`.

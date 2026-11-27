@@ -548,7 +548,14 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     let face = bounds(f32::from(leaf.right()) - 16.5, 13.0, 13.0, 20.0);
     assert_eq!(window.fills(LIGHT.face), [face]);
     let paths = window.paths();
-    let [(chevrons, clip, ink)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            bounds: chevrons,
+            clip,
+            color: ink,
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     assert_eq!(*ink, LIGHT.ink);
@@ -615,7 +622,12 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
     let face = bounds(f32::from(leaf.right()) - 15.0, 13.0, 13.0, 16.0);
     assert_eq!(window.fills(LIGHT.face), [face]);
     let paths = window.paths();
-    let [(chevrons, _, _)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            bounds: chevrons, ..
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     // The chevrons stay 7.5 pt wide, as the regular size's.
@@ -684,7 +696,7 @@ fn a_window_opened_inactive_draws_grey_chevrons_until_its_first_activation() -> 
         false,
     )?;
     let inks = |window: &mut Window| -> Vec<Hsla> {
-        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+        window.paths().into_iter().map(|path| path.color).collect()
     };
     assert_eq!(inks(&mut window), [LIGHT.inactive_ink]);
     super::activate(&mut window.cx);
@@ -710,7 +722,7 @@ fn a_surface_built_in_an_active_window_draws_active_chevrons_at_once() -> TestRe
         append(PARENT, DATE),
         append(0, PARENT),
     ])?;
-    let inks: Vec<Hsla> = window.paths().into_iter().map(|(_, _, ink)| ink).collect();
+    let inks: Vec<Hsla> = window.paths().into_iter().map(|path| path.color).collect();
     assert_eq!(inks, [LIGHT.ink]);
     Ok(())
 }
@@ -724,7 +736,7 @@ fn chevrons_grey_while_the_window_is_inactive_and_return_on_activation() -> Test
         vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
     )?;
     let inks = |window: &mut Window| -> Vec<Hsla> {
-        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+        window.paths().into_iter().map(|path| path.color).collect()
     };
     assert_eq!(inks(&mut window), [LIGHT.ink]);
     let before = window.counters();
@@ -755,7 +767,7 @@ fn dark_chevrons_take_161_while_the_window_is_inactive() -> TestResult {
         &Rc::new(Cell::new(dark)),
     )?;
     let inks = |window: &mut Window| -> Vec<Hsla> {
-        window.paths().into_iter().map(|(_, _, ink)| ink).collect()
+        window.paths().into_iter().map(|path| path.color).collect()
     };
     assert_eq!(inks(&mut window), [grey(223.0)]);
     // CUA-4 C4-1: the first-responder `NSDatePicker` goes 224 → 161 on screen.

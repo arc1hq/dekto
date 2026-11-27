@@ -751,6 +751,8 @@ fn a_declaration_change_updates_only_that_rows_node() -> TestResult {
     })
 }
 
+// Headless drives a placeholder reveal without JS only under test-support.
+#[cfg(feature = "test-support")]
 #[::core::prelude::v1::test]
 fn million_row_outline_keeps_working_while_the_event_consumer_is_stalled() -> TestResult {
     let mut native = crate::headless::Headless::new()?;

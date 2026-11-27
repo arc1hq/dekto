@@ -253,7 +253,14 @@ fn halves_and_divider_round_to_device_pixels_at_both_scales() -> TestResult {
     assert_eq!(window.divider(STEPPER), Some(px(22.5)));
     assert_eq!(window.fills(LIGHT.pressed), [bounds(13.0, 22.0, 14.0, 1.0)]);
     let paths = window.paths();
-    let [(chevrons, _, ink)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            bounds: chevrons,
+            color: ink,
+            ..
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     assert_eq!(*ink, LIGHT.ink);
@@ -278,7 +285,12 @@ fn halves_and_divider_round_to_device_pixels_at_both_scales() -> TestResult {
     assert_eq!(window.divider(STEPPER), Some(px(23.0)));
     assert_eq!(window.fills(LIGHT.pressed), [bounds(13.0, 23.0, 14.0, 1.0)]);
     let paths = window.paths();
-    let [(chevrons, _, _)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            bounds: chevrons, ..
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     // Halves end at 23 now; centres snap to whole pixels: 16.5 rounds to 17, 29 stays.
@@ -411,7 +423,7 @@ fn a_disabled_stepper_draws_lighter_opaque_colours_and_never_shows_pressed_or_ri
     );
     let paths = window.paths();
     assert_eq!(
-        paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+        paths.iter().map(|path| path.color).collect::<Vec<_>>(),
         [LIGHT.disabled_ink]
     );
     window.press((20.0, 15.0));
@@ -498,7 +510,12 @@ fn inherited_opacity_and_ancestor_clips_apply_to_every_part() -> TestResult {
         [bounds(13.0, 14.5, 14.0, 1.0)]
     );
     let paths = window.paths();
-    let [(_, clip, ink)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            clip, color: ink, ..
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     assert_eq!(*clip, bounds(10.0, 10.0, 40.0, 10.0));
@@ -564,7 +581,7 @@ fn an_appearance_switch_recolours_without_other_input() -> TestResult {
     );
     let paths = window.paths();
     assert_eq!(
-        paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+        paths.iter().map(|path| path.color).collect::<Vec<_>>(),
         [dark.stepper.ink]
     );
     Ok(())
@@ -650,7 +667,7 @@ fn enabled_and_disabled_chrome_use_the_measured_colours_in_each_appearance() -> 
         );
         let paths = window.paths();
         assert_eq!(
-            paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+            paths.iter().map(|path| path.color).collect::<Vec<_>>(),
             [ink, disabled_ink]
         );
     }
@@ -669,7 +686,7 @@ fn bounded(value: f64, wraps: bool) -> StepperProps {
 
 /// Inks of the latest frame's chevron paths, in paint order.
 fn inks(window: &mut Window) -> Vec<Hsla> {
-    window.paths().into_iter().map(|path| path.2).collect()
+    window.paths().into_iter().map(|path| path.color).collect()
 }
 
 #[test]
@@ -688,7 +705,19 @@ fn a_non_wrapping_bound_dims_the_half_that_cannot_act() -> TestResult {
     assert_eq!(window.fills(LIGHT.pressed), [line_above]);
     assert_eq!(window.fills(LIGHT.disabled_divider), [line_below]);
     let paths = window.paths();
-    let [(up, _, up_ink), (down, _, down_ink)] = paths.as_slice() else {
+    let [
+        RecordedPath {
+            bounds: up,
+            color: up_ink,
+            ..
+        },
+        RecordedPath {
+            bounds: down,
+            color: down_ink,
+            ..
+        },
+    ] = paths.as_slice()
+    else {
         return Err(format!("two chevron paths: {paths:?}").into());
     };
     assert_eq!((*up_ink, *down_ink), (LIGHT.ink, LIGHT.disabled_ink));

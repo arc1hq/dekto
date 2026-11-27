@@ -41,6 +41,15 @@ pub(crate) struct DraggedPanes {
     pub(crate) trailing: NodeId,
 }
 
+/// One path a recording queued.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RecordedPath {
+    pub(crate) bounds: Bounds<Pixels>,
+    /// The clip the path is drawn under.
+    pub(crate) clip: Bounds<Pixels>,
+    pub(crate) color: gpui::Hsla,
+}
+
 /// A focused date leaf's cursor segment and typed-digit buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DateCursor {
@@ -62,7 +71,9 @@ impl Renderer {
             .map(list::Restore::visibility_edits)
     }
 
-    /// The committed state of rooted popover `id`; `None` when `id` is not one.
+    /// The committed state of rooted popover `id`; `None` when `id` is not one. Its only
+    /// readers, the popover tests, need test-support.
+    #[cfg(feature = "test-support")]
     pub(super) fn popover_state(&self, id: NodeId) -> Option<&popover::State> {
         self.layers.popovers.get(&id)
     }
@@ -132,6 +143,16 @@ impl Renderer {
     /// Nodes that own derived state, the root included.
     pub(crate) fn derived_nodes(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// Every path the latest frame recorded, in paint order.
+    pub(crate) fn recorded_paths(&self) -> Vec<RecordedPath> {
+        self.paint.recorded_paths()
+    }
+
+    /// Reads the current focus identity for prepaint input regression tests.
+    pub(crate) fn blocking_test_focus_target(&self) -> Option<NodeId> {
+        self.focus.target
     }
 
     /// Lines paragraph `id` was painted with, if it was painted in the latest frame.

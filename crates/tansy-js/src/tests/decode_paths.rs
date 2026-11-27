@@ -329,7 +329,7 @@ fn a_broken_rule_of_an_op_names_the_place_it_holds_for() -> TestResult {
         ),
         (
             create("view:{layer:{popover:{anchor:{point:[0]}}}}"),
-            "kind.view.layer.popover.anchor.point: expected four tuple entries, got 1",
+            "kind.view.layer.popover.anchor.point: expected two tuple entries, got 1",
         ),
         (
             create("image:{source:{request:1,value:{bundle:'x'.repeat(5000)}}}"),
@@ -341,6 +341,36 @@ fn a_broken_rule_of_an_op_names_the_place_it_holds_for() -> TestResult {
             let source = format!("{{version:{PROTOCOL_VERSION},ops:[{{{op}}}]}}");
             let actual = message(ctx, &source, |value| decode::batch(value, keys).map(drop))?;
             assert_eq!(actual, format!("ops[0].{expected}"));
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn an_unknown_field_is_named_cut_to_32_bytes_on_a_scalar_boundary() -> TestResult {
+    let cut = |kept: &str| format!("{kept}\u{2026}");
+    let cases = [
+        ("'x'.repeat(32)", "x".repeat(32)),
+        (
+            "'x'.repeat(30) + '\u{e9}'",
+            format!("{}\u{e9}", "x".repeat(30)),
+        ),
+        ("'x'.repeat(33)", cut(&"x".repeat(32))),
+        ("'x'.repeat(31) + '\u{e9}'", cut(&"x".repeat(31))),
+        ("'\u{1f600}'.repeat(9)", cut(&"\u{1f600}".repeat(8))),
+        ("'x'.repeat(1000000)", cut(&"x".repeat(32))),
+    ];
+    with_keys(|ctx, keys| {
+        for (key, name) in &cases {
+            let source = format!(
+                "{{version:{PROTOCOL_VERSION},ops:[{{op:'create',id:65536,kind:{{view:{{[{key}]:1}}}}}}]}}"
+            );
+            let actual = message(ctx, &source, |value| decode::batch(value, keys).map(drop))?;
+            assert_eq!(
+                actual,
+                format!("ops[0].kind.view.{name}: unknown field"),
+                "{key}"
+            );
         }
         Ok(())
     })

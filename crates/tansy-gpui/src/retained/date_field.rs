@@ -1707,7 +1707,7 @@ fn bound(value: f64) -> i32 {
         value.fract() == 0.0
             && (f64::from(tansy_core::MIN_DAY)..=f64::from(tansy_core::MAX_DAY)).contains(&value)
     );
-    #[expect(clippy::cast_possible_truncation, reason = "in range and integral")]
+    #[expect(clippy::cast_possible_truncation, reason = "exact: integral, in range")]
     let day = value as i32;
     day
 }

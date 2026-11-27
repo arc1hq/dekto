@@ -23,8 +23,9 @@ and dismiss regions hide what is behind), then its nearest shown ancestor-or-sel
 declaring `drop`. A `drop` declaration gives a View a hit region. Under
 `file_drops: false` hover is still suppressed but no target resolves.
 
-`drop_style` applies to the target only, after `style`, `focus_style`, `hover_style`
-and `pressed_style` (`overlay::Activity::drop_target`). A target change restyles at
+`drop_style` applies to the target only, after `style`, `inactive_style`,
+`focus_style`, `hover_style`, `pressed_style` and `selected_style`
+(`overlay::Activity::drop_target`). A target change restyles at
 most the old and new target through the hover path (`restyle_state`). Paint's rehover
 re-resolves the target at the still pointer, so a commit that moves, hides or
 withdraws it retargets in the same frame.

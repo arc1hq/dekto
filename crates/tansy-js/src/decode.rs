@@ -208,8 +208,8 @@ pub(crate) enum Reason {
     Engine(rquickjs::Error),
     #[error("expected exactly one variant")]
     VariantCount,
-    #[error("expected four tuple entries, got {0}")]
-    TupleLength(usize),
+    #[error("expected {0} tuple entries, got {1}")]
+    TupleLength(&'static str, usize),
     #[error("missing required field")]
     MissingField,
 }
@@ -764,6 +764,26 @@ fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
     string.to_string().map_err(engine)
 }
 
+/// An unknown field's name for its error, cut on a scalar boundary to at most 32 bytes
+/// with `…` marking the cut: every key is named, and a hostile one cannot grow the message.
+#[cold]
+fn unknown_name(atom: &Atom<'_>) -> Result<String, DecodeError> {
+    let whole = atom
+        .to_js_string()
+        .map_err(engine)?
+        .to_string()
+        .map_err(engine)?;
+    let mut name = String::new();
+    for scalar in whole.chars() {
+        if name.len() + scalar.len_utf8() > 32 {
+            name.push('…');
+            break;
+        }
+        name.push(scalar);
+    }
+    Ok(name)
+}
+
 impl Decoder<'_> {
     /// Reads `key` of `object`. A read that throws already names the key, so callers name
     /// the key only of what they decode from the value.
@@ -821,9 +841,8 @@ impl Decoder<'_> {
                 present |= 1 << index;
             } else {
                 let atom = key.restore(object.ctx()).map_err(engine)?;
-                let name = text(atom.to_js_string().map_err(engine)?.into_value(), 32)?;
                 let mut error = fail(Reason::UnknownField);
-                error.path.push(Segment::Key(name));
+                error.path.push(Segment::Key(unknown_name(&atom)?));
                 return Err(error);
             }
         }
@@ -2620,7 +2639,7 @@ impl Decoder<'_> {
     fn popover_point(&self, value: Value<'_>) -> Result<[Finite; 2], DecodeError> {
         let (point, length) = self.array(value, 2)?;
         if length != 2 {
-            return Err(fail(Reason::TupleLength(length)));
+            return Err(fail(Reason::TupleLength("two", length)));
         }
         let item = |index| finite(self.element(&point, index)?).index(index);
         Ok([item(0)?, item(1)?])
@@ -3492,7 +3511,7 @@ impl Decoder<'_> {
     ) -> Result<[T; 4], DecodeError> {
         let (object, length) = self.array(value, 4)?;
         if length != 4 {
-            return Err(fail(Reason::TupleLength(length)));
+            return Err(fail(Reason::TupleLength("four", length)));
         }
         let item = |index| decode(self.element(&object, index)?).index(index);
         Ok([item(0)?, item(1)?, item(2)?, item(3)?])
@@ -4440,38 +4459,5 @@ mod scroll_tests {
 }
 
 #[cfg(test)]
-mod menu_tests {
-    #[test]
-    fn menu_live_bounds_and_hostile_values() -> Result<(), Box<dyn std::error::Error>> {
-        use super::{Keys, batch};
-        let runtime = rquickjs::Runtime::new()?;
-        let context = rquickjs::Context::full(&runtime)?;
-        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
-            let keys = Keys::new(&ctx)?;
-            for (menu, accepted) in [
-                ("null", true),
-                ("{app_items:[],menus:[]}", true),
-                ("{app_items:[{item:17,label:'New',shortcut:{key:'n',mods:['cmd']}}],menus:[{standard:'edit'}]}", true),
-                ("{app_items:Array.from({length:1000},(_,item)=>({item,label:'x'})),menus:[]}", true),
-                ("{app_items:Array.from({length:1001},(_,item)=>({item,label:'x'})),menus:[]}", false),
-                ("{app_items:Array.from({length:10000},(_,item)=>({item,label:'x'})),menus:[]}", false),
-                ("{app_items:[],menus:Array.from({length:16},()=>({standard:'edit'}))}", true),
-                ("{app_items:[],menus:Array.from({length:17},()=>({standard:'edit'}))}", false),
-                ("{app_items:[{item:1,label:'x'.repeat(256)}],menus:[]}", true),
-                ("{app_items:[{item:1,label:'x'.repeat(257)}],menus:[]}", false),
-                ("{app_items:[{item:1,label:'x'.repeat(1000000)}],menus:[]}", false),
-                ("{app_items:[{item:1,label:'x',shortcut:{key:'q',mods:['cmd']}}],menus:[]}", false),
-                ("{app_items:[{item:1,label:'x'},{item:1,label:'y'}],menus:[]}", false),
-                ("{app_items:[{item:1,label:'x',checked:undefined}],menus:[]}", false),
-                ("{app_items:[{role:'stale'}],menus:[]}", false),
-                ("{app_items:[{item:9007199254740992,label:'x'}],menus:[]}", false),
-                ("(()=>{let item={item:1,label:'x'};for(let depth=0;depth<50;depth++)item={label:'sub',items:[item]};return {app_items:[item],menus:[]}})()", false),
-                ("(()=>{let item={label:'cycle',items:[]};item.items.push(item);return {app_items:[item],menus:[]}})()", false),
-            ] {
-                let source = format!("({{version:{},ops:[{{op:'menu_bar',root:0,menu:{menu}}}]}})", tansy_core::PROTOCOL_VERSION);
-                assert_eq!(batch(ctx.eval(source)?, &keys).is_ok(), accepted, "{menu}");
-            }
-            Ok(())
-        })
-    }
-}
+#[path = "decode/menu_tests.rs"]
+mod menu_tests;

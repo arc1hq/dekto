@@ -80,6 +80,8 @@ fn device_window(native: &mut Headless) -> gpui::Size<f32> {
     gpui::size(640.0 * scale, 480.0 * scale)
 }
 
+// Headless changes the window scale only under test-support.
+#[cfg(feature = "test-support")]
 #[test]
 fn panel_is_centred_on_both_axes_and_rounded_to_device_pixels() -> TestResult {
     let mut native = window_with(sized(200.0, 100.0))?;

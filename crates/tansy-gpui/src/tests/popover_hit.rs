@@ -4,6 +4,7 @@
 //! The window fixture puts a `ComboBox` at the top and a scrollable page right under it.
 //! The page starts with a `TextInput` and a pressable, focusable View, so the popup's top
 //! padding and first row lie over the `TextInput` and its second row over the View.
+#![cfg(feature = "test-support")]
 use super::{HitIndex, RegionKind};
 use crate::headless::{Headless, PaintedBounds};
 use crate::tests::{

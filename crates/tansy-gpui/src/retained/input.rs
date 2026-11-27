@@ -1336,8 +1336,8 @@ impl Renderer {
         let input = self.nodes.get_mut(slot).input_mut()?;
         let multiline = input.multiline.as_mut()?;
         let line = f64::from(input.look.metrics.snapped_line_height(scale));
-        #[expect(clippy::cast_possible_truncation, reason = "the plan clamps the row")]
-        #[expect(clippy::cast_sign_loss, reason = "non-negative height, positive line")]
+        #[expect(clippy::cast_possible_truncation, reason = "saturates, plan clamps it")]
+        #[expect(clippy::cast_sign_loss, reason = "viewport height >= 0 over line > 0")]
         let page_rows = if line > 0.0 {
             ((viewport.height / line).floor() as usize).saturating_sub(1)
         } else {

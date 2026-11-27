@@ -1,7 +1,7 @@
 use super::*;
 use crate::retained::{
-    DraggedPanes, FocusState, LogicalRowState, MeasuredRow, PaintOps, PreviewText, Reveal, RowWork,
-    TableAccessibility, TableRegistry,
+    DraggedPanes, FocusState, LogicalRowState, MeasuredRow, PaintOps, PreviewText, RecordedPath,
+    Reveal, RowWork, TableAccessibility, TableRegistry,
 };
 use crate::{application::Surface, paragraph::paragraph};
 use gpui::{

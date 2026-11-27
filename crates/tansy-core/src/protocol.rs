@@ -314,10 +314,10 @@ impl Default for FocusGroup {
 
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
-/// The effective style is `style`, then `inactive_style` (v53) while the window is
-/// not key, then `focus_style` while focus-visible, then `hover_style` while hovered,
-/// then `pressed_style` while pressed. Each field overrides the one before; the
-/// renderer evaluates these states without JS.
+/// The effective style is `style`, then `inactive_style` (v53) while the window is not key,
+/// `focus_style` while focus-visible, `hover_style` while hovered, `pressed_style` while
+/// pressed, `selected_style` while its row is selected and emphasized, then `drop_style` while
+/// it is the resolved file-drop target. Each overrides the one before; the renderer needs no JS.
 ///
 /// `scroll` is valid on `View` only. A `Text` carrying anything but `Scroll::None` is
 /// rejected: by decoders, whose Text shape has no `scroll` field, and by `Tree::apply`

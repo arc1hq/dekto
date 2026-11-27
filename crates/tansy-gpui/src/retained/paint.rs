@@ -288,13 +288,16 @@ impl Scratch {
 
 #[cfg(test)]
 impl Scratch {
-    /// Every path the latest recording queued, in paint order: its bounds, the clip it
-    /// is drawn under and its colour.
-    pub(super) fn recorded_paths(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+    /// Every path the latest recording queued, in paint order.
+    pub(super) fn recorded_paths(&self) -> Vec<super::debug_tests::RecordedPath> {
         self.ops
             .iter()
             .filter_map(|op| match op {
-                PaintOp::Path { path, color, clip } => Some((path.bounds, *clip, *color)),
+                PaintOp::Path { path, color, clip } => Some(super::debug_tests::RecordedPath {
+                    bounds: path.bounds,
+                    clip: *clip,
+                    color: *color,
+                }),
                 _ => None,
             })
             .collect()
@@ -921,12 +924,6 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn stepper_records(&self) -> usize {
         self.paint.stepper_records
-    }
-
-    /// Every path the latest frame recorded: its bounds, clip and colour.
-    #[cfg(test)]
-    pub(crate) fn recorded_paths(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
-        self.paint.recorded_paths()
     }
 
     /// Date rows of the latest frame's recording and the clip each paints under.

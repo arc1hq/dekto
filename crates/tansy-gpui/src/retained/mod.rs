@@ -77,7 +77,9 @@ pub(crate) use input::{KeyAction, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 #[cfg(test)]
 pub(crate) use {
-    debug_tests::{DraggedPanes, PaintOps, PreviewText, TableAccessibility, TableRegistry},
+    debug_tests::{
+        DraggedPanes, PaintOps, PreviewText, RecordedPath, TableAccessibility, TableRegistry,
+    },
     input::{PaintedInput, PaintedMultiline},
     list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},
     text::TruncationStats,
@@ -2113,14 +2115,6 @@ fn layer_closed(props: &Props) -> bool {
         Some(tansy_core::Layer::Modal(modal)) => !modal.open,
         Some(tansy_core::Layer::Sheet(sheet)) => !sheet.open,
         _ => false,
-    }
-}
-
-#[cfg(all(test, feature = "test-support"))]
-impl Renderer {
-    /// Reads the current focus identity for prepaint input regression tests.
-    pub(crate) fn blocking_test_focus_target(&self) -> Option<tansy_core::NodeId> {
-        self.focus.target
     }
 }
 
