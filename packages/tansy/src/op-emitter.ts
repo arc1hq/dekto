@@ -672,11 +672,11 @@ export function createEmitter(
     values: () => liveNodes.values(),
   };
   const pendingScrolls = new Map<ElementNode, ListScrollRequest>();
-  // The rows each list declares at flush; undefined when an update drops them. Queued
-  // before an update's checks, because React edits a list's children before its own
-  // update. Kept as declared, so it is the instance's own rows exactly when the update
-  // applied.
-  const pendingRows = new Map<ElementNode, ListRows | undefined>();
+  // The props each list declares at flush, for its rows and metadata. Queued before an
+  // update's checks, because React edits a list's children before its own update. An
+  // update that applied makes them the instance's props, so they differ only after a
+  // refusal.
+  const pendingLists = new Map<ElementNode, HostProps>();
   const committedRows = new Map<ElementNode, ListRows>();
   // A list sends at most one request per batch, after its rows and list patch.
   const pendingSelections = new Map<ElementNode, ListSelectionRequest>();
@@ -776,45 +776,78 @@ export function createEmitter(
   function emitRows(): void {
     // The parents of this batch's child edits, found once and only for a refused update.
     let edited: Set<number> | null = null;
-    for (const [instance, declared] of pendingRows) {
+    for (const [instance, declared] of pendingLists) {
       // The list native holds: the previous one when this commit's update was refused.
       const list = instance.props.list;
-      if (!(list?.windowed || list?.selection)) continue;
-      const previous = committedRows.get(instance);
-      let rows = declared;
-      // An update that applied made `declared` the instance's rows. One that was refused
-      // left native the list it had, which needs new rows only when its children changed.
-      if (instance.props.rows !== declared) {
-        edited ??= editedParents(ops);
-        if (!edited.has(nativeId(instance))) continue;
-        rows = declared ?? childRows(instance, previous);
-      }
-      if (!rows) continue;
-      if (
-        previous &&
-        previous.revision === rows.revision &&
-        previous.count === rows.count &&
-        previous.runs.length === rows.runs.length &&
-        previous.runs.every((run, index) => {
-          const next = rows.runs[index];
-          return next?.start === run.start && next.count === run.count;
-        })
-      )
+      const ownsRows = list?.windowed || list?.selection;
+      if (instance.props === declared) {
+        if (ownsRows && declared.rows) sendRows(instance, declared.rows);
         continue;
-      ops.push({
-        op: "list_rows",
-        id: nativeId(instance),
-        revision: rows.revision,
-        count: rows.count,
-        mounted: rows.runs,
-        ...((previous?.revision ?? 0) !== rows.revision &&
-        rows.splices.length > 0
-          ? { splices: [...rows.splices] }
-          : {}),
-      });
-      committedRows.set(instance, rows);
+      }
+      // A refused update left native the list it had, which needs new rows, and may
+      // hold metadata past them, only when its children changed.
+      if (!(ownsRows || list?.row_metadata)) continue;
+      edited ??= editedParents(ops);
+      if (!edited.has(nativeId(instance))) continue;
+      if (ownsRows)
+        sendRows(
+          instance,
+          declared.rows ?? childRows(instance, committedRows.get(instance)),
+        );
+      dropMetadataPastRows(instance);
     }
-    pendingRows.clear();
+    pendingLists.clear();
+  }
+  function sendRows(instance: ElementNode, rows: ListRows): void {
+    const previous = committedRows.get(instance);
+    if (
+      previous &&
+      previous.revision === rows.revision &&
+      previous.count === rows.count &&
+      previous.runs.length === rows.runs.length &&
+      previous.runs.every((run, index) => {
+        const next = rows.runs[index];
+        return next?.start === run.start && next.count === run.count;
+      })
+    )
+      return;
+    ops.push({
+      op: "list_rows",
+      id: nativeId(instance),
+      revision: rows.revision,
+      count: rows.count,
+      mounted: rows.runs,
+      ...((previous?.revision ?? 0) !== rows.revision && rows.splices.length > 0
+        ? { splices: [...rows.splices] }
+        : {}),
+    });
+    committedRows.set(instance, rows);
+  }
+  /**
+   * After a refused update that edited the children: the metadata native holds past
+   * the rows the list now has (the logical count of a windowed list, after this
+   * batch's rows, else its attached children) is dropped, as core requires. Nothing
+   * records the smaller table: React unmounts a list whose update threw in its next
+   * commit (a class boundary that catches deletes its children; else the root goes).
+   */
+  function dropMetadataPastRows(instance: ElementNode): void {
+    const list = instance.props.list;
+    if (!list?.row_metadata) return;
+    const { row_metadata: held, ...rest } = list;
+    let count = 0;
+    if (list.windowed) count = committedRows.get(instance)?.count ?? 0;
+    else
+      for (let child = instance.first; child; child = child.next)
+        if (child.attached) count++;
+    // Native's table is strictly increasing, so only its last entry can be past.
+    if ((held.at(-1)?.index ?? -1) < count) return;
+    const kept = held.filter((entry) => entry.index < count);
+    const repaired = kept.length > 0 ? { ...rest, row_metadata: kept } : rest;
+    ops.push({
+      op: "patch",
+      id: nativeId(instance),
+      props: { list: { set: repaired } },
+    });
   }
   /** The rows of a list's attached children, replacing every row `previous` had. */
   function childRows(
@@ -1099,7 +1132,7 @@ export function createEmitter(
         kind,
       });
       if (current.type === "View" && current.props.rows)
-        pendingRows.set(current, current.props.rows);
+        pendingLists.set(current, current.props);
       if (current.type === "View" && current.props.listSelectionRequest)
         pendingSelections.set(current, current.props.listSelectionRequest);
       if (current.type === "View") bindSplitPane(current);
@@ -1177,7 +1210,7 @@ export function createEmitter(
         const token = anchorToken(current.props.layer);
         if (token && placedLayers.get(token)?.layer === current)
           placedLayers.delete(token);
-        pendingRows.delete(current);
+        pendingLists.delete(current);
         committedRows.delete(current);
         pendingSelections.delete(current);
         if (current.props.splitPaneHandle)
@@ -1223,15 +1256,15 @@ export function createEmitter(
     // this commit's other ops even when the element's own update is refused. A popover
     // resolves its anchor through the token at flush, so the token must name this
     // element, which exists. React has already placed, removed and moved this list's
-    // rows, and core applies those edits only with the rows that count them.
+    // rows, and core applies those edits only with the rows and metadata that fit them.
     if (props.anchor && props.anchor !== instance.props.anchor)
       props.anchor.target = instance;
     if (
       instance.type === "View" &&
       instance.id !== null &&
-      (props.rows || instance.props.rows)
+      (props.list || instance.props.list)
     )
-      pendingRows.set(instance, props.rows);
+      pendingLists.set(instance, props);
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);

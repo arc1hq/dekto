@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { Batch, ListConfig, MenuBar, MenuItem } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  compile,
+  createRealm,
+  listMetadataRejections,
+} from "./realm.test-helper.js";
 
 // App data that native refuses must not freeze the session:
 // a window title or menu label is repaired, a list key or sticky index that only
@@ -61,46 +65,28 @@ type Flavour = keyof typeof bundles;
 
 /**
  * What native checks at apply and the batch schema cannot: a list's mounted runs
- * count its children, and its last metadata row is inside its rows (the logical
- * count of a windowed list, the children of any other), after every batch.
+ * count its children after every batch. Its metadata rule is `listMetadataRejections`.
  */
 function applyFailures(batches: readonly Batch[]): string[] {
   const failures: string[] = [];
   const parents = new Map<number, number>();
-  const logical = new Map<number, number>();
-  const metadata = new Map<number, number>();
   for (const { ops } of batches) {
     const rows = new Map<number, number>();
     for (const op of ops) {
       if (op.op === "append" || op.op === "insert")
         parents.set(op.child, op.parent);
       else if (op.op === "remove") parents.delete(op.child);
-      else if (op.op === "destroy") {
-        parents.delete(op.id);
-        metadata.delete(op.id);
-        logical.delete(op.id);
-      } else if (op.op === "list_rows") {
+      else if (op.op === "destroy") parents.delete(op.id);
+      else if (op.op === "list_rows")
         rows.set(
           op.id,
           op.mounted.reduce((sum, run) => sum + run.count, 0),
         );
-        logical.set(op.id, op.count);
-      } else if (op.op === "create" && "view" in op.kind) {
-        const last = op.kind.view.list?.row_metadata?.at(-1);
-        if (last) metadata.set(op.id, last.index);
-      } else if (op.op === "patch" && typeof op.props.list === "object") {
-        const last = op.props.list.set.row_metadata?.at(-1);
-        if (last) metadata.set(op.id, last.index);
-        else metadata.delete(op.id);
-      }
     }
     const children = (list: number) =>
       [...parents.values()].filter((parent) => parent === list).length;
     for (const [list, count] of rows)
       if (count !== children(list)) failures.push(`${list}: list_rows`);
-    for (const [list, index] of metadata)
-      if (index >= (logical.get(list) ?? children(list)))
-        failures.push(`${list}: list_metadata`);
   }
   return failures;
 }
@@ -126,6 +112,7 @@ function play(flavour: Flavour, name: string, values: readonly unknown[]) {
         .map((entry) => String(entry[0]))
         .filter((text) => /commit failed/.test(text)),
       ...applyFailures(realm.batches),
+      ...listMetadataRejections(realm.batches),
       // A lone surrogate is not a string native can decode, whatever the schema says.
       ...(/\\ud[89a-f][0-9a-f]{2}/i.test(sent) ? ["lone surrogate"] : []),
     ],

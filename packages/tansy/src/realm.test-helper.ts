@@ -318,6 +318,86 @@ export function listRowsRejections(batches: readonly Batch[]): string[] {
   return rejections;
 }
 
+/**
+ * The batches core would refuse with batch-level `list_metadata`, which the batch
+ * schema cannot express, as `batch <index>: invalid list metadata at <id>`. Mirrors
+ * `Tree::metadata_mismatch` (crates/tansy-core/src/tree/lists.rs) and the touched set
+ * it reads: a create that declares metadata (tree/lifecycle.rs), a list patch other
+ * than keep (tree/props.rs), a child attached to or detached from a list that has
+ * metadata (tree/links.rs `link`/`unlink`), and `apply_rows`. At batch end, a touched
+ * live list fails when its last metadata index is not below its rows: the logical
+ * count of a windowed list, from its row space (`sync_rows_mode`: zero when the space
+ * starts, kept while the list stays windowed or selectable), else its direct children.
+ */
+export function listMetadataRejections(batches: readonly Batch[]): string[] {
+  const rejections: string[] = [];
+  const children = new Map<number, Set<number>>();
+  const lists = new Map<number, ListConfig>();
+  // A list's row space: its logical count.
+  const logical = new Map<number, number>();
+  for (const [index, { ops }] of batches.entries()) {
+    const touched = new Set<number>();
+    const declare = (id: number, list: ListConfig | undefined) => {
+      if (list) lists.set(id, list);
+      else lists.delete(id);
+      if (list?.windowed || list?.selection) {
+        if (!logical.has(id)) logical.set(id, 0);
+      } else logical.delete(id);
+    };
+    const childEdit = (parent: number) => {
+      if (lists.get(parent)?.row_metadata?.length) touched.add(parent);
+    };
+    for (const op of ops)
+      if (op.op === "create" && "view" in op.kind) {
+        declare(op.id, op.kind.view.list);
+        if (op.kind.view.list?.row_metadata?.length) touched.add(op.id);
+      } else if (op.op === "patch" && op.props.list !== undefined) {
+        if (op.props.list !== "keep") {
+          declare(
+            op.id,
+            op.props.list === "reset" ? undefined : op.props.list.set,
+          );
+          touched.add(op.id);
+        }
+      } else if (op.op === "append" || op.op === "insert") {
+        const siblings = children.get(op.parent) ?? new Set<number>();
+        children.set(op.parent, siblings.add(op.child));
+        childEdit(op.parent);
+      } else if (op.op === "remove") {
+        children.get(op.parent)?.delete(op.child);
+        childEdit(op.parent);
+      } else if (op.op === "list_rows") {
+        logical.set(op.id, op.count);
+        touched.add(op.id);
+      } else if (op.op === "destroy") {
+        // Retires the detached subtree, with each descendant's list.
+        const retired = [op.id];
+        // Iterates the descendants it appends too.
+        for (const id of retired) {
+          retired.push(...(children.get(id) ?? []));
+          children.delete(id);
+          lists.delete(id);
+          logical.delete(id);
+          touched.delete(id);
+        }
+      }
+    const failed = [...touched].filter((id) => {
+      const list = lists.get(id);
+      const last = list?.row_metadata?.at(-1);
+      if (!list || !last) return false;
+      const count = list.windowed
+        ? (logical.get(id) ?? 0)
+        : (children.get(id)?.size ?? 0);
+      return last.index >= count;
+    });
+    if (failed.length > 0)
+      rejections.push(
+        `batch ${index}: invalid list metadata at ${Math.min(...failed)}`,
+      );
+  }
+  return rejections;
+}
+
 /** Runs `code` in a new realm with a fake host. */
 export function createRealm(code: string, options: RealmOptions = {}): Realm {
   const batches: Batch[] = [];

@@ -1036,6 +1036,14 @@ must be strictly below that count. Failure rejects the whole batch with batch-le
 run/child mismatch validation takes precedence. Validation visits only affected
 lists and uses the maximum sorted index and maintained child counts, with no
 metadata or sibling scan per operation.
+JS keeps this rule when a list's own update is refused in the commit that edits its
+children (a value native would refuse, thrown to an error boundary). React removes the
+rows before it updates the list, and the refused update carries the table that fits
+them, so native still holds the old one. That commit's batch then also carries a list
+patch: the config native holds, without the entries at or past the list's new count
+(its attached children, or for a windowed list the logical count after the batch's
+`list_rows`). It sends no patch when every entry is inside that count. React unmounts
+that list in its next commit, so nothing diffs against the smaller table.
 Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
 It is not automatically splice-remapped. The renderer uses it for sticky header
 placement, painting, hit testing, focus reveal and accessibility (header role, item
