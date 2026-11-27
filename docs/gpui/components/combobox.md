@@ -167,7 +167,10 @@ differs from it, and ComboBox drops it at the next user edit.
 A completed or committed item's text enters the field as the field holds it: each line
 break (CRLF included) one space and a lone surrogate U+FFFD, as typing would. The
 selection and the text `onChangeText` reports are of that text, so an item
-"abc\r\ndef" completed from "a" selects (1, 7) of "abc def".
+"abc\r\ndef" completed from "a" selects (1, 7) of "abc def". Matching compares that
+form too, since native's text reaches JS repaired: typing "abc " completes the same item,
+showing on "abc def" highlights it as its exact text, and a `completes` function's
+returned text names the item whose field form it equals, raw or repaired.
 
 ### Geometry
 

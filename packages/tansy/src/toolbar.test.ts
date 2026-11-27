@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import type { Plugin } from "esbuild";
 import { expect, test } from "vitest";
+import { created } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, EnvironmentSnapshot, Event, Props } from "./protocol.js";
+import type { Batch, EnvironmentSnapshot, Event } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React from 'react';
@@ -99,24 +100,6 @@ function realm(
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-type Creation = { id: number; props: Props };
-/** Every created View or Text of `batches`, in creation order, with its props. */
-function created(batches: (Batch | undefined)[]): Creation[] {
-  const found: Creation[] = [];
-  for (const batch of batches)
-    for (const op of batch?.ops ?? []) {
-      if (op.op !== "create") continue;
-      const props =
-        "view" in op.kind
-          ? op.kind.view
-          : "text" in op.kind
-            ? op.kind.text
-            : undefined;
-      if (props) found.push({ id: op.id, props });
-    }
-  return found;
 }
 
 function withRole(batches: (Batch | undefined)[], role: string) {

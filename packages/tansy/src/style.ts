@@ -764,6 +764,9 @@ function normalizeUncached(
   let flex: number | undefined;
   for (const key of Object.keys(flat)) {
     const value: unknown = Reflect.get(flat, key);
+    // An undefined value is the key absent, as in React Native, where
+    // `{ width: wide ? 10 : undefined }` is common and a later array entry unsets.
+    if (value === undefined) continue;
     const label = `${prop}.${key}`;
     if (key === "flex") {
       flex = numeric(value, component, label);

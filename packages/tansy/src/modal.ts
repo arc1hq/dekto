@@ -115,8 +115,12 @@ export function Modal(props: ModalProps): ReactNode {
   const status = useLayerStatus(visible, props.onDismiss);
   const dark = useColorScheme() === "dark";
   const animation = props.animationType ?? "none";
-  if (animation !== "none" && animation !== "fade" && animation !== "slide")
-    throw unknownValue("animationType", animation);
+  if (animation !== "none" && animation !== "fade" && animation !== "slide") {
+    // Only untyped code reaches here. A `LayerAnimation` member this compare forgets
+    // would reach here typed, and this assignment then fails the type check.
+    const unknown: never = animation;
+    throw unknownValue("animationType", unknown);
+  }
   if (!status.mounted) return null;
   const host: HostProps = {
     layer: { modal: { animation, open: visible } },

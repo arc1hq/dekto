@@ -674,6 +674,10 @@ describe.each(flavours)(
         "element",
         [type, { accessibilityLabel: "m", [prop]: value }],
       ];
+    const toolbarItem = (value: unknown): Shown => [
+      "element",
+      ["ToolbarItem", { label: "t", selected: value }],
+    ];
     const shown = (value: unknown) =>
       typeof value === "string" ? JSON.stringify(value) : String(value);
     const boolean = (prop: string) => () =>
@@ -787,6 +791,16 @@ describe.each(flavours)(
         message: boolean("visible"),
       })),
       {
+        name: "ToolbarItem selected",
+        show: toolbarItem,
+        good: [
+          [true, '"state":{"checked":true}'],
+          [false, '"state":{"checked":false}'],
+        ],
+        bad: notBooleans,
+        message: boolean("selected"),
+      },
+      {
         name: "Modal animationType",
         show: modal("Modal", "animationType"),
         good: [
@@ -883,6 +897,7 @@ describe.each(flavours)(
       ["Modal visible", modal("Modal", "visible")],
       ["Sheet visible", modal("Sheet", "visible")],
       ["Modal animationType", modal("Modal", "animationType")],
+      ["ToolbarItem selected", toolbarItem],
     ] as const)("a null %s is its default", (_, show) => {
       const nulled = play(flavour, [show(null)]);
       expect(nulled.fallback).toBeUndefined();
@@ -891,3 +906,53 @@ describe.each(flavours)(
     });
   },
 );
+
+// tidy-1: a style key whose value is undefined is not set, as in React Native, where
+// `style={{ width: cond ? 10 : undefined }}` is common. Before, the key's validator
+// refused it and the boundary showed a TypeError.
+describe.each(flavours)("%s: a style key set to undefined", (flavour) => {
+  const styled = (style: unknown): readonly [string, unknown] => [
+    "element",
+    ["View", { style }],
+  ];
+  const keys = [
+    ["width", 10],
+    ["margin", 4],
+    ["backgroundColor", "#ff0000"],
+    ["flex", 1],
+  ] as const;
+
+  test.each(keys)("%s is absent at mount", (key) => {
+    const absent = play(flavour, [styled({ height: 1 })]);
+    const shown = play(flavour, [styled({ height: 1, [key]: undefined })]);
+    expect(shown.fallback).toBeUndefined();
+    expect(shown.realm.errors).toEqual([]);
+    expect(shown.sent).toBe(absent.sent);
+  });
+
+  test.each(keys)("%s is absent on update", (key, value) => {
+    const absent = play(flavour, [
+      styled({ height: 1, [key]: value }),
+      styled({ height: 1 }),
+      styled({ height: 2 }),
+    ]);
+    const shown = play(flavour, [
+      styled({ height: 1, [key]: value }),
+      styled({ height: 1, [key]: undefined }),
+      styled({ height: 2, [key]: undefined }),
+    ]);
+    expect(shown.fallback).toBeUndefined();
+    expect(shown.realm.errors).toEqual([]);
+    expect(shown.sent).toBe(absent.sent);
+  });
+
+  // React Native flattens a style array key by key, so a later undefined unsets it.
+  test("a later undefined in a style array unsets the key", () => {
+    const absent = play(flavour, [styled({ height: 1 })]);
+    const shown = play(flavour, [
+      styled([{ height: 1, width: 10 }, { width: undefined }]),
+    ]);
+    expect(shown.fallback).toBeUndefined();
+    expect(shown.sent).toBe(absent.sent);
+  });
+});

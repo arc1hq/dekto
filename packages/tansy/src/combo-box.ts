@@ -62,9 +62,10 @@ export interface ComboBoxProps<Item>
   onHighlightChange?: (item: Item | undefined) => void;
   /**
    * Inline completion as AppKit's `completes`: typing at the end of the field appends
-   * the rest of the first item whose `itemText` starts with the typed text (case
-   * sensitive), selected, and highlights that item. A function returns the completed
-   * text instead. Never on deletion or during composition. Defaults to false.
+   * the rest of the first item whose `itemText`, as the field holds it, starts with the
+   * typed text (case sensitive), selected, and highlights that item. A function returns
+   * the completed text instead. Never on deletion or during composition. Defaults to
+   * false.
    */
   completes?: boolean | ((typed: string) => string | undefined);
   /** Controls whether the popup is open; it shows only while the field has focus. */
@@ -262,13 +263,20 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     setPopup({ open: false, serial: popup.serial + 1 });
     setHighlight(NONE);
   }
+  // An item as the field holds it, and as native's text reaches JS: matching compares
+  // this form, so typing or opening on an item finds what committing it would show.
+  // Untyped code may return a non-string, compared as given (and never equal to text).
+  const fieldForm = (item: Item) => {
+    const raw = itemText(item);
+    return typeof raw === "string" ? fieldText(raw, false) : raw;
+  };
   const shown = open && focused && items.length > 0;
   // As NSComboBox, showing the popup while the text is exactly an item's (case
   // sensitive, the first such item) highlights that item and reveals it at the top.
   if (shown !== showing) {
     setShowing(shown);
     const index = shown
-      ? items.findIndex((item) => itemText(item) === text)
+      ? items.findIndex((item) => fieldForm(item) === text)
       : -1;
     setMatch(index < 0 ? null : { token: tokens.list, reveal: index });
     if (index >= 0) setHighlight([keyOf(items[index] as Item, index)]);
@@ -324,11 +332,14 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
         let full =
           typeof completes === "function" ? completes(next) : undefined;
         if (full === undefined && completes === true) {
-          index = items.findIndex((item) => itemText(item).startsWith(next));
-          full = index < 0 ? undefined : itemText(items[index] as Item);
-        } else index = items.findIndex((item) => itemText(item) === full);
-        // As the field will hold it, so the selection's offsets fit that text.
-        if (full !== undefined) full = fieldText(full, false);
+          index = items.findIndex((item) => fieldForm(item).startsWith(next));
+          full = index < 0 ? undefined : fieldForm(items[index] as Item);
+        } else if (full !== undefined) {
+          // As the field will hold it, so the selection's offsets fit that text.
+          const held = fieldText(full, false);
+          full = held;
+          index = items.findIndex((item) => fieldForm(item) === held);
+        }
         if (full?.startsWith(next) && full.length > next.length) {
           shownText = full;
           request({
@@ -407,7 +418,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       onRowAction({ item, index }) {
         onSelect?.(item, index);
         // As the field will hold it, so the selection's offsets fit that text.
-        const committed = fieldText(itemText(item), false);
+        const committed = fieldForm(item);
         const length = committed.length;
         const { anchor, head } = caret.current;
         // NSComboBox's Return (NP-1) and click (CUA-3): all of the old text maps to

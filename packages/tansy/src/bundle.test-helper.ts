@@ -48,6 +48,12 @@ export interface MeasureOptions {
 
 const SOURCE_DIR = new URL(".", import.meta.url).pathname;
 
+/**
+ * esbuild writes metafile paths relative to its working directory. Pinned to the
+ * repository root, `inputs` and `bytesFrom` read the same from any vitest cwd.
+ */
+const REPO_ROOT = new URL("../../..", import.meta.url).pathname;
+
 /** A barrel statement that re-exports values from one package module. */
 const EXPORT_STATEMENT = /export \{[^}]*\} from "\.\/([\w-]+)\.js";\n/g;
 
@@ -103,6 +109,7 @@ async function measureUncached(
   options: MeasureOptions,
 ): Promise<Measurement> {
   const result = await build({
+    absWorkingDir: REPO_ROOT,
     stdin: { contents: entry, resolveDir: SOURCE_DIR },
     bundle: true,
     write: false,

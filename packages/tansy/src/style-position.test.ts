@@ -111,7 +111,6 @@ const invalid: [string, unknown][] = [
   ["top", "5"],
   ["top", "-auto"],
   ["top", null],
-  ["top", undefined],
   ["inset", true],
   ["inset", [0, 0, 0, 0]],
   ["position", "fixed"],

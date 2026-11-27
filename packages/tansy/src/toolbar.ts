@@ -38,7 +38,10 @@ export interface ToolbarItemProps {
   onPress?: () => void;
   /** Removes activation and focus and dims the item. */
   disabled?: boolean;
-  /** Declares checked state and paints a selected background. */
+  /**
+   * Declares checked state and paints a selected background. Absent (or null), the
+   * item is not a toggle; any other non-boolean throws a TypeError at render.
+   */
   selected?: boolean;
 }
 
@@ -95,6 +98,9 @@ export function Toolbar({
 
 /** Native interaction styles; icon-only defaults are 36×36 unified or 30×24 compact. */
 export function ToolbarItem(props: ToolbarItemProps): ReactNode {
+  // Native decodes a checked state strictly; refused here, the error names this prop.
+  if (props.selected != null && typeof props.selected !== "boolean")
+    throw new TypeError("selected must be a boolean");
   const unified = useContext(Unified);
   const dark = useColorScheme() === "dark";
   const background = dark ? "#303033" : "#e5e5ea";

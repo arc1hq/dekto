@@ -7,6 +7,8 @@ import type { Clipboard } from "./clipboard.js";
 import type { Linking } from "./linking.js";
 
 const bundled = await build({
+  // Metafile input paths are relative to this: the repository root, whatever the cwd.
+  absWorkingDir: new URL("../../..", import.meta.url).pathname,
   stdin: {
     resolveDir: new URL(".", import.meta.url).pathname,
     contents: `import {Clipboard} from './clipboard.ts'; import {Linking} from './linking.ts'; globalThis.api = {Clipboard, Linking};`,

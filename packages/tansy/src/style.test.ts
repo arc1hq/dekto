@@ -153,13 +153,36 @@ test.each([
 ])("color %s", (value, expected) => {
   expect(parseColor(value, "Text", "color")).toEqual(expected);
 });
+test("an undefined value is the key absent, in a style and in an overlay", () => {
+  // The public types reject an explicit undefined (exactOptionalPropertyTypes); apps
+  // without that option, and untyped ones, pass it.
+  const unset = {
+    width: undefined,
+    paddingTop: undefined,
+    top: undefined,
+    flex: undefined,
+    backgroundColor: undefined,
+  } as unknown as ViewStyle;
+  expect(normalizeStyle([unset, { gap: 1 }], "View")).toEqual({ gap: 1 });
+  expect(normalizeStyle([{ width: 5, padding: 2 }, unset], "View")).toEqual({
+    padding: [2, 2, 2, 2],
+  });
+  expect(
+    normalizeOverlay(
+      { padding: 2 },
+      [unset, { opacity: 0.5 }],
+      "View",
+      "hoverStyle",
+    ),
+  ).toEqual({ opacity: 0.5 });
+  expect(normalizeStyle(unset, "View")).toEqual({});
+});
 const invalid: [string, unknown][] = [
   ["gap", -1],
   ["gap", NaN],
   ["gap", Infinity],
   ["gap", "2"],
   ["padding", -1],
-  ["paddingTop", undefined],
   ["margin", Infinity],
   ["width", "-5%"],
   ["height", "NaN%"],

@@ -1014,6 +1014,85 @@ test("a stale completion re-runs against the newer native text", () => {
   expect(runtime.batches).toHaveLength(sent);
 });
 
+// tidy-1: the field holds an item as native repairs it (fieldText: a line break becomes
+// a space, a lone surrogate U+FFFD), and native's text reaches JS repaired, so typing
+// matches an item by that form, as a committed item is shown.
+test("completion matches an item as the field holds it, not its raw text", () => {
+  const items = ["Line\nbreak", "Lone \ud800 half"];
+  for (const [typed, full] of [
+    ["Line ", "Line break"],
+    ["Lone \ufffd", "Lone \ufffd half"],
+  ] as const) {
+    const { runtime, input, list } = opened("plain", {
+      items,
+      completes: true,
+    });
+    runtime.events(runtime.typed(input, typed));
+    const index = full.startsWith("Line") ? 0 : 1;
+    expect(lastOps(runtime)).toContainEqual({
+      op: "set_input_state",
+      id: input,
+      expected_revision: 1,
+      text: full,
+      selection: { anchor: typed.length, head: full.length },
+    });
+    expect(lastOps(runtime)).toContainEqual(
+      expect.objectContaining({
+        op: "set_list_selection",
+        id: list,
+        anchor: index,
+      }),
+    );
+    expect(runtime.errors).toEqual([]);
+  }
+  // A completes function's text names its item by the same form, whichever it returns.
+  for (const returned of ["Line\nbreak", "Line break"]) {
+    const { runtime, input, list } = opened("plain", {
+      items,
+      completes: () => returned,
+    });
+    runtime.events(runtime.typed(input, "Line "));
+    expect(lastOps(runtime)).toContainEqual(
+      expect.objectContaining({ op: "set_input_state", text: "Line break" }),
+    );
+    expect(lastOps(runtime)).toContainEqual(
+      expect.objectContaining({
+        op: "set_list_selection",
+        id: list,
+        anchor: 0,
+      }),
+    );
+    expect(runtime.errors).toEqual([]);
+  }
+});
+
+test("opening on an item's field form highlights it, as on its exact text", () => {
+  const { runtime, input } = mounted("plain", {
+    items: ["Fig", "Line\nbreak"],
+  });
+  runtime.events(runtime.typed(input, "Line break"));
+  runtime.key(input, "down");
+  const list = listOf(runtime).id;
+  expect(lastOps(runtime)).toContainEqual(
+    expect.objectContaining({ op: "set_list_selection", id: list, anchor: 1 }),
+  );
+  expect(runtime.errors).toEqual([]);
+});
+
+// Only untyped code returns a non-string itemText; showing compares it as given, as
+// before the field form, and does not throw.
+test("showing on items whose itemText is not a string throws nothing", () => {
+  const itemText = ((item: string) => item.length) as unknown as (
+    item: string,
+  ) => string;
+  // Names are unique keys; lengths are not.
+  const { runtime, input } = mounted("plain", { itemText, itemKey: String });
+  runtime.key(input, "down");
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(2);
+  expect(listOf(runtime)).toBeDefined();
+});
+
 test("completion while open highlights and reveals the item in the same batch", () => {
   const { runtime, input, list } = opened("plain", { completes: true });
   runtime.events(runtime.typed(input, "G"));

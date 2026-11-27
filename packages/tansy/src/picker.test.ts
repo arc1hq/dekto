@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { type Creation, created } from "./batch-styles.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { PickerProps } from "./picker.js";
 import type { Batch, Event, Modifiers, Props } from "./protocol.js";
@@ -110,24 +111,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-type Creation = { id: number; props: Props };
-/** Every created View or Text of `batches`, in creation order, with its props. */
-function created(batches: (Batch | undefined)[]): Creation[] {
-  const found: Creation[] = [];
-  for (const batch of batches)
-    for (const op of batch?.ops ?? []) {
-      if (op.op !== "create") continue;
-      const props =
-        "view" in op.kind
-          ? op.kind.view
-          : "text" in op.kind
-            ? op.kind.text
-            : undefined;
-      if (props) found.push({ id: op.id, props });
-    }
-  return found;
 }
 
 function onlyLayer(batch: Batch | undefined): Creation {

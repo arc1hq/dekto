@@ -18,7 +18,8 @@ with the standard titlebar it is a 40 point bar under the system title.
 
 `ToolbarItem` is a Pressable with role `button`. A toggle item (one that passes
 `selected`) publishes `checked`; a plain item publishes no checked state, which would
-make it a checkbox. Icon-only items are 36×36 points in a unified bar (strip height at
+make it a checkbox. A `selected` that is neither a boolean nor null (only untyped code
+passes one) throws `TypeError: selected must be a boolean` at render. Icon-only items are 36×36 points in a unified bar (strip height at
 least 52) and 30×24 in a compact one, with radius 6 and a reserved 2 point transparent
 border that becomes the `#99caff` focus ring. Hover, pressed and selected backgrounds
 follow the colour scheme. A disabled item has opacity 0.5, no `onPress`, no focus and

@@ -52,13 +52,15 @@ TypeError at render that names the prop, which an error boundary above catches: 
 truthy `accessibilityState` that is not an object (a falsy one declares nothing), a
 `selected` or `expanded` in it that is not a boolean, a `checked` that is neither a
 boolean nor `"mixed"`, a TextInput `editable`, `useWindowTitle`'s `edited`, a menu
-item's `checked` or `disabled`, and a Modal or Sheet `visible` that is not a boolean
-(for example `accessibilityState.selected must be a boolean`); an unknown
+item's `checked` or `disabled`, a Modal or Sheet `visible` and a ToolbarItem
+`selected` that is not a boolean (for example `accessibilityState.selected must be a
+boolean`, `selected must be a boolean`); an unknown
 `accessibilityRole`, menu item `role`, standard menu name or Modal `animationType`
 throws naming the value too (`Unknown accessibilityRole "heading"`). `null` in an
 `accessibilityState` field declares nothing, as `undefined` does, and a `null`
-`edited`, menu item `checked` or `disabled`, Modal or Sheet `visible` or Modal
-`animationType` takes its default. A number as a window title or menu label, a bigint
+`edited`, menu item `checked` or `disabled`, Modal or Sheet `visible`, Modal
+`animationType` or ToolbarItem `selected` takes its default (for `selected`, a plain
+item that is not a toggle). A number as a window title or menu label, a bigint
 in either, a missing menu label and a number ComboBox item do not stop the session.
 
 ## Appearance and window dimensions

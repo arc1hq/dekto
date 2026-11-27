@@ -1337,7 +1337,7 @@ test("raw text gets a component-specific developer error", () => {
 test("counter production and development bundles work in a bare realm", async () => {
   for (const production of [true, false]) {
     const result = await bundle({
-      entry: "examples/counter/src/index.tsx",
+      entry: `${import.meta.dirname}/../../../examples/counter/src/index.tsx`,
       outfile: "/tmp/tansy-counter-test.js",
       write: false,
       production,
