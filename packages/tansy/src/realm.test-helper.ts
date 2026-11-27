@@ -7,6 +7,7 @@ import {
   type Batch,
   type EnvironmentSnapshot,
   type Event,
+  type ListConfig,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
@@ -217,6 +218,104 @@ export function isUncaughtReport(error: unknown): error is UncaughtReport {
     typeof error.stack === "string" &&
     error.stack.includes("\ncomponent stack:")
   );
+}
+
+/**
+ * The batches core would refuse with batch-level `list_rows`, which the batch schema
+ * cannot express, as `batch <index>: invalid list rows at <id>`. Mirrors
+ * `Tree::rows_mismatch` (crates/tansy-core/src/tree/lists.rs), with the row space a
+ * windowed or selectable list owns from `sync_rows_mode` and the touched sets
+ * `attach`/`detach` (tree/links.rs) and `apply_rows` fill: at batch end, a list with a
+ * row space whose rows or children changed fails when its mounted runs do not sum to
+ * its direct children, or when it is non-windowed and selectable, its children changed
+ * while it was, and the batch carried no `list_rows` for it.
+ */
+export function listRowsRejections(batches: readonly Batch[]): string[] {
+  const rejections: string[] = [];
+  const children = new Map<number, Set<number>>();
+  const parents = new Map<number, number>();
+  const configs = new Map<number, { windowed: boolean; selectable: boolean }>();
+  // A list's row space: the sum of its mounted runs.
+  const mounted = new Map<number, number>();
+  const selectableFixed = (id: number) => {
+    const config = configs.get(id);
+    return config !== undefined && !config.windowed && config.selectable;
+  };
+  for (const [index, { ops }] of batches.entries()) {
+    const touched = new Set<number>();
+    const childrenChanged = new Set<number>();
+    const requested = new Set<number>();
+    const childEdit = (parent: number) => {
+      if (selectableFixed(parent)) childrenChanged.add(parent);
+      if (mounted.has(parent)) touched.add(parent);
+    };
+    const declare = (id: number, list: ListConfig | undefined) => {
+      if (list) {
+        const config = {
+          windowed: list.windowed === true,
+          selectable: list.selection !== undefined,
+        };
+        configs.set(id, config);
+        if (config.windowed || config.selectable) {
+          touched.add(id);
+          if (!mounted.has(id)) mounted.set(id, 0);
+          return;
+        }
+      } else configs.delete(id);
+      if (mounted.delete(id)) touched.add(id);
+    };
+    for (const op of ops)
+      if (op.op === "create" && "view" in op.kind)
+        declare(op.id, op.kind.view.list);
+      else if (op.op === "patch" && op.props.list !== undefined) {
+        if (op.props.list !== "keep")
+          declare(
+            op.id,
+            op.props.list === "reset" ? undefined : op.props.list.set,
+          );
+      } else if (op.op === "append" || op.op === "insert") {
+        parents.set(op.child, op.parent);
+        const siblings = children.get(op.parent) ?? new Set<number>();
+        children.set(op.parent, siblings.add(op.child));
+        childEdit(op.parent);
+      } else if (op.op === "remove") {
+        parents.delete(op.child);
+        children.get(op.parent)?.delete(op.child);
+        childEdit(op.parent);
+      } else if (op.op === "list_rows") {
+        requested.add(op.id);
+        touched.add(op.id);
+        mounted.set(
+          op.id,
+          op.mounted.reduce((sum, run) => sum + run.count, 0),
+        );
+      } else if (op.op === "destroy") {
+        // Retires the detached subtree, with each descendant's row space.
+        const retired = [op.id];
+        // Iterates the descendants it appends too.
+        for (const id of retired) {
+          retired.push(...(children.get(id) ?? []));
+          children.delete(id);
+          parents.delete(id);
+          configs.delete(id);
+          mounted.delete(id);
+          touched.delete(id);
+        }
+      }
+    const failed = [...touched].filter(
+      (id) =>
+        mounted.has(id) &&
+        ((selectableFixed(id) &&
+          !requested.has(id) &&
+          childrenChanged.has(id)) ||
+          mounted.get(id) !== (children.get(id)?.size ?? 0)),
+    );
+    if (failed.length > 0)
+      rejections.push(
+        `batch ${index}: invalid list rows at ${Math.min(...failed)}`,
+      );
+  }
+  return rejections;
 }
 
 /** Runs `code` in a new realm with a fake host. */

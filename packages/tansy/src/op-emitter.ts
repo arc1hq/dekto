@@ -642,6 +642,15 @@ export function validateStepper(props: HostProps): void {
   if (props.onPress) throw new TypeError("Stepper does not support onPress");
 }
 
+/** The IDs of the parents whose children `ops` edits. */
+function editedParents(ops: readonly Op[]): Set<number> {
+  const parents = new Set<number>();
+  for (const op of ops)
+    if (op.op === "append" || op.op === "insert" || op.op === "remove")
+      parents.add(op.parent);
+  return parents;
+}
+
 export function createEmitter(
   host: Host,
   fatal: (error: unknown) => void,
@@ -663,7 +672,11 @@ export function createEmitter(
     values: () => liveNodes.values(),
   };
   const pendingScrolls = new Map<ElementNode, ListScrollRequest>();
-  const pendingRows = new Set<ElementNode>();
+  // The rows each list declares at flush; undefined when an update drops them. Queued
+  // before an update's checks, because React edits a list's children before its own
+  // update. Kept as declared, so it is the instance's own rows exactly when the update
+  // applied.
+  const pendingRows = new Map<ElementNode, ListRows | undefined>();
   const committedRows = new Map<ElementNode, ListRows>();
   // A list sends at most one request per batch, after its rows and list patch.
   const pendingSelections = new Map<ElementNode, ListSelectionRequest>();
@@ -761,11 +774,22 @@ export function createEmitter(
   // Defer declarations until every child mutation and list-mode patch is queued.
   // Core validates run totals only after applying the complete atomic batch.
   function emitRows(): void {
-    for (const instance of pendingRows) {
-      const rows = instance.props.rows;
+    // The parents of this batch's child edits, found once and only for a refused update.
+    let edited: Set<number> | null = null;
+    for (const [instance, declared] of pendingRows) {
+      // The list native holds: the previous one when this commit's update was refused.
       const list = instance.props.list;
-      if (!(list?.windowed || list?.selection) || !rows) continue;
+      if (!(list?.windowed || list?.selection)) continue;
       const previous = committedRows.get(instance);
+      let rows = declared;
+      // An update that applied made `declared` the instance's rows. One that was refused
+      // left native the list it had, which needs new rows only when its children changed.
+      if (instance.props.rows !== declared) {
+        edited ??= editedParents(ops);
+        if (!edited.has(nativeId(instance))) continue;
+        rows = declared ?? childRows(instance, previous);
+      }
+      if (!rows) continue;
       if (
         previous &&
         previous.revision === rows.revision &&
@@ -791,6 +815,23 @@ export function createEmitter(
       committedRows.set(instance, rows);
     }
     pendingRows.clear();
+  }
+  /** The rows of a list's attached children, replacing every row `previous` had. */
+  function childRows(
+    instance: ElementNode,
+    previous: ListRows | undefined,
+  ): ListRows {
+    let count = 0;
+    for (let child = instance.first; child; child = child.next)
+      if (child.attached) count++;
+    // Without a commit since its row space started, native holds revision 0 and no rows.
+    const from = previous ?? { revision: 0, count: 0 };
+    return {
+      revision: from.revision + 1,
+      count,
+      runs: count === 0 ? [] : [{ start: 0, count }],
+      splices: [{ at: 0, remove: from.count, insert: count }],
+    };
   }
   function emitSelections(): void {
     for (const [instance, request] of pendingSelections)
@@ -1058,7 +1099,7 @@ export function createEmitter(
         kind,
       });
       if (current.type === "View" && current.props.rows)
-        pendingRows.add(current);
+        pendingRows.set(current, current.props.rows);
       if (current.type === "View" && current.props.listSelectionRequest)
         pendingSelections.set(current, current.props.listSelectionRequest);
       if (current.type === "View") bindSplitPane(current);
@@ -1178,11 +1219,19 @@ export function createEmitter(
   ): void {
     const props =
       instance.type === "TextInput" ? inputProps(declared) : declared;
-    // The one change made before the checks, which can throw: a popover in this
-    // commit resolves its anchor through the token at flush, so the token must name this
-    // element, which exists, even when the element's own update is refused.
+    // The two changes made before the checks, which can throw, because each serves
+    // this commit's other ops even when the element's own update is refused. A popover
+    // resolves its anchor through the token at flush, so the token must name this
+    // element, which exists. React has already placed, removed and moved this list's
+    // rows, and core applies those edits only with the rows that count them.
     if (props.anchor && props.anchor !== instance.props.anchor)
       props.anchor.target = instance;
+    if (
+      instance.type === "View" &&
+      instance.id !== null &&
+      (props.rows || instance.props.rows)
+    )
+      pendingRows.set(instance, props.rows);
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
@@ -1486,7 +1535,7 @@ export function createEmitter(
         inputPatch.error = { set: Boolean(props.onError) };
     }
     // These state changes come after every check above that can throw, so a refused
-    // update leaves the row space and the selection request as they were.
+    // update leaves the row space mode and the selection request as they were.
     // Native drops a non-windowed list's row space with its selection.
     if (
       list?.windowed !== previousList?.windowed ||
@@ -1495,8 +1544,6 @@ export function createEmitter(
           (previousList?.selection === undefined))
     )
       committedRows.delete(instance);
-    if (instance.type === "View" && instance.id !== null && props.rows)
-      pendingRows.add(instance);
     if (instance.type === "View" && instance.id !== null) {
       if (props.listSelectionRequest)
         pendingSelections.set(instance, props.listSelectionRequest);

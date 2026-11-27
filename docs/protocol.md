@@ -1403,6 +1403,13 @@ A non-windowed list that declares `selection` needs a revisioned row space too, 
   the batch (`NodeChange::children`) and that received no `list_rows` op in that batch
   fails with batch-level `list_rows {id}`. Without it, a move (same count) would shift
   indices without a splice and native and JS would disagree.
+- JS keeps both rules when the list's own update is refused in the commit that edits its
+  children (a value native would refuse, thrown to an error boundary): React has placed,
+  removed and moved the rows before it updates the list, so that commit's batch still
+  carries the `list_rows` that counts them, for the list native still holds. It is the
+  refused render's rows, or, when that render also dropped `selection`, revision + 1 with
+  one splice replacing every row. A refused update in a commit that edits none of the
+  list's children sends no `list_rows`. The same holds for a windowed list.
 - Making a non-windowed list selectable starts it at revision 0 and count 0, so the
   creating batch (or the patch batch) must also carry `list_rows` with revision 1 and
   one insert splice when it has rows. Removing `selection` from a non-windowed list
