@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import { created, currentStyles } from "./batch-styles.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Event, Props } from "./protocol.js";
+import type { Batch, Event } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React from 'react';
@@ -64,24 +65,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-type Creation = { id: number; props: Props };
-/** Every created View or Text of `batches`, in creation order, with its props. */
-function created(batches: (Batch | undefined)[]): Creation[] {
-  const found: Creation[] = [];
-  for (const batch of batches)
-    for (const op of batch?.ops ?? []) {
-      if (op.op !== "create") continue;
-      const props =
-        "view" in op.kind
-          ? op.kind.view
-          : "text" in op.kind
-            ? op.kind.text
-            : undefined;
-      if (props) found.push({ id: op.id, props });
-    }
-  return found;
 }
 
 function withRole(batches: (Batch | undefined)[], role: string) {
@@ -486,21 +469,6 @@ test("segmented-control reconciler golden", () => {
   expect(runtime.batches).toHaveLength(2);
   expectGolden("segmented-control", runtime.batches);
 });
-
-type Style = Props["style"];
-/** Every node's style after `batches`: its create style, then each patch's. */
-function currentStyles(batches: (Batch | undefined)[]): Map<number, Style> {
-  const found = new Map<number, Style>();
-  for (const node of created(batches)) found.set(node.id, node.props.style);
-  for (const batch of batches)
-    for (const op of batch?.ops ?? []) {
-      if (op.op !== "patch" || op.props.style === undefined) continue;
-      const change = op.props.style;
-      if (change === "reset") found.set(op.id, undefined);
-      else if (change !== "keep") found.set(op.id, change.set);
-    }
-  return found;
-}
 
 /** The colours a three-segment control with the first selected draws. */
 function look(runtime: ReturnType<typeof realm>) {

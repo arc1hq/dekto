@@ -148,7 +148,8 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         styles.track,
         {
           backgroundColor:
-            props.backgroundColor ?? (dark ? "#ffffff14" : "#e5e5ea"),
+            props.backgroundColor ??
+            (dark ? AppKitColor.CONTROL_FILL_DARK : "#e5e5ea"),
         },
         props.style,
       ],

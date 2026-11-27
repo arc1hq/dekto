@@ -7,6 +7,7 @@ import {
   useMemo,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { toggle } from "./controls.js";
@@ -38,6 +39,11 @@ export interface RadioGroupProps
   enabled?: boolean;
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
+  /**
+   * Ring and dot of the selected item, and the focus ring. Each circle is white in
+   * Light, with a #8c9096 ring when unselected; in Dark it is white at 25/255, with no
+   * ring when unselected.
+   */
   color?: string;
   style?: StyleInput<ViewStyle>;
   itemStyle?: StyleInput<ViewStyle>;
@@ -94,6 +100,10 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
   return items;
 }
 
+// Dark is NSButton's radio drawn offscreen under darkAqua (DARK-3): an off circle is
+// one flat face of white at 25/255 with no stroke. AppKit fills a selected circle with
+// the accent and a white dot; Tansy keeps its Light design, an accent ring and dot,
+// over the Dark face.
 const styles = StyleSheet.create({
   group: { gap: 8 },
   circle: {
@@ -105,11 +115,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#ffffff",
   },
+  darkCircle: { backgroundColor: AppKitColor.TOGGLE_OFF_DARK },
   dot: { width: 8, height: 8, borderRadius: 4 },
 });
 
 /** Uses native Pressable activation and focus; selection always comes from value. */
 export function RadioGroup(props: RadioGroupProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   if (props.value !== undefined) validateItemValue(props.value, "RadioGroup");
   if (props.enabled !== undefined && typeof props.enabled !== "boolean")
     throw new TypeError("RadioGroup enabled must be a boolean");
@@ -167,7 +179,14 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
               accessibilityElementsHidden: true,
               style: [
                 styles.circle,
-                { borderColor: checked ? color : "#8c9096" },
+                dark && styles.darkCircle,
+                {
+                  borderColor: checked
+                    ? color
+                    : dark
+                      ? "transparent"
+                      : "#8c9096",
+                },
               ],
             },
             createElement(View, {

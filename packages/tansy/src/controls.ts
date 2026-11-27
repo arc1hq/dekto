@@ -1,5 +1,6 @@
 import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import type { FocusProps } from "./focus-props.js";
 import {
@@ -41,7 +42,10 @@ export interface CheckboxProps extends ToggleProps {
   value: boolean | "mixed";
   /** Called on press with the requested state: `true` from `false` or `"mixed"`. */
   onValueChange?: (value: boolean) => void;
-  /** Fill and border of a checked or mixed box, and the focus ring. */
+  /**
+   * Fill and border of a checked or mixed box, and the focus ring. An off box is white
+   * with a #8c9096 border in Light, and white at 25/255 with no border in Dark.
+   */
   color?: string;
 }
 
@@ -50,14 +54,23 @@ export interface SwitchProps extends ToggleProps {
   value: boolean;
   /** Called on press with the requested state, the negation of `value`. */
   onValueChange?: (value: boolean) => void;
-  /** Track fill for each state; the `true` fill also colours the focus ring. */
+  /**
+   * Track fill for each state; the `true` fill also colours the focus ring. Off
+   * defaults to #c9ccd1 in Light and white at 25/255 in Dark, on to #007AFF in both.
+   */
   trackColor?: { false?: string; true?: string };
-  /** Fill of the thumb. */
+  /** Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. */
   thumbColor?: string;
 }
 
 const TRACK_OFF = "#c9ccd1";
 const THUMB = "#ffffff";
+// Dark is AppKit drawn offscreen under darkAqua (DARK-3). An off NSButton checkbox or
+// radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke,
+// and the NSSwitch thumb is white at 221/255 in both states. AppKit fills a checked box
+// with its own shade of the accent; Tansy keeps the nominal accent in both appearances,
+// so the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
+const THUMB_DARK = "#ffffffdd";
 
 const styles = StyleSheet.create({
   // The ring is a border that is always present, so focus changes only its colour
@@ -81,6 +94,10 @@ const styles = StyleSheet.create({
     backgroundColor: "#ffffff",
     alignItems: "center",
     justifyContent: "center",
+  },
+  darkBox: {
+    borderColor: "transparent",
+    backgroundColor: AppKitColor.TOGGLE_OFF_DARK,
   },
   check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
   dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
@@ -137,6 +154,7 @@ export function toggle(
  * and Enter press it while it has focus, as they press any focused Pressable.
  */
 export function Checkbox(props: CheckboxProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   const { value } = props;
   if (value !== true && value !== false && value !== "mixed")
     throw new TypeError(
@@ -160,6 +178,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     {
       style: [
         styles.box,
+        dark && styles.darkBox,
         filled && { backgroundColor: color, borderColor: color },
       ],
     },
@@ -181,16 +200,18 @@ export function Checkbox(props: CheckboxProps): ReactNode {
  * natively animates the track fill and thumb margin; reduce motion snaps both.
  */
 export function Switch(props: SwitchProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   const { value } = props;
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
   const on = props.trackColor?.true ?? AppKitColor.ACCENT;
-  const off = props.trackColor?.false ?? TRACK_OFF;
+  const off =
+    props.trackColor?.false ?? (dark ? AppKitColor.TOGGLE_OFF_DARK : TRACK_OFF);
   const thumb = createElement(View, {
     style: [
       styles.thumb,
       value && styles.thumbOn,
-      { backgroundColor: props.thumbColor ?? THUMB },
+      { backgroundColor: props.thumbColor ?? (dark ? THUMB_DARK : THUMB) },
     ],
   });
   const track = createElement(
@@ -498,9 +519,12 @@ export interface ProgressBarProps
    * infinities and non-numbers throw a TypeError during render.
    */
   value: number;
-  /** Fill colour; defaults to #007AFF. */
+  /** Fill colour; defaults to #007AFF in both appearances. */
   color?: string;
-  /** Track colour; defaults to #d9dce1. When set it wins over a `style` background. */
+  /**
+   * Track colour; defaults to #d9dce1 in Light and white at 20/255 in Dark. When set it
+   * wins over a `style` background.
+   */
   trackColor?: string;
   /**
    * Track style, after the defaults of width 160, height 4 and borderRadius 2. Its
@@ -512,6 +536,8 @@ export interface ProgressBarProps
   hidden?: boolean;
 }
 
+// Dark is NSProgressIndicator's bar drawn offscreen under darkAqua (DARK-3): a track of
+// white at 20/255 and a fill of the nominal accent, as in Light.
 const PROGRESS_TRACK = "#d9dce1";
 
 const progressStyles = StyleSheet.create({
@@ -526,6 +552,7 @@ const progressStyles = StyleSheet.create({
  * no native transition. The bar has no default name; give it a label.
  */
 export function ProgressBar(props: ProgressBarProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   const { value, color, trackColor } = props;
   if (typeof value !== "number" || !Number.isFinite(value))
     throw new TypeError(
@@ -549,7 +576,9 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     accessibilityValue: { now: fraction, min: 0, max: 1 },
     style: [
       progressStyles.track,
-      { backgroundColor: PROGRESS_TRACK },
+      {
+        backgroundColor: dark ? AppKitColor.CONTROL_FILL_DARK : PROGRESS_TRACK,
+      },
       props.style,
       trackColor === undefined ? false : { backgroundColor: trackColor },
     ],

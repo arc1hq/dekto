@@ -25,6 +25,22 @@ export enum AppKitColor {
   /** `NSColor.separatorColor` in Dark: white at 25/255. */
   SEPARATOR_DARK = "#ffffff19",
 
+  /**
+   * White at 20/255: a Dark control face, as AppKit draws it offscreen under darkAqua.
+   * Measured as NSPopUpButton's face (Picker, PICKER-DARK), NSSegmentedControl's track
+   * (DARK-2), NSTableView's pressed header (Table, TB-0) and NSProgressIndicator's bar
+   * track (ProgressBar, DARK-3). It is also `NSColor.secondarySystemFill` in Dark.
+   */
+  CONTROL_FILL_DARK = "#ffffff14",
+
+  /**
+   * White at 25/255: the off face of an NSButton checkbox or radio and the off track of
+   * an NSSwitch under darkAqua, one flat ink with no stroke (DARK-3). The same value as
+   * `SEPARATOR_DARK`, but not the same role.
+   */
+  // biome-ignore lint/suspicious/noDuplicateEnumValues: the off face equals the Dark separator by measurement, not by role.
+  TOGGLE_OFF_DARK = "#ffffff19",
+
   /** `NSColor.labelColor` in Dark: white at 216/255, AppKit's ink. */
   LABEL_DARK = "#ffffffd8",
 

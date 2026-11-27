@@ -167,7 +167,7 @@ const TABLE_COLORS = {
   dark: {
     divider: "#ffffff29",
     rule: "#ffffff1d",
-    pressed: "#ffffff14",
+    pressed: AppKitColor.CONTROL_FILL_DARK,
     title: "#ffffff",
     indicator: "#9e9e9e",
     background: AppKitColor.BACKGROUND_DARK,

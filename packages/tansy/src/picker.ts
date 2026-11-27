@@ -182,7 +182,7 @@ const styles = StyleSheet.create({
   // no stroke, 47 on the 30 window as CUA-5 saw on screen. The 1 pt border stays for
   // the focus ring and the Light geometry, in NSColor.separatorColor (white at 25/255).
   darkTrigger: {
-    backgroundColor: "#ffffff14",
+    backgroundColor: AppKitColor.CONTROL_FILL_DARK,
     borderColor: AppKitColor.SEPARATOR_DARK,
   },
   // NSColor.controlAccentColor is the same in both appearances.

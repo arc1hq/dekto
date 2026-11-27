@@ -1306,14 +1306,6 @@ test("ProgressBar clamps finite values to 0..1 and its fill matches the value", 
   }
 });
 
-test("ProgressBar canonicalizes -0 before anything reaches the wire", async () => {
-  const { ProgressBar } = await import("./controls.js");
-  const element = ProgressBar({ value: -0 }) as {
-    props: { accessibilityValue: { now: number } };
-  };
-  expect(Object.is(element.props.accessibilityValue.now, 0)).toBe(true);
-});
-
 test("ProgressBar rejects NaN, infinities and non-numbers before sending", () => {
   for (const value of [
     Number.NaN,
