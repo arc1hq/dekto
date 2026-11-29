@@ -2,6 +2,7 @@
 //! them from any thread, and the main-thread state that replaces and ends them.
 use crate::{
     Error, Outcome, bundle_image_roots, image_roots,
+    notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
     session::{Retired, Scope, Script, Session, Settings},
@@ -64,7 +65,11 @@ impl Loader {
     /// Returns why the bundle could not be read, or that the window takes no more
     /// sessions.
     pub fn load(&self, load: Load) -> Result<Option<SessionNumber>, LoadError> {
-        let bundle = Bundle::read(load)?;
+        self.request(Bundle::read(load)?)
+    }
+
+    /// Asks for the session of a bundle already read, as [`Loader::load`] does.
+    pub(crate) fn request(&self, bundle: Bundle) -> Result<Option<SessionNumber>, LoadError> {
         match self.0.request(bundle) {
             Ok(superseded) => Ok(superseded.map(|bundle| bundle.session)),
             Err(ReplaceClosed(_)) => Err(LoadError::Closed),
@@ -107,13 +112,18 @@ impl Bundle {
         ))
     }
 
-    /// The bundle of session 1 from bytes already read (and checked) elsewhere, named
+    /// The bundle of `session` from bytes already read (and checked) elsewhere, named
     /// `name` in stacks, with its images in `assets`. The bytes obey [`read_bundle`]'s
     /// rules.
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-    pub(crate) fn from_bytes(name: &Path, bytes: Vec<u8>, assets: PathBuf) -> Result<Self, Error> {
+    pub(crate) fn from_bytes(
+        session: SessionNumber,
+        name: &Path,
+        bytes: Vec<u8>,
+        assets: PathBuf,
+    ) -> Result<Self, Error> {
         Ok(Self::new(
-            SessionNumber::FIRST,
+            session,
             Script {
                 source: crate::bundle_source(bytes)?,
                 name: name.to_string_lossy().into_owned(),
@@ -219,6 +229,14 @@ pub(crate) fn exit_process(outcome: Outcome) {
     let _ = outcome;
 }
 
+/// What lets a process that runs one bundle replace its first session in its window: the
+/// main thread's end of the [`Loader`] that asks, and the first session's stop notice,
+/// held until the asker decides whether a replacement covers it.
+pub(crate) struct Replaceable {
+    pub(crate) requests: Replacements<Bundle>,
+    pub(crate) notice: Arc<HeldNotice>,
+}
+
 /// The arguments of [`tansy_gpui::run_sessions`] and the state their callbacks share.
 pub(crate) struct Wiring {
     pub(crate) window: tansy_gpui::Options,
@@ -229,21 +247,29 @@ pub(crate) struct Wiring {
 }
 
 impl Wiring {
-    /// A process that runs `bundle`'s session and is never asked for another.
+    /// A process that runs `bundle`'s session, and is never asked for another unless it is
+    /// `replaceable`. Every session it runs decides the exit status while it has the window.
     pub(crate) fn single(
         settings: Settings,
         window: tansy_gpui::Options,
         bundle: Bundle,
         measurement: Option<Timings>,
         exit: Exit,
+        replaceable: Option<Replaceable>,
     ) -> Self {
         let sessions = Sessions::new(settings);
         let session = sessions.borrow().session(bundle.session, measurement);
         let startup = session.borrow().outputs.measurement().cloned();
         sessions.borrow_mut().current = Some(session.clone());
+        let requests = if let Some(Replaceable { requests, notice }) = replaceable {
+            session.borrow_mut().hold_notice(notice);
+            requests
+        } else {
+            // The replacer is dropped at once, so no request can come.
+            let (_, requests) = tansy_gpui::replacements();
+            requests
+        };
         let first = native(&sessions, session, bundle);
-        // The replacer is dropped at once, so no request can come.
-        let (_, requests) = tansy_gpui::replacements();
         let mut wiring = Self::new(sessions, window, first, requests, exit);
         wiring.hooks.startup = startup
             .map(|timings| Box::new(move |name| timings.mark(name)) as Box<dyn Fn(&'static str)>);
@@ -349,10 +375,13 @@ impl Sessions {
         self.session(number, None)
     }
 
-    /// The window refused the attempted session: the running one goes on.
+    /// The window refused the attempted session: the running one goes on, and shows the
+    /// stop notice it held for the replacement.
     fn attempt_refused(&self) {
         if let Some(running) = &self.current {
-            running.borrow().resume();
+            let running = running.borrow();
+            running.resume();
+            running.release_notice();
         }
     }
 

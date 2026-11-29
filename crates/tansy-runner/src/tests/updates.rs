@@ -3,7 +3,7 @@
 //! verdict is in the store when the process has ended.
 use super::{
     ImageTestDirectory, LOGS_EVENTS, RED_PNG, SHOWS_RED_PNG, TestResult,
-    stage::{HELLO, Recorder, Single, Watch},
+    stage::{HELLO, Held, Recorder, Single, Watch, hold},
     uncaught::MOUNT,
 };
 use crate::{
@@ -149,7 +149,12 @@ impl Launcher {
 
     /// Installs a package that logs `package <sequence>` and makes it `current`.
     pub(super) fn commit(&self, sequence: u64) {
-        self.install(sequence, &mounting(&format!("package {sequence}")));
+        self.commit_source(sequence, &mounting(&format!("package {sequence}")));
+    }
+
+    /// Installs a package of `source` and makes it `current`.
+    pub(super) fn commit_source(&self, sequence: u64, source: &str) {
+        self.install(sequence, source);
         let mut store = Store::open(&self.store()).unwrap();
         let choice = store.choose_launch(EMBEDDED, &Self::trust());
         assert!(matches!(choice.launch, Launch::Trial(_)), "{choice:?}");
@@ -203,7 +208,7 @@ pub(super) fn update(text: &str) -> String {
 /// Every report of a verdict on `sequence`.
 pub(super) fn verdicts(watch: &Watch, sequence: u64) -> Vec<String> {
     let prefix = update(&format!("package {sequence} "));
-    let kinds = ["committed", "rejected", "not judged"];
+    let kinds = ["committed", "rejected:", "not judged"];
     watch
         .texts()
         .into_iter()
@@ -215,7 +220,7 @@ pub(super) fn verdicts(watch: &Watch, sequence: u64) -> Vec<String> {
 }
 
 /// How many of `watch`'s reports are `what`.
-fn count(watch: &Watch, what: &str) -> usize {
+pub(super) fn count(watch: &Watch, what: &str) -> usize {
     watch.texts().iter().filter(|text| *text == what).count()
 }
 
@@ -255,32 +260,6 @@ fn nothing_stored_runs_the_embedded_package() {
 }
 
 #[test]
-fn a_trial_that_throws_at_startup_is_rejected_and_the_next_launch_runs_current() {
-    let launcher = Launcher::new();
-    launcher.commit(4);
-    launcher.install(5, &format!("{HELLO}throw Error('bad update')"));
-    let watch = Watch::new();
-    let mut single = launcher.open(&watch);
-    watch.wait(
-        &mut single.native,
-        &update("package 5 rejected: it stopped"),
-    );
-    // Stopped as any bundle that throws is: the process fails.
-    assert_eq!(single.close(), Outcome::Failed);
-    assert_eq!(watch.texts()[0], update("trying package 5"));
-    assert_eq!(count(&watch, &update("package 5 rejected: it stopped")), 1);
-    let state = launcher.state();
-    assert_eq!(state["trial"], serde_json::Value::Null);
-    assert_eq!(state["current"], 4);
-    assert_eq!(state["highest"], 5);
-    let next = Watch::new();
-    let mut single = launcher.open(&next);
-    next.wait(&mut single.native, "log: package 4");
-    assert_eq!(single.close(), Outcome::Success);
-    assert_eq!(next.texts()[0], update("running package 4"));
-}
-
-#[test]
 fn a_trial_that_commits_and_settles_becomes_current() {
     let launcher = Launcher::new();
     launcher.install(5, &mounting("package 5"));
@@ -300,24 +279,6 @@ fn a_trial_that_commits_and_settles_becomes_current() {
     assert_eq!(single.close(), Outcome::Success);
     assert_eq!(verdicts(&watch, 5), [update("package 5 committed")]);
     assert_eq!(launcher.state(), state);
-}
-
-#[test]
-fn a_trial_that_never_commits_is_rejected_at_the_startup_deadline_and_runs_on() {
-    let launcher = Launcher::new();
-    launcher.install(5, HELLO);
-    let watch = Watch::new();
-    let mut single = launcher.open(&watch);
-    let ticker = single.ticker().expect("a trial is judged");
-    watch.wait(&mut single.native, "loaded");
-    launcher.set_clock(STARTUP_DEADLINE);
-    ticker.tick();
-    let rejected = update("package 5 rejected: no first commit in time");
-    watch.wait(&mut single.native, &rejected);
-    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
-    // The session goes on until it quits; the rollback is the next launch's.
-    assert_eq!(single.close(), Outcome::Success);
-    assert_eq!(count(&watch, &rejected), 1);
 }
 
 #[test]
@@ -504,7 +465,9 @@ fn only_a_successful_exit_is_a_clean_quit() {
         verdicts(&watch, 5),
         [update(
             "package 5 not judged: the app quit before its first commit"
-        )]
+        )],
+        "{:?}",
+        watch.texts()
     );
 }
 
@@ -579,21 +542,43 @@ fn updates_are_printed_on_standard_error() {
     );
 }
 
-/// Passes every report to `inner`, and runs `then` when the launch reports what it runs:
-/// after a stored package was checked, before its bundle reaches a session. (The embedded
-/// package is checked after that report, in the same step that keeps its bytes.)
-struct OnRunning {
+/// Passes every report to `inner`, and first runs `then`, on the reporting thread, for
+/// each update that `when` picks.
+struct OnUpdate {
     inner: Arc<Recorder>,
+    when: fn(&Update) -> bool,
     then: Box<dyn Fn() + Send + Sync>,
 }
 
-impl Observer for OnRunning {
+impl Observer for OnUpdate {
     fn observe(&self, observation: Observation) {
-        if matches!(observation, Observation::Update(Update::Running(_))) {
+        if let Observation::Update(update) = &observation
+            && (self.when)(update)
+        {
             (self.then)();
         }
         self.inner.observe(observation);
     }
+}
+
+/// Whether the launch reports what it runs: after a stored package was checked, before
+/// its bundle reaches a session. (The embedded package is checked after that report, in
+/// the same step that keeps its bytes.)
+fn running(update: &Update) -> bool {
+    matches!(update, Update::Running(_))
+}
+
+/// An observer that passes every report to `watch`, and holds the judge inside the report
+/// of its verdict: after the store recorded it, before a rejected trial is replaced.
+pub(super) fn holding_the_verdict(watch: &Watch) -> (Arc<dyn Observer>, Held) {
+    let (judge, held) = hold();
+    let judge = Mutex::new(judge);
+    let observer = Arc::new(OnUpdate {
+        inner: watch.recorder.clone(),
+        when: |update| matches!(update, Update::Verdict { .. }),
+        then: Box::new(move || judge.lock().unwrap().here()),
+    });
+    (observer, held)
 }
 
 #[test]
@@ -602,8 +587,9 @@ fn a_bundle_rewritten_after_its_launch_check_is_not_what_runs() {
     launcher.commit(5);
     let bundle = launcher.store().join("packages/5/bundle.js");
     let watch = Watch::new();
-    let observer = Arc::new(OnRunning {
+    let observer = Arc::new(OnUpdate {
         inner: watch.recorder.clone(),
+        when: running,
         then: Box::new(move || std::fs::write(&bundle, mounting("rewritten")).unwrap()),
     });
     let mut single = Single::launched(launcher.launch_to(observer).unwrap()).unwrap();
@@ -636,12 +622,10 @@ fn an_image_of_a_trial_rejected_while_it_runs_still_loads() {
     // rejected while it runs.
     launcher.set_clock(STARTUP_DEADLINE);
     let watch = Watch::new();
-    let mut single = launcher.open(&watch);
+    let (observer, held) = holding_the_verdict(&watch);
+    let mut single = Single::launched(launcher.launch_to(observer).unwrap()).unwrap();
     watch.wait(&mut single.native, "applied");
-    watch.wait(
-        &mut single.native,
-        &update("package 5 rejected: no first commit in time"),
-    );
+    held.wait();
     assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
     single.native.resize(700.0, 500.0);
     // Environment changes are published on the window's timer.
@@ -649,6 +633,8 @@ fn an_image_of_a_trial_rejected_while_it_runs_still_loads() {
     let shown = watch.wait_any(&mut single.native, &["log: image_load", "log: image_error"]);
     assert_eq!(shown, "log: image_load", "{:?}", watch.texts());
     assert!(launcher.store().join("packages/5").is_dir());
+    held.release();
+    watch.wait(&mut single.native, "log: embedded");
     assert_eq!(single.close(), Outcome::Success);
     // The next launch's store collects it.
     drop(Store::open(&launcher.store()).unwrap());

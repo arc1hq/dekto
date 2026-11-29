@@ -2,6 +2,7 @@
 //! owns it; its JS thread holds only the latches and the reporter in [`Outputs`].
 use crate::{
     Outcome,
+    notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
     timings::Timings,
 };
@@ -92,11 +93,29 @@ impl Session {
                 measurement,
                 development: settings.development,
                 announces: settings.scope == Scope::Single,
+                held: None,
             },
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
             limits: settings.limits.clone(),
             retained: None,
+        }
+    }
+
+    /// Holds this session's stop notice in `held` until it is released. Called before the
+    /// session starts.
+    pub(crate) fn hold_notice(&mut self, held: Arc<HeldNotice>) {
+        debug_assert!(matches!(self.phase, Phase::Starting));
+        self.outputs.held = Some(held);
+    }
+
+    /// Shows the notice this session's stop owed while it was held, on the main thread,
+    /// and lets later stops show theirs: the session that was to replace it never came.
+    pub(crate) fn release_notice(&self) {
+        if let Some(held) = &self.outputs.held
+            && let Err(error) = held.release_now()
+        {
+            self.warn(format!("stop notice discarded: {error}"));
         }
     }
 
@@ -364,6 +383,8 @@ pub(crate) struct Outputs {
     /// reason but shutdown. Only a process that runs one session does: under `tansy dev`
     /// the command's error screen replaces the session instead.
     announces: bool,
+    /// Where the notice waits while another session may still replace this one.
+    held: Option<Arc<HeldNotice>>,
 }
 
 impl Outputs {
@@ -458,6 +479,7 @@ impl Outputs {
     fn announce(&self, handle: &tansy_gpui::Handle) {
         if self.announces
             && !self.announced.swap(true, Ordering::AcqRel)
+            && !self.held(handle)
             && let Err(error) = handle.show_stopped()
         {
             self.reporter
@@ -473,6 +495,10 @@ impl Outputs {
         if !self.announces || self.announced.load(Ordering::Acquire) {
             return;
         }
+        if self.held(handle) {
+            self.announced.store(true, Ordering::Release);
+            return;
+        }
         match handle.try_show_stopped() {
             Ok(()) => self.announced.store(true, Ordering::Release),
             Err(tansy_gpui::NoticeRefused::Full) => {}
@@ -482,6 +508,11 @@ impl Outputs {
                     .report_main(Report::Warning(format!("stop notice discarded: {error}")));
             }
         }
+    }
+
+    /// Whether the notice is held instead of shown; it then shows when it is released.
+    fn held(&self, handle: &tansy_gpui::Handle) -> bool {
+        self.held.as_ref().is_some_and(|held| held.hold(handle))
     }
 
     /// The first milestones and timings of applied batches, for the main thread.

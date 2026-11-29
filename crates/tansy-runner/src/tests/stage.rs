@@ -4,7 +4,7 @@ use super::ImageTestDirectory;
 use crate::{
     Load, LoadError, Loader, Observation, Observer, Outcome, Report, SessionNumber,
     observer::console_level,
-    session::{Scope, Settings},
+    session::{Scope, Settings, Spawn},
     sessions::{Bundle, Sessions, Wiring},
     updates::{Ending, Launched},
 };
@@ -102,9 +102,10 @@ fn describe(report: &Report) -> String {
     }
 }
 
-/// Stops a JS thread inside the sink call for `console.log("hold")`, outside every lock
-/// of the runner, until the test lets it go.
-struct Hold {
+/// Stops a thread where it is, until the test lets it go: a JS thread inside the sink call
+/// for `console.log("hold")`, outside every lock of the runner, or a thread inside an
+/// observer call.
+pub(super) struct Hold {
     entered: mpsc::Sender<()>,
     released: mpsc::Receiver<()>,
 }
@@ -113,6 +114,28 @@ struct Hold {
 pub(super) struct Held {
     entered: mpsc::Receiver<()>,
     release: mpsc::Sender<()>,
+}
+
+/// A hold and the test's end of it.
+pub(super) fn hold() -> (Hold, Held) {
+    let (entered, entry) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    (
+        Hold { entered, released },
+        Held {
+            entered: entry,
+            release,
+        },
+    )
+}
+
+impl Hold {
+    /// Stops this thread until the test lets it go, or so that a test that waits for it
+    /// fails.
+    pub(super) fn here(&self) {
+        let _ = self.entered.send(());
+        let _ = self.released.recv_timeout(WATCHDOG);
+    }
 }
 
 impl Held {
@@ -148,13 +171,9 @@ pub(super) struct Engines {
 impl Engines {
     /// Holds the next engine at its `console.log("hold")`.
     pub(super) fn hold_next(&self) -> Held {
-        let (entered, entry) = mpsc::channel();
-        let (release, released) = mpsc::channel();
-        *self.hold.borrow_mut() = Some(Hold { entered, released });
-        Held {
-            entered: entry,
-            release,
-        }
+        let (next, held) = hold();
+        *self.hold.borrow_mut() = Some(next);
+        held
     }
 
     /// Keeps later engines' clipboard requests from the renderer.
@@ -194,9 +213,7 @@ impl Engines {
                 && text == "hold"
                 && let Some(hold) = &hold
             {
-                let _ = hold.entered.send(());
-                // Let go when the test ends, or so that a test that waits for it fails.
-                let _ = hold.released.recv_timeout(WATCHDOG);
+                hold.here();
                 return;
             }
             assert!(
@@ -484,22 +501,37 @@ impl Watch {
     /// Waits for a report whose text is one of `whats`, giving `native` the main thread's
     /// turns, and returns the first such text reported.
     pub(super) fn wait_any(&self, native: &mut headless::Sessions, whats: &[&str]) -> String {
+        self.wait_for(
+            native,
+            |what| whats.contains(&what),
+            &format!("any of {whats:?}"),
+        )
+    }
+
+    /// Waits for a report whose text `found` accepts, giving `native` the main thread's
+    /// turns, and returns the first such text reported; `wanted` says what for a failure.
+    pub(super) fn wait_for(
+        &self,
+        native: &mut headless::Sessions,
+        found: impl Fn(&str) -> bool,
+        wanted: &str,
+    ) -> String {
         loop {
             // Taken first, so a report after the check is still signalled.
             let _ = self.nudged.try_recv();
             native.settle();
-            let found = self
+            let reported = self
                 .recorder
                 .seen()
                 .iter()
-                .find(|seen| whats.contains(&seen.what.as_str()))
+                .find(|seen| found(&seen.what))
                 .map(|seen| seen.what.clone());
-            if let Some(found) = found {
-                return found;
+            if let Some(reported) = reported {
+                return reported;
             }
             assert!(
                 self.nudged.recv_timeout(WATCHDOG).is_ok(),
-                "never reported any of {whats:?}: {:?}",
+                "never reported {wanted}: {:?}",
                 self.texts()
             );
         }
@@ -521,14 +553,37 @@ impl Single {
         bundle: Bundle,
         measurement: Option<crate::timings::Timings>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::wired(settings, bundle, measurement, None)
+        Self::wired(settings, bundle, measurement, None, None)
     }
 
     /// A process launched with update settings, as `run` wires it: `launched`'s bundle runs,
-    /// its observer hears the session, and its ending runs as the process exits.
+    /// its observer hears the session, its ending runs as the process exits, and a trial's
+    /// judge may replace its session.
     pub(super) fn launched(launched: Launched) -> Result<Self, Box<dyn Error>> {
         let settings = Settings::of(launched.observer, false, Scope::Single);
-        Self::wired(settings, launched.bundle, None, Some(launched.ending))
+        Self::wired(
+            settings,
+            launched.bundle,
+            None,
+            Some(launched.ending),
+            launched.replaceable,
+        )
+    }
+
+    /// [`Self::launched`], with every session's engine started by `spawn`.
+    pub(super) fn launched_spawning(
+        launched: Launched,
+        spawn: Rc<Spawn>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut settings = Settings::of(launched.observer, false, Scope::Single);
+        settings.spawn = spawn;
+        Self::wired(
+            settings,
+            launched.bundle,
+            None,
+            Some(launched.ending),
+            launched.replaceable,
+        )
     }
 
     fn wired(
@@ -536,6 +591,7 @@ impl Single {
         bundle: Bundle,
         measurement: Option<crate::timings::Timings>,
         ending: Option<Ending>,
+        replaceable: Option<crate::sessions::Replaceable>,
     ) -> Result<Self, Box<dyn Error>> {
         let exits = Rc::new(RefCell::new(Vec::new()));
         let exited = exits.clone();
@@ -558,6 +614,7 @@ impl Single {
                 }
                 exited.borrow_mut().push(outcome);
             }),
+            replaceable,
         );
         Ok(Self {
             native: headless::Sessions::run(window, first, hooks, source)?,

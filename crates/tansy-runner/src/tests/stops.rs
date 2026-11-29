@@ -19,7 +19,7 @@ use tansy_gpui::headless::{Headless, PaintedBounds};
 use tansy_js::{Output, StopReason};
 
 /// Appends node 65,536 to the root a second time: the window rejects the batch.
-const REJECTED: &str = "__tansy.commit({version:__tansy.startup.version,ops:[
+pub(super) const REJECTED: &str = "__tansy.commit({version:__tansy.startup.version,ops:[
     {op:'append',parent:0,child:65536}]});";
 
 /// A batch the engine cannot decode, so JS stops before the window sees it.

@@ -26,9 +26,21 @@ pub(super) struct Watched {
 
 pub(super) fn watched(signals: fn(&Output) -> bool) -> Watched {
     let printed = Arc::new(Printed::default());
-    let (signal, received) = mpsc::channel();
     let mut settings = Settings::of(printed.clone(), false, Scope::Single);
-    settings.spawn = Rc::new(move |options, sink: Box<dyn Fn(Output) + Send>| {
+    let (spawn, received) = signalling(signals);
+    settings.spawn = spawn;
+    Watched {
+        printed,
+        settings,
+        signals: received,
+    }
+}
+
+/// Starts real engines whose JS threads signal each output `signals` picks once its
+/// session has handled it.
+pub(super) fn signalling(signals: fn(&Output) -> bool) -> (Rc<Spawn>, mpsc::Receiver<()>) {
+    let (signal, received) = mpsc::channel();
+    let spawn = Rc::new(move |options, sink: Box<dyn Fn(Output) + Send>| {
         let signal = signal.clone();
         tansy_js::spawn(options, move |output| {
             let picked = signals(&output);
@@ -38,11 +50,7 @@ pub(super) fn watched(signals: fn(&Output) -> bool) -> Watched {
             }
         })
     });
-    Watched {
-        printed,
-        settings,
-        signals: received,
-    }
+    (spawn, received)
 }
 
 /// `source` after [`HELLO`], on its first line.
@@ -258,6 +266,7 @@ fn the_window_s_callbacks_reach_the_session_and_its_reports() -> TestResult {
         bundle("__tansy.listen({event(e){console.log(e.kind);},fatal(){}});console.log('held');"),
         None,
         Box::new(|_| {}),
+        None,
     );
     (first.ready)(
         native.root(),

@@ -8,17 +8,24 @@
 //! `recv_timeout` for the monitor's next deadline. No GPUI or JS thread ever waits for it,
 //! except the quit path, which waits for the verdict a clean quit gives to be written.
 //!
+//! When the judge rejects the trial, it replaces the trial's session in the window with the
+//! package the store would launch next, once: the trial's stop notice is held until then,
+//! so the window never says that the app stopped when a replacement follows.
+//!
 //! On a launch that is not a trial, a second kind of thread, the check, owns the store
 //! instead: it installs the update source's newest package once and hands the store back.
 //! A trial and a check never share a launch, so the store has one owner at a time. Nothing
 //! waits for the check, the quit path included: a process that exits mid-install leaves
 //! a staging directory, which the next open of the store removes.
 use crate::{
-    Error, Observation, Observer, Outcome, Report, SessionNumber, args::UpdateSettings,
-    sessions::Bundle,
+    Error, Loader, Observation, Observer, Outcome, Report, SessionNumber,
+    args::UpdateSettings,
+    notice::HeldNotice,
+    sessions::{Bundle, Replaceable},
 };
 use std::{
     fmt,
+    num::NonZeroU64,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -32,6 +39,9 @@ use tansy_updates::{
     DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role, SourceCheck,
     SourceError, Store, StoreError, TrialError, TrialMonitor, Trust, Verdict,
 };
+
+/// The session that replaces a rejected trial's, which is always the first.
+const FALLBACK: SessionNumber = SessionNumber::new(NonZeroU64::MIN.saturating_add(1));
 
 // A package that verifies is never one `read_bundle` refuses for its size.
 const _: () = assert!(tansy_updates::MAX_BUNDLE_BYTES == crate::MAX_BUNDLE_BYTES);
@@ -102,6 +112,40 @@ pub enum Update {
     /// No thread could be started to check the update source; nothing is installed this
     /// launch.
     NotChecked(std::io::Error),
+    /// The rejected trial's session is being replaced in the window by `running`'s.
+    Replaced {
+        /// The trial's sequence.
+        rejected: u64,
+        /// Why it was rejected.
+        reason: RejectReason,
+        /// What replaces it: the current, previous or embedded package.
+        running: Running,
+    },
+    /// `candidate` cannot replace the rejected trial's session; the next one is tried.
+    CannotReplace {
+        /// The package that cannot.
+        candidate: Running,
+        /// Why.
+        error: Unusable,
+    },
+    /// Nothing can replace the rejected trial's session: it stays in the window, as a
+    /// rejection left it before.
+    NotReplaced {
+        /// The trial's sequence.
+        rejected: u64,
+        /// Why it was rejected.
+        reason: RejectReason,
+    },
+}
+
+/// Why a package cannot replace a rejected trial's session.
+#[derive(Debug)]
+pub enum Unusable {
+    /// The stored package may not run, or its launch check failed.
+    Dropped(DropReason),
+    /// The package's bundle cannot be read as a classic script, or the embedded package
+    /// failed its launch check.
+    Unreadable(Error),
 }
 
 /// Which package a launch runs, by its signed sequence.
@@ -129,6 +173,47 @@ pub enum Running {
     },
 }
 
+impl Running {
+    /// The package as a report names it.
+    fn name(self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Embedded { sequence } => write!(formatter, "the embedded package {sequence}"),
+            Self::Trial { sequence } | Self::Current { sequence } => {
+                write!(formatter, "package {sequence}")
+            }
+            Self::Previous { sequence } => write!(formatter, "the previous package {sequence}"),
+        }
+    }
+}
+
+impl fmt::Display for Running {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Trial { sequence } => write!(formatter, "trying package {sequence}"),
+            Self::Embedded { .. } | Self::Current { .. } | Self::Previous { .. } => {
+                formatter.write_str("running ")?;
+                self.name(formatter)
+            }
+        }
+    }
+}
+
+impl fmt::Display for Unusable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Dropped(reason) => drop_reason(reason, formatter),
+            Self::Unreadable(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+fn reject_reason(reason: RejectReason) -> &'static str {
+    match reason {
+        RejectReason::Stopped => "it stopped",
+        RejectReason::NoFirstCommit => "no first commit in time",
+    }
+}
+
 impl fmt::Display for Update {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -137,18 +222,7 @@ impl fmt::Display for Update {
                 "the update store is unavailable, so the embedded package runs: {error}"
             ),
             Self::Launch(event) => launch_event(event, formatter),
-            Self::Running(Running::Embedded { sequence }) => {
-                write!(formatter, "running the embedded package {sequence}")
-            }
-            Self::Running(Running::Trial { sequence }) => {
-                write!(formatter, "trying package {sequence}")
-            }
-            Self::Running(Running::Current { sequence }) => {
-                write!(formatter, "running package {sequence}")
-            }
-            Self::Running(Running::Previous { sequence }) => {
-                write!(formatter, "running the previous package {sequence}")
-            }
+            Self::Running(running) => write!(formatter, "{running}"),
             Self::Unreadable { sequence, error } => write!(
                 formatter,
                 "package {sequence} cannot run, so the embedded package runs: {error}"
@@ -159,15 +233,16 @@ impl fmt::Display for Update {
                 recorded,
             } => {
                 write!(formatter, "package {sequence} ")?;
-                formatter.write_str(match verdict {
-                    Verdict::Commit => "committed",
-                    Verdict::Reject(RejectReason::Stopped) => "rejected: it stopped",
-                    Verdict::Reject(RejectReason::NoFirstCommit) => {
-                        "rejected: no first commit in time"
+                match verdict {
+                    Verdict::Commit => formatter.write_str("committed")?,
+                    Verdict::Reject(reason) => {
+                        write!(formatter, "rejected: {}", reject_reason(*reason))?;
                     }
-                    Verdict::Inconclusive => "not judged: the app quit before its first commit",
-                    Verdict::Pending => "pending",
-                })?;
+                    Verdict::Inconclusive => {
+                        formatter.write_str("not judged: the app quit before its first commit")?;
+                    }
+                    Verdict::Pending => formatter.write_str("pending")?,
+                }
                 match recorded {
                     Ok(()) => Ok(()),
                     Err(error) => write!(formatter, ", but recording it failed: {error}"),
@@ -196,6 +271,24 @@ impl fmt::Display for Update {
             Self::NotChecked(error) => {
                 write!(formatter, "the update source is not checked: {error}")
             }
+            Self::Replaced {
+                rejected,
+                reason,
+                running,
+            } => write!(
+                formatter,
+                "package {rejected} rejected ({}); {running}",
+                reject_reason(*reason)
+            ),
+            Self::CannotReplace { candidate, error } => {
+                candidate.name(formatter)?;
+                write!(formatter, " cannot replace the rejected trial: {error}")
+            }
+            Self::NotReplaced { rejected, reason } => write!(
+                formatter,
+                "package {rejected} rejected ({}); nothing can replace it",
+                reject_reason(*reason)
+            ),
         }
     }
 }
@@ -225,12 +318,7 @@ fn launch_event(event: &LaunchEvent, formatter: &mut fmt::Formatter<'_>) -> fmt:
                 Role::Previous => "previous",
             };
             write!(formatter, "{role} package {sequence} dropped: ")?;
-            match reason {
-                DropReason::NotAboveEmbedded { embedded } => {
-                    write!(formatter, "not above the embedded package {embedded}")
-                }
-                DropReason::Invalid(error) => write!(formatter, "{error}"),
-            }
+            drop_reason(reason, formatter)
         }
         LaunchEvent::WriteFailed { error } => {
             write!(formatter, "the update state could not be written: {error}")
@@ -245,6 +333,15 @@ fn launch_event(event: &LaunchEvent, formatter: &mut fmt::Formatter<'_>) -> fmt:
     }
 }
 
+fn drop_reason(reason: &DropReason, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match reason {
+        DropReason::NotAboveEmbedded { embedded } => {
+            write!(formatter, "not above the embedded package {embedded}")
+        }
+        DropReason::Invalid(error) => write!(formatter, "{error}"),
+    }
+}
+
 /// What a launch with update settings runs, and what ends with the process.
 pub(crate) struct Launched {
     /// The bundle to run, read from the chosen package.
@@ -254,6 +351,8 @@ pub(crate) struct Launched {
     pub(crate) observer: Arc<dyn Observer>,
     /// Run as the process exits.
     pub(crate) ending: Ending,
+    /// For a judged trial: how its session is replaced in the window if it is rejected.
+    pub(crate) replaceable: Option<Replaceable>,
 }
 
 /// Chooses and reads what a launch with `settings` runs. `package` is the embedded update
@@ -320,21 +419,27 @@ pub(crate) fn launch(
     };
     report(Update::Running(running));
     let on_trial = matches!(running, Running::Trial { .. });
-    let (bundle, trial) = match stored.map(|package| (package.sequence(), read(package))) {
-        Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence)),
-        Some((sequence, Err(error))) => {
-            report(Update::Unreadable { sequence, error });
-            if let (true, Some(store)) = (on_trial, &mut store) {
-                let failed = Verdict::Reject(RejectReason::Stopped);
-                record(store, sequence, failed, &*observer);
+    let (bundle, trial) =
+        match stored.map(|package| (package.sequence(), read(package, SessionNumber::FIRST))) {
+            Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence)),
+            Some((sequence, Err(error))) => {
+                report(Update::Unreadable { sequence, error });
+                if let (true, Some(store)) = (on_trial, &mut store) {
+                    let failed = Verdict::Reject(RejectReason::Stopped);
+                    record(store, sequence, failed, &*observer);
+                }
+                (read_embedded(package, &trust, SessionNumber::FIRST)?, None)
             }
-            (read_embedded(package, &trust)?, None)
-        }
-        None => (read_embedded(package, &trust)?, None),
-    };
+            None => (read_embedded(package, &trust, SessionNumber::FIRST)?, None),
+        };
     let ending = match (store, trial, &settings.source) {
         (Some(store), Some(sequence), _) => {
-            return Ok(judged(bundle, store, sequence, observer, clock));
+            let floor = Floor {
+                package: package.to_path_buf(),
+                trust,
+                sequence: embedded,
+            };
+            return Ok(judged(bundle, store, sequence, floor, observer, clock));
         }
         // Never during a trial: an install would collect the running trial's files.
         (Some(store), None, Some(source)) => {
@@ -346,6 +451,7 @@ pub(crate) fn launch(
         bundle,
         observer,
         ending,
+        replaceable: None,
     })
 }
 
@@ -412,17 +518,27 @@ fn check(
     }
 }
 
-/// The bundle of a package checked for launch, from the bytes the check hashed: the file
-/// is not read again, so what runs is what was checked.
-fn read(package: LaunchPackage) -> Result<Bundle, Error> {
+/// The bundle of `session` from a package checked for launch, from the bytes the check
+/// hashed: the file is not read again, so what runs is what was checked.
+fn read(package: LaunchPackage, session: SessionNumber) -> Result<Bundle, Error> {
     let name = package.bundle_path();
     let assets = package.assets_dir();
-    Bundle::from_bytes(&name, package.into_bundle(), assets)
+    Bundle::from_bytes(session, &name, package.into_bundle(), assets)
 }
 
-/// Checks the embedded package for launch, then makes its bundle.
-fn read_embedded(package: &Path, trust: &Trust) -> Result<Bundle, Error> {
-    read(LaunchPackage::open_for_launch(package, trust).map_err(Error::Embedded)?)
+/// Checks the embedded package for launch, then makes the bundle of `session`.
+fn read_embedded(package: &Path, trust: &Trust, session: SessionNumber) -> Result<Bundle, Error> {
+    read(
+        LaunchPackage::open_for_launch(package, trust).map_err(Error::Embedded)?,
+        session,
+    )
+}
+
+/// The embedded package, which runs when no stored one can.
+struct Floor {
+    package: PathBuf,
+    trust: Trust,
+    sequence: u64,
 }
 
 /// A trial launch whose judge runs on a thread of its own, or, when none can be started,
@@ -431,29 +547,46 @@ fn judged(
     bundle: Bundle,
     store: Store,
     sequence: u64,
+    floor: Floor,
     observer: Arc<dyn Observer>,
     clock: Clock,
 ) -> Launched {
     let (signals, received) = mpsc::channel();
     let judging = observer.clone();
     let judge_clock = clock.clone();
+    let (loader, requests) = Loader::pair();
+    let notice = HeldNotice::new();
+    let fallback = Fallback {
+        loader,
+        notice: notice.clone(),
+        floor,
+    };
     // The store moves to the thread only once it has started.
     let (handover, store_slot) = mpsc::sync_channel::<Store>(1);
     let started = std::thread::Builder::new()
         .name("tansy-trial".into())
         .spawn(move || {
             if let Ok(store) = store_slot.recv() {
-                judge(store, sequence, &received, &judge_clock, &*judging);
+                judge(
+                    store,
+                    sequence,
+                    fallback,
+                    &received,
+                    &judge_clock,
+                    &*judging,
+                );
             }
         });
     let thread = match started {
         Ok(thread) => thread,
         Err(error) => {
             observer.observe(Observation::Update(Update::NotJudged { sequence, error }));
+            // Nothing can replace the trial: its session announces its stops itself.
             return Launched {
                 bundle,
                 observer,
                 ending: Ending::Hold(Some(store)),
+                replaceable: None,
             };
         }
     };
@@ -474,6 +607,7 @@ fn judged(
             thread: Some(thread),
             clock,
         }),
+        replaceable: Some(Replaceable { requests, notice }),
     }
 }
 
@@ -490,10 +624,36 @@ enum Signal {
     Abandon,
 }
 
-/// Judges the trial `sequence` until the app quits, and records its verdict once.
+/// Judges the trial `sequence` until the app quits, records its verdict once, and then
+/// either replaces the trial's session with `fallback` or releases its stop notice.
 fn judge(
     mut store: Store,
     sequence: u64,
+    fallback: Fallback,
+    signals: &mpsc::Receiver<Signal>,
+    clock: &Clock,
+    observer: &dyn Observer,
+) {
+    let mut fallback = Some(fallback);
+    judging(
+        &mut store,
+        sequence,
+        &mut fallback,
+        signals,
+        clock,
+        observer,
+    );
+    // Ended without a verdict: the app is quitting or the process is going, and the
+    // notice a stop owed is shown if the window still takes it, without waiting for it.
+    if let Some(fallback) = fallback {
+        let _ = fallback.notice.release_now();
+    }
+}
+
+fn judging(
+    store: &mut Store,
+    sequence: u64,
+    fallback: &mut Option<Fallback>,
     signals: &mpsc::Receiver<Signal>,
     clock: &Clock,
     observer: &dyn Observer,
@@ -522,11 +682,110 @@ fn judge(
         };
         if !recorded && verdict != Verdict::Pending {
             recorded = true;
-            record(&mut store, sequence, verdict, observer);
+            record(store, sequence, verdict, observer);
+            if let Some(fallback) = fallback.take() {
+                match verdict {
+                    Verdict::Reject(reason) => fallback.replace(store, sequence, reason, observer),
+                    // A committed trial is an ordinary app: a later stop shows its notice.
+                    Verdict::Commit | Verdict::Inconclusive | Verdict::Pending => {
+                        fallback.release();
+                    }
+                }
+            }
         }
         if last {
             return;
         }
+    }
+}
+
+/// How the judge replaces a rejected trial's session in the window, once.
+struct Fallback {
+    loader: Loader,
+    /// The trial session's stop notice, held until the judge decides.
+    notice: Arc<HeldNotice>,
+    floor: Floor,
+}
+
+impl Fallback {
+    /// Requests the session of what the store would launch next instead of the rejected
+    /// trial `rejected`: `current`, `previous` or the embedded package, the first that
+    /// passes the launch check. The trial's notice stays held when the request is made;
+    /// otherwise it is shown.
+    fn replace(self, store: &Store, rejected: u64, reason: RejectReason, observer: &dyn Observer) {
+        let report = |update| observer.observe(Observation::Update(update));
+        let Some((running, bundle)) = self.next(store, observer) else {
+            // Shown before it is reported, so whoever sees the report finds it queued.
+            self.release();
+            report(Update::NotReplaced { rejected, reason });
+            return;
+        };
+        match self.loader.request(bundle) {
+            Ok(_) => report(Update::Replaced {
+                rejected,
+                reason,
+                running,
+            }),
+            // The window is closing: there is nothing to replace.
+            Err(_) => self.release(),
+        }
+    }
+
+    /// The first package after the trial that passes the launch check, and its bundle.
+    /// What fails is reported, not written: the next launch's choice drops it.
+    fn next(&self, store: &Store, observer: &dyn Observer) -> Option<(Running, Bundle)> {
+        let report = |update| observer.observe(Observation::Update(update));
+        let floor = &self.floor;
+        // Never the trial, whether or not its rejection was recorded.
+        let stored = store.state().map_or([None, None], |state| {
+            [
+                state
+                    .current
+                    .map(|sequence| (Running::Current { sequence }, sequence)),
+                state
+                    .previous
+                    .map(|sequence| (Running::Previous { sequence }, sequence)),
+            ]
+        });
+        for (candidate, sequence) in stored.into_iter().flatten() {
+            let checked = if sequence <= floor.sequence {
+                Err(DropReason::NotAboveEmbedded {
+                    embedded: floor.sequence,
+                })
+            } else {
+                store
+                    .package_for_launch(sequence, &floor.trust)
+                    .map_err(DropReason::Invalid)
+            };
+            match checked
+                .map_err(Unusable::Dropped)
+                .and_then(|package| read(package, FALLBACK).map_err(Unusable::Unreadable))
+            {
+                Ok(bundle) => return Some((candidate, bundle)),
+                Err(error) => report(Update::CannotReplace { candidate, error }),
+            }
+        }
+        let candidate = Running::Embedded {
+            sequence: floor.sequence,
+        };
+        match read_embedded(&floor.package, &floor.trust, FALLBACK) {
+            Ok(bundle) => Some((candidate, bundle)),
+            Err(error) => {
+                report(Update::CannotReplace {
+                    candidate,
+                    error: Unusable::Unreadable(error),
+                });
+                None
+            }
+        }
+    }
+
+    /// Shows the notice the trial's stop owed, and lets its later stops show theirs. The
+    /// judge may wait for queue space; the main thread drains it, and the quit path closes
+    /// it before it waits for the judge.
+    fn release(self) {
+        // A closed window shows nothing more.
+        let _ = self.notice.release_waiting();
     }
 }
 

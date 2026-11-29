@@ -1,6 +1,7 @@
 //! Main-thread application lifecycle and bounded, engine-independent runner wiring.
 mod args;
 mod dev;
+mod notice;
 mod observer;
 mod session;
 mod sessions;
@@ -19,7 +20,7 @@ use sessions::{Bundle, Wiring, exit_process};
 pub use sessions::{Config, Host, Load, LoadError, Loader, host};
 use std::{io::Read, sync::Arc, time::Instant};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-pub use updates::{Running, Update};
+pub use updates::{Running, Unusable, Update};
 
 /// Maximum UTF-8 bundle size (32 MiB), checked again while reading growing files.
 pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
@@ -166,13 +167,23 @@ fn bundle_name(executable: &std::path::Path) -> Option<&str> {
 /// absent timestamps are acquired only on the enabled path.
 pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
     let observer: Arc<dyn Observer> = Arc::new(Terminal);
-    let (bundle, observer, ending) = match arguments.updates.take() {
-        None => (Bundle::beside_assets(&arguments.bundle)?, observer, None),
+    let (bundle, observer, ending, replaceable) = match arguments.updates.take() {
+        None => (
+            Bundle::beside_assets(&arguments.bundle)?,
+            observer,
+            None,
+            None,
+        ),
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         Some(settings) => {
             let launched =
                 updates::launch(&arguments.bundle, &settings, observer, updates::monotonic())?;
-            (launched.bundle, launched.observer, Some(launched.ending))
+            (
+                launched.bundle,
+                launched.observer,
+                Some(launched.ending),
+                launched.replaceable,
+            )
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         Some(_) => return Err(Error::UpdatesUnsupported),
@@ -194,7 +205,14 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
             exit_process(outcome);
         }),
     };
-    let wiring = Wiring::single(settings, arguments.window, bundle, measurement, exit);
+    let wiring = Wiring::single(
+        settings,
+        arguments.window,
+        bundle,
+        measurement,
+        exit,
+        replaceable,
+    );
     Ok(wiring.run())
 }
 

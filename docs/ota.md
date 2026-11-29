@@ -564,17 +564,53 @@ main thread nor the JS thread waits for it. Its first verdict is recorded once:
 | Verdict                                    | Store call           | The app                          |
 | ------------------------------------------ | -------------------- | -------------------------------- |
 | Commit (settled, or a clean quit after it) | `commit_trial`       | runs on                          |
-| Reject (a stop)                            | `reject_trial`       | shows the stop notice, exits 1   |
-| Reject (no first commit by the deadline)   | `reject_trial`       | runs on until it quits           |
+| Reject (a stop)                            | `reject_trial`       | is replaced in the window        |
+| Reject (no first commit by the deadline)   | `reject_trial`       | is replaced in the window        |
 | Inconclusive (a clean quit before it)      | `inconclusive_trial` | quits; the launch does not count |
 
-A rejected trial is rolled back at the next launch, which runs `current`, `previous` or the
-embedded package; replacing the stopped session in the window is not built. A clean quit is
-the quit path with a successful outcome: its verdict is written before the process exits.
-A failed outcome (a stop, a window error) or a process that dies records nothing, so the
-launch stays counted, and `MAX_TRIAL_LAUNCHES` such launches reject the trial. A store error
-while recording is reported and the app goes on. The exit status is the session's, as
-without updates: a trial that stops still exits 1.
+A clean quit is the quit path with a successful outcome: its verdict is written before the
+process exits. A failed outcome (a stop, a window error) or a process that dies records
+nothing, so the launch stays counted, and `MAX_TRIAL_LAUNCHES` such launches reject the
+trial. A store error while recording is reported and the app goes on.
+
+### Replacing a rejected trial in the window
+
+Once a rejection is recorded (or failed to record), the judge replaces the trial's session
+in the same window with what the store would launch next: `current`, then `previous`, then
+the embedded package, never the trial. Each runs only if its sequence is above the embedded
+package's and it passes the launch check again (`Store::package_for_launch`, or
+`LaunchPackage::open_for_launch` for the embedded package), and the bytes that check hashed
+are what runs. One that fails is reported, `[update] package 4 cannot replace the rejected
+trial: …`, and the next is tried; nothing is written, and the next launch's choice drops it.
+The judge then asks for the session through the same replacement `tansy dev` uses, from its
+own thread, and reports `[update] package 5 rejected (it stopped); running package 4` (or
+`running the previous package 3`, `running the embedded package 1`). Neither the main thread
+nor the JS thread waits for it. The window shows the trial's last frame, inert, until the
+new session's first commit, as any replacement does. The trial's files stay until the store
+closes, so nothing it still draws breaks before then.
+
+What the user sees:
+
+- **No stop notice for a stop a replacement covers.** The trial session's notice is held
+  from its start until the judge decides. When a replacement is asked for, the notice is
+  never shown. When nothing can replace the trial (every candidate fails, reported as
+  `[update] package 5 rejected (it stopped); nothing can replace it`), the window is
+  closing, or the window refuses the new session (reported as a refused session after the
+  `running package 4` line), the notice is shown as without updates. A trial rejected for
+  no first commit has not stopped: when nothing replaces it, it runs on.
+- **At most one replacement per process.** Only the trial is judged, once. If the
+  replacement also stops, its window shows the stop notice, and nothing replaces it; its
+  stop is an ordinary app's and records nothing. A committed trial that stops later shows
+  the notice too, as does a launch of `current`, `previous` or the embedded package: none
+  of them is judged.
+- **The exit status is that of the session the window shows**, as without updates: a
+  replacement that runs and quits cleanly exits 0, one that stops exits 1, and a trial that
+  stops with nothing to replace it still exits 1. The rejection is in the `[update]` lines
+  either way. A clean quit after a replacement records nothing more: the verdict is already
+  written.
+
+The next launch runs what the replacement ran, since the state no longer names the trial;
+if recording the rejection failed, it tries the trial again, as before.
 
 ### Installing from the update source
 
@@ -602,7 +638,8 @@ staging directory is removed when the store next opens).
 
 Everything a launch does is reported on standard error, one `[update]` line each: what runs
 (`running package 5`, `trying package 6`, `running the embedded package 1`), every
-`LaunchEvent`, an unavailable store, an unreadable package, every verdict and the check of
+`LaunchEvent`, an unavailable store, an unreadable package, every verdict, each replacement
+of a rejected trial and the check of
 the update source. An observer
 sees them as `Observation::Update`. `tansy dev` never sees one, so its line protocol is
 unchanged.
