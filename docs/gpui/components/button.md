@@ -129,5 +129,20 @@ AppKit's disabled ones:
   An app child that relied on being a flex item of the row itself (`flexGrow`, a
   percentage width, or a row `justifyContent` that spaces the label) now lays out inside
   that View.
+- **Long labels:** a Text's min-content width is its unwrapped line (as GPUI's text
+  element measures it), and a flex item's automatic minimum width is its min-content
+  width, so in a row a Text wraps only where neither it nor a View between it and the
+  row keeps that floor. The label View sets `minWidth: 0` (look-3), so an app's label
+  Text with `style={{ minWidth: 0 }}` wraps inside a narrow row, as it does in any row;
+  before, the View kept the line's width and the label ran past the row and the window
+  edge whatever the Text declared. A plain `<Text>` label still keeps its own floor and
+  runs past the row. RadioGroup's label is the group's own Text, directly in the row, and
+  carries `minWidth: 0` before `labelStyle`, so long item labels wrap in a vertical
+  group. The faces (the Checkbox box, the Switch track and the radio circle) declare
+  `flexShrink: 0`: before look-3 a long label took their width (in the headless test a
+  16 pt box with no content shrank to 0 beside an overflowing label, and to 9 pt beside a
+  wrapping one; on screen desk-3's long label started at 80 px against 85 px beside a
+  short one). tansy-gpui
+  `tests/toggle_label.rs` pins each case.
 
 Stage IDs: BUTTON, ENTER-REPEAT, DARK-3

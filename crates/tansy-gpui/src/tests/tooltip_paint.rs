@@ -2,7 +2,7 @@
 //! drawn after everything else in the frame, records no hit region and is shaped once per showing.
 use super::{Key, MAX_ROWS, Palette, Shaped, drawn_copy, layout_box};
 use crate::application::Surface;
-use crate::tests::{OpenActive, fixtures::append, id};
+use crate::tests::{OpenActive, fixtures::append, id, support::contrast};
 use gpui::{
     Bounds, Hsla, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext,
     WindowAppearance, point, px, size,
@@ -725,13 +725,16 @@ fn the_palette_follows_the_window_appearance_and_light_takes_the_appkit_fill() {
     assert_eq!(Palette::of(WindowAppearance::VibrantLight), Palette::Light);
     assert_eq!(Palette::of(WindowAppearance::Dark), Palette::Dark);
     assert_eq!(Palette::of(WindowAppearance::VibrantDark), Palette::Dark);
-    // Light: AppKit's NSToolTip fill as desk-1 measured it on screen (233) and its 191
-    // rim; the ink is `toolTipTextColor` under aqua (look-2's probe), the Light label ink.
+    // Light: AppKit's NSToolTip fill as desk-1 measured it on screen (233), its 191 rim
+    // and the flat 70 its glyph stems reach on that fill (desk-3), about 7.8:1.
     let light = Palette::Light.colors();
     assert_eq!(levels(light.background), bits([233.0, 233.0, 233.0, 255.0]));
     assert_eq!(levels(light.border), bits([191.0, 191.0, 191.0, 255.0]));
-    assert_eq!(levels(light.text), bits([0.0, 0.0, 0.0, 216.0]));
-    assert_eq!(light.text, crate::selection_colors::TextInks::LIGHT.label);
+    assert_eq!(levels(light.text), bits([70.0, 70.0, 70.0, 255.0]));
+    let ratio = contrast(light.text, light.background);
+    // WCAG AA for body text.
+    assert!(ratio >= 4.5, "Light: {ratio}");
+    assert!((7.7..7.9).contains(&ratio), "Light: {ratio}");
     // Dark: the `.toolTip` material over the Dark window colour, the Dark separator and
     // the Dark label ink.
     let dark = Palette::Dark.colors();
@@ -739,6 +742,8 @@ fn the_palette_follows_the_window_appearance_and_light_takes_the_appkit_fill() {
     assert_eq!(levels(dark.border), bits([255.0, 255.0, 255.0, 25.0]));
     assert_eq!(levels(dark.text), bits([255.0, 255.0, 255.0, 216.0]));
     assert_eq!(dark.text, crate::selection_colors::TextInks::DARK.label);
+    let ratio = contrast(dark.text, dark.background);
+    assert!(ratio >= 4.5, "Dark: {ratio}");
 }
 
 /// Records `appearance` on the renderer as the appearance lane would, without the

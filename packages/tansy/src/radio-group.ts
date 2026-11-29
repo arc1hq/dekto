@@ -107,9 +107,11 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
 // over the Dark face.
 const styles = StyleSheet.create({
   group: { gap: 8 },
+  // Never shrinks, so a long label wraps or overflows beside the whole circle.
   circle: {
     width: 16,
     height: 16,
+    flexShrink: 0,
     borderWidth: 1,
     borderRadius: 8,
     alignItems: "center",
@@ -118,6 +120,8 @@ const styles = StyleSheet.create({
   },
   darkCircle: { backgroundColor: AppKitColor.TOGGLE_OFF_DARK },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  // No min-content floor, so a long label wraps inside a narrow group.
+  label: { minWidth: 0 },
 });
 
 /** Uses native Pressable activation and focus; selection always comes from value. */
@@ -199,7 +203,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
             Text,
             {
               accessibilityElementsHidden: true,
-              style: [props.labelStyle, !enabled && fadedLabel],
+              style: [styles.label, props.labelStyle, !enabled && fadedLabel],
             },
             item.label,
           ),

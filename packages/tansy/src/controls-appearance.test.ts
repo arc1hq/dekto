@@ -343,8 +343,15 @@ test.each([
 );
 
 // The label View lays the app's children out as the row did (row, centred, gap 8), and
-// disabling changes only its opacity, so the label neither moves nor remounts.
-const LABEL = { direction: "row", align: "center", gap: 8 };
+// disabling changes only its opacity, so the label neither moves nor remounts. It keeps
+// no min-content floor, so an app Text with `minWidth: 0` wraps inside a narrow row
+// (tansy-gpui `toggle_label`); with a floor the View could not shrink below the line.
+const LABEL = {
+  direction: "row",
+  align: "center",
+  gap: 8,
+  min_width: { points: 0 },
+};
 
 test("a toggle's app label sits in one row View that only fades when disabled", () => {
   const runtime = realm("light");
@@ -370,6 +377,45 @@ test("a toggle's app label sits in one row View that only fades when disabled", 
     expect(text).toEqual(enabled[index]?.text);
     expect(style).toEqual({ ...LABEL, opacity: 0.2917 });
   });
+});
+
+// RadioGroup's label is its own Text, directly in the row, so it carries no min-content
+// floor and a long label wraps inside a narrow group (tansy-gpui `toggle_label`); an
+// app's labelStyle still wins.
+test("a RadioGroup label keeps no min-content floor unless labelStyle sets one", () => {
+  const labelsOf = (radio: Record<string, unknown>) => {
+    const runtime = realm("light");
+    runtime.panel({ radio });
+    expect(runtime.errors).toEqual([]);
+    const styles = currentStyles(runtime.batches);
+    const tree = childrenOf(runtime.batches);
+    const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+    const items = tree.get(rows[6] ?? -1) ?? [];
+    expect(items).toHaveLength(2);
+    return items.map((item) => styles.get(tree.get(item)?.[1] ?? -1));
+  };
+  for (const style of labelsOf({}))
+    expect(style).toEqual({ min_width: { points: 0 } });
+  for (const style of labelsOf({ labelStyle: { minWidth: 40, fontSize: 15 } }))
+    expect(style).toEqual({ min_width: { points: 40 }, font_size: 15 });
+});
+
+// A face (Checkbox box, Switch track, radio circle) never shrinks: a long label that
+// overflows or wraps would otherwise take its width (tansy-gpui `toggle_label`).
+test("a toggle's face never shrinks beside a long label", () => {
+  const runtime = realm("light");
+  runtime.panel();
+  expect(runtime.errors).toEqual([]);
+  const styles = currentStyles(runtime.batches);
+  const tree = childrenOf(runtime.batches);
+  const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+  const radios = tree.get(rows[6] ?? -1) ?? [];
+  const toggles = [...rows.slice(0, 5), ...radios];
+  expect(toggles).toHaveLength(7);
+  for (const row of toggles) {
+    const face = tree.get(row)?.[0] ?? -1;
+    expect(styles.get(face)?.shrink).toBe(0);
+  }
 });
 
 test("a toggle with no label has no label View", () => {

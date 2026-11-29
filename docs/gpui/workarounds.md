@@ -453,7 +453,12 @@ gaps in what Tansy publishes (`retained::a11y::describe` publishes busy, selecte
 expanded and toggled):
 
 - A checkbox maps to `toggled != False`, so mixed reads true
-  (accesskit_macos-0.26.3/src/node.rs:325).
+  (accesskit_macos-0.26.3/src/node.rs:325): an AX client reads AXValue 1 where AppKit's mixed NSButton
+  reads 2 (desk-3, on screen). Tansy publishes `Toggled::Mixed` (`a11y::semantics_tests`). Publishing a
+  numeric value of 2 without `toggled` would make the adapter return 2 (node.rs:335), but its value-change
+  event for a number is queued after the others (event.rs:268), and accesskit_consumer-0.38.0 visits
+  updated nodes in `HashSet` order (tree.rs:65, tree.rs:653). A select-all box that turns mixed when its
+  focused child toggles could then be announced in place of the child, so Tansy does not do it.
 - A Tab without a selection reads false (accesskit_macos-0.26.3/src/node.rs:330).
 - 0.26.3 has no expanded or busy accessor.
 - The adapter raises focus, value, title, selection, destroyed and announcement

@@ -364,6 +364,12 @@ semantics without inventing offsets for the generated ellipsis.
 JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
 `<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.
 
+A Text's min-content width is its unwrapped line, as GPUI's text element measures it, and a flex item's
+automatic minimum width is its min-content width. So a Text in a row wraps only when it, and every View
+between it and the row, declares `minWidth: 0`. Checkbox and Switch put the app's label in a View that
+declares it, and RadioGroup's own label Text declares it before `labelStyle`. An app's label Text still
+needs `style={{ minWidth: 0 }}` to wrap inside a narrow Checkbox or Switch row (look-3).
+
 ### Window drag regions
 
 - View accepts optional `window_drag: true` (v43); false, null and other types fail decode.

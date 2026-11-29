@@ -579,3 +579,36 @@ pub(crate) fn receive_commands(
     };
     cx.spawn(async move |cx| commands.run(cx).await)
 }
+
+/// The WCAG 2 contrast ratio of `text` composited over the opaque `fill`, against `fill`.
+pub(crate) fn contrast(text: Hsla, fill: Hsla) -> f32 {
+    let fill_rgba = gpui::Rgba::from(fill);
+    debug_assert!((fill_rgba.a - 1.0).abs() < f32::EPSILON, "an opaque fill");
+    let ink = luminance(over(text, fill));
+    let ground = luminance(fill_rgba);
+    (ink.max(ground) + 0.05) / (ink.min(ground) + 0.05)
+}
+
+/// The relative luminance of an sRGB colour, by WCAG 2's formula.
+fn luminance(color: gpui::Rgba) -> f32 {
+    let linear = |channel: f32| {
+        if channel <= 0.039_28 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// `top` over the opaque `bottom`.
+fn over(top: Hsla, bottom: Hsla) -> gpui::Rgba {
+    let (top, bottom) = (gpui::Rgba::from(top), gpui::Rgba::from(bottom));
+    let mix = |above: f32, below: f32| above * top.a + below * (1.0 - top.a);
+    gpui::Rgba {
+        r: mix(top.r, bottom.r),
+        g: mix(top.g, bottom.g),
+        b: mix(top.b, bottom.b),
+        a: 1.0,
+    }
+}

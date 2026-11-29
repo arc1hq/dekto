@@ -1,7 +1,11 @@
 //! An app that stopped because of an error says so over its last frame
 //! (`crate::stopped`): drawn above the frame, in the window palette's inks, readable in
 //! Light and Dark, following an appearance change.
-use super::{fixtures::*, support::TestWindow, *};
+use super::{
+    fixtures::*,
+    support::{TestWindow, contrast},
+    *,
+};
 use crate::selection_colors::{SelectionColors, TestReader, TextInks};
 use crate::stopped::{NOTICE, NoticeInks};
 use gpui::{Hsla, WindowAppearance};
@@ -94,30 +98,6 @@ fn a_stopped_app_s_window_draws_the_notice_over_its_last_frame() -> TestResult {
     Ok(())
 }
 
-/// The relative luminance of an sRGB colour, by WCAG 2's formula.
-fn luminance(color: gpui::Rgba) -> f32 {
-    let linear = |channel: f32| {
-        if channel <= 0.039_28 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-}
-
-/// `top` over the opaque `bottom`.
-fn over(top: Hsla, bottom: Hsla) -> gpui::Rgba {
-    let (top, bottom) = (gpui::Rgba::from(top), gpui::Rgba::from(bottom));
-    let mix = |above: f32, below: f32| above * top.a + below * (1.0 - top.a);
-    gpui::Rgba {
-        r: mix(top.r, bottom.r),
-        g: mix(top.g, bottom.g),
-        b: mix(top.b, bottom.b),
-        a: 1.0,
-    }
-}
-
 #[test]
 fn the_notice_is_the_label_ink_on_the_window_background_and_readable_in_light_and_dark() {
     for (appearance, label) in [
@@ -130,11 +110,9 @@ fn the_notice_is_the_label_ink_on_the_window_background_and_readable_in_light_an
         assert_eq!(inks.panel, colors.window_background, "{appearance:?}");
         assert_eq!(inks.wash, colors.sheet_backdrop, "{appearance:?}");
         assert!((inks.panel.a - 1.0).abs() < f32::EPSILON, "an opaque panel");
-        let text = luminance(over(inks.text, inks.panel));
-        let panel = luminance(gpui::Rgba::from(inks.panel));
-        let contrast = (text.max(panel) + 0.05) / (text.min(panel) + 0.05);
+        let ratio = contrast(inks.text, inks.panel);
         // WCAG AA for body text.
-        assert!(contrast >= 4.5, "{appearance:?}: {contrast}");
+        assert!(ratio >= 4.5, "{appearance:?}: {ratio}");
     }
 }
 

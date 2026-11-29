@@ -140,12 +140,15 @@ const styles = StyleSheet.create({
     cursor: "pointer",
   },
   disabled: { cursor: "default" },
-  // The app's label: laid out as it would be in the row, and faded when disabled.
-  label: { flexDirection: "row", alignItems: "center", gap: 8 },
+  // The app's label: laid out as it would be in the row, and faded when disabled. No
+  // min-content floor, so an app Text with `minWidth: 0` wraps inside a narrow row.
+  label: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   faded: { opacity: AppKitOpacity.DISABLED },
+  // Faces never shrink, so a long label wraps or overflows beside the whole face.
   box: {
     width: 16,
     height: 16,
+    flexShrink: 0,
     borderWidth: 1,
     borderColor: "#8c9096",
     borderRadius: 3,
@@ -162,6 +165,7 @@ const styles = StyleSheet.create({
   track: {
     width: 40,
     height: 24,
+    flexShrink: 0,
     borderRadius: 12,
     padding: 2,
     transitionDuration: 150,
