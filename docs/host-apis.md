@@ -179,9 +179,10 @@ asked for in this process (whatever came of it), or the runner has no update set
   `trial: false`; the next launch runs it.
 - When it throws or never commits within 30 s it is rejected, and what ran before (or the
   package before that) replaces it in the window, without a "stopped" notice.
-- When it cannot be tried at all (its files changed on disk, say) nothing changes: this
-  session goes on, the reason is an `[update]` line, and the app cannot ask again until the
-  next launch.
+- When it cannot be tried at all (its files changed on disk, say), or the window cannot
+  start its session, nothing changes: this session goes on, its status still names the
+  package as `pending`, the reason is an `[update]` line, and the app cannot ask again until
+  the next launch.
 
 ## Clipboard
 

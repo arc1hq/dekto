@@ -7,13 +7,15 @@
 //! counts the trial's launch, opens the package with the launch check, asks for its session
 //! through the window's replacement machinery (and only then reports `trying package N`),
 //! and then judges it as the judge of a trial
-//! launch does, falling back in the window when it is rejected. One apply per process, so
-//! the store has one owner at a time: the launch, the check, or the apply thread.
+//! launch does, falling back in the window when it is rejected. A session the window
+//! refuses never ran: nothing is judged, and the launch counted for it is written back.
+//! One apply per process, so the store has one owner at a time: the launch, the check, or
+//! the apply thread.
 use super::{
-    Arc, Bundle, Check, Clock, Ending, Fallback, Floor, HeldNotice, Judge, Launched, Loader,
-    NonZeroU64, Observation, Observer, Outcome, RejectReason, Replaceable, Running, SessionNumber,
-    Signal, Status, Store, Unapplied, Update, UpdateCheck, UpdateSource, Verdict, Watched,
-    Watching, checked, judge, mpsc, read, record,
+    Arc, Bundle, Check, Clock, Ending, Fallback, Floor, HeldNotice, Judge, Judged, Launched,
+    Loader, NonZeroU64, Observation, Observer, Outcome, RejectReason, Replaceable, Running,
+    SessionNumber, Signal, Status, Store, Unapplied, Update, UpdateCheck, UpdateSource, Verdict,
+    Watched, Watching, checked, judge, mpsc, read, record,
 };
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
@@ -229,8 +231,8 @@ struct Request {
 
 /// Applies the pending package `request.sequence` with `keep`'s store, on the apply
 /// thread: tries it as a launch would, asks for its session in the window, and judges it
-/// until the app quits. When it cannot be tried, the running session goes on, and the
-/// thread keeps the store until the process ends.
+/// until the app quits. When it cannot be tried, or the window refuses its session, the
+/// running session goes on, and the thread keeps the store until the process ends.
 fn apply(keep: Keep, request: Request, signals: &mpsc::Receiver<Signal>) {
     let observer = &*request.observer;
     let sequence = request.sequence;
@@ -299,7 +301,27 @@ fn apply(keep: Keep, request: Request, signals: &mpsc::Receiver<Signal>) {
     if fallback.loader.request(bundle).is_ok() {
         observer.observe(Observation::Update(Update::Running(running)));
     }
-    judge(store, sequence, fallback, signals, &request.clock, observer);
+    let judged = judge(
+        &mut store,
+        sequence,
+        fallback,
+        signals,
+        &request.clock,
+        observer,
+    );
+    if judged == Judged::Refused {
+        // The trial never ran, so the launch counted for it is written back, as for a
+        // launch that showed nothing, and reported once written.
+        let (uncounted, collect_failed) = match store.inconclusive_trial(sequence) {
+            Ok(concluded) => (Ok(()), concluded.collected.err()),
+            Err(error) => (Err(error), None),
+        };
+        not_applied(Unapplied::Refused(uncounted));
+        if let Some(error) = collect_failed {
+            observer.observe(Observation::Update(Update::CollectFailed(error)));
+        }
+        held_until_the_end(signals);
+    }
 }
 
 /// Keeps the apply thread, and so the store, until the process ends.

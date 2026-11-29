@@ -571,7 +571,9 @@ Otherwise it raises `launches` by one and writes it to storage first (a failure 
 (`Store::package_for_launch`). A package that fails the check after the count is `Invalid`
 and stays counted, as a launch that died would; the next launch's choice drops it. On
 success the package is the one this store runs, kept by every collection until the store
-closes, and is judged like a launched trial.
+closes, and is judged like a launched trial. If its session then never starts (the window
+refuses it), the runner writes the count back with `inconclusive_trial` and judges nothing:
+a launch that never ran showed nothing.
 
 ### Judging a trial
 
@@ -619,6 +621,8 @@ A crash during any of these writes leaves the old state or the new one, like an 
 - Run a `TrialMonitor` only for `Launch::Trial` or a trial `apply_trial` opened, feed it
   the session's signals and one timer at `next_deadline()`, and record its first verdict
   other than `Pending` with the matching transition; the commit on a clean quit runs in the quit callback.
+  An applied trial whose session the window refuses never ran: record no verdict, and write
+  its counted launch back with `inconclusive_trial`.
 - Never install while a trial runs. `install` also refuses while the trial has a launch
   counted, which is the case for the whole run of a trial.
 
@@ -815,6 +819,19 @@ The thread, in order:
    `[update] trying package 5`; a window that is closing takes none, and nothing is
    reported. The window keeps the first session's last frame, inert, until the new
    session's first commit.
+
+   The window may still refuse session 2 when it comes to start it: its display
+   environment is invalid, its transport cannot be built, or the window went away between
+   the request and its turn. The refusal is reported for session 2 as any refused session
+   is, and the first session goes on untouched: it is resumed, nothing replaces it and no
+   notice is shown. Package 5 never ran, so nothing is judged: the thread writes the launch
+   it counted back (`inconclusive_trial`: `launches` − 1, one more write, made by the
+   thread that owns the store), then reports `[update] package 5 is not applied now: the
+   window refused it` (`…, but its launch stays counted: <reason>` if that write fails, as
+   for a launch that died). It keeps the store until the process exits and records nothing
+   more, at a quit or a startup deadline. The first session's status is unchanged, so it
+   still names package 5 as `pending`; the app may not ask again in this process, and the
+   next launch tries package 5 as a trial launched once fewer.
 3. Judges it with a `TrialMonitor` exactly as a launched trial, on the same thread: the
    same signals, the same `SETTLE` and `STARTUP_DEADLINE`, counted from the moment the apply
    began (the time since the launch, less the time at the apply), and the same verdicts
@@ -826,13 +843,17 @@ The thread, in order:
 | Commit                                | `previous` = the old `current`, `current` = 5 | runs on                                       |
 | Reject (a stop, or no first commit)   | the trial ends, never installed again         | replaced by `current`, `previous` or embedded |
 | Inconclusive (a clean quit before it) | `launches` − 1: the apply does not count      | quits                                         |
+| None: the window refused session 2    | `launches` − 1: the apply does not count      | the first session runs on                     |
 
 The fallback follows "Replacing a rejected trial in the window" exactly: what the store
 would launch next, never the trial, each candidate re-checked, the same reports and the same
 notice rules. Quitting during the applied trial is a quit during a trial: a clean quit sends
 the judge its quit and waits only for that verdict's write, and a failed exit or a death
-records nothing, so the launch stays counted. The exit status is that of the session the
-window shows last: the applied trial's, or its fallback's.
+records nothing, so the launch stays counted. A window that closes after the request and
+before it starts session 2 takes that path too: the request is dropped, the quit is a clean
+quit before the first commit, and it is the one write. The exit status is that of the
+session the window shows last: the first session's when session 2 never started, the
+applied trial's, or its fallback's.
 
 ### What the app is told
 
@@ -853,8 +874,8 @@ or replaces anything. An applied trial's session starts with `running: { kind: "
 sequence, trial: true }`, `pending: null` and the launch's `check`. A session replacing a
 rejected trial starts with the status of what it runs, with `trial: false`, `pending: null`
 and the trial session's `check` (`"none"` after a trial launch). The first session's status
-does not change when an apply is refused. Nothing waits for JS to
-take a status. A status with a sequence above 2^53 − 1, which `tansy build` never writes, is
+does not change when an apply is refused, or when the window refuses the applied session.
+Nothing waits for JS to take a status. A status with a sequence above 2^53 − 1, which `tansy build` never writes, is
 not given to JS (reported as `the app is not told its update status: …`): a session then
 keeps the status it has, or starts with that of a runner without update settings.
 

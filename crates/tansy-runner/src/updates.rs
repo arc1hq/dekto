@@ -10,7 +10,8 @@
 //!
 //! When the judge rejects the trial, it replaces the trial's session in the window with the
 //! package the store would launch next, once: the trial's stop notice is held until then,
-//! so the window never says that the app stopped when a replacement follows.
+//! so the window never says that the app stopped when a replacement follows. An applied
+//! trial's session the window refuses never started, and its judge ends without a verdict.
 //!
 //! On a launch that is not a trial, a second kind of thread, the check, owns the store
 //! instead: it installs the update source's newest package once, from a directory or over
@@ -176,6 +177,9 @@ pub enum Unapplied {
     Unreadable(Error),
     /// No thread could be started to apply it.
     NotStarted(std::io::Error),
+    /// The window refused its session, so it never ran: nothing is judged, and the launch
+    /// the apply counted is written back unless this says otherwise.
+    Refused(Result<(), TrialError>),
 }
 
 impl fmt::Display for Unapplied {
@@ -185,6 +189,11 @@ impl fmt::Display for Unapplied {
             Self::Store(error) => write!(formatter, "{error}"),
             Self::Unreadable(error) => write!(formatter, "it cannot run: {error}"),
             Self::NotStarted(error) => write!(formatter, "no thread could apply it: {error}"),
+            Self::Refused(Ok(())) => formatter.write_str("the window refused it"),
+            Self::Refused(Err(error)) => write!(
+                formatter,
+                "the window refused it, but its launch stays counted: {error}"
+            ),
         }
     }
 }
@@ -767,14 +776,19 @@ fn judged(
     let started = std::thread::Builder::new()
         .name("tansy-trial".into())
         .spawn(move || {
-            if let Ok(store) = store_slot.recv() {
-                judge(
-                    store,
+            if let Ok(mut store) = store_slot.recv() {
+                let judged = judge(
+                    &mut store,
                     sequence,
                     fallback,
                     &received,
                     &judge_clock,
                     &*judging,
+                );
+                debug_assert_eq!(
+                    judged,
+                    Judged::Ended,
+                    "a launched trial runs in the first session, which the window never refuses"
                 );
             }
         });
@@ -823,32 +837,40 @@ enum Signal {
     Quit(Duration),
     /// End without a verdict, as a process that died would.
     Abandon,
+    /// The window refused the trial's session: it never started.
+    Refused,
+}
+
+/// How a judge ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Judged {
+    /// The app quit or the process is going.
+    Ended,
+    /// The window refused the trial's session before a verdict, so the trial never ran;
+    /// nothing was recorded, and the store is as the trial's start left it.
+    Refused,
 }
 
 /// Judges the trial `sequence` until the app quits, records its verdict once, and then
-/// either replaces the trial's session with `fallback` or releases its stop notice.
+/// either replaces the trial's session with `fallback` or releases its stop notice. Ends
+/// early, judging nothing, when the window refuses the trial's session before a verdict.
 fn judge(
-    mut store: Store,
+    store: &mut Store,
     sequence: u64,
     fallback: Fallback,
     signals: &mpsc::Receiver<Signal>,
     clock: &Clock,
     observer: &dyn Observer,
-) {
+) -> Judged {
     let mut fallback = Some(fallback);
-    judging(
-        &mut store,
-        sequence,
-        &mut fallback,
-        signals,
-        clock,
-        observer,
-    );
-    // Ended without a verdict: the app is quitting or the process is going, and the
-    // notice a stop owed is shown if the window still takes it, without waiting for it.
+    let judged = judging(store, sequence, &mut fallback, signals, clock, observer);
+    // Ended without a verdict: the app is quitting, the process is going, or the trial's
+    // session never started. The notice a stop owed, if any, is shown if the window still
+    // takes it, without waiting for it.
     if let Some(fallback) = fallback {
         let _ = fallback.notice.release_now();
     }
+    judged
 }
 
 fn judging(
@@ -858,7 +880,7 @@ fn judging(
     signals: &mpsc::Receiver<Signal>,
     clock: &Clock,
     observer: &dyn Observer,
-) {
+) -> Judged {
     let mut monitor = TrialMonitor::new();
     let mut recorded = false;
     loop {
@@ -866,11 +888,11 @@ fn judging(
             Some(deadline) => match signals.recv_timeout(deadline.saturating_sub(clock())) {
                 Ok(signal) => signal,
                 Err(mpsc::RecvTimeoutError::Timeout) => Signal::Tick(clock()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Judged::Ended,
             },
             None => match signals.recv() {
                 Ok(signal) => signal,
-                Err(mpsc::RecvError) => return,
+                Err(mpsc::RecvError) => return Judged::Ended,
             },
         };
         let (verdict, last) = match signal {
@@ -879,7 +901,10 @@ fn judging(
             Signal::Stopped(at) => (monitor.stopped(at), false),
             Signal::Tick(at) => (monitor.tick(at), false),
             Signal::Quit(at) => (monitor.quit(at), true),
-            Signal::Abandon => return,
+            Signal::Abandon => return Judged::Ended,
+            Signal::Refused if !recorded => return Judged::Refused,
+            // Judged first, by a deadline the refusal came after: the verdict stands.
+            Signal::Refused => continue,
         };
         if !recorded && verdict != Verdict::Pending {
             recorded = true;
@@ -900,7 +925,7 @@ fn judging(
             }
         }
         if last {
-            return;
+            return Judged::Ended;
         }
     }
 }
@@ -1070,8 +1095,15 @@ impl Watching {
 
     /// What the trial session's `observation` tells its judge.
     fn signal(&self, watched: &Watched, observation: &Observation) -> Option<Signal> {
-        let Observation::Session { session, report } = observation else {
-            return None;
+        let (session, report) = match observation {
+            Observation::Session { session, report } => (session, report),
+            Observation::Refused { session, .. } if *session == watched.session => {
+                return Some(Signal::Refused);
+            }
+            Observation::Refused { .. }
+            | Observation::Window
+            | Observation::Failed(_)
+            | Observation::Update(_) => return None,
         };
         if *session != watched.session {
             return None;

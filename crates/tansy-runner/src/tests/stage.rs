@@ -528,16 +528,33 @@ impl Watch {
         );
     }
 
+    /// Waits for a report whose text is `what` while the main thread does nothing.
+    pub(super) fn wait_still(&self, what: &str) {
+        self.wait_turning(None, |seen| seen.what == what, &format!("{what:?}"));
+    }
+
     fn wait_seen(
         &self,
         native: &mut headless::Sessions,
         found: impl Fn(&Seen) -> bool,
         wanted: &str,
     ) -> String {
+        self.wait_turning(Some(native), found, wanted)
+    }
+
+    /// Waits for a report `found` accepts, giving `native`, if any, the main thread's turns.
+    fn wait_turning(
+        &self,
+        mut native: Option<&mut headless::Sessions>,
+        found: impl Fn(&Seen) -> bool,
+        wanted: &str,
+    ) -> String {
         loop {
             // Taken first, so a report after the check is still signalled.
             let _ = self.nudged.try_recv();
-            native.settle();
+            if let Some(native) = native.as_deref_mut() {
+                native.settle();
+            }
             let reported = self
                 .recorder
                 .seen()
