@@ -194,19 +194,23 @@ or a flip to the same appearance, sends nothing.
 | Border (1 pt)       | `#c6c6c8`             | `#575757` (87)                  |
 | Separators          | `#c6c6c8`             | `#393939` (57)                  |
 | Titles, check marks | `#000000`             | white at 216/255 (`labelColor`) |
-| Highlight (focus)   | `#d5e3fb` under black | `#315ec3` (49,94,195)           |
+| Highlight (focus)   | `#d5e3fb` under black | `#1455b9` (20,85,185)           |
 | Disabled item       | opacity 0.2917        | opacity 0.2917                  |
 
 The panel is 1 pt bordered, radius 6, padding 4, at least 160 pt wide; items have 3 pt
 vertical and 12 pt right padding and radius 4. The Dark column is a real NSPopUpButton
 menu captured on screen in Dark over the 30 window (desk-1, macOS 26.5, 2x): panel 25,
-separators 57, highlight (49,94,195), and a rim of a 1 px outer line of 4 inside which
-1 pt reads 91 and 83 (87). Tansy draws the 1 pt inner rim only, opaque, so it and the
+separators 57, and a rim of a 1 px outer line of 4 inside which 1 pt reads 91 and 83
+(87). The highlight is AppKit's hovered item, sRGB (20,85,185), as desk-2 read it through
+the capture's display profile; a capture read without that profile, as desk-1's was,
+shows blues in display space, which gave look-1's (49,94,195). AppKit draws (28,94,201)
+on the item highlighted as the menu opens. The Light highlight `#d5e3fb` is MENU-S8's
+design value, not a reading of any capture, so it has nothing to convert. Tansy draws the 1 pt inner rim only, opaque, so it and the
 separators read the same over the darker panel. The panel is darker than the 30 window,
 a 40 card and the Picker face. Text cannot change colour with native focus, so the
 highlight must be a fill the resting ink reads on; the Dark label ink composites to
-about 4.8:1 on (49,94,195) and about 13:1 on the panel (`menu.test.ts` holds both to at
-least 4.5:1), where AppKit draws opaque white text on its highlighted row. Titles and
+about 5.5:1 on (20,85,185) and about 13:1 on the panel (`menu.test.ts` holds both to at
+least 4.5:1), where AppKit draws opaque white text on its highlighted row (6.9:1). Titles and
 marks are explicit colours, not the native unset ink, so the panel and its text change
 in the same JS batch. A custom `children` row with no colour takes the native label ink,
 which reads on the default panel in both appearances.
@@ -217,8 +221,8 @@ highlight fill; a menu with its own surface and ink must set one its ink reads o
 no item style can follow native focus. The gallery test
 `examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 25 Dark) and that
 each menu row's ink reads at least 3:1 on its highlight. Not yet checked on screen: the
-new Dark values in a Tansy menu beside the NSMenu, Tansy's Dark highlight (desk-1 hovered
-no item), and a live System Settings flip with a menu open.
+(20,85,185) highlight in a Tansy menu beside the NSMenu, and a live System Settings flip
+with a menu open.
 
 ## Invariants
 

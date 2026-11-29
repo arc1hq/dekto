@@ -278,8 +278,9 @@ const MenuContext = createContext<{
 // Dark values (docs/gpui/components/menu.md, "Appearance"): desk-1 measured a real
 // NSPopUpButton menu on screen in Dark over the 30 window (macOS 26.5, 2x): panel 25,
 // separators 57, a 1 pt inner rim of 87 inside a 1 px outer line of 4 (Tansy draws the
-// inner rim only), and the highlight (49,94,195). Separator and rim are opaque, so they
-// read the same on the darker panel. Text and marks are NSColor.labelColor (white at
+// inner rim only). The highlight is desk-2's hovered item, read through the capture's
+// display profile into sRGB: (20,85,185). Separator and rim are opaque, so they read the
+// same on the darker panel. Text and marks are NSColor.labelColor (white at
 // 216/255). The ink is explicit, not the native unset label ink, so a flip repaints the
 // panel and its text in the same batch.
 const styles = StyleSheet.create({
@@ -306,7 +307,7 @@ const styles = StyleSheet.create({
   // each highlight is a fill the resting ink reads on: dark text on a pale accent in
   // Light, the label ink on the selection accent in Dark.
   highlight: { backgroundColor: "#d5e3fb" },
-  darkHighlight: { backgroundColor: "#315ec3" },
+  darkHighlight: { backgroundColor: "#1455b9" },
   // The Light panel keeps the black that was the Text default before v51.
   ink: { color: "#000000" },
   darkInk: { color: AppKitColor.LABEL_DARK },

@@ -726,11 +726,12 @@ fn the_palette_follows_the_window_appearance_and_light_takes_the_appkit_fill() {
     assert_eq!(Palette::of(WindowAppearance::Dark), Palette::Dark);
     assert_eq!(Palette::of(WindowAppearance::VibrantDark), Palette::Dark);
     // Light: AppKit's NSToolTip fill as desk-1 measured it on screen (233) and its 191
-    // rim; the ink is the shipped one.
+    // rim; the ink is `toolTipTextColor` under aqua (look-2's probe), the Light label ink.
     let light = Palette::Light.colors();
     assert_eq!(levels(light.background), bits([233.0, 233.0, 233.0, 255.0]));
     assert_eq!(levels(light.border), bits([191.0, 191.0, 191.0, 255.0]));
-    assert_eq!(light.text, gpui::hsla(0.0, 0.0, 0.1, 1.0));
+    assert_eq!(levels(light.text), bits([0.0, 0.0, 0.0, 216.0]));
+    assert_eq!(light.text, crate::selection_colors::TextInks::LIGHT.label);
     // Dark: the `.toolTip` material over the Dark window colour, the Dark separator and
     // the Dark label ink.
     let dark = Palette::Dark.colors();

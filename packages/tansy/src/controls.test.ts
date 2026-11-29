@@ -280,26 +280,24 @@ test("a disabled Checkbox has no press or focus and declares disabled", () => {
   runtime.render("checkbox", { value: false, onValueChange });
   const row = find(runtime.batches[0], role("checkbox"));
   runtime.render("checkbox", { value: false, onValueChange, disabled: true });
-  expect(runtime.batches[1]?.ops).toEqual([
-    {
-      op: "patch",
-      id: row,
-      props: {
-        style: {
-          set: expect.objectContaining({ opacity: 0.2917, cursor: "default" }),
-        },
-        focus_style: "reset",
-        press: { set: false },
-        focusable: { set: false },
-        accessibility: {
-          set: {
-            role: "checkbox",
-            state: { disabled: true, checked: false },
-          },
+  // The row keeps full opacity; its box takes the disabled face in its own patch.
+  expect(runtime.batches[1]?.ops).toContainEqual({
+    op: "patch",
+    id: row,
+    props: {
+      style: { set: expect.not.objectContaining({ opacity: 0.2917 }) },
+      focus_style: "reset",
+      press: { set: false },
+      focusable: { set: false },
+      accessibility: {
+        set: {
+          role: "checkbox",
+          state: { disabled: true, checked: false },
         },
       },
     },
-  ]);
+  });
+  expect(runtime.batches[1]?.ops).toHaveLength(2);
   // A press queued before the patch applied reaches no handler.
   runtime.press(row);
   expect(requests).toEqual([]);
@@ -441,7 +439,7 @@ test("a disabled Switch has no press or focus and declares disabled", () => {
   const nodes = created(runtime.batches[0]);
   const props = nodes.get(find(runtime.batches[0], role("switch")));
   expect(props).toMatchObject({
-    style: { opacity: 0.2917 },
+    style: { cursor: "default" },
     accessibility: { state: { checked: true, disabled: true } },
   });
   expect(props).not.toHaveProperty("press");
@@ -1531,25 +1529,25 @@ test("Button native press uses the current handler, equal rerenders emit nothing
     onPress: () => presses.push("disabled"),
   });
   expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops).toEqual([
-    {
-      op: "patch",
-      id: button,
-      props: {
-        style: {
-          set: expect.objectContaining({ opacity: 0.5, cursor: "default" }),
-        },
-        hover_style: "reset",
-        pressed_style: "reset",
-        focus_style: "reset",
-        press: { set: false },
-        focusable: { set: false },
-        accessibility: {
-          set: { role: "button", label: "Save", state: { disabled: true } },
-        },
+  // The title Text takes the disabled ink in its own patch.
+  expect(runtime.batches[1]?.ops).toContainEqual({
+    op: "patch",
+    id: button,
+    props: {
+      style: {
+        set: expect.objectContaining({ background: [135, 135, 135, 21] }),
+      },
+      hover_style: "reset",
+      pressed_style: "reset",
+      focus_style: "reset",
+      press: { set: false },
+      focusable: { set: false },
+      accessibility: {
+        set: { role: "button", label: "Save", state: { disabled: true } },
       },
     },
-  ]);
+  });
+  expect(runtime.batches[1]?.ops).toHaveLength(2);
   runtime.press(button);
   expect(presses).toEqual(["first", "second"]);
   runtime.render("button", {
@@ -1557,21 +1555,20 @@ test("Button native press uses the current handler, equal rerenders emit nothing
     onPress: () => presses.push("enabled again"),
   });
   expect(runtime.batches).toHaveLength(3);
-  expect(runtime.batches[2]?.ops).toEqual([
-    {
-      op: "patch",
-      id: button,
-      props: {
-        style: { set: expect.objectContaining({ background: BLUE }) },
-        hover_style: { set: { background: [0, 110, 230, 255] } },
-        pressed_style: { set: { background: [0, 98, 204, 255] } },
-        focus_style: { set: { border_color: [153, 202, 255, 255] } },
-        press: { set: true },
-        focusable: { set: true },
-        accessibility: { set: { role: "button", label: "Save" } },
-      },
+  expect(runtime.batches[2]?.ops).toContainEqual({
+    op: "patch",
+    id: button,
+    props: {
+      style: { set: expect.objectContaining({ background: BLUE }) },
+      hover_style: { set: { background: [0, 110, 230, 255] } },
+      pressed_style: { set: { background: [0, 98, 204, 255] } },
+      focus_style: { set: { border_color: [153, 202, 255, 255] } },
+      press: { set: true },
+      focusable: { set: true },
+      accessibility: { set: { role: "button", label: "Save" } },
     },
-  ]);
+  });
+  expect(runtime.batches[2]?.ops).toHaveLength(2);
   runtime.press(button);
   expect(presses).toEqual(["first", "second", "enabled again"]);
   const fresh = realm();
@@ -1588,7 +1585,7 @@ test("Button native press uses the current handler, equal rerenders emit nothing
   ])
     expect(declaration).not.toHaveProperty(key);
   expect(declaration).toMatchObject({
-    style: { opacity: 0.5 },
+    style: { background: [135, 135, 135, 21] },
     accessibility: { state: { disabled: true } },
   });
 });

@@ -168,7 +168,8 @@ Full ink tables are in each component's doc; this is the reasoning from the tabl
   [ProgressBar](progress-bar.md#appearance) state their own choices.
 - **[Sheet](sheet.md).** The Dark panel is `#1e1e1e` (30) in `packages/tansy/src/sheet.ts`:
   an AppKit sheet captured on screen in Dark over a 30 window is 30 (desk-1), as the
-  offscreen `.sheet` material read. Unset text draws at 221 on it, about 12:1.
+  offscreen `.sheet` material read, with a 1 pt rim at 75 inside its edge (desk-2), which
+  Tansy draws as a `#4b4b4b` border. Unset text draws at 221 on it, about 12:1.
 
 ## Gallery
 
@@ -183,26 +184,38 @@ repainting fill and text together.
 
 ## Disabled controls
 
-A disabled Checkbox, Switch, RadioGroup item, DisclosureGroup header, Picker
-trigger, SegmentedControl segment, Menu item and Toolbar item fades its whole row by one
-shared opacity, `AppKitOpacity.DISABLED` in `packages/tansy/src/appkit-palette.ts`:
-0.2917, which is `NSColor.disabledControlTextColor` (black at 63/255 under `aqua`, white
-at 63/255 under `darkAqua`, a headless NSColor probe on macOS 26.5) over `labelColor`
-(216/255). Text in the unset label ink then draws exactly in AppKit's disabled control
-ink: 192 on white (desk-1 measured AppKit's disabled field text at 191, the named colour
-at 192 and a disabled button title at 182 on its 245 face) and 86 on the 30 Dark window.
-Before, Tansy's disabled text read 147 on white and 131 on a 40 card. Button keeps half opacity: its
-title is white on the accent ([button](button.md)).
+Disabled text fades by one shared opacity, `AppKitOpacity.DISABLED` in
+`packages/tansy/src/appkit-palette.ts`: 0.2917, which is
+`NSColor.disabledControlTextColor` (black at 63/255 under `aqua`, white at 63/255 under
+`darkAqua`, a headless NSColor probe on macOS 26.5) over `labelColor` (216/255). Text in
+the unset label ink then draws exactly in AppKit's disabled control ink: 192 on white
+(desk-1 measured AppKit's disabled field text at 191, the named colour at 192 and a
+disabled button title at 182 on its 245 face) and 86 on the 30 Dark window. Before,
+Tansy's disabled text read 147 on white and 131 on a 40 card.
 
-Text with its own opaque ink fades from that ink: Menu's and Picker's Light `#000000`
-reaches 181, SegmentedControl's `#222222` 190 and a Toolbar label's `#1d1d1f` 189 on
-white (AppKit's disabled toolbar label: 191). Colour does not inherit from a View, so an
-opacity on the row is the only treatment that reaches labels an app passes as children.
-The same opacity fades faces, marks and tracks, which were not measured against AppKit
-(AppKit keeps a disabled off face at 13/255 and a filled one at about 111/255,
-[button](button.md#checkbox-switch-and-radiogroup-colours)). A TextInput with
-`editable={false}` keeps the label ink, as a non-editable `NSTextField` does. A disabled
-DateCalendar keeps opacity 0.5 over its own measured day inks.
+- **Checkbox, Switch and RadioGroup** fade only their label: a Checkbox's or Switch's
+  children sit in one row View (gap 8, centred, the row's own layout) that takes the
+  opacity, and a RadioGroup item's own Text takes it. Colour does not inherit from a View,
+  so a View's opacity is the only treatment that reaches labels an app passes as
+  children. The row and its face keep full opacity and draw AppKit's disabled faces
+  ([button](button.md#disabled-faces)), as desk-2 measured them on screen (labels 192 and
+  86 already matched; the faded faces did not: a Dark switch thumb at 86 to 91 against
+  AppKit's 223).
+- **Button** draws AppKit's disabled push button: a grey face and its title in the unset
+  label ink at this opacity, so the title is `disabledControlTextColor`
+  ([button](button.md#props-and-look)).
+- A **DisclosureGroup header, Picker trigger, SegmentedControl segment, Menu item and
+  Toolbar item** fades its whole row by this opacity. Text with its own opaque ink fades
+  from that ink: Menu's and Picker's Light `#000000` reaches 181, SegmentedControl's
+  `#222222` 190 and a Toolbar label's `#1d1d1f` 189 on white (AppKit's disabled toolbar
+  label: 191). Their faces fade too. desk-2's numbers for the Picker face (AppKit 245
+  Light and 38 Dark against Tansy's faded 255 with a 238 border, and 35 with a 41 border)
+  and the SegmentedControl's selected segment (display-space (153,183,236) Light and
+  (53,82,135) Dark against Tansy's (169,197,236) and (43,69,105)) differ and are
+  recorded, not yet followed.
+
+A TextInput with `editable={false}` keeps the label ink, as a non-editable `NSTextField`
+does. A disabled DateCalendar keeps opacity 0.5 over its own measured day inks.
 
 ## Invariants
 

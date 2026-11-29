@@ -24,15 +24,17 @@ interface ToggleProps
     "accessibilityLabel" | "aria-label" | "accessibilityHint"
   > {
   /**
-   * Removes press and Tab focus and declares the disabled state; the control is
-   * drawn faded, so unset label text takes AppKit's disabled control ink.
+   * Removes press and Tab focus and declares the disabled state. The control draws
+   * AppKit's disabled face and its children are faded, so unset label text takes
+   * AppKit's disabled control ink.
    */
   disabled?: boolean;
   /** Style of the pressable row that holds the control and its children. */
   style?: StyleInput<ViewStyle>;
   /**
-   * Label content after the control. It is part of the press target, and an
-   * unlabelled control is named by its text.
+   * Label content after the control, laid out in one row View (gap 8, centred) that
+   * fades when disabled. It is part of the press target, and an unlabelled control is
+   * named by its text.
    */
   children?: ReactNode;
 }
@@ -43,8 +45,9 @@ export interface CheckboxProps extends ToggleProps {
   /** Called on press with the requested state: `true` from `false` or `"mixed"`. */
   onValueChange?: (value: boolean) => void;
   /**
-   * Fill and border of a checked or mixed box, and the focus ring. An off box is white
-   * with a #8c9096 border in Light, and white at 25/255 with no border in Dark.
+   * Fill and border of a checked or mixed box, and the focus ring; a disabled box draws
+   * it at 111/255 of its alpha. An off box is white with a #8c9096 border in Light, and
+   * white at 25/255 with no border in Dark.
    */
   color?: string;
 }
@@ -57,6 +60,7 @@ export interface SwitchProps extends ToggleProps {
   /**
    * Track fill for each state; the `true` fill also colours the focus ring. Off
    * defaults to #c9ccd1 in Light and white at 25/255 in Dark, on to #007AFF in both.
+   * A disabled switch draws an app track at 111/255 of its alpha.
    */
   trackColor?: { false?: string; true?: string };
   /** Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. */
@@ -72,6 +76,57 @@ const THUMB = "#ffffff";
 // so the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
 const THUMB_DARK = "#ffffffdd";
 
+// Disabled faces (docs/gpui/components/button.md, "Disabled faces"). look-2's offscreen
+// probe of disabled NSButton checkboxes and radios and NSSwitch (cacheDisplay over black
+// and over white, solved for alpha): an off face or track is black or white at 13/255
+// (242 on white and 41 on the 30 window, as desk-2 read them on screen), the Light thumb
+// stays white and the Dark one is white at 219/255. Filled states need a key window,
+// which the probe cannot draw, so they are desk-2's on-screen readings of AppKit's dimmed
+// accent over the window colour, converted from the capture's display profile to sRGB,
+// with a mark of white at 129/255 over the Dark fill (desk-2: (145,165,193)).
+const DISABLED_FILL = "#9ec2fc";
+const DISABLED_FILL_DARK = "#204a81";
+const DISABLED_OFF = "#0000000d";
+const DISABLED_OFF_DARK = "#ffffff0d";
+const DISABLED_THUMB_DARK = "#ffffffdb";
+const DISABLED_MARK_DARK = "#ffffff81";
+
+/**
+ * Internal: an off face, track or ring colour of a toggle. A disabled one with an app
+ * colour draws it at 111/255 of its alpha, DARK-3's probe of AppKit's disabled filled
+ * states; without one it is `fallback`.
+ */
+export function toggleInk(
+  color: string | undefined,
+  fallback: string,
+  disabled: boolean,
+  component: string,
+  key: string,
+): string {
+  if (color === undefined) return fallback;
+  return disabled ? shade(color, 1, 111 / 255, component, key) : color;
+}
+
+/** Internal: the filled face of a toggle, the accent or an app colour. */
+export function toggleFill(
+  color: string | undefined,
+  disabled: boolean,
+  dark: boolean,
+  component: string,
+): string {
+  return toggleInk(
+    color,
+    disabled ? (dark ? DISABLED_FILL_DARK : DISABLED_FILL) : AppKitColor.ACCENT,
+    disabled,
+    component,
+    "color",
+  );
+}
+
+/** Internal: the disabled off face of a toggle in Light or Dark. */
+export const disabledOff = (dark: boolean): string =>
+  dark ? DISABLED_OFF_DARK : DISABLED_OFF;
+
 const styles = StyleSheet.create({
   // The ring is a border that is always present, so focus changes only its colour
   // and never moves the content.
@@ -84,7 +139,10 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     cursor: "pointer",
   },
-  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
+  disabled: { cursor: "default" },
+  // The app's label: laid out as it would be in the row, and faded when disabled.
+  label: { flexDirection: "row", alignItems: "center", gap: 8 },
+  faded: { opacity: AppKitOpacity.DISABLED },
   box: {
     width: 16,
     height: 16,
@@ -120,7 +178,31 @@ const styles = StyleSheet.create({
   thumbOn: { marginLeft: 16 },
 });
 
-/** The pressable row of a toggle: its semantics, press, focus and ring. */
+/**
+ * Internal: an app's toggle label in one View that fades when `disabled`, so its unset
+ * text lands on AppKit's disabled control ink while the face keeps full opacity. No
+ * children, no View.
+ */
+function appLabel(props: ToggleProps): ReactNode {
+  const { children } = props;
+  return children === undefined ||
+    children === null ||
+    typeof children === "boolean"
+    ? children
+    : createElement(
+        View,
+        { style: [styles.label, props.disabled === true && styles.faded] },
+        children,
+      );
+}
+
+/** The faded style of a disabled toggle's own label text. */
+export const fadedLabel = styles.faded;
+
+/**
+ * The pressable row of a toggle: its semantics, press, focus and ring, then the
+ * control and its label.
+ */
 export function toggle(
   props: ToggleProps,
   role: "checkbox" | "switch" | "radio",
@@ -128,6 +210,7 @@ export function toggle(
   ring: string,
   press: () => void,
   control: ReactNode,
+  label: ReactNode,
 ): ReactNode {
   const disabled = props.disabled === true;
   const row: PressableProps = {
@@ -146,7 +229,7 @@ export function toggle(
     row["aria-label"] = props["aria-label"];
   if (props.accessibilityHint !== undefined)
     row.accessibilityHint = props.accessibilityHint;
-  return createElement(Pressable, row, control, props.children);
+  return createElement(Pressable, row, control, label);
 }
 
 /**
@@ -160,18 +243,28 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     throw new TypeError(
       `Checkbox value must be true, false or "mixed": ${String(value)}`,
     );
+  const disabled = props.disabled === true;
   const color = props.color ?? AppKitColor.ACCENT;
-  const filled = value !== false;
+  // Only a filled box draws its colour, so only a filled one checks it.
+  const fill =
+    value !== false && toggleFill(props.color, disabled, dark, "Checkbox");
+  // Light marks stay white; a disabled Dark mark is AppKit's dimmed white.
+  const markInk = disabled && dark && { color: DISABLED_MARK_DARK };
   // The mark is decoration: the checked state is declared on the row.
   const mark =
     value === true
       ? createElement(
           Text,
-          { style: styles.check, accessibilityElementsHidden: true },
+          { style: [styles.check, markInk], accessibilityElementsHidden: true },
           "✓",
         )
       : value === "mixed"
-        ? createElement(View, { style: styles.dash })
+        ? createElement(View, {
+            style: [
+              styles.dash,
+              markInk && { backgroundColor: DISABLED_MARK_DARK },
+            ],
+          })
         : null;
   const box = createElement(
     View,
@@ -179,7 +272,11 @@ export function Checkbox(props: CheckboxProps): ReactNode {
       style: [
         styles.box,
         dark && styles.darkBox,
-        filled && { backgroundColor: color, borderColor: color },
+        disabled && {
+          backgroundColor: disabledOff(dark),
+          borderColor: "transparent",
+        },
+        fill !== false && { backgroundColor: fill, borderColor: fill },
       ],
     },
     mark,
@@ -192,6 +289,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     color,
     () => callback?.(value !== true),
     box,
+    appLabel(props),
   );
 }
 
@@ -204,23 +302,48 @@ export function Switch(props: SwitchProps): ReactNode {
   const { value } = props;
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
-  const on = props.trackColor?.true ?? AppKitColor.ACCENT;
-  const off =
-    props.trackColor?.false ?? (dark ? AppKitColor.TOGGLE_OFF_DARK : TRACK_OFF);
+  const disabled = props.disabled === true;
+  const ring = props.trackColor?.true ?? AppKitColor.ACCENT;
+  // Only the drawn state's track colour is read, as before.
+  const fill = value
+    ? toggleFill(props.trackColor?.true, disabled, dark, "Switch")
+    : toggleInk(
+        props.trackColor?.false,
+        disabled
+          ? disabledOff(dark)
+          : dark
+            ? AppKitColor.TOGGLE_OFF_DARK
+            : TRACK_OFF,
+        disabled,
+        "Switch",
+        "trackColor",
+      );
   const thumb = createElement(View, {
     style: [
       styles.thumb,
       value && styles.thumbOn,
-      { backgroundColor: props.thumbColor ?? (dark ? THUMB_DARK : THUMB) },
+      {
+        backgroundColor:
+          props.thumbColor ??
+          (dark ? (disabled ? DISABLED_THUMB_DARK : THUMB_DARK) : THUMB),
+      },
     ],
   });
   const track = createElement(
     View,
-    { style: [styles.track, { backgroundColor: value ? on : off }] },
+    { style: [styles.track, { backgroundColor: fill }] },
     thumb,
   );
   const callback = props.onValueChange;
-  return toggle(props, "switch", value, on, () => callback?.(!value), track);
+  return toggle(
+    props,
+    "switch",
+    value,
+    ring,
+    () => callback?.(!value),
+    track,
+    appLabel(props),
+  );
 }
 
 /** Declaration of an indeterminate native progress arc, with no default label. */
@@ -608,9 +731,12 @@ export interface ButtonProps
   title: string;
   /** Called by native pointer, keyboard or assistive activation. */
   onPress?: () => void;
-  /** Removes activation and focus, declares disabled and dims the button. */
+  /**
+   * Removes activation and focus, declares disabled and draws AppKit's disabled push
+   * button: a grey face and the title in the disabled control ink, whatever `color`.
+   */
   disabled?: boolean;
-  /** Background accent; defaults to #007AFF. Text stays white. */
+  /** Background accent of an enabled button; defaults to #007AFF. Text stays white. */
   color?: string;
 }
 
@@ -626,16 +752,32 @@ const buttonStyles = StyleSheet.create({
     cursor: "pointer",
   },
   title: { color: "#ffffff", fontSize: 13 },
-  // Not AppKitOpacity.DISABLED: the title is white on the accent, not the label ink,
-  // so that opacity would leave it at about 1.4:1. AppKit's disabled push button is a
-  // grey title on a light face, a look Button does not draw yet.
-  disabled: { opacity: 0.5, cursor: "default" },
+  // AppKit's disabled push button (look-2's offscreen probe of a disabled NSButton, both
+  // appearances): a face of black or white at 10/255, 245 on white and 39 on the 30
+  // window (desk-1 and desk-2 read 245 and 38 on screen), and the title in
+  // disabledControlTextColor over it, 184 and 92 (desk: 182 and 92). One grey at
+  // 21/255 composites to both faces over the window colour, so Button reads no
+  // appearance; the title is the unset label ink at the shared disabled opacity, which
+  // is that ink.
+  disabled: { backgroundColor: "#87878715", cursor: "default" },
+  disabledTitle: { fontSize: 13, opacity: AppKitOpacity.DISABLED },
 });
 
-/** Darken RGB while preserving alpha, including for custom translucent accents. */
-function buttonShade(color: string, fraction: number): string {
-  const [red, green, blue, alpha] = parseColor(color, "Button", "color");
-  return `#${[red * fraction, green * fraction, blue * fraction, alpha]
+/** `color` with its RGB scaled by `fraction` and its alpha by `opacity`, as hex. */
+function shade(
+  color: string,
+  fraction: number,
+  opacity: number,
+  component: string,
+  key: string,
+): string {
+  const [red, green, blue, alpha] = parseColor(color, component, key);
+  return `#${[
+    red * fraction,
+    green * fraction,
+    blue * fraction,
+    alpha * opacity,
+  ]
     .map((channel) => Math.round(channel).toString(16).padStart(2, "0"))
     .join("")}`;
 }
@@ -651,6 +793,8 @@ export function Button(props: ButtonProps): ReactNode {
     throw new TypeError("Button disabled must be boolean");
   const disabled = props.disabled === true;
   const color = props.color ?? AppKitColor.ACCENT;
+  // Checked even when disabled, so a bad colour fails whatever the state.
+  const hover = shade(color, 0.9, 1, "Button", "color");
   const button: PressableProps = {
     accessibilityRole: "button",
     accessibilityLabel: props.accessibilityLabel ?? props.title,
@@ -658,14 +802,15 @@ export function Button(props: ButtonProps): ReactNode {
     focusable: !disabled,
     style: [
       buttonStyles.body,
-      { backgroundColor: color },
-      disabled && buttonStyles.disabled,
+      disabled ? buttonStyles.disabled : { backgroundColor: color },
     ],
   };
   if (!disabled) {
     if (props.onPress !== undefined) button.onPress = props.onPress;
-    button.hoverStyle = { backgroundColor: buttonShade(color, 0.9) };
-    button.pressedStyle = { backgroundColor: buttonShade(color, 0.8) };
+    button.hoverStyle = { backgroundColor: hover };
+    button.pressedStyle = {
+      backgroundColor: shade(color, 0.8, 1, "Button", "color"),
+    };
     button.focusStyle = { borderColor: AppKitColor.FOCUS_RING };
   }
   if (props["aria-label"] !== undefined)
@@ -676,6 +821,10 @@ export function Button(props: ButtonProps): ReactNode {
   return createElement(
     Pressable,
     button,
-    createElement(Text, { style: buttonStyles.title }, props.title),
+    createElement(
+      Text,
+      { style: disabled ? buttonStyles.disabledTitle : buttonStyles.title },
+      props.title,
+    ),
   );
 }

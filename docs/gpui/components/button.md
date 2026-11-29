@@ -12,12 +12,21 @@ pass through. Role is fixed to `button`; the other props are `onPress`, `disable
 `color`. The accent defaults to #007AFF with white 13 pt text, radius 6 and padding 4
 vertical, 12 horizontal. Hover and press darken the accent's RGB to 90% and 80%,
 preserving alpha. A reserved transparent 2 pt border turns pale blue (#99caff) as the
-focus ring without moving content. Disabled buttons use half opacity, not the shared disabled opacity
-([appearance](appearance.md#disabled-controls)): their title is white on the accent, so that
-opacity would leave it at about 1.4:1 (AppKit draws a disabled push button as a grey
-182 title on a 245 face, which Button does not draw yet). They take the default cursor,
-declare disabled, and drop press interest, focus and every interaction overlay,
-so presses already queued have no handler. Equal declarations, replacement callbacks
+focus ring without moving content. A disabled button draws AppKit's disabled push
+button, whatever its `color`: a face of grey 135 at 21/255 (`#87878715`) and the title in
+the unset label ink at the shared disabled opacity, 0.2917
+([appearance](appearance.md#disabled-controls)), which is `disabledControlTextColor`.
+look-2's offscreen probe of a disabled NSButton (cacheDisplay over black and over white,
+solved for alpha) gives a face of black at 10/255 under `aqua` and white at 10/255 under
+`darkAqua`, 245 on white and 39 on the 30 window, and a title of
+`disabledControlTextColor` over it, 184 and 92. desk-1 and desk-2 read 182 on 245 in
+Light and 92 on 38 in Dark on screen. The one translucent grey composites to 245 and 38.7
+over the two window colours, so Button reads no appearance and a flip sends nothing for
+it. The title reads about 1.8:1 on the face in Light and 2.2:1 in Dark, AppKit's own low
+contrast for a disabled title (`controls-appearance.test.ts` pins the values and both
+ratios). Disabled buttons take the default cursor, declare disabled, and drop press
+interest, focus and every interaction overlay, so presses already queued have no
+handler. A `color` that does not parse throws whether or not the button is disabled. Equal declarations, replacement callbacks
 included, emit no batch.
 
 ## Activation keys
@@ -72,9 +81,7 @@ each in sRGB. Readings on macOS 26:
 - A selected NSButton radio is an accent disc with a white dot. Tansy keeps its own design
   in both appearances: an accent ring and an 8 pt accent dot.
 - Disabled: off faces drop to 13/255, filled states to about 111/255 with marks at 183/255,
-  and the NSSwitch thumb stays at 219 to 233/255. Tansy fades the row by the shared
-  disabled opacity, 0.2917, so the unset label draws in `disabledControlTextColor`
-  ([appearance](appearance.md#disabled-controls)); the faces fade with it.
+  and the NSSwitch thumb stays at 219 to 233/255 (see [Disabled faces](#disabled-faces)).
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
   (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change.
   Tansy draws the key look.
@@ -84,5 +91,43 @@ thumb (Tansy 40 × 24 with a round thumb). The Light literals predate macOS 26, 
 an off box as black at 25/255 (230 on white) where Tansy draws white with a #8c9096 ring,
 and an off track as 230 on white where Tansy draws #c9ccd1. Neither the Dark controls
 beside real AppKit ones nor these Light differences have been checked on screen.
+
+### Disabled faces
+
+A disabled Checkbox, Switch or RadioGroup item keeps its row and face at full opacity and
+fades only its label ([appearance](appearance.md#disabled-controls)). Its faces are
+AppKit's disabled ones:
+
+| Default ink (disabled)                             | Light                    | Dark                     |
+| -------------------------------------------------- | ------------------------ | ------------------------ |
+| Off box, radio circle, off Switch track            | black at 13/255, no ring | white at 13/255, no ring |
+| Checked or mixed box, on track, radio ring and dot | `#9ec2fc` (158,194,252)  | `#204a81` (32,74,129)    |
+| Check mark and dash                                | white                    | white at 129/255         |
+| Switch thumb                                       | white                    | white at 219/255         |
+
+- **Off faces and thumbs** come from look-2's offscreen probe (`cacheDisplay` over black and
+  over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
+  on the 30 window, as desk-2 read AppKit's on screen (Tansy's faded faces read 255 with a
+  221 ring, and 36). The Dark thumb reads about 225 over its track (desk-2: AppKit 223,
+  Tansy's faded thumb 86 to 91).
+- **Filled states** need a key window, which the offscreen probe cannot draw (it draws the
+  grey inactive look). They are desk-2's on-screen readings of AppKit's dimmed accent
+  over the window colour, converted from the capture's display profile to sRGB (the
+  conversion returns the on-screen accent to `controlAccentColor` exactly). The Dark mark
+  is white at 129/255, which composites over the Dark fill to desk-2's (145,165,193).
+- **App colours:** a disabled control draws an app's `color` or `trackColor` at 111/255 of
+  its alpha (DARK-3's probe of AppKit's disabled filled states); an app `thumbColor` is
+  drawn as declared.
+- **Kept from Tansy's design:** a selected radio is a ring and dot over the off face, not
+  AppKit's filled disc. The Light disabled thumb is white on a 242 track with no shadow:
+  AppKit separates them with a shadow, and Tansy maps no shadow style key, so the Light
+  off thumb stays faint.
+- **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
+  layout (`direction: row`, `align: center`, `gap: 8`) whether or not it is disabled, so
+  disabling patches its opacity and never remounts the label. It is one more node per
+  labelled Checkbox or Switch; with no children (or `null` or a boolean) there is none.
+  An app child that relied on being a flex item of the row itself (`flexGrow`, a
+  percentage width, or a row `justifyContent` that spaces the label) now lays out inside
+  that View.
 
 Stage IDs: BUTTON, ENTER-REPEAT, DARK-3

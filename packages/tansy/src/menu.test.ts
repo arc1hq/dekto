@@ -940,8 +940,9 @@ const LIGHT_MENU = {
 };
 
 // desk-1's on-screen capture of a real NSPopUpButton menu in Dark over the 30 window:
-// panel 25, a 1 pt inner rim of 87, separators 57 and the highlight (49,94,195); text
-// and marks are labelColor (white at 216).
+// panel 25, a 1 pt inner rim of 87 and separators 57; desk-2's hovered item, converted
+// from the display profile to sRGB, is the highlight (20,85,185). Text and marks are
+// labelColor (white at 216).
 const DARK_MENU = {
   panel: {
     ...PANEL,
@@ -952,8 +953,8 @@ const DARK_MENU = {
   mark: [255, 255, 255, 216],
   disabled: [255, 255, 255, 216],
   highlights: [
-    { background: [49, 94, 195, 255] },
-    { background: [49, 94, 195, 255] },
+    { background: [20, 85, 185, 255] },
+    { background: [20, 85, 185, 255] },
   ],
   separator: [57, 57, 57, 255],
 };
@@ -974,6 +975,8 @@ test("the Dark menu's ink reads at least 4.5:1 on its panel and on its highlight
     expect(contrast(over(ink, background), background)).toBeGreaterThanOrEqual(
       4.5,
     );
+    // AppKit's hovered highlight is darker than look-1's (49,94,195), which held 4.79:1.
+    expect(contrast(over(ink, background), background)).toBeCloseTo(5.46, 2);
   }
   // The default menu sends exactly these colours.
   const runtime = realm(script, "dark");

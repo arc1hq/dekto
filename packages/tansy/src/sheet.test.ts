@@ -250,13 +250,25 @@ test.each(["light", "dark", null] as const)(
     expect(onlyLayer(runtime.batches[0]).props).toEqual({
       layer: { sheet: { open: true } },
       accessibility: { role: "dialog", label: "A" },
-      style: {
-        background:
-          scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255],
-        border_radius: 26,
-        padding: [20, 20, 20, 20],
-        direction: "column",
-      },
+      style:
+        scheme === "dark"
+          ? {
+              background: [30, 30, 30, 255],
+              // desk-2: AppKit's Dark sheet has a 1 pt rim at 75 inside its edge. The
+              // padding gives up that point, so content sits 20 in from the edge in
+              // both appearances.
+              border_width: 1,
+              border_color: [75, 75, 75, 255],
+              border_radius: 26,
+              padding: [19, 19, 19, 19],
+              direction: "column",
+            }
+          : {
+              background: [255, 255, 255, 255],
+              border_radius: 26,
+              padding: [20, 20, 20, 20],
+              direction: "column",
+            },
     });
     // v51: content Text sends no colour, so native draws it in the system label
     // colour, near-white on the Dark panel and near-black on the Light one.
@@ -434,8 +446,10 @@ test("appearance changes patch the panel background without reopening it", () =>
         style: {
           set: {
             background: [30, 30, 30, 255],
+            border_width: 1,
+            border_color: [75, 75, 75, 255],
             border_radius: 26,
-            padding: [20, 20, 20, 20],
+            padding: [19, 19, 19, 19],
             direction: "column",
             width: { points: 420 },
           },

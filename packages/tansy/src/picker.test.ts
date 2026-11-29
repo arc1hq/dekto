@@ -1191,14 +1191,14 @@ const LIGHT_OPEN = {
     undefined,
   ],
 };
-// The open list is Menu's: desk-1's on-screen NSPopUpButton menu in Dark, panel 25 and
-// highlight (49,94,195).
+// The open list is Menu's: desk-1's on-screen NSPopUpButton menu in Dark, panel 25, and
+// desk-2's hovered item in sRGB, highlight (20,85,185).
 const DARK_OPEN = {
   panel: [25, 25, 25, 255],
   item: [255, 255, 255, 216],
   highlights: [
-    { background: [49, 94, 195, 255] },
-    { background: [49, 94, 195, 255] },
+    { background: [20, 85, 185, 255] },
+    { background: [20, 85, 185, 255] },
     undefined,
   ],
 };

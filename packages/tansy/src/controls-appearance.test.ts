@@ -1,27 +1,31 @@
 import { expect, test } from "vitest";
 import { created, currentStyles } from "./batch-styles.test-helper.js";
-import { over } from "./contrast.test-helper.js";
+import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // Checkbox, Switch, ProgressBar and RadioGroup in both appearances (DARK-3), through the
 // real reconciler and emitter, as native would receive them.
 const source = `import React from 'react';
-import {createRoot, Checkbox, ProgressBar, RadioGroup, Switch, View} from './src/index.ts';
+import {createRoot, Button, Checkbox, ProgressBar, RadioGroup, Switch, Text, View} from './src/index.ts';
 const h = React.createElement;
 const root = createRoot(0);
+// Each Checkbox and Switch gets an app label, as apps pass one, unless props.label
+// replaces it.
+const label = (props, text) => 'label' in props ? props.label : h(Text, null, text);
 globalThis.api = {
   panel(props) {
     root.render(h(View, null,
-      h(Checkbox, {value: false, ...props.checkbox}),
-      h(Checkbox, {value: true, ...props.checkbox}),
-      h(Checkbox, {value: 'mixed', ...props.checkbox}),
-      h(Switch, {value: false, ...props.switch}),
-      h(Switch, {value: true, ...props.switch}),
+      h(Checkbox, {value: false, ...props.checkbox}, label(props, 'Off')),
+      h(Checkbox, {value: true, ...props.checkbox}, label(props, 'On')),
+      h(Checkbox, {value: 'mixed', ...props.checkbox}, label(props, 'Mixed')),
+      h(Switch, {value: false, ...props.switch}, label(props, 'Off')),
+      h(Switch, {value: true, ...props.switch}, label(props, 'On')),
       h(ProgressBar, {value: 0.5, ...props.progress}),
       h(RadioGroup, {value: 'a', ...props.radio},
         h(RadioGroup.Item, {value: 'a', label: 'A'}),
-        h(RadioGroup.Item, {value: 'b', label: 'B'}))));
+        h(RadioGroup.Item, {value: 'b', label: 'B'})),
+      h(Button, {title: 'Save', ...props.button})));
   },
   // ProgressBar reads the appearance, so it is called inside a render to see its element.
   progressNow(value) {
@@ -36,8 +40,11 @@ const script = await compile(source);
 
 type Scheme = "light" | "dark" | null;
 type PanelProps = Partial<
-  Record<"checkbox" | "switch" | "progress" | "radio", Record<string, unknown>>
->;
+  Record<
+    "checkbox" | "switch" | "progress" | "radio" | "button",
+    Record<string, unknown>
+  >
+> & { label?: unknown };
 
 function realm(scheme: Scheme) {
   // The controls read the appearance, which a version 3 host serves.
@@ -288,8 +295,9 @@ test("ProgressBar canonicalizes -0 before anything reaches the wire", () => {
 
 // AppKit's disabled control ink, `NSColor.disabledControlTextColor`, is black or white
 // at 63/255 under aqua and darkAqua (a headless NSColor probe, macOS 26.5); desk-1
-// measured disabled AppKit text at 191 and 192 on white. A disabled toggle fades its
-// row, so its label, drawn in the unset label ink (216/255), lands on that ink.
+// measured disabled AppKit text at 191 and 192 on white. A disabled toggle fades only
+// its label, so the label, drawn in the unset label ink (216/255), lands on that ink,
+// while the row and its face keep full opacity.
 test.each([
   ["light", [0, 0, 0, 216], [255, 255, 255, 255], 192],
   ["dark", [255, 255, 255, 216], [30, 30, 30, 255], 86],
@@ -304,17 +312,226 @@ test.each([
       radio: { enabled: false },
     });
     const styles = currentStyles(runtime.batches);
-    const [panel] = childrenOf(runtime.batches).get(0) ?? [];
-    const rows = childrenOf(runtime.batches).get(panel ?? -1) ?? [];
-    const radios = childrenOf(runtime.batches).get(rows[6] ?? -1) ?? [];
+    const tree = childrenOf(runtime.batches);
+    const [panel] = tree.get(0) ?? [];
+    const rows = tree.get(panel ?? -1) ?? [];
+    const radios = tree.get(rows[6] ?? -1) ?? [];
     const toggles = [...rows.slice(0, 5), ...radios];
     expect(toggles).toHaveLength(7);
+    const texts = new Set(
+      created(runtime.batches)
+        .filter((node) => node.props.style?.font_size !== 12)
+        .map((node) => node.id),
+    );
     for (const row of toggles) {
-      const opacity = styles.get(row)?.opacity;
+      expect(styles.get(row)?.opacity).toBeUndefined();
+      expect(styles.get(row)?.cursor).toBe("default");
+      // The row holds the control, then the label: the app's children in one View
+      // (Checkbox, Switch) or RadioGroup's own Text.
+      const [control, faded, ...rest] = tree.get(row) ?? [];
+      expect(rest).toEqual([]);
+      expect(styles.get(control ?? -1)?.opacity).toBeUndefined();
+      const opacity = styles.get(faded ?? -1)?.opacity;
       expect(opacity).toBe(0.2917);
+      const text = texts.has(faded ?? -1) ? faded : tree.get(faded ?? -1)?.[0];
+      expect(styles.get(text ?? -1)?.color).toBeUndefined();
       const drawn = over(label, window, opacity);
       expect(drawn.slice(0, 3).map(Math.round)).toEqual([ink, ink, ink]);
     }
     expect(runtime.errors).toEqual([]);
   },
 );
+
+// The label View lays the app's children out as the row did (row, centred, gap 8), and
+// disabling changes only its opacity, so the label neither moves nor remounts.
+const LABEL = { direction: "row", align: "center", gap: 8 };
+
+test("a toggle's app label sits in one row View that only fades when disabled", () => {
+  const runtime = realm("light");
+  runtime.panel();
+  const labels = () => {
+    const styles = currentStyles(runtime.batches);
+    const tree = childrenOf(runtime.batches);
+    const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+    return rows.slice(0, 5).map((row) => {
+      const label = tree.get(row)?.[1] ?? -1;
+      return { label, style: styles.get(label), text: tree.get(label) };
+    });
+  };
+  const enabled = labels();
+  for (const { style, text } of enabled) {
+    expect(style).toEqual(LABEL);
+    expect(text).toHaveLength(1);
+  }
+  runtime.panel({ checkbox: { disabled: true }, switch: { disabled: true } });
+  const disabled = labels();
+  disabled.forEach(({ label, style, text }, index) => {
+    expect(label).toBe(enabled[index]?.label);
+    expect(text).toEqual(enabled[index]?.text);
+    expect(style).toEqual({ ...LABEL, opacity: 0.2917 });
+  });
+});
+
+test("a toggle with no label has no label View", () => {
+  for (const empty of [null, false, true, undefined]) {
+    const runtime = realm("light");
+    runtime.panel({ label: empty });
+    const tree = childrenOf(runtime.batches);
+    const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+    for (const row of rows.slice(0, 5)) expect(tree.get(row)).toHaveLength(1);
+  }
+});
+
+// AppKit's disabled faces. Off faces, tracks and the NSSwitch thumb come from look-2's
+// offscreen probe (cacheDisplay over black and over white, solved for alpha): an off
+// face or track is black or white at 13/255 (242 on white and 41 on the 30 window, as
+// desk-2 read them on screen), the Light thumb stays white and the Dark one is white at
+// 219/255 (desk-2: 223 over the track). Filled states need a key window, which the probe
+// cannot draw: they are desk-2's on-screen readings, converted from the capture's
+// display profile to sRGB, of AppKit's dimmed accent over the window colour, (158,194,
+// 252) in Light and (32,74,129) in Dark, with a white mark in Light and white at 129/255
+// in Dark (desk-2: (145,165,193) over the fill).
+const LIGHT_OFF = [0, 0, 0, 13];
+const DARK_OFF = [255, 255, 255, 13];
+const LIGHT_FILL = [158, 194, 252, 255];
+const DARK_FILL = [32, 74, 129, 255];
+const DARK_MARK = [255, 255, 255, 129];
+const disabledLook = (
+  off: number[],
+  fill: number[],
+  mark: number[],
+  thumb: number[],
+) => ({
+  checkboxes: [
+    { ring: undefined, fill: off, border: CLEAR, mark: undefined },
+    { ring: undefined, fill, border: fill, mark },
+    { ring: undefined, fill, border: fill, mark },
+  ],
+  switches: [
+    { ring: undefined, track: off, thumb },
+    { ring: undefined, track: fill, thumb },
+  ],
+  progress: { track: expect.anything(), fill: ACCENT },
+  radios: [
+    { ring: undefined, face: off, edge: fill, dot: fill, dotOpacity: 1 },
+    { ring: undefined, face: off, edge: CLEAR, dot: fill, dotOpacity: 0 },
+  ],
+});
+
+test.each([
+  ["light", disabledLook(LIGHT_OFF, LIGHT_FILL, WHITE, WHITE), 255, 242],
+  [
+    "dark",
+    disabledLook(DARK_OFF, DARK_FILL, DARK_MARK, [255, 255, 255, 219]),
+    30,
+    41,
+  ],
+] as const)(
+  "disabled %s controls draw AppKit's disabled faces at full opacity",
+  (scheme, expected, window, offFace) => {
+    const runtime = realm(scheme);
+    runtime.panel({
+      checkbox: { disabled: true },
+      switch: { disabled: true },
+      radio: { enabled: false },
+    });
+    expect(runtime.errors).toEqual([]);
+    const drawn = look(runtime.batches);
+    expect(drawn).toEqual(expected);
+    const ground = [window, window, window, 255] as const;
+    const off = drawn.checkboxes[0]?.fill as unknown as Rgba;
+    expect(Math.round(over(off, ground)[0])).toBe(offFace);
+    if (scheme === "dark") {
+      // The mark over the fill and the thumb over the off track, as desk-2 read them.
+      const fill = over(DARK_FILL as unknown as Rgba, ground);
+      const mark = over(DARK_MARK as unknown as Rgba, fill);
+      [145, 165, 193].forEach((level, index) => {
+        expect(Math.abs((mark[index] ?? 0) - level)).toBeLessThanOrEqual(1);
+      });
+      const thumb = drawn.switches[0]?.thumb as unknown as Rgba;
+      const track = over(off, ground);
+      // desk-2 read 223 on screen; the probe's 219/255 over this track is 224.8.
+      expect(Math.abs(over(thumb, track)[0] - 223)).toBeLessThanOrEqual(2);
+    }
+  },
+);
+
+test.each(["light", "dark"] as const)(
+  "a disabled %s control draws an app colour at AppKit's dimmed alpha",
+  (scheme) => {
+    const colours = lookOf(scheme, {
+      checkbox: { color: "#ff0000", disabled: true },
+      switch: { trackColor: { true: "#0000ff" }, disabled: true },
+      radio: { color: "rgb(0, 255, 0)", enabled: false },
+    });
+    // 111/255: DARK-3's offscreen probe of AppKit's disabled filled states.
+    expect(colours.checkboxes[1]?.fill).toEqual([255, 0, 0, 111]);
+    expect(colours.switches[1]?.track).toEqual([0, 0, 255, 111]);
+    expect(colours.radios[0]?.dot).toEqual([0, 255, 0, 111]);
+  },
+);
+
+test("disabling and enabling a toggle patches it in place both ways", () => {
+  const runtime = realm("dark");
+  runtime.panel();
+  runtime.panel({
+    checkbox: { disabled: true },
+    switch: { disabled: true },
+    radio: { enabled: false },
+  });
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+  runtime.panel();
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(look(runtime.batches)).toEqual(DARK_LOOK);
+  expect(runtime.errors).toEqual([]);
+});
+
+// AppKit's disabled push button, from look-2's offscreen probe of a disabled NSButton:
+// a face of black (aqua) or white (darkAqua) at 10/255 and the title in
+// disabledControlTextColor over it. desk-1 and desk-2 read 182 on 245 in Light and 92 on
+// 38 in Dark on screen. The low contrast is AppKit's design for a disabled title.
+test.each([
+  ["light", [0, 0, 0, 216], 255, 245, 184.5, 1.81],
+  ["dark", [255, 255, 255, 216], 30, 38.7, 92.2, 2.25],
+] as const)(
+  "a disabled %s Button draws AppKit's disabled push button",
+  (scheme, label, window, face, title, ratio) => {
+    for (const color of [undefined, "#ff0000"]) {
+      const runtime = realm(scheme);
+      runtime.panel({
+        button: { disabled: true, ...(color === undefined ? {} : { color }) },
+      });
+      expect(runtime.errors).toEqual([]);
+      const styles = currentStyles(runtime.batches);
+      const tree = childrenOf(runtime.batches);
+      const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+      const button = styles.get(rows[7] ?? -1);
+      // One translucent grey for both appearances, whatever the app's accent.
+      expect(button?.background).toEqual([135, 135, 135, 21]);
+      expect(button?.opacity).toBeUndefined();
+      const text = styles.get(tree.get(rows[7] ?? -1)?.[0] ?? -1);
+      expect(text).toEqual({ font_size: 13, opacity: 0.2917 });
+      const ground = [window, window, window, 255] as const;
+      const drawnFace = over(button?.background as unknown as Rgba, ground);
+      expect(drawnFace[0]).toBeCloseTo(face, 0);
+      const drawnTitle = over(label, drawnFace, text?.opacity);
+      expect(drawnTitle[0]).toBeCloseTo(title, 0);
+      expect(contrast(drawnTitle, drawnFace)).toBeCloseTo(ratio, 2);
+    }
+  },
+);
+
+test("an enabled Button keeps its accent face and white title", () => {
+  const runtime = realm("dark");
+  runtime.panel();
+  const styles = currentStyles(runtime.batches);
+  const tree = childrenOf(runtime.batches);
+  const button = tree.get(tree.get(0)?.[0] ?? -1)?.[7] ?? -1;
+  expect(styles.get(button)?.background).toEqual(ACCENT);
+  expect(styles.get(tree.get(button)?.[0] ?? -1)).toEqual({
+    color: WHITE,
+    font_size: 13,
+  });
+});

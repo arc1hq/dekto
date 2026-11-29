@@ -51,7 +51,11 @@ const BACKGROUND: Hsla = hsla(0.0, 0.0, 233.0 / 255.0, 1.0);
 /// 191: desk-1 measured the same 191 rim line on a real Light `NSToolTip`.
 const BORDER_COLOUR: Hsla = hsla(0.0, 0.0, 0.75, 1.0);
 
-const TEXT_COLOUR: Hsla = hsla(0.0, 0.0, 0.1, 1.0);
+/// `toolTipTextColor` under `aqua`, black at 216/255 (look-2's headless `NSColor`
+/// probe, macOS 26.5), the same ink as the Light `labelColor`: about 36 on the 233 fill.
+/// desk-1 and desk-2 read `AppKit`'s glyph cores at about 70 on screen; at 11 pt those
+/// cores are anti-aliased, so that reading is lighter than the ink.
+const TEXT_COLOUR: Hsla = crate::selection_colors::TextInks::LIGHT.label;
 
 /// DARK-1's offscreen probe: an `NSVisualEffectView` of the `.toolTip` material under
 /// `darkAqua`, blended within a window over the Dark window colour 30, draws 39 (the

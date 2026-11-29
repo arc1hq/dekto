@@ -46,15 +46,26 @@ export function Sheet(props: SheetProps): ReactNode {
     layer: { sheet: { open: visible } },
     accessibilityRole: props.accessibilityRole ?? "dialog",
     style: [
-      {
-        // desk-1 measured an AppKit sheet on screen in Dark (macOS 26.5, 2x): its panel
-        // is 30 over a 30 window, the Dark window colour, and Light is 255.
-        backgroundColor:
-          scheme === "dark" ? AppKitColor.BACKGROUND_DARK : "#ffffff",
-        borderRadius: 26,
-        padding: 20,
-        flexDirection: "column",
-      },
+      // desk-1 measured an AppKit sheet on screen in Dark (macOS 26.5, 2x): its panel
+      // is 30 over a 30 window, the Dark window colour, and Light is 255. desk-2 read a
+      // 1 pt rim at 75 inside the Dark panel's edge (a 1 px line of 2 outside it is not
+      // drawn); no Light capture shows one. The Dark padding gives up that point, so
+      // content sits 20 in from the edge in both appearances.
+      scheme === "dark"
+        ? {
+            backgroundColor: AppKitColor.BACKGROUND_DARK,
+            borderWidth: 1,
+            borderColor: "#4b4b4b",
+            borderRadius: 26,
+            padding: 19,
+            flexDirection: "column",
+          }
+        : {
+            backgroundColor: "#ffffff",
+            borderRadius: 26,
+            padding: 20,
+            flexDirection: "column",
+          },
       props.style,
     ],
     onDismiss: status.onDismiss,

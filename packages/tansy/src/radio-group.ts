@@ -10,7 +10,7 @@ import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
-import { toggle } from "./controls.js";
+import { disabledOff, fadedLabel, toggle, toggleFill } from "./controls.js";
 import { Text, View } from "./renderer.js";
 import {
   type StyleInput,
@@ -40,9 +40,10 @@ export interface RadioGroupProps
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   /**
-   * Ring and dot of the selected item, and the focus ring. Each circle is white in
-   * Light, with a #8c9096 ring when unselected; in Dark it is white at 25/255, with no
-   * ring when unselected.
+   * Ring and dot of the selected item, and the focus ring; a disabled item draws it at
+   * 111/255 of its alpha. Each circle is white in Light, with a #8c9096 ring when
+   * unselected; in Dark it is white at 25/255, with no ring when unselected. A disabled
+   * circle is AppKit's disabled off face, black or white at 13/255, and its label fades.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -151,6 +152,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
     items.map((item, index) => {
       const checked = item.value === props.value;
       const enabled = props.enabled !== false && item.enabled !== false;
+      const fill = toggleFill(props.color, !enabled, dark, "RadioGroup");
       return createElement(
         Fragment,
         { key: index },
@@ -161,11 +163,6 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
             ...(props.itemStyle === undefined
               ? {}
               : { style: props.itemStyle }),
-            children: createElement(
-              Text,
-              { accessibilityElementsHidden: true, style: props.labelStyle },
-              item.label,
-            ),
           },
           "radio",
           checked,
@@ -180,10 +177,11 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
               style: [
                 styles.circle,
                 dark && styles.darkCircle,
+                !enabled && { backgroundColor: disabledOff(dark) },
                 {
                   borderColor: checked
-                    ? color
-                    : dark
+                    ? fill
+                    : dark || !enabled
                       ? "transparent"
                       : "#8c9096",
                 },
@@ -192,9 +190,18 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
             createElement(View, {
               style: [
                 styles.dot,
-                { backgroundColor: color, opacity: checked ? 1 : 0 },
+                { backgroundColor: fill, opacity: checked ? 1 : 0 },
               ],
             }),
+          ),
+          // The label is the group's own Text, so it fades itself: no extra View.
+          createElement(
+            Text,
+            {
+              accessibilityElementsHidden: true,
+              style: [props.labelStyle, !enabled && fadedLabel],
+            },
+            item.label,
           ),
         ),
       );
