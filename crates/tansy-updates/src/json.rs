@@ -87,3 +87,71 @@ impl<'de> Visitor<'de> for JsonVisitor {
 pub(crate) fn parse(bytes: &[u8]) -> Result<Json, serde_json::Error> {
     serde_json::from_slice(bytes)
 }
+
+/// Why an object's keys are not exactly the expected ones; `F` names fields for the caller.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum KeyProblem<F> {
+    /// The object names one key twice.
+    Duplicate { object: F },
+    /// The object has a key that is not expected.
+    Unknown { object: F },
+    /// An expected key is absent.
+    Missing { field: F },
+}
+
+/// One expected key's value, if present, and whether its object had an unknown key.
+pub(crate) struct Slot<F> {
+    value: Option<Json>,
+    object: F,
+    object_has_unknown: bool,
+}
+
+impl<F: Copy> Slot<F> {
+    /// The value, once the object is known to have no unknown key.
+    pub(crate) fn value(self, field: F) -> Result<Json, KeyProblem<F>> {
+        self.check_known()?;
+        self.take(field)
+    }
+
+    /// The value, whatever else the object holds.
+    pub(crate) fn take(self, field: F) -> Result<Json, KeyProblem<F>> {
+        self.value.ok_or(KeyProblem::Missing { field })
+    }
+
+    /// Fails when the slot's object had a key that is not expected.
+    pub(crate) fn check_known(&self) -> Result<(), KeyProblem<F>> {
+        if self.object_has_unknown {
+            return Err(KeyProblem::Unknown {
+                object: self.object,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Splits an object's entries into one slot per expected key; a duplicate key rejects at
+/// once, an unknown key rejects when a slot's value is first taken. Linear in the entries.
+pub(crate) fn keys<const N: usize, F: Copy>(
+    entries: Vec<(String, Json)>,
+    names: [&str; N],
+    object: F,
+) -> Result<[Slot<F>; N], KeyProblem<F>> {
+    let mut values: [Option<Json>; N] = std::array::from_fn(|_| None);
+    let mut unknown = false;
+    for (key, value) in entries {
+        match names
+            .iter()
+            .zip(values.iter_mut())
+            .find_map(|(name, slot)| (*name == key).then_some(slot))
+        {
+            Some(slot @ None) => *slot = Some(value),
+            Some(Some(_)) => return Err(KeyProblem::Duplicate { object }),
+            None => unknown = true,
+        }
+    }
+    Ok(values.map(|value| Slot {
+        value,
+        object,
+        object_has_unknown: unknown,
+    }))
+}

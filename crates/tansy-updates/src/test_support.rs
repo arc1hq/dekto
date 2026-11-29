@@ -90,10 +90,19 @@ pub(crate) fn entry(path: &str, contents: &[u8]) -> Value {
 
 /// A valid format 1 manifest for [`trust`] describing these contents exactly.
 pub(crate) fn manifest(bundle: &[u8], assets: &[(&str, &[u8])]) -> Value {
+    manifest_with_sequence(bundle, assets, 7)
+}
+
+/// [`manifest`] with another sequence.
+pub(crate) fn manifest_with_sequence(
+    bundle: &[u8],
+    assets: &[(&str, &[u8])],
+    sequence: u64,
+) -> Value {
     json!({
         "format": 1,
         "app": APP,
-        "sequence": 7,
+        "sequence": sequence,
         "protocol": PROTOCOL,
         "hostInterface": HOST_INTERFACE,
         "bundle": entry("bundle.js", bundle),
@@ -170,13 +179,20 @@ impl Drop for TestDirectory {
     }
 }
 
-/// A complete signed package: [`BUNDLE`], [`assets`] and their manifest.
+/// A complete signed package: [`BUNDLE`], [`assets`] and their manifest, sequence 7.
 pub(crate) fn package() -> TestDirectory {
+    package_with_sequence(7)
+}
+
+/// [`package`] signed with another sequence.
+pub(crate) fn package_with_sequence(sequence: u64) -> TestDirectory {
     let directory = TestDirectory::new();
     directory.write("bundle.js", BUNDLE);
     for (path, contents) in assets() {
         directory.write(path, contents);
     }
-    directory.write_signed(&serde_json::to_vec(&manifest(BUNDLE, &assets())).unwrap());
+    directory.write_signed(
+        &serde_json::to_vec(&manifest_with_sequence(BUNDLE, &assets(), sequence)).unwrap(),
+    );
     directory
 }

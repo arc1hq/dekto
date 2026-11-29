@@ -6,8 +6,13 @@
 //! its signature verifies. Which app, key and versions a package must match comes only
 //! from [`Trust`], which the native launch settings build; a bundle cannot supply it.
 //!
-//! No UI, no JS engine, no network. Filesystem reads have no deadline, so call this on a
-//! background thread. `docs/ota.md` describes the package format and verification order.
+//! [`Store`] keeps verified copies of installed packages and the state that says which one
+//! to run, with crash-safe installs, garbage collection and a lock against a second app
+//! instance (macOS and Linux, which have the no-replace rename it needs).
+//!
+//! No UI, no JS engine, no network. Filesystem work has no deadline, so call this on a
+//! background thread. `docs/ota.md` describes the package format, verification order and
+//! the store.
 
 mod codec;
 mod json;
@@ -15,12 +20,20 @@ mod manifest;
 mod package;
 mod path;
 mod reader;
+mod state;
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod store;
 mod trust;
 
 pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
 pub use package::{OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage};
 pub use path::{PackagePath, PathError, validate_relative_path};
 pub use reader::{ContentError, VerifyingReader};
+pub use state::{MAX_STATE_BYTES, STATE_FORMAT, State, StateError, StateField, Trial};
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+pub use store::{
+    InstallError, Installed, InstalledError, LoadedState, Operation, Store, StoreError,
+};
 pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
 
 /// The only manifest format this crate reads; any other value rejects.

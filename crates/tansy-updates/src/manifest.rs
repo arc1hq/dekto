@@ -5,7 +5,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::json::{self, Json};
+use crate::json::{self, Json, KeyProblem, keys};
 use crate::path::{PackagePath, PathError};
 use crate::{
     ASSETS_DIR, BUNDLE_PATH, MANIFEST_FORMAT, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_FILES,
@@ -73,7 +73,7 @@ impl fmt::Display for Field {
     }
 }
 
-/// The JSON type a field must have.
+/// The JSON type a manifest or state field must have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expected {
     /// An object.
@@ -84,6 +84,10 @@ pub enum Expected {
     String,
     /// A non-negative integer without fraction or exponent, within `u64`.
     UnsignedInteger,
+    /// [`Self::UnsignedInteger`] or `null`.
+    UnsignedIntegerOrNull,
+    /// An object or `null`.
+    ObjectOrNull,
 }
 
 impl fmt::Display for Expected {
@@ -93,6 +97,8 @@ impl fmt::Display for Expected {
             Self::Array => "an array",
             Self::String => "a string",
             Self::UnsignedInteger => "an unsigned integer",
+            Self::UnsignedIntegerOrNull => "an unsigned integer or null",
+            Self::ObjectOrNull => "an object or null",
         })
     }
 }
@@ -198,6 +204,16 @@ pub enum ManifestError {
     /// The declared sizes add up to more than [`MAX_TOTAL_BYTES`].
     #[error("the package exceeds {MAX_TOTAL_BYTES} bytes in total")]
     TotalTooLarge,
+}
+
+impl From<KeyProblem<Field>> for ManifestError {
+    fn from(problem: KeyProblem<Field>) -> Self {
+        match problem {
+            KeyProblem::Duplicate { object } => Self::DuplicateKey { object },
+            KeyProblem::Unknown { object } => Self::UnknownKey { object },
+            KeyProblem::Missing { field } => Self::Missing { field },
+        }
+    }
 }
 
 /// A sha256 digest.
@@ -344,33 +360,6 @@ impl Manifest {
     }
 }
 
-/// One expected key's value, if present, and whether its object had an unknown key.
-struct Slot {
-    value: Option<Json>,
-    field: Field,
-    object_has_unknown: bool,
-}
-
-impl Slot {
-    /// The value, once the object is known to have no unknown key.
-    fn value(self, field: Field) -> Result<Json, ManifestError> {
-        self.check_known()?;
-        self.take(field)
-    }
-
-    /// The value, whatever else the object holds.
-    fn take(self, field: Field) -> Result<Json, ManifestError> {
-        self.value.ok_or(ManifestError::Missing { field })
-    }
-
-    fn check_known(&self) -> Result<(), ManifestError> {
-        if self.object_has_unknown {
-            return Err(ManifestError::UnknownKey { object: self.field });
-        }
-        Ok(())
-    }
-}
-
 fn object(value: Json, field: Field) -> Result<Vec<(String, Json)>, ManifestError> {
     match value {
         Json::Object(entries) => Ok(entries),
@@ -379,33 +368,6 @@ fn object(value: Json, field: Field) -> Result<Vec<(String, Json)>, ManifestErro
             expected: Expected::Object,
         }),
     }
-}
-
-/// Splits an object's entries into one slot per expected key; a duplicate key rejects at
-/// once, an unknown key rejects when a slot's value is first taken.
-fn keys<const N: usize>(
-    entries: Vec<(String, Json)>,
-    names: [&str; N],
-    object: Field,
-) -> Result<[Slot; N], ManifestError> {
-    let mut values: [Option<Json>; N] = std::array::from_fn(|_| None);
-    let mut unknown = false;
-    for (key, value) in entries {
-        match names
-            .iter()
-            .zip(values.iter_mut())
-            .find_map(|(name, slot)| (*name == key).then_some(slot))
-        {
-            Some(slot @ None) => *slot = Some(value),
-            Some(Some(_)) => return Err(ManifestError::DuplicateKey { object }),
-            None => unknown = true,
-        }
-    }
-    Ok(values.map(|value| Slot {
-        value,
-        field: object,
-        object_has_unknown: unknown,
-    }))
 }
 
 fn unsigned(value: &Json, field: Field) -> Result<u64, ManifestError> {

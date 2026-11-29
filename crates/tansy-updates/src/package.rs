@@ -133,14 +133,46 @@ impl PackageDir {
     /// # Errors
     /// Returns an open, size or read error, or the [`verify_manifest`] failure.
     pub fn read_manifest(&self, trust: &Trust) -> Result<Manifest, PackageError> {
-        let manifest =
+        Ok(self.read_signed(trust)?.manifest)
+    }
+
+    /// [`Self::read_manifest`], keeping the exact bytes that verified, so a copy writes
+    /// what was checked rather than re-reading files that may have changed since.
+    pub(crate) fn read_signed(&self, trust: &Trust) -> Result<SignedManifest, PackageError> {
+        let manifest_bytes =
             self.read_bounded(PackageFile::Manifest, MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
-        let signature = self.read_bounded(
+        let signature_bytes = self.read_bounded(
             PackageFile::Signature,
             SIGNATURE_FILE,
             MAX_SIGNATURE_FILE_BYTES,
         )?;
-        Ok(verify_manifest(&manifest, &signature, trust)?)
+        let manifest = verify_manifest(&manifest_bytes, &signature_bytes, trust)?;
+        Ok(SignedManifest {
+            manifest,
+            manifest_bytes,
+            signature_bytes,
+        })
+    }
+
+    /// The open directory handle, for descriptor-relative writes beside it.
+    #[cfg(unix)]
+    pub(crate) fn handle(&self) -> &File {
+        &self.directory
+    }
+
+    /// Opens the directory `name` directly inside this one, never following a symlink.
+    #[cfg(unix)]
+    pub(crate) fn open_directory(&self, name: &str) -> Result<Self, OpenError> {
+        use rustix::fs::OFlags;
+        let flags = OFlags::RDONLY
+            | OFlags::CLOEXEC
+            | OFlags::NOFOLLOW
+            | OFlags::NONBLOCK
+            | OFlags::DIRECTORY;
+        Ok(Self {
+            path: self.path.join(name),
+            directory: File::from(open_segment(&self.directory, name, flags)?),
+        })
     }
 
     /// Opens a listed file for reading, confined to this directory.
@@ -148,12 +180,13 @@ impl PackageDir {
     /// # Errors
     /// Returns why the path does not lead to a regular file without crossing a symlink.
     pub fn open_file(&self, path: &PackagePath) -> Result<File, OpenError> {
-        let file = self.open_confined(path.segments())?;
-        let metadata = file.metadata().map_err(OpenError::Io)?;
-        if !metadata.is_file() {
-            return Err(OpenError::NotRegularFile);
-        }
-        Ok(file)
+        regular(self.open_confined(path.segments())?)
+    }
+
+    /// Opens the regular file `name` directly inside this directory, never following a
+    /// symlink and never blocking on a FIFO.
+    pub(crate) fn open_entry(&self, name: &str) -> Result<File, OpenError> {
+        regular(self.open_confined(std::iter::once(name))?)
     }
 
     /// Streams one listed file through a [`VerifyingReader`] without keeping its bytes.
@@ -203,8 +236,7 @@ impl PackageDir {
         &self,
         segments: impl Iterator<Item = &'a str>,
     ) -> Result<File, OpenError> {
-        use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
-        use rustix::io::Errno;
+        use rustix::fs::OFlags;
         let mut current = self.directory.try_clone().map_err(OpenError::Io)?;
         let mut segments = segments.peekable();
         while let Some(segment) = segments.next() {
@@ -215,20 +247,7 @@ impl PackageDir {
             }
             // Mirrors tansy-assets' confined open: each segment resolves from the handle of
             // the one before, so no symlink anywhere on the path redirects the read.
-            let opened =
-                openat(&current, segment, flags, Mode::empty()).map_err(|errno| match errno {
-                    Errno::NOENT => OpenError::Missing,
-                    Errno::LOOP => OpenError::Symlink,
-                    // macOS reports a symlink opened with DIRECTORY | NOFOLLOW as not a directory.
-                    Errno::NOTDIR => match statat(&current, segment, AtFlags::SYMLINK_NOFOLLOW) {
-                        Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_symlink() => {
-                            OpenError::Symlink
-                        }
-                        _ => OpenError::NotDirectory,
-                    },
-                    other => OpenError::Io(io::Error::from(other)),
-                })?;
-            current = File::from(opened);
+            current = File::from(open_segment(&current, segment, flags)?);
         }
         Ok(current)
     }
@@ -242,6 +261,36 @@ impl PackageDir {
     }
 }
 
+/// Passes `file` through only if it is a regular file.
+fn regular(file: File) -> Result<File, OpenError> {
+    if !file.metadata().map_err(OpenError::Io)?.is_file() {
+        return Err(OpenError::NotRegularFile);
+    }
+    Ok(file)
+}
+
+/// Opens one path segment relative to `directory` with `flags` (which include `NOFOLLOW`),
+/// naming a symlink as such on every platform.
+#[cfg(unix)]
+fn open_segment(
+    directory: &File,
+    segment: &str,
+    flags: rustix::fs::OFlags,
+) -> Result<rustix::fd::OwnedFd, OpenError> {
+    use rustix::fs::{AtFlags, FileType, Mode, openat, statat};
+    use rustix::io::Errno;
+    openat(directory, segment, flags, Mode::empty()).map_err(|errno| match errno {
+        Errno::NOENT => OpenError::Missing,
+        Errno::LOOP => OpenError::Symlink,
+        // macOS reports a symlink opened with DIRECTORY | NOFOLLOW as not a directory.
+        Errno::NOTDIR => match statat(directory, segment, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_symlink() => OpenError::Symlink,
+            _ => OpenError::NotDirectory,
+        },
+        other => OpenError::Io(io::Error::from(other)),
+    })
+}
+
 /// Opens a directory without blocking on a FIFO or other special file at `path`.
 #[cfg(unix)]
 fn open_directory(path: &Path) -> io::Result<File> {
@@ -253,6 +302,13 @@ fn open_directory(path: &Path) -> io::Result<File> {
 #[cfg(not(unix))]
 fn open_directory(_path: &Path) -> io::Result<File> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// A verified manifest with the exact bytes of `manifest.json` and `manifest.sig` it came from.
+pub(crate) struct SignedManifest {
+    pub(crate) manifest: Manifest,
+    pub(crate) manifest_bytes: Vec<u8>,
+    pub(crate) signature_bytes: Vec<u8>,
 }
 
 /// A package whose signature, manifest, trust and every listed file verified in place.
@@ -269,7 +325,15 @@ impl VerifiedPackage {
     /// # Errors
     /// Returns the first failure.
     pub fn verify(path: &Path, trust: &Trust) -> Result<Self, PackageError> {
-        let directory = PackageDir::open(path)?;
+        Self::verify_opened(PackageDir::open(path)?, trust)
+    }
+
+    /// [`Self::verify`] for a directory already opened, so the caller decides how it was
+    /// reached (the store opens its packages without following a symlink).
+    pub(crate) fn verify_opened(
+        directory: PackageDir,
+        trust: &Trust,
+    ) -> Result<Self, PackageError> {
         let manifest = directory.read_manifest(trust)?;
         directory.verify_file(PackageFile::Bundle, manifest.bundle())?;
         for (index, entry) in manifest.files().iter().enumerate() {

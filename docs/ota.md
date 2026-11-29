@@ -1,10 +1,11 @@
 # Over-the-air update packages
 
 An app's UI and logic ship as a JS bundle, so a new bundle can reach installed apps without
-a new runner binary. This file is the format of an update package and how the
-`tansy-updates` crate verifies one, the layout of an update source, and the commands that
-build and publish packages. Fetching, storing, choosing and rolling back packages are
-built on top of it and are not described here yet.
+a new runner binary. This file is the format of an update package, how the
+`tansy-updates` crate verifies one, how its store installs packages and records which one
+to run, the layout of an update source, and the commands that build and publish packages.
+Fetching, choosing at launch and rolling back are built on top of it and are not described
+here yet.
 
 ## Where trust comes from
 
@@ -226,3 +227,135 @@ repository; anyone who has it can sign updates the runner trusts.
 
 `fixtures/updates/hello` is a package these commands wrote with a test-only key; both
 suites check it (`fixtures/updates/README.md`).
+
+## The store
+
+`tansy_updates::Store` keeps verified copies of installed packages for one app. Its root
+comes from the native launch settings, like the trust; everything inside the root is
+untrusted (another local process, a crash or a disk fault can leave anything there), so
+every entry is opened relative to a directory handle without following a symlink, and
+removal never leaves the root. The store needs a no-replace rename, so it exists on macOS
+and Linux only. Filesystem work has no deadline: use it from a background thread.
+
+```
+<root>/lock                 the advisory lock file
+<root>/state.json           which packages to keep and run
+<root>/packages/<sequence>/ one verified package per directory, named by its sequence
+<root>/staging-<unique>/    an install in progress
+<root>/state.json.tmp       a state write in progress
+```
+
+### The lock
+
+`Store::open` takes an exclusive `flock` on `lock` without waiting and holds it until the
+store drops. A second store on the same root, in any process including the same one, gets
+`StoreError::Busy` and removes nothing, so two app instances never change one store at once.
+The lock is advisory: it orders Tansy runners, not arbitrary processes.
+
+### state.json
+
+Format 1, one line, every key present:
+
+```json
+{
+  "format": 1,
+  "current": 5,
+  "previous": 4,
+  "trial": { "sequence": 6, "launches": 0 },
+  "highest": 6
+}
+```
+
+| Field      | Meaning                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| `format`   | `1`. Checked first, so a newer format reports itself.                                                             |
+| `current`  | The package that last proved healthy, or `null`.                                                                  |
+| `previous` | The healthy package before it, kept as a fallback, or `null`.                                                     |
+| `trial`    | `{sequence, launches}` for the newest install until it proves healthy or bad, or `null`. `launches` fits a `u32`. |
+| `highest`  | The highest sequence ever installed or rejected. An install must exceed it.                                       |
+
+Decoding is as strict as the manifest's: an unknown, duplicate or missing key, a wrong
+type, a number out of range or a file over `MAX_STATE_BYTES` (1 KiB; the longest state the
+store writes is under 200 bytes) rejects with an error that names the field. On top of
+that, `current`, `previous` and `trial.sequence` are each at most `highest` and no two are
+equal. An empty store's `highest` is 0, so published sequences start at 1.
+
+No `state.json` means an empty state (`LoadedState::Absent`). A `state.json` that is corrupt
+or unreadable (a symlink, a directory, malformed) is `LoadedState::Corrupt` with the reason:
+the store then neither installs nor collects garbage (`StoreError::StateUnreadable`) until
+the caller writes a state, so it never guesses what to keep or which sequences were seen.
+
+`Store::write_state` replaces the file atomically: remove a leftover temp file, create
+`state.json.tmp` exclusively, write it, flush it to storage, rename it over `state.json`
+(first removing a directory found there, which a rename cannot replace), flush the root
+directory. It refuses a state that breaks the rules above, and one that
+names a sequence with no directory (a symlink does not count) in `packages/`, before
+writing anything, so a written state never names a package that is not there.
+
+### Install
+
+`Store::install(source, trust)`:
+
+1. Refuse when the state is corrupt.
+2. Open the source with `PackageDir` and verify its manifest: signature first, then the
+   format and the trust.
+3. Refuse a sequence that does not exceed `highest` (`InstallError::Stale`). Nothing has
+   been created yet.
+4. Create `staging-<pid>-<counter>-<time>` exclusively (a clash fails, never reuses).
+5. Write the exact `manifest.json` and `manifest.sig` bytes that verified in step 2 (not
+   a re-read), then copy the bundle and every listed file through a `VerifyingReader`,
+   creating only the directories their paths need. Each copy reads at most one byte past
+   the declared size, so a growing or lying source cannot fill the disk, and a size or
+   digest mismatch aborts. Files the manifest does not list are not copied. Each file is
+   flushed after it is verified.
+6. Flush every created directory, then flush the staging directory to storage.
+7. Rename the staging directory to `packages/<sequence>` with a no-replace rename, then
+   flush `packages/` to storage.
+8. Write the state: `trial = {sequence, launches: 0}`, `highest = sequence`, `current`
+   and `previous` unchanged. An earlier package still on trial is replaced and becomes
+   garbage.
+9. Collect garbage. Its result is returned in `Installed::collected`; a failure there
+   does not undo the install.
+
+A failure before the state rename removes the staging directory and `packages/<sequence>`
+(the state cannot name it: every named sequence is at most `highest`) and leaves the state
+as it was. A failure flushing the root after the rename leaves the new state in place.
+
+"Flush" is `fsync`, which on macOS sends data to the drive but not out of its cache.
+"Flush to storage" is `File::sync_all`, which on macOS is `F_FULLFSYNC` and empties the
+drive's cache of everything written before it. The store uses the full flush only at the
+points that order what a crash can see (the staging directory before its rename,
+`packages/` after it, the state temp file before its rename, the root after it), so an
+install costs four full flushes whatever its file count. On Linux both are `fsync`.
+
+### What a crash leaves
+
+| Crash after                        | On disk                                 | Next open                     |
+| ---------------------------------- | --------------------------------------- | ----------------------------- |
+| any step up to the staging flush   | old state, a partial `staging-*`        | removes the staging directory |
+| the rename into `packages/`        | old state, an unnamed `packages/<seq>`  | removes it; a retry installs  |
+| writing or flushing the state temp | old state, `state.json.tmp`             | removes the temp file         |
+| the state rename                   | new state, every named package complete | keeps it; a retry is `Stale`  |
+| any garbage collection step        | new state, some garbage                 | removes the rest              |
+
+So the state is always the old one or the new one, and never names a missing or partial
+package. Tests stop an install after every filesystem change it makes and check the copy
+of the root at that moment.
+
+### Garbage collection
+
+`Store::gc` removes every entry of `packages/` whose name is not the canonical decimal
+name of a sequence the state names (`current`, `previous`, `trial`), including entries
+that are not sequence names at all (`007`, `+7`, files, symlinks), and every leftover
+`staging-*` directory. It never touches an entry the state names. Removal unlinks a
+symlink instead of following it and empties a directory with an explicit stack, so a deep
+tree costs open descriptors, never the call stack. `Store::open` does the same after
+taking the lock when the state is readable, and always removes leftover staging
+directories and the state temp file.
+
+### Opening a package for launch
+
+`Store::package(sequence, trust)` opens `packages/<sequence>` without following a
+symlink, verifies it in place exactly like `VerifiedPackage::verify`, and checks that its
+signed sequence equals `sequence`, so a renamed directory cannot run an older package
+under a newer name. Whether the state names it is the caller's decision.
