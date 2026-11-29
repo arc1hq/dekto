@@ -19,15 +19,78 @@ for the commit. Tab leaves the group without selecting.
 Each panel's accessibility label is its title. Inactive panels stay mounted with
 `hidden`, preserving React and native input state even before their first selection;
 `unmountInactive` mounts only the selected panel. `style`, `tabListStyle` and
-`panelStyle` style the three wrapper levels; `accessibilityLabel` names the bar. No
-`controls` relation is published.
+`panelStyle` style the three wrapper levels (the outer View declares no style of its
+own, [sizing](#sizing)); `accessibilityLabel` names the bar. No `controls` relation is
+published.
+
+## Long titles
+
+The bar is a SegmentedControl whose segments declare `flexBasis: "auto"`, `flexGrow: 1`,
+`flexShrink: 1` and `minWidth: 0` and whose labels declare `numberOfLines: 1` (look-7,
+look-7c), through a package-internal `TabBar` that the entry does not export. A Text's
+min-content width is its unwrapped width, so with an automatic minimum a segment never
+shrinks below its label: in desk-6's 220 pt Tabs box, "A much longer tab title" drew
+about 7 pt past the track. NSSegmentedControl keeps every label inside its segment and
+cuts a long one with a tail ellipsis (look-6's headless probe), and Tabs does the same
+wherever its box is narrower than its titles and gives the bar that width
+([sizing](#sizing)). The width the box lacks comes off every segment in proportion to its
+label, so a short title is cut too: in the 220 pt box, "General" shows 34 of its 59 pt
+and the long title 135 of its 194, each on one line at the control's 24 pt height, and
+"Draft", "Preview" and "Settings", 9 pt too wide together, show 34, 51 and 59 of their 42,
+59 and 68 pt. The tansy-gpui test `segmented_layout` lays the tree out (a zero minimum
+without the line cap would wrap the long title onto three lines and grow the bar to
+58 pt).
+
+### Sizing
+
+Each segment is as wide as its label and chrome (the 2 pt ring border and 8 pt padding
+on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
+tabs to their labels, and the outer View declares no width (look-7c). So segments in a
+wide bar are not exactly equal. `segmented_layout` measures each case with "Draft",
+"Preview" and "Settings" (42, 59 and 68 pt whole, 229 pt of bar):
+
+- A stretching column wider than the titles: the bar is as wide as the column, every
+  label whole, and the segments differ by their labels' widths (625.5, 643 and 651.5 pt
+  in 1920 pt).
+- A row parent: the bar is as wide as its labels together (229 pt, segments of 62, 79
+  and 88 pt), every label whole; it does not fill the row. An app `flexGrow: 1` fills the
+  room the row leaves and an app `width` sizes the bar, the segments sharing the rest. A
+  200 pt sibling keeps its 200 pt beside the bar, and beside a `flexGrow: 1` one.
+- A column whose `alignItems` is `center` or `flex-start`, or a parent as wide as its
+  content: the bar is its labels' 229 pt, every label whole. In the parent as wide as its
+  content, a 200 pt sibling does not narrow it.
+- A stretching column narrower than the titles, with or without horizontal margins:
+  the bar takes the column's width less the Tabs' margins (200 pt from 10 pt in for a
+  10 pt `marginHorizontal` in 220 pt), and the labels are cut as above.
+
+A row, or a column that centres or start-aligns its children, that is narrower than the
+titles cannot hold the bar, which overflows the parent at its labels' width. "General"
+and the long title make a 293 pt bar in a 220 pt parent, and the centring column centres
+it 36.5 pt past each side. The standalone control's segments overflow there too. The
+causes differ. In a row the Tabs may shrink, but its automatic minimum is its content's
+min-content width, the labels unwrapped, so `flexGrow: 1` does not help. In those
+columns Taffy 0.15 sizes the auto-width bar from its segments' flex bases, which are now
+their labels, and does not clamp the sum to the space available. Give such a Tabs
+`width: "100%"`. The bar then fits the parent and cuts the titles as in a stretching
+column. An app `width: 300` in the 220 pt row does not fit, since the automatic minimum
+still holds it at 293 pt. `alignSelf` is not a Tansy style.
 
 ## SegmentedControl colours
 
 SegmentedControl (`packages/tansy/src/segmented-control.ts`) takes its inks from
 `useColorScheme()`, so a live appearance change repaints it in one patch batch.
 `backgroundColor` and a `style` background set the track, and `fontStyle` and
-`activeFontStyle` colours the labels, in both appearances. `tintColor` (default
+`activeFontStyle` colours the labels, in both appearances.
+
+A standalone SegmentedControl declares no width: each segment's minimum is its label's
+one-line width, so in a fixed box narrower than its labels it overflows the box instead
+of cutting them. Only Tabs' bar sizes its segments from their labels and lets them
+shrink below them ([sizing](#sizing)). In a row the standalone control is as wide as its
+labels (62, 79 and 88 pt segments, 229 pt in all). In a column whose `alignItems` is
+`center` or `flex-start` the track itself is sized from its segments' flex bases
+(20 pt a segment, 60 pt for three) and its segments overflow it at their labels' widths
+(they end at 229 pt), so the track's fill is narrower than its segments; give it a
+width there. `tintColor` (default
 `controlAccentColor`, `#007AFF`) fills the selected segment and draws the focus ring in
 both.
 

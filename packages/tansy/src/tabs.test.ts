@@ -4,7 +4,7 @@ import { expectGolden } from "./fixture.test-helper.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React, {useState} from 'react';
-import {createRoot, Tabs, Pressable, Text, TextInput} from './src/index.ts';
+import {createRoot, Tabs, SegmentedControl, Pressable, Text, TextInput} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 let mounts = 0;
@@ -19,6 +19,7 @@ globalThis.api = {
     {key: 'preview', title: 'Preview', children: h(Text, null, 'Preview body')},
     {key: 'settings', title: 'Settings', children: h(Text, null, 'Settings body')},
   ]})) },
+  control(values) { root.render(h(SegmentedControl, {values, selectedIndex: 0})); },
   mounts() { return mounts; },
 };`;
 
@@ -26,6 +27,7 @@ const script = await compile(source);
 
 interface Api {
   page(spec: Record<string, unknown>): void;
+  control(values: string[]): void;
   mounts(): number;
 }
 
@@ -39,6 +41,10 @@ function realm() {
     mounts: () => api.mounts(),
     page(spec: Record<string, unknown>) {
       api.page(spec);
+      realm.drain();
+    },
+    control(values: string[]) {
+      api.control(values);
       realm.drain();
     },
     press(node: number) {
@@ -275,6 +281,101 @@ test("all three style overrides reach their wrappers", () => {
       (node) => node.props.style?.padding?.[0] === 11,
     ),
   ).toBe(true);
+});
+
+// A Text's min-content width is its unwrapped width, so a segment whose minimum is
+// automatic never shrinks below its label: in desk-6's 220 pt Tabs box a long title ran
+// about 7 pt past the bar. Tabs' bar sizes its segments from their labels (an auto basis
+// that may grow and shrink) with a zero minimum, and its labels keep one line, cut with
+// the default tail ellipsis (none is declared); tansy-gpui's segmented_layout lays the
+// bar out. A standalone control keeps its equal zero bases and its labels' width as each
+// segment's minimum, so it declares none of these.
+test("Tabs' segments size from one-line labels and may shrink below them; a standalone control's may not", () => {
+  const titles = ["General", "A much longer tab title"];
+  const tabs = realm();
+  tabs.page({
+    items: titles.map((title) => ({ key: title, title })),
+  });
+  const standalone = realm();
+  standalone.control(titles);
+  for (const [runtime, fitted] of [
+    [tabs, true],
+    [standalone, false],
+  ] as const) {
+    expect(runtime.errors).toEqual([]);
+    const segments = createdViews(runtime.batches).filter((node) =>
+      ["tab", "radio"].includes(node.props.accessibility?.role ?? ""),
+    );
+    expect(segments).toHaveLength(2);
+    for (const segment of segments) {
+      const { grow, shrink, basis, min_width } = segment.props.style ?? {};
+      expect({ grow, shrink, basis, min_width }).toEqual(
+        fitted
+          ? { grow: 1, shrink: 1, basis: "auto", min_width: { points: 0 } }
+          : {
+              grow: 1,
+              shrink: undefined,
+              basis: { points: 0 },
+              min_width: undefined,
+            },
+      );
+    }
+    // The panels hold nothing, so the only Texts are the two labels.
+    const labels = runtime.batches.flatMap((batch) =>
+      (batch?.ops ?? []).flatMap((op) =>
+        op.op === "create" && "text" in op.kind ? [op.kind.text] : [],
+      ),
+    );
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      expect(label.number_of_lines).toBe(fitted ? 1 : undefined);
+      expect(label.ellipsize_mode).toBeUndefined();
+    }
+  }
+});
+
+// Segments sized from their labels leave the Tabs box no reason to declare a width: with
+// none, a Tabs is as wide as its titles wherever its parent gives it no width, and a
+// stretching column's margins stay inside the column. So the outer View sends exactly
+// the app's style, and its segments size from their one-line labels whatever that style
+// is. tansy-gpui's segmented_layout lays these trees out.
+test("Tabs' outer View declares no width of its own and its segments size from one-line labels", () => {
+  for (const [style, expected] of [
+    [undefined, undefined],
+    [{ width: 300 }, { width: { points: 300 } }],
+    [{ flexGrow: 1 }, { grow: 1 }],
+    [{ marginHorizontal: 10 }, { margin: [0, 10, 0, 10] }],
+  ] as const) {
+    const runtime = realm();
+    runtime.page(style === undefined ? {} : { style });
+    expect(runtime.errors).toEqual([]);
+    const bar = withRole(runtime, "tablist")[0];
+    const outer = runtime.batches
+      .flatMap((batch) => batch.ops)
+      .find((op) => op.op === "append" && op.child === bar?.id);
+    if (outer?.op !== "append") throw new Error("Missing tab bar parent");
+    const tabs = createdViews(runtime.batches).find(
+      (node) => node.id === outer.parent,
+    );
+    expect(tabs?.props.style).toEqual(expected);
+    const segments = withRole(runtime, "tab");
+    expect(segments).toHaveLength(3);
+    for (const segment of segments)
+      expect(segment.props.style).toMatchObject({
+        grow: 1,
+        shrink: 1,
+        basis: "auto",
+        min_width: { points: 0 },
+      });
+    const labels = runtime.batches.flatMap((batch) =>
+      batch.ops.flatMap((op) =>
+        op.op === "create" && "text" in op.kind ? [op.kind.text] : [],
+      ),
+    );
+    expect(labels.filter((label) => label.number_of_lines === 1)).toHaveLength(
+      3,
+    );
+  }
 });
 
 test("golden tabs-switch", () => {

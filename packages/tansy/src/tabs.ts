@@ -1,6 +1,6 @@
 import { createElement, type ReactNode, useState } from "react";
 import { View } from "./renderer.js";
-import { SegmentedControl } from "./segmented-control.js";
+import { TabBar } from "./segmented-control.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 
 /** A stable tab identity, visible title and panel content. */
@@ -83,7 +83,9 @@ export function Tabs(props: TabsProps): ReactNode {
   return createElement(
     View,
     { style: props.style },
-    createElement(SegmentedControl, {
+    // The bar's segments size from their labels, so a long title is cut inside its
+    // segment only where the Tabs box is narrower than its titles.
+    createElement(TabBar, {
       values: items.map((item) => item.title),
       selectedIndex,
       accessibilityRole: "tablist",

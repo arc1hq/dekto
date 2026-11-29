@@ -84,6 +84,19 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
+  // A Text's min-content width is its unwrapped width, so a segment's automatic minimum
+  // is its whole label and a long one pushes the row past a bar narrower than its
+  // labels. Tabs' bar sizes each segment from its label instead (an auto basis), as
+  // NSTabView sizes its tabs: a bar with room to spare gives each segment its label
+  // plus an equal share of the rest, a bar with no width of its own is as wide as its
+  // labels (even past a narrower row or centring column), and a narrower one shrinks
+  // the segments in proportion to their labels (no minimum), each one-line label cut
+  // with a tail ellipsis, as NSSegmentedControl cuts a label longer than its segment
+  // (look-6's headless probe). A zero basis would give equal segments, but Taffy sizes a
+  // bar with no width from those zero bases in a centring column, cutting every label to
+  // nothing, so only the standalone control, which keeps each label's width as its
+  // minimum, declares one.
+  fittedSegment: { flexBasis: "auto", flexShrink: 1, minWidth: 0 },
   // A disabled segment keeps its separator, as NSSegmentedControl does (look-4's
   // headless probe), and fades only its label: the selected one is white at 128/255
   // over the dimmed fill in both appearances, as desk-2 read AppKit's; an unselected one
@@ -112,7 +125,23 @@ const styles = StyleSheet.create({
 
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
-  const dark = useColorScheme() === "dark";
+  return renderSegmentedControl(props, useColorScheme() === "dark", false);
+}
+
+/**
+ * Tabs' bar, which the package entry does not export: a SegmentedControl whose segments
+ * size from their labels and may shrink below them, each label one line cut with a tail
+ * ellipsis.
+ */
+export function TabBar(props: SegmentedControlProps): ReactNode {
+  return renderSegmentedControl(props, useColorScheme() === "dark", true);
+}
+
+function renderSegmentedControl(
+  props: SegmentedControlProps,
+  dark: boolean,
+  fitted: boolean,
+): ReactNode {
   if (!Array.isArray(props.values) || props.values.length === 0)
     throw new TypeError("SegmentedControl values must be a nonempty array");
   const segments: SegmentedControlSegment[] = [];
@@ -215,6 +244,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
                       "tintColor",
                     ),
           },
+          fitted && styles.fittedSegment,
           !enabled && styles.disabled,
         ],
       };
@@ -235,6 +265,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           Text,
           {
             accessibilityElementsHidden: true,
+            ...(fitted ? { numberOfLines: 1 } : {}),
             style: [
               dark ? styles.darkText : styles.text,
               props.fontStyle,
