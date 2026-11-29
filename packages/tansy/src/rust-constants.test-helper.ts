@@ -226,7 +226,38 @@ export function typescriptConstant(
   );
 }
 
-type Dialect = "rust" | "typescript";
+/**
+ * The text of `const <name>` declared exactly once in `source`, whose whole expression
+ * is one string literal without escapes: for names, such as file names, that both
+ * languages spell. Kept apart from the numeric reader, which refuses a string.
+ */
+export function stringConstant(
+  source: string,
+  name: string,
+  origin: string,
+  dialect: Dialect,
+): string {
+  const hits = [...source.matchAll(declaration(name, dialect))];
+  const [hit, ...rest] = hits;
+  if (hit === undefined || rest.length > 0)
+    throw new Error(
+      `expected one ${dialect === "rust" ? "Rust" : "TypeScript"} declaration of ${name} in ${origin}, found ${hits.length}`,
+    );
+  const parser = new Parser(
+    source,
+    (hit.index ?? 0) + hit[0].length,
+    name,
+    origin,
+    dialect,
+  );
+  const value = parser.expression();
+  parser.expectOneOf([";"]);
+  if (value.kind !== "string")
+    throw parser.error(`evaluates to a ${value.kind}, not a string`);
+  return value.text;
+}
+
+export type Dialect = "rust" | "typescript";
 
 /**
  * Matches a declaration at the start of a line, through its type annotation and

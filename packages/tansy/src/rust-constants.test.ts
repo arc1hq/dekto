@@ -13,6 +13,7 @@ import {
   readRustDefault,
   rustConstant,
   rustDefaultField,
+  stringConstant,
   typescriptConstant,
 } from "./rust-constants.test-helper.js";
 import { clampStepper, snapSlider } from "./shadow-tree.js";
@@ -309,6 +310,35 @@ const APP_ID_PINS: readonly Pin[] = [
   },
 ];
 
+const CLI_UPDATE_SOURCE = "packages/tansy-cli/src/update-source.ts";
+
+const CLI_UPDATE_MANIFEST = "packages/tansy-cli/src/update-manifest.ts";
+
+/** What `tansy publish` writes into an update source's `latest.json`, read as text. */
+const SOURCE_PINS: readonly Pin[] = [
+  {
+    typescript: `${CLI_UPDATE_SOURCE} SOURCE_FORMAT`,
+    value: () =>
+      typescriptConstant(
+        readRepoFile(CLI_UPDATE_SOURCE),
+        "SOURCE_FORMAT",
+        CLI_UPDATE_SOURCE,
+      ),
+    rust: { file: UPDATES_LIB, name: "SOURCE_FORMAT" },
+  },
+  {
+    // A sequence is a positive integer JavaScript holds exactly; the guard names no constant.
+    typescript: `${CLI_UPDATE_MANIFEST} isSequence Number.MAX_SAFE_INTEGER`,
+    value: () => {
+      expect(readRepoFile(CLI_UPDATE_MANIFEST)).toContain(
+        "Number.isSafeInteger(value) && value > 0",
+      );
+      return Number.MAX_SAFE_INTEGER;
+    },
+    rust: { file: UPDATES_LIB, name: "MAX_LATEST_SEQUENCE" },
+  },
+];
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -339,10 +369,29 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...RUNNER_PINS,
     ...UPDATE_PINS,
     ...APP_ID_PINS,
+    ...SOURCE_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));
     });
+
+  test(`${CLI_UPDATE_SOURCE} LATEST_FILE = LATEST_FILE (${UPDATES_LIB})`, () => {
+    expect(
+      stringConstant(
+        readRepoFile(CLI_UPDATE_SOURCE),
+        "LATEST_FILE",
+        CLI_UPDATE_SOURCE,
+        "typescript",
+      ),
+    ).toBe(
+      stringConstant(
+        readRepoFile(UPDATES_LIB),
+        "LATEST_FILE",
+        UPDATES_LIB,
+        "rust",
+      ),
+    );
+  });
 });
 
 // Defaults and bounds that live in parameters, guards or comparisons rather than in
@@ -709,6 +758,26 @@ impl Default for Other {
     ["if (depth > 4 4) x();", `${site} in t: expected \`;\`, found number 4`],
   ])("literal site %j fails: %s", (source, message) => {
     expect(() => packageLiteral(source, site, "t")).toThrow(message);
+  });
+
+  test("a string constant is one literal in either language", () => {
+    expect(
+      stringConstant('pub const X: &str = "latest.json";', "X", "t", "rust"),
+    ).toBe("latest.json");
+    expect(
+      stringConstant('export const X = "latest.json";', "X", "t", "typescript"),
+    ).toBe("latest.json");
+    for (const [source, message] of [
+      ['const X: &str = "a".len();', "X in t: evaluates to a number"],
+      ["const X: u32 = 1;", "X in t: evaluates to a number"],
+      ['const X: &str = "a\\n";', "X in t: escapes in string literals"],
+      ['const X: &str = "a" "b";', "X in t: expected `;`"],
+      [
+        'const Y: &str = "a";',
+        "expected one Rust declaration of X in t, found 0",
+      ],
+    ] as const)
+      expect(() => stringConstant(source, "X", "t", "rust")).toThrow(message);
   });
 
   test("a module-private TypeScript constant must be declared exactly once", () => {

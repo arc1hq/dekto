@@ -45,10 +45,31 @@ fn trust() -> Trust {
 }
 
 /// A copy of the fixture package in a fresh temp directory, removed on drop.
-struct TamperedCopy(PathBuf);
+struct FixtureCopy(PathBuf);
 
-impl TamperedCopy {
+impl FixtureCopy {
     fn new(name: &str) -> Self {
+        let directory = Self::fresh(name);
+        copy_tree(&fixtures().join("hello"), &directory);
+        Self(directory)
+    }
+
+    /// An update source holding the fixture as `tansy publish` lays one out: the package
+    /// at `1/` and `latest.json` naming it.
+    fn source(name: &str) -> Self {
+        let directory = Self::fresh(name);
+        fs::create_dir(&directory).unwrap();
+        copy_tree(&fixtures().join("hello"), &directory.join("1"));
+        // `latestText` in packages/tansy-cli/src/update-source.ts, byte for byte.
+        fs::write(
+            directory.join("latest.json"),
+            "{\"format\":1,\"sequence\":1,\"path\":\"1\"}\n",
+        )
+        .unwrap();
+        Self(directory)
+    }
+
+    fn fresh(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
             "tansy-updates-fixture-{}-{name}",
             std::process::id()
@@ -56,8 +77,7 @@ impl TamperedCopy {
         if directory.exists() {
             fs::remove_dir_all(&directory).unwrap();
         }
-        copy_tree(&fixtures().join("hello"), &directory);
-        Self(directory)
+        directory
     }
 
     /// Flips the low bit of the byte at `offset` in the package file `path`.
@@ -69,7 +89,7 @@ impl TamperedCopy {
     }
 }
 
-impl Drop for TamperedCopy {
+impl Drop for FixtureCopy {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
@@ -122,7 +142,7 @@ fn the_fixture_key_is_the_test_seed_in_the_runner_key_form() {
 
 #[test]
 fn a_tampered_asset_fails_its_digest() {
-    let copy = TamperedCopy::new("asset");
+    let copy = FixtureCopy::new("asset");
     copy.flip("assets/pixel.png", 20);
     assert!(matches!(
         VerifiedPackage::verify(&copy.0, &trust()),
@@ -135,7 +155,7 @@ fn a_tampered_asset_fails_its_digest() {
 
 #[test]
 fn a_tampered_bundle_fails_its_digest() {
-    let copy = TamperedCopy::new("bundle");
+    let copy = FixtureCopy::new("bundle");
     copy.flip("bundle.js", 0);
     assert!(matches!(
         VerifiedPackage::verify(&copy.0, &trust()),
@@ -148,7 +168,7 @@ fn a_tampered_bundle_fails_its_digest() {
 
 #[test]
 fn a_tampered_manifest_fails_its_signature() {
-    let copy = TamperedCopy::new("manifest");
+    let copy = FixtureCopy::new("manifest");
     let manifest = fs::read_to_string(copy.0.join("manifest.json")).unwrap();
     let offset = manifest.find("\"sequence\": 1").unwrap() + "\"sequence\": ".len();
     // Sequence 1 becomes 0: still a valid manifest, so only the signature can refuse it.
@@ -182,4 +202,24 @@ fn another_key_or_app_refuses_the_fixture() {
         VerifiedPackage::verify(&fixtures().join("hello"), &elsewhere),
         Err(PackageError::Verify(VerifyError::App))
     ));
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[test]
+fn the_fixture_installs_from_an_update_source() {
+    use tansy_updates::{SourceCheck, Store};
+    let source = FixtureCopy::source("source");
+    // Removed on drop; the store creates it.
+    let store = FixtureCopy(FixtureCopy::fresh("store"));
+    let mut opened = Store::open(&store.0).unwrap();
+    // Nothing embedded: the fixture's sequence 1 is above it.
+    let check = opened.install_latest(&source.0, &trust(), 0).unwrap();
+    let SourceCheck::Installed(installed) = check else {
+        panic!("{check:?}")
+    };
+    assert_eq!(installed.sequence, 1);
+    installed.collected.unwrap();
+    let trial = opened.state().unwrap().trial.unwrap();
+    assert_eq!((trial.sequence, trial.launches), (1, 0));
+    assert_eq!(opened.package(1, &trust()).unwrap().sequence(), 1);
 }

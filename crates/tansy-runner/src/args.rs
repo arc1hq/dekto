@@ -65,6 +65,9 @@ pub struct UpdateSettings {
     pub key: tansy_updates::PublicKey,
     /// The update store's directory, created when missing.
     pub store: PathBuf,
+    /// A local directory to install newer packages from, checked once per launch; `None`
+    /// installs nothing.
+    pub source: Option<PathBuf>,
 }
 
 /// Selects only the explicitly requested heap budget.
@@ -81,7 +84,7 @@ pub(crate) fn limits(development: bool) -> tansy_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>] [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -99,7 +102,9 @@ pub enum UsageError {
     #[error("--timings cannot be used with --dev")]
     DevTimings,
     /// A bundle `tansy dev` loads replaces the session; it is not an update.
-    #[error("--update-app, --update-key and --update-store cannot be used with --dev")]
+    #[error(
+        "--update-app, --update-key, --update-store and --update-source cannot be used with --dev"
+    )]
     DevUpdates,
     /// Only some of the update flags were given.
     #[error("--update-app, --update-key and --update-store are given together or not at all")]
@@ -113,6 +118,17 @@ pub enum UsageError {
     /// The `--update-store` value is empty.
     #[error("--update-store needs a directory")]
     UpdateStore,
+    /// `--update-source` was given without the update settings it installs under.
+    #[error("--update-source needs --update-app, --update-key and --update-store")]
+    SourceWithoutUpdates,
+    /// The `--update-source` value is empty.
+    #[error("--update-source needs a directory")]
+    UpdateSource,
+    /// The `--update-source` value is a URL; the runner reads no network.
+    #[error(
+        "--update-source takes a local directory; a URL such as file:// or https:// is not supported"
+    )]
+    SourceUrl,
 }
 
 impl Arguments {
@@ -131,10 +147,16 @@ impl Arguments {
         }
         let flags = Flags::parse(arguments, Mode::Run)?;
         let updates = match (flags.update_app, flags.update_key, flags.update_store) {
-            (None, None, None) => None,
-            (Some(app), Some(key), Some(store)) => {
-                Some(Box::new(UpdateSettings { app, key, store }))
+            (None, None, None) if flags.update_source.is_some() => {
+                return Err(UsageError::SourceWithoutUpdates);
             }
+            (None, None, None) => None,
+            (Some(app), Some(key), Some(store)) => Some(Box::new(UpdateSettings {
+                app,
+                key,
+                store,
+                source: flags.update_source,
+            })),
             _ => return Err(UsageError::PartialUpdates),
         };
         Ok(Self {
@@ -162,6 +184,7 @@ struct Flags {
     update_app: Option<tansy_updates::AppId>,
     update_key: Option<tansy_updates::PublicKey>,
     update_store: Option<PathBuf>,
+    update_source: Option<PathBuf>,
 }
 
 impl Flags {
@@ -181,7 +204,9 @@ impl Flags {
                 "--timings" if mode == Mode::Dev => return Err(UsageError::DevTimings),
                 "--timings" => result.timings = true,
                 "--development" if mode == Mode::Run => result.development = true,
-                "--update-app" | "--update-key" | "--update-store" if mode == Mode::Dev => {
+                "--update-app" | "--update-key" | "--update-store" | "--update-source"
+                    if mode == Mode::Dev =>
+                {
                     return Err(UsageError::DevUpdates);
                 }
                 "--update-app" => {
@@ -209,6 +234,16 @@ impl Flags {
                         return Err(UsageError::UpdateStore);
                     }
                     result.update_store = Some(value.into());
+                }
+                "--update-source" => {
+                    let value = arguments.next().ok_or(UsageError::Syntax)?;
+                    if value.is_empty() {
+                        return Err(UsageError::UpdateSource);
+                    }
+                    if is_url(&value) {
+                        return Err(UsageError::SourceUrl);
+                    }
+                    result.update_source = Some(value.into());
                 }
                 "--title" => {
                     result.window.title = arguments
@@ -263,6 +298,21 @@ impl std::fmt::Display for Dimension {
             Self::Height => "height",
         })
     }
+}
+
+/// Whether `value` starts like a URL, `<scheme>://` (RFC 3986: a letter, then letters,
+/// digits, `+`, `-` or `.`), so a source meant for the network is refused rather than read
+/// as a directory of that name.
+fn is_url(value: &std::ffi::OsStr) -> bool {
+    let bytes = value.as_encoded_bytes();
+    let scheme_length = bytes
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+        .count();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes
+            .get(scheme_length..)
+            .is_some_and(|rest| rest.starts_with(b"://"))
 }
 
 fn parse_titlebar(value: &str) -> Result<tansy_gpui::Titlebar, UsageError> {

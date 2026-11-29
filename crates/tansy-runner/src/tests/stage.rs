@@ -572,6 +572,14 @@ impl Single {
         self.ending.borrow().as_ref().and_then(Ending::ticker)
     }
 
+    /// Whether this launch checks the update source.
+    pub(super) fn checks_source(&self) -> bool {
+        self.ending
+            .borrow()
+            .as_ref()
+            .is_some_and(Ending::checks_source)
+    }
+
     /// Closes the window as a person does and returns the exit's outcome.
     pub(super) fn close(&mut self) -> Outcome {
         self.native.close_window();

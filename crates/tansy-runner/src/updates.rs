@@ -1,18 +1,25 @@
 //! Launching with update settings: the embedded package sets the floor, the store chooses
-//! what runs, and a trial is judged while it runs and its verdict recorded.
+//! what runs, a trial is judged while it runs and its verdict recorded, and any other
+//! launch installs a newer package from the update source for the next launch.
 //!
 //! The library reads no clock and starts no thread; this module does both. One thread,
 //! the judge, owns the store for a trial launch: the sessions' reports reach it over a
 //! channel, stamped with the runner's monotonic clock, and its one timer is a
 //! `recv_timeout` for the monitor's next deadline. No GPUI or JS thread ever waits for it,
 //! except the quit path, which waits for the verdict a clean quit gives to be written.
+//!
+//! On a launch that is not a trial, a second kind of thread, the check, owns the store
+//! instead: it installs the update source's newest package once and hands the store back.
+//! A trial and a check never share a launch, so the store has one owner at a time. Nothing
+//! waits for the check, the quit path included: a process that exits mid-install leaves
+//! a staging directory, which the next open of the store removes.
 use crate::{
     Error, Observation, Observer, Outcome, Report, SessionNumber, args::UpdateSettings,
     sessions::Bundle,
 };
 use std::{
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -22,8 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tansy_updates::{
-    DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role, Store,
-    StoreError, TrialError, TrialMonitor, Trust, Verdict,
+    DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role, SourceCheck,
+    SourceError, Store, StoreError, TrialError, TrialMonitor, Trust, Verdict,
 };
 
 // A package that verifies is never one `read_bundle` refuses for its size.
@@ -78,6 +85,23 @@ pub enum Update {
         /// Why.
         error: std::io::Error,
     },
+    /// The update source's newest package was installed; the next launch tries it.
+    Installed {
+        /// Its signed sequence.
+        sequence: u64,
+    },
+    /// The update source names nothing newer than what this runner has.
+    NothingNewer {
+        /// The sequence its `latest.json` states.
+        latest: u64,
+        /// What a package must exceed.
+        floor: u64,
+    },
+    /// Nothing was installed from the update source, and the store is unchanged.
+    SourceRefused(SourceError),
+    /// No thread could be started to check the update source; nothing is installed this
+    /// launch.
+    NotChecked(std::io::Error),
 }
 
 /// Which package a launch runs, by its signed sequence.
@@ -154,6 +178,23 @@ impl fmt::Display for Update {
             }
             Self::NotJudged { sequence, error } => {
                 write!(formatter, "package {sequence} is not judged: {error}")
+            }
+            Self::Installed { sequence } => write!(
+                formatter,
+                "installed package {sequence} from the update source; the next launch tries it"
+            ),
+            Self::NothingNewer { latest, floor } => write!(
+                formatter,
+                "the update source has nothing newer: it names {latest}, and packages must be above {floor}"
+            ),
+            Self::SourceRefused(error) => {
+                write!(
+                    formatter,
+                    "nothing installed from the update source: {error}"
+                )
+            }
+            Self::NotChecked(error) => {
+                write!(formatter, "the update source is not checked: {error}")
             }
         }
     }
@@ -291,15 +332,84 @@ pub(crate) fn launch(
         }
         None => (read_embedded(package, &trust)?, None),
     };
-    // o4b: start the background install from here, never while a trial runs.
-    Ok(match (store, trial) {
-        (Some(store), Some(sequence)) => judged(bundle, store, sequence, observer, clock),
-        (store, _) => Launched {
-            bundle,
-            observer,
-            ending: Ending::Hold(store),
-        },
+    let ending = match (store, trial, &settings.source) {
+        (Some(store), Some(sequence), _) => {
+            return Ok(judged(bundle, store, sequence, observer, clock));
+        }
+        // Never during a trial: an install would collect the running trial's files.
+        (Some(store), None, Some(source)) => {
+            checked(store, source.clone(), trust, embedded, &observer)
+        }
+        (store, _, _) => Ending::Hold(store),
+    };
+    Ok(Launched {
+        bundle,
+        observer,
+        ending,
     })
+}
+
+/// Starts the check of the update source at `source` on a thread of its own, which owns
+/// `store` until it has installed or refused, and then hands it back to the ending.
+fn checked(
+    store: Store,
+    source: PathBuf,
+    trust: Trust,
+    embedded: u64,
+    observer: &Arc<dyn Observer>,
+) -> Ending {
+    let (returning, returned) = mpsc::sync_channel::<Store>(1);
+    let reporting = observer.clone();
+    // The store moves to the thread only once it has started, so a failed start keeps it.
+    let (handover, store_slot) = mpsc::sync_channel::<Store>(1);
+    let started = std::thread::Builder::new()
+        .name("tansy-updates".into())
+        .spawn(move || {
+            if let Ok(store) = store_slot.recv() {
+                check(store, &source, &trust, embedded, &returning, &*reporting);
+            }
+        });
+    // The thread is detached: its handle is dropped here, and nothing joins it.
+    if let Err(error) = started {
+        observer.observe(Observation::Update(Update::NotChecked(error)));
+        return Ending::Hold(Some(store));
+    }
+    // A thread that ended before taking the store could only have panicked; the store
+    // comes back in the error and is dropped.
+    drop(handover.send(store));
+    Ending::Check(Check { returned })
+}
+
+/// Installs the update source's newest package if it is newer, hands the store back
+/// through `returning`, and only then reports what happened, so whoever sees the report
+/// can end the launch and find the store released.
+fn check(
+    mut store: Store,
+    source: &Path,
+    trust: &Trust,
+    embedded: u64,
+    returning: &mpsc::SyncSender<Store>,
+    observer: &dyn Observer,
+) {
+    let checked = store.install_latest(source, trust, embedded);
+    // An ending that has gone takes no store: the process is exiting, and the store drops
+    // here instead.
+    drop(returning.send(store));
+    let report = |update| observer.observe(Observation::Update(update));
+    match checked {
+        Ok(SourceCheck::Installed(installed)) => {
+            report(Update::Installed {
+                sequence: installed.sequence,
+            });
+            if let Err(error) = installed.collected {
+                report(Update::CollectFailed(error));
+            }
+        }
+        Ok(SourceCheck::NothingNewer { latest, floor }) => {
+            report(Update::NothingNewer { latest, floor });
+        }
+        Err(error) => report(Update::SourceRefused(error)),
+    }
 }
 
 /// The bundle of a package checked for launch, from the bytes the check hashed: the file
@@ -486,6 +596,14 @@ pub(crate) enum Ending {
     Hold(Option<Store>),
     /// A trial's judge.
     Judge(Judge),
+    /// The check of the update source, which holds the store until it hands it back.
+    Check(Check),
+}
+
+/// Where the check of the update source returns the store, to be held until the process
+/// exits.
+pub(crate) struct Check {
+    returned: mpsc::Receiver<Store>,
 }
 
 /// The trial's judge thread, which owns the store.
@@ -502,6 +620,10 @@ impl Ending {
     pub(crate) fn end(self, outcome: Outcome) {
         match self {
             Self::Hold(store) => drop(store),
+            // Never waits: a finished check's store is released here; an unfinished check
+            // keeps it until the process exit stops the thread, or, in a process that goes
+            // on, until the check ends and its hand-back finds no one to take it.
+            Self::Check(check) => drop(check.returned.try_recv()),
             Self::Judge(mut judge) => {
                 let signal = if outcome == Outcome::Success {
                     Signal::Quit((judge.clock)())
@@ -513,11 +635,17 @@ impl Ending {
         }
     }
 
+    /// Whether the update source is being checked, or was, this launch.
+    #[cfg(test)]
+    pub(crate) fn checks_source(&self) -> bool {
+        matches!(self, Self::Check(_))
+    }
+
     /// A handle that ticks a trial's judge, for tests whose clock is not the real one.
     #[cfg(test)]
     pub(crate) fn ticker(&self) -> Option<Ticker> {
         match self {
-            Self::Hold(_) => None,
+            Self::Hold(_) | Self::Check(_) => None,
             Self::Judge(judge) => Some(Ticker {
                 signals: judge.signals.clone(),
                 clock: judge.clock.clone(),

@@ -288,3 +288,86 @@ fn update_values_that_are_not_utf_8_are_refused_by_their_flag() {
         );
     }
 }
+
+#[test]
+fn an_update_source_is_a_local_directory_given_with_the_update_settings() {
+    let source = |value: &str| match with_updates(&["--update-source", value]) {
+        Ok(Command::Run(arguments)) => Ok(arguments.updates.expect("update settings").source),
+        Ok(_) => panic!("a bundle was given"),
+        Err(error) => Err(error),
+    };
+    assert_eq!(source("/tmp/source"), Ok(Some("/tmp/source".into())));
+    // Names that only look like part of a URL are directories.
+    for directory in ["./https://example.com", "1http://x", "a:/b", "source"] {
+        assert_eq!(source(directory), Ok(Some(directory.into())), "{directory}");
+    }
+    let Ok(Command::Run(without)) = with_updates(&[]) else {
+        panic!("every update flag was given")
+    };
+    assert_eq!(without.updates.expect("update settings").source, None);
+    for url in [
+        "https://example.com/updates",
+        "file:///tmp/source",
+        "http://localhost",
+        "git+ssh://host/updates",
+        "S3://bucket",
+    ] {
+        assert_eq!(source(url), Err(UsageError::SourceUrl), "{url}");
+    }
+    assert_eq!(source(""), Err(UsageError::UpdateSource));
+    for (arguments, error) in [
+        (
+            vec!["app", "--update-source", "/tmp/source"],
+            UsageError::SourceWithoutUpdates,
+        ),
+        (
+            vec![
+                "app",
+                "--update-app",
+                "dev.tansy.test",
+                "--update-source",
+                "/tmp/source",
+            ],
+            UsageError::PartialUpdates,
+        ),
+        (vec!["app", "--update-source"], UsageError::Syntax),
+        (
+            vec!["--dev", "--update-source", "/tmp/source"],
+            UsageError::DevUpdates,
+        ),
+    ] {
+        assert_eq!(command(&arguments).err(), Some(error), "{arguments:?}");
+    }
+    assert_eq!(
+        with_updates(&["--update-source", "/a", "--update-source", "/b"]).err(),
+        Some(UsageError::Syntax)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_update_source_that_is_not_utf_8_is_kept_as_given() {
+    use std::os::unix::ffi::OsStringExt;
+    let directory = std::ffi::OsString::from_vec(vec![b'/', b'a', 0xff]);
+    let key = test_key();
+    let mut arguments: Vec<std::ffi::OsString> = [
+        "app",
+        "--update-app",
+        "dev.tansy.test",
+        "--update-key",
+        &key,
+        "--update-store",
+        "/tmp/store",
+        "--update-source",
+    ]
+    .map(Into::into)
+    .into();
+    arguments.push(directory.clone());
+    let Ok(Command::Run(parsed)) = Command::parse(arguments) else {
+        panic!("every update flag was given")
+    };
+    assert_eq!(
+        parsed.updates.expect("update settings").source,
+        Some(directory.into())
+    );
+}

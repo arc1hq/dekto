@@ -24,6 +24,7 @@ macro_rules! crash_point {
 mod install;
 mod launch;
 mod remove;
+mod source;
 mod trial;
 
 use std::fmt;
@@ -37,6 +38,7 @@ use thiserror::Error;
 
 pub use install::{InstallError, Installed};
 pub use launch::{DropReason, Launch, LaunchChoice, LaunchEvent, MAX_TRIAL_LAUNCHES, Role};
+pub use source::{SourceCheck, SourceError};
 pub use trial::{Concluded, TrialError};
 
 use crate::package::{LaunchPackage, OpenError, PackageDir, PackageError, VerifiedPackage};

@@ -100,6 +100,14 @@ impl Store {
         trust: &Trust,
         embedded_sequence: u64,
     ) -> Result<Installed, InstallError> {
+        let state = self.installable()?;
+        let source = PackageDir::open(source)?;
+        self.install_opened(state, &source, trust, embedded_sequence)
+    }
+
+    /// The state an install starts from. Refuses, before anything is read, when the state
+    /// is corrupt or a launched trial has no verdict yet.
+    pub(super) fn installable(&self) -> Result<State, InstallError> {
         let state = self.state().map_err(|_| StoreError::StateUnreadable)?;
         if let Some(trial) = state.trial
             && trial.launches > 0
@@ -108,7 +116,18 @@ impl Store {
                 sequence: trial.sequence,
             });
         }
-        let source = PackageDir::open(source)?;
+        Ok(state)
+    }
+
+    /// [`Self::install`] from `source`, already open, and `state`, which
+    /// [`Self::installable`] returned.
+    pub(super) fn install_opened(
+        &mut self,
+        state: State,
+        source: &PackageDir,
+        trust: &Trust,
+        embedded_sequence: u64,
+    ) -> Result<Installed, InstallError> {
         let signed = source.read_signed(trust)?;
         let sequence = signed.manifest.sequence();
         if sequence <= state.highest.max(embedded_sequence) {
@@ -125,7 +144,7 @@ impl Store {
             mkdirat(root, staging_name.as_str(), DIRECTORY_MODE).map_err(io::Error::from),
         )
         .map_err(InstallError::from)
-        .and_then(|()| stage(root, &staging_name, &source, &signed));
+        .and_then(|()| stage(root, &staging_name, source, &signed));
         let placed = staged.and_then(|()| {
             match renameat_with(
                 root,

@@ -119,9 +119,14 @@ impl PackageDir {
     /// # Errors
     /// Returns [`PackageError::Directory`] when `path` is not an openable directory.
     pub fn open(path: &Path) -> Result<Self, PackageError> {
+        Self::open_path(path).map_err(PackageError::Directory)
+    }
+
+    /// [`Self::open`], with the plain I/O error for callers that report it their own way.
+    pub(crate) fn open_path(path: &Path) -> io::Result<Self> {
         Ok(Self {
             path: path.to_path_buf(),
-            directory: open_directory(path).map_err(PackageError::Directory)?,
+            directory: open_directory(path)?,
         })
     }
 
@@ -175,6 +180,19 @@ impl PackageDir {
         Ok(Self {
             path: self.path.join(name),
             directory: File::from(open_segment(&self.directory, name, flags)?),
+        })
+    }
+
+    /// Opens the directory at `path` below this one, one segment at a time, never following
+    /// a symlink on the way.
+    #[cfg(unix)]
+    pub(crate) fn open_subdirectory(&self, path: &PackagePath) -> Result<Self, OpenError> {
+        let start = Self {
+            path: self.path.clone(),
+            directory: self.directory.try_clone().map_err(OpenError::Io)?,
+        };
+        path.segments().try_fold(start, |directory, segment| {
+            directory.open_directory(segment)
         })
     }
 

@@ -22,29 +22,32 @@ use tansy_updates::{
 };
 
 /// The embedded package's sequence.
-const EMBEDDED: u64 = 1;
+pub(super) const EMBEDDED: u64 = 1;
 
 /// A package's files under `assets/`, by path.
 type Assets<'contents> = &'contents [(&'contents str, &'contents [u8])];
 
-/// A directory with an embedded package, an update store, and the clock launches read.
-struct Launcher {
+/// A directory with an embedded package, an update store, the clock launches read, and,
+/// when [`Launcher::checking`] says so, an update source.
+pub(super) struct Launcher {
     directory: ImageTestDirectory,
     now: Arc<Mutex<Duration>>,
+    source: Option<PathBuf>,
 }
 
 /// A bundle that logs `name` and commits one node.
-fn mounting(name: &str) -> String {
+pub(super) fn mounting(name: &str) -> String {
     format!("{HELLO}console.log('{name}');{MOUNT}")
 }
 
 impl Launcher {
     /// An embedded package of sequence [`EMBEDDED`] that logs `embedded`, and an empty
     /// store.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let launcher = Self {
             directory: ImageTestDirectory::new().unwrap(),
             now: Arc::default(),
+            source: None,
         };
         launcher.write(
             "embedded",
@@ -56,12 +59,23 @@ impl Launcher {
         launcher
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    /// Launches with the update source [`Self::source`].
+    pub(super) fn checking(mut self) -> Self {
+        self.source = Some(self.source());
+        self
+    }
+
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.directory.0.join(name)
     }
 
-    fn store(&self) -> PathBuf {
+    pub(super) fn store(&self) -> PathBuf {
         self.path("store")
+    }
+
+    /// The update source a [`Self::checking`] launcher launches with.
+    pub(super) fn source(&self) -> PathBuf {
+        self.path("source")
     }
 
     fn settings(&self) -> UpdateSettings {
@@ -69,11 +83,12 @@ impl Launcher {
             app: AppId::new(TEST_APP).unwrap(),
             key: test_key().unwrap(),
             store: self.store(),
+            source: self.source.clone(),
         }
     }
 
     /// What this runner trusts.
-    fn trust() -> Trust {
+    pub(super) fn trust() -> Trust {
         Trust {
             app: AppId::new(TEST_APP).unwrap(),
             key: test_key().unwrap(),
@@ -83,7 +98,7 @@ impl Launcher {
     }
 
     /// Writes a package of `bundle` and `assets` at `name`, signed for `protocol`.
-    fn write(
+    pub(super) fn write(
         &self,
         name: &str,
         sequence: u64,
@@ -123,7 +138,7 @@ impl Launcher {
         store.install(&source, &trust, EMBEDDED).unwrap();
     }
 
-    fn install(&self, sequence: u64, source: &str) {
+    pub(super) fn install(&self, sequence: u64, source: &str) {
         self.install_for(
             sequence,
             source.as_bytes(),
@@ -133,7 +148,7 @@ impl Launcher {
     }
 
     /// Installs a package that logs `package <sequence>` and makes it `current`.
-    fn commit(&self, sequence: u64) {
+    pub(super) fn commit(&self, sequence: u64) {
         self.install(sequence, &mounting(&format!("package {sequence}")));
         let mut store = Store::open(&self.store()).unwrap();
         let choice = store.choose_launch(EMBEDDED, &Self::trust());
@@ -147,7 +162,7 @@ impl Launcher {
         Arc::new(move || *now.lock().unwrap())
     }
 
-    fn set_clock(&self, at: Duration) {
+    pub(super) fn set_clock(&self, at: Duration) {
         *self.now.lock().unwrap() = at;
     }
 
@@ -157,7 +172,7 @@ impl Launcher {
     }
 
     /// Launches as `run` does, with every report going to `observer`.
-    fn launch_to(&self, observer: Arc<dyn Observer>) -> Result<Launched, Error> {
+    pub(super) fn launch_to(&self, observer: Arc<dyn Observer>) -> Result<Launched, Error> {
         launch(
             &self.path("embedded"),
             &self.settings(),
@@ -167,11 +182,11 @@ impl Launcher {
     }
 
     /// A process launched as `run` launches it, its window open.
-    fn open(&self, watch: &Watch) -> Single {
+    pub(super) fn open(&self, watch: &Watch) -> Single {
         Single::launched(self.launch(watch).unwrap()).unwrap()
     }
 
-    fn state(&self) -> serde_json::Value {
+    pub(super) fn state(&self) -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(self.store().join("state.json")).unwrap()).unwrap()
     }
 
@@ -181,12 +196,12 @@ impl Launcher {
     }
 }
 
-fn update(text: &str) -> String {
+pub(super) fn update(text: &str) -> String {
     format!("update: {text}")
 }
 
 /// Every report of a verdict on `sequence`.
-fn verdicts(watch: &Watch, sequence: u64) -> Vec<String> {
+pub(super) fn verdicts(watch: &Watch, sequence: u64) -> Vec<String> {
     let prefix = update(&format!("package {sequence} "));
     let kinds = ["committed", "rejected", "not judged"];
     watch

@@ -12,7 +12,9 @@
 //! to run, with crash-safe installs, garbage collection and a lock against a second app
 //! instance (macOS and Linux, which have the no-replace rename it needs). It chooses what a
 //! launch runs ([`Store::choose_launch`]) and records a trial's verdict, which
-//! [`TrialMonitor`] decides from the session's signals and caller-supplied times.
+//! [`TrialMonitor`] decides from the session's signals and caller-supplied times. It
+//! installs the newest package of a local update source ([`Store::install_latest`]), which
+//! names it in an unsigned [`Latest`] file.
 //!
 //! No UI, no JS engine, no network. Filesystem work has no deadline, so call this on a
 //! background thread. `docs/ota.md` describes the package format, verification order,
@@ -26,6 +28,7 @@ mod monitor;
 mod package;
 mod path;
 mod reader;
+mod source;
 mod state;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod store;
@@ -39,11 +42,13 @@ pub use package::{
 };
 pub use path::{PackagePath, PathError, validate_relative_path};
 pub use reader::{ContentError, VerifyingReader};
+pub use source::{Latest, LatestError, LatestField};
 pub use state::{MAX_STATE_BYTES, STATE_FORMAT, State, StateError, StateField, Trial};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub use store::{
     Concluded, DropReason, InstallError, Installed, InstalledError, Launch, LaunchChoice,
-    LaunchEvent, LoadedState, MAX_TRIAL_LAUNCHES, Operation, Role, Store, StoreError, TrialError,
+    LaunchEvent, LoadedState, MAX_TRIAL_LAUNCHES, Operation, Role, SourceCheck, SourceError, Store,
+    StoreError, TrialError,
 };
 pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
 
@@ -82,6 +87,20 @@ pub const BUNDLE_PATH: &str = "bundle.js";
 
 /// The directory every listed file other than the bundle lives under.
 pub const ASSETS_DIR: &str = "assets";
+
+/// The only `latest.json` format this crate reads; any other value rejects.
+pub const SOURCE_FORMAT: u64 = 1;
+
+/// The file of an update source that names its newest package.
+pub const LATEST_FILE: &str = "latest.json";
+
+/// Largest `latest.json` accepted, checked while reading. `tansy publish` writes about 50
+/// bytes; the rest leaves room for a nested package path.
+pub const MAX_LATEST_BYTES: u64 = 1024;
+
+/// Largest sequence `latest.json` may state: the largest integer JavaScript holds exactly,
+/// which is the most `tansy publish` writes.
+pub const MAX_LATEST_SEQUENCE: u64 = 9_007_199_254_740_991;
 
 #[cfg(test)]
 mod test_support;

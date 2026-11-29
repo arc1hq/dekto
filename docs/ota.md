@@ -5,7 +5,8 @@ a new runner binary. This file is the format of an update package, how the
 `tansy-updates` crate verifies one, how its store installs packages and records which one
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
 the commands that build and publish packages, and how the runner launches with update
-settings. Installing from a source is not built yet: the runner runs what the store holds.
+settings and installs from a source. A source is a local directory: the runner has no
+network code.
 
 ## Where trust comes from
 
@@ -161,25 +162,52 @@ latest.json      {"format":1,"sequence":12,"path":"12"}
 12/
 ```
 
-`latest.json` is one UTF-8 JSON object with exactly these keys, each once:
+`latest.json` is one UTF-8 JSON object of at most `MAX_LATEST_BYTES` (1 KiB) with exactly
+these keys, each once (`tansy_updates::Latest::decode`; format `SOURCE_FORMAT`, file name
+`LATEST_FILE`):
 
-| Key        | Rule                                                                             |
-| ---------- | -------------------------------------------------------------------------------- |
-| `format`   | `1`, checked first so a newer format reports itself.                             |
-| `sequence` | The newest package's signed `sequence`: an integer from 1 to 2^53 - 1.           |
-| `path`     | The package's directory, relative to the source; a string obeying the path rule. |
+| Key        | Rule                                                                                           |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| `format`   | `1`, checked first so a newer format reports itself.                                           |
+| `sequence` | The newest package's signed `sequence`: an integer from 1 to 2^53 - 1 (`MAX_LATEST_SEQUENCE`). |
+| `path`     | The package's directory, relative to the source; a string obeying the path rule.               |
 
 Decoding is strict like the manifest's: an unknown, missing or duplicate key, a value of
-the wrong type, and a number with a sign, fraction or exponent are refused. The file may
-end in one `\n`. `tansy publish` writes it compact, in the key order above, with that
-newline, and reads back only a file in exactly that form.
+the wrong type, and a number with a sign, fraction or exponent are refused. The runner
+allows JSON whitespace, as in the manifest, within the size cap. `tansy publish` writes
+the file compact, in the key order above, with one final `\n`, and reads back only a file
+in exactly that form.
 
 `latest.json` is not signed. A runner reads it only as a hint of where to look: it trusts
 the signed `sequence` in the package's manifest, never this one, refuses the package by
 the rules above whatever `latest.json` says, and ignores a package whose signed sequence
 is not above the newest it has accepted. `tansy publish` writes `latest.json` in exactly
 the form above with a final newline, through a temporary file and a rename, so a reader
-sees the old or the new file whole. The runner's reading of a source is not built yet.
+sees the old or the new file whole.
+
+### Installing from a source
+
+`Store::install_latest(source, trust, embedded_sequence)` installs a source's newest
+package. The source directory comes from the native launch settings; everything in it is
+untrusted. In order:
+
+1. Refuse, reading nothing, when the state is corrupt or a launched trial has no verdict
+   (`InstallError::TrialInProgress`), as `install` does.
+2. Open the source directory, then `latest.json` inside it without following a symlink and
+   refusing a directory, FIFO or other non-regular file without blocking, read at most one
+   byte past its cap, and decode it.
+3. When its `sequence` does not exceed the floor, the larger of the state's `highest` and
+   `embedded_sequence`, stop: `SourceCheck::NothingNewer`, and no package is opened.
+4. Open the directory its `path` names below the source one segment at a time, never
+   following a symlink, so neither a symlinked package directory nor one on the way to it
+   is read.
+5. Install that directory exactly as `Store::install` installs a path, from step 2 of
+   "Install" on: the signature, the trust, the signed sequence against the floor
+   (`InstallError::Stale`), then the verified copy.
+
+So a `latest.json` that names a higher sequence than its package is signed with installs
+nothing old, and one that names a lower sequence only skips a package the next publish
+names again. Every refusal is a `SourceError` and leaves the store as it was.
 
 ## Building and publishing
 
@@ -492,13 +520,16 @@ A crash during any of these writes leaves the old state or the new one, like an 
 ## Running with updates
 
 ```sh
-tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir>
+tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>]
 ```
 
 The three flags are the native update settings: the app id (the `tansy build` rule above,
 `tansy_updates::AppId`), the public key `tansy keygen` printed, and the store's directory
 (created when missing). They are given together or not at all, each once, and never under
 `--dev`, whose reloads are not updates; each misuse is its own usage error (exit status 2).
+`--update-source` names a local update source directory and needs the three; it is
+refused when empty or when it starts like a URL (`file://`, `https://`, any
+`<scheme>://`), since only a directory is supported.
 The window flags, `--timings` and `--development` work as without them. Without the three
 flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
 
@@ -545,8 +576,33 @@ launch stays counted, and `MAX_TRIAL_LAUNCHES` such launches reject the trial. A
 while recording is reported and the app goes on. The exit status is the session's, as
 without updates: a trial that stops still exits 1.
 
+### Installing from the update source
+
+With `--update-source`, a launch that is not a trial checks the source once, after the
+launch choice: one thread, `tansy-updates`, takes the store and calls `install_latest` with
+the embedded package's sequence. It never runs during a trial, whose judge owns the store
+and whose files an install's garbage collection would remove; nor when the store is
+unavailable (`Busy`), since there is nothing to install into. A launch starts at most one
+check and the runner never checks again while it runs. An installed package is the trial
+of the next launch; this one goes on running what it chose.
+
+The thread reports one line: `installed package <n> from the update source; the next
+launch tries it`, `the update source has nothing newer: it names <n>, and packages must be
+above <floor>`, or `nothing installed from the update source: <reason>`, the typed
+`SourceError` (a missing directory or `latest.json`, a symlink, a stale signed sequence, a
+package that does not verify, a store failure). A refusal changes nothing and the app runs
+on. If the thread cannot start, that is reported and nothing is checked.
+
+Neither the main thread nor the JS thread waits for the check, and neither does quitting.
+The thread hands the store back before it reports, and the launch holds it until the
+process exits, as without a source. Its handle is dropped when it starts: nothing joins
+it. At exit the store is released if the check has handed it back; otherwise the process
+exits with the install unfinished, which the store's crash safety covers (a leftover
+staging directory is removed when the store next opens).
+
 Everything a launch does is reported on standard error, one `[update]` line each: what runs
 (`running package 5`, `trying package 6`, `running the embedded package 1`), every
-`LaunchEvent`, an unavailable store, an unreadable package and every verdict. An observer
+`LaunchEvent`, an unavailable store, an unreadable package, every verdict and the check of
+the update source. An observer
 sees them as `Observation::Update`. `tansy dev` never sees one, so its line protocol is
 unchanged.
