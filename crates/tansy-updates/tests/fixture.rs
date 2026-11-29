@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::SigningKey;
 use tansy_updates::{
-    ContentError, PackageError, PackageFile, PublicKey, Trust, VerifiedPackage, VerifyError,
+    AppId, ContentError, PackageError, PackageFile, PublicKey, Trust, VerifiedPackage, VerifyError,
 };
 
 /// The test-only seed `update.test-helper.ts` signs with; public, so never trusted by a runner.
@@ -37,7 +37,7 @@ fn public_key_text() -> String {
 fn trust() -> Trust {
     let (protocol, host_interface) = runner_versions();
     Trust {
-        app: APP.to_owned(),
+        app: AppId::new(APP).unwrap(),
         key: PublicKey::from_base64(&public_key_text()).unwrap(),
         protocol,
         host_interface,
@@ -175,7 +175,7 @@ fn another_key_or_app_refuses_the_fixture() {
         Err(PackageError::Verify(VerifyError::Signature))
     ));
     let elsewhere = Trust {
-        app: "dev.tansy.other".to_owned(),
+        app: AppId::new("dev.tansy.other").unwrap(),
         ..trust()
     };
     assert!(matches!(

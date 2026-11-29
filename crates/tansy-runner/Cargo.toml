@@ -29,6 +29,7 @@ tansy-assets = { path = "../tansy-assets" }
 tansy-core = { path = "../tansy-core" }
 tansy-gpui = { path = "../tansy-gpui" }
 tansy-js = { path = "../tansy-js" }
+tansy-updates = { path = "../tansy-updates" }
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -38,3 +39,5 @@ rustix = { workspace = true, features = ["stdio"] }
 [dev-dependencies]
 tansy-gpui = { path = "../tansy-gpui", features = ["test-support"] }
 tansy-core = { path = "../tansy-core", features = ["serde"] }
+# Signed test packages under the public test key.
+tansy-updates = { path = "../tansy-updates", features = ["test-support"] }

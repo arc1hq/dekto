@@ -6,6 +6,7 @@ use crate::{
     observer::console_level,
     session::{Scope, Settings},
     sessions::{Bundle, Sessions, Wiring},
+    updates::{Ending, Launched},
 };
 use std::{
     cell::RefCell,
@@ -40,6 +41,13 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
+    fn new(nudge: mpsc::SyncSender<()>) -> Arc<Self> {
+        Arc::new(Self {
+            seen: Mutex::default(),
+            nudge,
+        })
+    }
+
     fn seen(&self) -> MutexGuard<'_, Vec<Seen>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -63,6 +71,10 @@ impl Observer for Recorder {
             Observation::Failed(error) => Seen {
                 session: None,
                 what: format!("failed: {error}"),
+            },
+            Observation::Update(update) => Seen {
+                session: None,
+                what: format!("update: {update}"),
             },
         };
         let mut all = self.seen();
@@ -237,10 +249,7 @@ impl Stage {
     fn start(limits: tansy_js::Limits, early: Option<&str>) -> Result<Self, Box<dyn Error>> {
         // One slot: a full one already makes the main thread look again.
         let (nudge, nudged) = mpsc::sync_channel(1);
-        let recorder = Arc::new(Recorder {
-            seen: Mutex::default(),
-            nudge: nudge.clone(),
-        });
+        let recorder = Recorder::new(nudge.clone());
         let engines = Rc::new(Engines {
             hold: RefCell::default(),
             steal: std::cell::Cell::default(),
@@ -443,10 +452,55 @@ pub(super) fn join_all(helpers: Vec<std::thread::JoinHandle<()>>) {
     waiter.join().expect("the waiter does not panic");
 }
 
+/// Every report of a process, as text, for a process whose window a test drives itself.
+pub(super) struct Watch {
+    pub(super) recorder: Arc<Recorder>,
+    nudged: mpsc::Receiver<()>,
+}
+
+impl Watch {
+    pub(super) fn new() -> Self {
+        let (nudge, nudged) = mpsc::sync_channel(1);
+        Self {
+            recorder: Recorder::new(nudge),
+            nudged,
+        }
+    }
+
+    pub(super) fn all(&self) -> Vec<Seen> {
+        self.recorder.seen().clone()
+    }
+
+    /// The text of every report, in order.
+    pub(super) fn texts(&self) -> Vec<String> {
+        self.all().into_iter().map(|seen| seen.what).collect()
+    }
+
+    /// Waits for a report whose text is `what`, giving `native` the main thread's turns.
+    pub(super) fn wait(&self, native: &mut headless::Sessions, what: &str) {
+        loop {
+            // Taken first, so a report after the check is still signalled.
+            let _ = self.nudged.try_recv();
+            native.settle();
+            if self.recorder.seen().iter().any(|seen| seen.what == what) {
+                return;
+            }
+            assert!(
+                self.nudged.recv_timeout(WATCHDOG).is_ok(),
+                "never reported {what:?}: {:?}",
+                self.texts()
+            );
+        }
+    }
+}
+
 /// The window of a process that runs one bundle.
 pub(super) struct Single {
     pub(super) native: headless::Sessions,
     exits: Rc<RefCell<Vec<Outcome>>>,
+    /// What a launch with update settings ends as the process exits.
+    ending: Rc<RefCell<Option<Ending>>>,
+    sessions: Rc<RefCell<Sessions>>,
 }
 
 impl Single {
@@ -455,25 +509,55 @@ impl Single {
         bundle: Bundle,
         measurement: Option<crate::timings::Timings>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::wired(settings, bundle, measurement, None)
+    }
+
+    /// A process launched with update settings, as `run` wires it: `launched`'s bundle runs,
+    /// its observer hears the session, and its ending runs as the process exits.
+    pub(super) fn launched(launched: Launched) -> Result<Self, Box<dyn Error>> {
+        let settings = Settings::of(launched.observer, false, Scope::Single);
+        Self::wired(settings, launched.bundle, None, Some(launched.ending))
+    }
+
+    fn wired(
+        settings: Settings,
+        bundle: Bundle,
+        measurement: Option<crate::timings::Timings>,
+        ending: Option<Ending>,
+    ) -> Result<Self, Box<dyn Error>> {
         let exits = Rc::new(RefCell::new(Vec::new()));
         let exited = exits.clone();
+        let ending = Rc::new(RefCell::new(ending));
+        let ended = ending.clone();
         let Wiring {
             window,
             first,
             hooks,
             source,
-            ..
+            sessions,
         } = Wiring::single(
             settings,
             tansy_gpui::Options::default(),
             bundle,
             measurement,
-            Box::new(move |outcome| exited.borrow_mut().push(outcome)),
+            Box::new(move |outcome| {
+                if let Some(ending) = ended.borrow_mut().take() {
+                    ending.end(outcome);
+                }
+                exited.borrow_mut().push(outcome);
+            }),
         );
         Ok(Self {
             native: headless::Sessions::run(window, first, hooks, source)?,
             exits,
+            ending,
+            sessions,
         })
+    }
+
+    /// Ticks the trial judge's clock, which tests set themselves.
+    pub(super) fn ticker(&self) -> Option<crate::updates::Ticker> {
+        self.ending.borrow().as_ref().and_then(Ending::ticker)
     }
 
     /// Closes the window as a person does and returns the exit's outcome.
@@ -484,5 +568,17 @@ impl Single {
         let exits = self.exits.borrow();
         assert_eq!(exits.len(), 1);
         exits[0]
+    }
+}
+
+impl Drop for Single {
+    /// A process that never exits, as one that died: a trial's judge ends without a
+    /// verdict and the store's lock is released. Then its engine is ended, as
+    /// [`Stage`]'s is, so that it does not run beside the rest of the test binary.
+    fn drop(&mut self) {
+        drop(self.ending.borrow_mut().take());
+        if let Ok(mut sessions) = self.sessions.try_borrow_mut() {
+            sessions.finish(Ok(()));
+        }
     }
 }

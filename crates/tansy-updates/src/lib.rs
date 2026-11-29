@@ -16,6 +16,7 @@
 //! background thread. `docs/ota.md` describes the package format, verification order,
 //! the store, and launching and rollback.
 
+mod app;
 mod codec;
 mod json;
 mod manifest;
@@ -28,6 +29,7 @@ mod state;
 mod store;
 mod trust;
 
+pub use app::{AppId, AppIdError, MAX_APP_ID_LENGTH, MAX_APP_LABEL_LENGTH};
 pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
 pub use monitor::{RejectReason, SETTLE, STARTUP_DEADLINE, TrialMonitor, Verdict};
 pub use package::{OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage};
@@ -79,6 +81,10 @@ pub const ASSETS_DIR: &str = "assets";
 
 #[cfg(test)]
 mod test_support;
+
+/// Signed test packages under a fixed, public key, for this crate's tests and the runner's.
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 
 #[cfg(test)]
 mod tests;

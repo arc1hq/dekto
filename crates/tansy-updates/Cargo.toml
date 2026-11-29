@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Adds `testing`, signed test packages under a public key; only test builds enable it.
+test-support = []
+
 [dependencies]
 ed25519-dalek.workspace = true
 serde.workspace = true

@@ -94,6 +94,9 @@ impl Observer for Reports {
     fn observe(&self, observation: Observation) {
         match observation {
             Observation::Window => self.lines.keep(Message::Window),
+            // `--dev` takes no update settings, so nothing reports one.
+            #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+            Observation::Update(_) => {}
             Observation::Session { session, report } => self.session(session, report),
             Observation::Refused { session, error } => self
                 .lines

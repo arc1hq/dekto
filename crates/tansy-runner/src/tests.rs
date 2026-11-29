@@ -516,6 +516,9 @@ mod typed_text;
 
 mod uncaught;
 
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod updates;
+
 mod windowed;
 
 #[test]

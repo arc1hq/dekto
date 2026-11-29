@@ -41,7 +41,8 @@ impl Command {
 /// Validated command-line configuration.
 #[derive(Debug)]
 pub struct Arguments {
-    /// Classic-script bundle path.
+    /// Classic-script bundle path; with [`Arguments::updates`], the embedded update
+    /// package's directory.
     pub bundle: PathBuf,
     /// Native window configuration.
     pub window: tansy_gpui::Options,
@@ -49,6 +50,21 @@ pub struct Arguments {
     pub timings: bool,
     /// Use the larger development heap for React debug bundles.
     pub development: bool,
+    /// Where updates come from and what they must match; `None` runs the bundle as given.
+    /// Boxed: most runs have none, and the key is large.
+    pub updates: Option<Box<UpdateSettings>>,
+}
+
+/// The native update settings, given all together or not at all, and never by a bundle:
+/// which app's packages to trust, the key they must be signed with, and the store.
+#[derive(Debug, Clone)]
+pub struct UpdateSettings {
+    /// The app id every package's manifest must name.
+    pub app: tansy_updates::AppId,
+    /// The Ed25519 public key every package must be signed with.
+    pub key: tansy_updates::PublicKey,
+    /// The update store's directory, created when missing.
+    pub store: PathBuf,
 }
 
 /// Selects only the explicitly requested heap budget.
@@ -65,7 +81,7 @@ pub(crate) fn limits(development: bool) -> tansy_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -82,6 +98,21 @@ pub enum UsageError {
     /// A measurement counts one session's batches, and `--dev` runs many.
     #[error("--timings cannot be used with --dev")]
     DevTimings,
+    /// A bundle `tansy dev` loads replaces the session; it is not an update.
+    #[error("--update-app, --update-key and --update-store cannot be used with --dev")]
+    DevUpdates,
+    /// Only some of the update flags were given.
+    #[error("--update-app, --update-key and --update-store are given together or not at all")]
+    PartialUpdates,
+    /// The `--update-app` value is not an app id.
+    #[error("--update-app: {0}")]
+    UpdateApp(tansy_updates::AppIdError),
+    /// The `--update-key` value is not a usable Ed25519 public key.
+    #[error("--update-key: {0}")]
+    UpdateKey(tansy_updates::KeyError),
+    /// The `--update-store` value is empty.
+    #[error("--update-store needs a directory")]
+    UpdateStore,
 }
 
 impl Arguments {
@@ -99,11 +130,19 @@ impl Arguments {
             return Err(UsageError::Syntax);
         }
         let flags = Flags::parse(arguments, Mode::Run)?;
+        let updates = match (flags.update_app, flags.update_key, flags.update_store) {
+            (None, None, None) => None,
+            (Some(app), Some(key), Some(store)) => {
+                Some(Box::new(UpdateSettings { app, key, store }))
+            }
+            _ => return Err(UsageError::PartialUpdates),
+        };
         Ok(Self {
             bundle: bundle.into(),
             window: flags.window,
             timings: flags.timings,
             development: flags.development,
+            updates,
         })
     }
 }
@@ -120,6 +159,9 @@ struct Flags {
     window: tansy_gpui::Options,
     timings: bool,
     development: bool,
+    update_app: Option<tansy_updates::AppId>,
+    update_key: Option<tansy_updates::PublicKey>,
+    update_store: Option<PathBuf>,
 }
 
 impl Flags {
@@ -139,6 +181,35 @@ impl Flags {
                 "--timings" if mode == Mode::Dev => return Err(UsageError::DevTimings),
                 "--timings" => result.timings = true,
                 "--development" if mode == Mode::Run => result.development = true,
+                "--update-app" | "--update-key" | "--update-store" if mode == Mode::Dev => {
+                    return Err(UsageError::DevUpdates);
+                }
+                "--update-app" => {
+                    let value = arguments.next().ok_or(UsageError::Syntax)?;
+                    // Text that is not UTF-8 has a byte no label allows.
+                    let text = value
+                        .to_str()
+                        .ok_or(UsageError::UpdateApp(tansy_updates::AppIdError::Label))?;
+                    result.update_app =
+                        Some(tansy_updates::AppId::new(text).map_err(UsageError::UpdateApp)?);
+                }
+                "--update-key" => {
+                    let value = arguments.next().ok_or(UsageError::Syntax)?;
+                    let text = value
+                        .to_str()
+                        .ok_or(UsageError::UpdateKey(tansy_updates::KeyError::Encoding))?;
+                    result.update_key = Some(
+                        tansy_updates::PublicKey::from_base64(text)
+                            .map_err(UsageError::UpdateKey)?,
+                    );
+                }
+                "--update-store" => {
+                    let value = arguments.next().ok_or(UsageError::Syntax)?;
+                    if value.is_empty() {
+                        return Err(UsageError::UpdateStore);
+                    }
+                    result.update_store = Some(value.into());
+                }
                 "--title" => {
                     result.window.title = arguments
                         .next()

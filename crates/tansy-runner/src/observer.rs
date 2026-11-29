@@ -58,6 +58,9 @@ pub enum Observation {
     },
     /// The process's own run failed, or the last session's window ended with an error.
     Failed(RunError),
+    /// What launching with update settings did or found; never under `--dev`.
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    Update(crate::Update),
 }
 
 /// What one session did.
@@ -183,6 +186,8 @@ impl Line {
             Observation::Refused { error, .. } | Observation::Failed(error) => {
                 return Some(Self::Error(format!("[fatal] {error}")));
             }
+            #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+            Observation::Update(update) => return Some(Self::Error(format!("[update] {update}"))),
         };
         Some(match report {
             Report::Started | Report::Loaded | Report::Applied => return None,

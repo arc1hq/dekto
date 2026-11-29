@@ -280,6 +280,35 @@ const UPDATE_PINS: readonly Pin[] = [
   rust: { file: UPDATES_LIB, name },
 }));
 
+const CLI_APP_ID = "packages/tansy-cli/src/app-id.ts";
+
+const UPDATES_APP = "crates/tansy-updates/src/app.rs";
+
+/** The app id rule `tansy build` applies and the runner's `--update-app` checks, as text. */
+const APP_ID_PINS: readonly Pin[] = [
+  {
+    typescript: `${CLI_APP_ID} MAX_APP_ID_LENGTH`,
+    value: () =>
+      typescriptConstant(
+        readRepoFile(CLI_APP_ID),
+        "MAX_APP_ID_LENGTH",
+        CLI_APP_ID,
+      ),
+    rust: { file: UPDATES_APP, name: "MAX_APP_ID_LENGTH" },
+  },
+  {
+    // A label is a first and a last character around at most this many inner ones.
+    typescript: `${CLI_APP_ID} APP_LABEL inner characters + 2`,
+    value: () =>
+      packageLiteral(
+        readRepoFile(CLI_APP_ID),
+        /\[a-z0-9-\]\{0,(\d+)\}/,
+        CLI_APP_ID,
+      ) + 2,
+    rust: { file: UPDATES_APP, name: "MAX_APP_LABEL_LENGTH" },
+  },
+];
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -309,6 +338,7 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...PACKAGE_PINS,
     ...RUNNER_PINS,
     ...UPDATE_PINS,
+    ...APP_ID_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));

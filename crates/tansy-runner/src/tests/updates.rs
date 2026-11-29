@@ -1,0 +1,536 @@
+//! A process launched with update settings: the embedded package is the floor, the store
+//! chooses what runs, a trial is judged by the session and the test's clock, and its
+//! verdict is in the store when the process has ended.
+use super::{
+    ImageTestDirectory, TestResult,
+    stage::{HELLO, Single, Watch},
+    uncaught::MOUNT,
+};
+use crate::{
+    Error, Observation, Outcome, Running, Update, UpdateSettings,
+    observer::Line,
+    updates::{Clock, Launched, launch},
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tansy_updates::{
+    AppId, Launch, PackageError, SETTLE, STARTUP_DEADLINE, Store, StoreError, Trust, VerifyError,
+    testing::{TEST_APP, TestPackage, test_key},
+};
+
+/// The embedded package's sequence.
+const EMBEDDED: u64 = 1;
+
+/// A directory with an embedded package, an update store, and the clock launches read.
+struct Launcher {
+    directory: ImageTestDirectory,
+    now: Arc<Mutex<Duration>>,
+}
+
+/// A bundle that logs `name` and commits one node.
+fn mounting(name: &str) -> String {
+    format!("{HELLO}console.log('{name}');{MOUNT}")
+}
+
+impl Launcher {
+    /// An embedded package of sequence [`EMBEDDED`] that logs `embedded`, and an empty
+    /// store.
+    fn new() -> Self {
+        let launcher = Self {
+            directory: ImageTestDirectory::new().unwrap(),
+            now: Arc::default(),
+        };
+        launcher.write(
+            "embedded",
+            EMBEDDED,
+            mounting("embedded").as_bytes(),
+            tansy_core::PROTOCOL_VERSION,
+        );
+        launcher
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.0.join(name)
+    }
+
+    fn store(&self) -> PathBuf {
+        self.path("store")
+    }
+
+    fn settings(&self) -> UpdateSettings {
+        UpdateSettings {
+            app: AppId::new(TEST_APP).unwrap(),
+            key: test_key().unwrap(),
+            store: self.store(),
+        }
+    }
+
+    /// What this runner trusts.
+    fn trust() -> Trust {
+        Trust {
+            app: AppId::new(TEST_APP).unwrap(),
+            key: test_key().unwrap(),
+            protocol: tansy_core::PROTOCOL_VERSION,
+            host_interface: tansy_js::HOST_INTERFACE_VERSION,
+        }
+    }
+
+    /// Writes a package of `bundle` at `name`, signed for `protocol`.
+    fn write(&self, name: &str, sequence: u64, bundle: &[u8], protocol: u32) -> PathBuf {
+        let directory = self.path(name);
+        TestPackage {
+            app: TEST_APP,
+            sequence,
+            protocol,
+            host_interface: tansy_js::HOST_INTERFACE_VERSION,
+            bundle,
+            assets: &[],
+        }
+        .write(&directory)
+        .unwrap();
+        directory
+    }
+
+    /// Installs a package of `bundle` on trial, signed for `protocol`, as an update would.
+    fn install_for(&self, sequence: u64, bundle: &[u8], protocol: u32) {
+        let source = self.write(&format!("source-{sequence}"), sequence, bundle, protocol);
+        let trust = Trust {
+            protocol,
+            ..Self::trust()
+        };
+        let mut store = Store::open(&self.store()).unwrap();
+        store.install(&source, &trust, EMBEDDED).unwrap();
+    }
+
+    fn install(&self, sequence: u64, source: &str) {
+        self.install_for(sequence, source.as_bytes(), tansy_core::PROTOCOL_VERSION);
+    }
+
+    /// Installs a package that logs `package <sequence>` and makes it `current`.
+    fn commit(&self, sequence: u64) {
+        self.install(sequence, &mounting(&format!("package {sequence}")));
+        let mut store = Store::open(&self.store()).unwrap();
+        let choice = store.choose_launch(EMBEDDED, &Self::trust());
+        assert!(matches!(choice.launch, Launch::Trial(_)), "{choice:?}");
+        store.commit_trial(sequence).unwrap();
+    }
+
+    /// The clock the launch reads: the time this launcher's test set.
+    fn clock(&self) -> Clock {
+        let now = self.now.clone();
+        Arc::new(move || *now.lock().unwrap())
+    }
+
+    fn set_clock(&self, at: Duration) {
+        *self.now.lock().unwrap() = at;
+    }
+
+    /// Launches as `run` does, with every report going to `watch`.
+    fn launch(&self, watch: &Watch) -> Result<Launched, Error> {
+        launch(
+            &self.path("embedded"),
+            &self.settings(),
+            watch.recorder.clone(),
+            self.clock(),
+        )
+    }
+
+    /// A process launched as `run` launches it, its window open.
+    fn open(&self, watch: &Watch) -> Single {
+        Single::launched(self.launch(watch).unwrap()).unwrap()
+    }
+
+    fn state(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.store().join("state.json")).unwrap()).unwrap()
+    }
+
+    /// The trial's counted launches, or `None` when there is no trial.
+    fn trial_launches(&self) -> Option<u64> {
+        self.state()["trial"]["launches"].as_u64()
+    }
+}
+
+fn update(text: &str) -> String {
+    format!("update: {text}")
+}
+
+/// Every report of a verdict on `sequence`.
+fn verdicts(watch: &Watch, sequence: u64) -> Vec<String> {
+    let prefix = update(&format!("package {sequence} "));
+    let kinds = ["committed", "rejected", "not judged"];
+    watch
+        .texts()
+        .into_iter()
+        .filter(|text| {
+            text.strip_prefix(&prefix)
+                .is_some_and(|rest| kinds.iter().any(|kind| rest.starts_with(kind)))
+        })
+        .collect()
+}
+
+/// How many of `watch`'s reports are `what`.
+fn count(watch: &Watch, what: &str) -> usize {
+    watch.texts().iter().filter(|text| *text == what).count()
+}
+
+#[test]
+fn a_committed_package_newer_than_the_embedded_one_runs_and_nothing_is_written() -> TestResult {
+    let launcher = Launcher::new();
+    launcher.commit(5);
+    let before = std::fs::read(launcher.store().join("state.json"))?;
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    assert!(single.ticker().is_none(), "only a trial is judged");
+    watch.wait(&mut single.native, "log: package 5");
+    watch.wait(&mut single.native, "applied");
+    // Held for the whole run, so no other instance changes what this one runs from.
+    assert!(matches!(
+        Store::open(&launcher.store()),
+        Err(StoreError::Busy)
+    ));
+    assert_eq!(single.close(), Outcome::Success);
+    drop(Store::open(&launcher.store()).expect("released at exit"));
+    assert_eq!(watch.texts()[0], update("running package 5"));
+    assert_eq!(count(&watch, "log: embedded"), 0);
+    assert_eq!(std::fs::read(launcher.store().join("state.json"))?, before);
+    Ok(())
+}
+
+#[test]
+fn nothing_stored_runs_the_embedded_package() {
+    let launcher = Launcher::new();
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(watch.texts()[0], update("running the embedded package 1"));
+    // An empty store writes no state.
+    assert!(!launcher.store().join("state.json").exists());
+}
+
+#[test]
+fn a_trial_that_throws_at_startup_is_rejected_and_the_next_launch_runs_current() {
+    let launcher = Launcher::new();
+    launcher.commit(4);
+    launcher.install(5, &format!("{HELLO}throw Error('bad update')"));
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(
+        &mut single.native,
+        &update("package 5 rejected: it stopped"),
+    );
+    // Stopped as any bundle that throws is: the process fails.
+    assert_eq!(single.close(), Outcome::Failed);
+    assert_eq!(watch.texts()[0], update("trying package 5"));
+    assert_eq!(count(&watch, &update("package 5 rejected: it stopped")), 1);
+    let state = launcher.state();
+    assert_eq!(state["trial"], serde_json::Value::Null);
+    assert_eq!(state["current"], 4);
+    assert_eq!(state["highest"], 5);
+    let next = Watch::new();
+    let mut single = launcher.open(&next);
+    next.wait(&mut single.native, "log: package 4");
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(next.texts()[0], update("running package 4"));
+}
+
+#[test]
+fn a_trial_that_commits_and_settles_becomes_current() {
+    let launcher = Launcher::new();
+    launcher.install(5, &mounting("package 5"));
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    let ticker = single.ticker().expect("a trial is judged");
+    watch.wait(&mut single.native, "applied");
+    // Counted before it ran, and not judged until the time says so.
+    assert_eq!(launcher.trial_launches(), Some(1));
+    launcher.set_clock(SETTLE);
+    ticker.tick();
+    watch.wait(&mut single.native, &update("package 5 committed"));
+    let state = launcher.state();
+    assert_eq!(state["current"], 5);
+    assert_eq!(state["trial"], serde_json::Value::Null);
+    // The quit after the verdict records nothing more.
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(verdicts(&watch, 5), [update("package 5 committed")]);
+    assert_eq!(launcher.state(), state);
+}
+
+#[test]
+fn a_trial_that_never_commits_is_rejected_at_the_startup_deadline_and_runs_on() {
+    let launcher = Launcher::new();
+    launcher.install(5, HELLO);
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    let ticker = single.ticker().expect("a trial is judged");
+    watch.wait(&mut single.native, "loaded");
+    launcher.set_clock(STARTUP_DEADLINE);
+    ticker.tick();
+    let rejected = update("package 5 rejected: no first commit in time");
+    watch.wait(&mut single.native, &rejected);
+    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
+    // The session goes on until it quits; the rollback is the next launch's.
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(count(&watch, &rejected), 1);
+}
+
+#[test]
+fn the_judge_s_own_timer_applies_the_startup_deadline() {
+    let launcher = Launcher::new();
+    launcher.install(5, HELLO);
+    // So that the judge's timer, a real wait for what the clock says is left, is short.
+    launcher.set_clock(
+        STARTUP_DEADLINE
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+    );
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "loaded");
+    // No tick and no session signal: only the timer reads the clock again.
+    launcher.set_clock(STARTUP_DEADLINE);
+    let rejected = update("package 5 rejected: no first commit in time");
+    watch.wait(&mut single.native, &rejected);
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(verdicts(&watch, 5), [rejected]);
+}
+
+#[test]
+fn a_clean_quit_before_the_first_commit_does_not_count_the_launch() {
+    let launcher = Launcher::new();
+    launcher.install(5, HELLO);
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "loaded");
+    assert_eq!(launcher.trial_launches(), Some(1));
+    // The verdict is written before the process exits.
+    assert_eq!(single.close(), Outcome::Success);
+    assert!(
+        watch.texts().contains(&update(
+            "package 5 not judged: the app quit before its first commit"
+        )),
+        "{:?}",
+        watch.texts()
+    );
+    assert_eq!(launcher.trial_launches(), Some(0));
+}
+
+#[test]
+fn a_package_for_another_protocol_is_dropped_and_the_embedded_package_runs() {
+    let launcher = Launcher::new();
+    let other = tansy_core::PROTOCOL_VERSION + 1;
+    launcher.install_for(5, mounting("package 5").as_bytes(), other);
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    let protocol = tansy_core::PROTOCOL_VERSION;
+    assert_eq!(
+        watch.texts()[..2],
+        [
+            update(&format!(
+                "trial package 5 dropped: packages/5: the update needs protocol {other}, the runner speaks {protocol}"
+            )),
+            update("running the embedded package 1"),
+        ]
+    );
+    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_corrupt_state_is_recovered_reported_and_the_embedded_package_runs() -> TestResult {
+    let launcher = Launcher::new();
+    launcher.install(5, &mounting("package 5"));
+    std::fs::write(launcher.store().join("state.json"), "not json")?;
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    let texts = watch.texts();
+    assert!(
+        texts[0].starts_with(&update("state.json was corrupt (")),
+        "{texts:?}"
+    );
+    assert!(
+        texts[0].ends_with(") and was replaced; highest sequence 5"),
+        "{texts:?}"
+    );
+    assert_eq!(texts[1], update("running the embedded package 1"));
+    let state = launcher.state();
+    assert_eq!(state["highest"], 5);
+    assert_eq!(state["trial"], serde_json::Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_store_another_instance_holds_runs_the_embedded_package_and_changes_nothing() -> TestResult {
+    let launcher = Launcher::new();
+    launcher.install(5, &mounting("package 5"));
+    let before = std::fs::read(launcher.store().join("state.json"))?;
+    let held = Store::open(&launcher.store())?;
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    assert!(single.ticker().is_none());
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(
+        watch.texts()[..2],
+        [
+            update(
+                "the update store is unavailable, so the embedded package runs: another instance holds the update store's lock"
+            ),
+            update("running the embedded package 1"),
+        ]
+    );
+    drop(held);
+    assert_eq!(std::fs::read(launcher.store().join("state.json"))?, before);
+    Ok(())
+}
+
+#[test]
+fn a_launch_that_never_exits_stays_counted_until_the_trial_is_rejected() {
+    let launcher = Launcher::new();
+    launcher.install(5, HELLO);
+    for launches in 1..=2 {
+        let watch = Watch::new();
+        let mut single = launcher.open(&watch);
+        watch.wait(&mut single.native, "loaded");
+        assert_eq!(launcher.trial_launches(), Some(launches));
+        // Never closed: the process dies with its trial unjudged.
+        drop(single);
+        assert_eq!(launcher.trial_launches(), Some(launches));
+    }
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(
+        watch.texts()[..2],
+        [
+            update("package 5 rejected: 2 launches ended without a verdict"),
+            update("running the embedded package 1"),
+        ]
+    );
+    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_trial_whose_bundle_is_not_utf_8_is_rejected_and_the_embedded_package_runs() {
+    let launcher = Launcher::new();
+    launcher.install_for(5, &[0xff], tansy_core::PROTOCOL_VERSION);
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    assert!(single.ticker().is_none(), "nothing is left to judge");
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    let texts = watch.texts();
+    assert_eq!(texts[0], update("trying package 5"));
+    assert!(
+        texts[1].starts_with(&update(
+            "package 5 cannot run, so the embedded package runs: bundle is not UTF-8"
+        )),
+        "{texts:?}"
+    );
+    assert_eq!(texts[2], update("package 5 rejected: it stopped"));
+    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
+}
+
+#[test]
+fn only_a_successful_exit_is_a_clean_quit() {
+    let launcher = Launcher::new();
+    launcher.install(5, HELLO);
+    let watch = Watch::new();
+    // A failed outcome records nothing: the launch stays counted, as a death would.
+    launcher.launch(&watch).unwrap().ending.end(Outcome::Failed);
+    assert_eq!(launcher.trial_launches(), Some(1));
+    assert!(verdicts(&watch, 5).is_empty(), "{:?}", watch.texts());
+    launcher
+        .launch(&watch)
+        .unwrap()
+        .ending
+        .end(Outcome::Success);
+    assert_eq!(
+        launcher.trial_launches(),
+        Some(1),
+        "counted 2, then uncounted"
+    );
+    assert_eq!(
+        verdicts(&watch, 5),
+        [update(
+            "package 5 not judged: the app quit before its first commit"
+        )]
+    );
+}
+
+#[test]
+fn a_stored_package_not_above_a_newer_embedded_one_is_dropped() {
+    let launcher = Launcher::new();
+    launcher.commit(5);
+    // A new runner binary ships sequence 7.
+    launcher.write(
+        "embedded",
+        7,
+        mounting("embedded").as_bytes(),
+        tansy_core::PROTOCOL_VERSION,
+    );
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "log: embedded");
+    assert_eq!(single.close(), Outcome::Success);
+    assert_eq!(
+        watch.texts()[..2],
+        [
+            update("current package 5 dropped: not above the embedded package 7"),
+            update("running the embedded package 7"),
+        ]
+    );
+    assert_eq!(launcher.state()["current"], serde_json::Value::Null);
+}
+
+#[test]
+fn an_embedded_package_that_does_not_verify_is_a_startup_error() -> TestResult {
+    let watch = Watch::new();
+    let missing = Launcher::new();
+    std::fs::remove_dir_all(missing.path("embedded")).unwrap();
+    assert!(matches!(
+        missing.launch(&watch).err(),
+        Some(Error::Embedded(PackageError::Directory(_)))
+    ));
+    let elsewhere = Launcher::new();
+    TestPackage {
+        app: "dev.tansy.other",
+        sequence: EMBEDDED,
+        protocol: tansy_core::PROTOCOL_VERSION,
+        host_interface: tansy_js::HOST_INTERFACE_VERSION,
+        bundle: HELLO.as_bytes(),
+        assets: &[],
+    }
+    .write(&elsewhere.path("embedded"))
+    .unwrap();
+    assert!(matches!(
+        elsewhere.launch(&watch).err(),
+        Some(Error::Embedded(PackageError::Verify(VerifyError::App)))
+    ));
+    // Its files are checked when it runs.
+    let tampered = Launcher::new();
+    std::fs::write(tampered.path("embedded/bundle.js"), "changed")?;
+    assert!(matches!(
+        tampered.launch(&watch).err(),
+        Some(Error::Embedded(PackageError::Content { .. }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn updates_are_printed_on_standard_error() {
+    let update = Observation::Update(Update::Running(Running::Embedded { sequence: 3 }));
+    assert_eq!(
+        Line::of(&update),
+        Some(Line::Error(
+            "[update] running the embedded package 3".into()
+        ))
+    );
+}

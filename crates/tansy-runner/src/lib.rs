@@ -6,7 +6,10 @@ mod session;
 mod sessions;
 mod stack;
 mod timings;
-pub use args::{Arguments, Command, Dimension, UsageError};
+// The update store needs a no-replace rename, which macOS and Linux have.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod updates;
+pub use args::{Arguments, Command, Dimension, UpdateSettings, UsageError};
 #[cfg(feature = "test-support")]
 pub use dev::headless;
 pub use dev::{LINE_PROTOCOL, dev, version};
@@ -15,6 +18,8 @@ use session::{Scope, Settings};
 use sessions::{Bundle, Wiring, exit_process};
 pub use sessions::{Config, Host, Load, LoadError, Loader, host};
 use std::{io::Read, sync::Arc, time::Instant};
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+pub use updates::{Running, Update};
 
 /// Maximum UTF-8 bundle size (32 MiB), checked again while reading growing files.
 pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
@@ -43,6 +48,14 @@ pub enum Error {
     /// The versions could not be written as JSON.
     #[error("could not write the versions: {0}")]
     Version(#[from] serde_json::Error),
+    /// With update settings, the bundle argument is not an update package that verifies
+    /// under them, so the floor for stored packages is unknown.
+    #[error("the embedded update package: {0}")]
+    Embedded(tansy_updates::PackageError),
+    /// This platform has no update store.
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    #[error("updates need macOS or Linux")]
+    UpdatesUnsupported,
 }
 
 /// Reads bounded UTF-8 source without trusting file metadata alone.
@@ -146,7 +159,18 @@ fn bundle_name(executable: &std::path::Path) -> Option<&str> {
 /// `Outcome::Failed`. `started` selects the timing reference when enabled;
 /// absent timestamps are acquired only on the enabled path.
 pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
-    let bundle = Bundle::beside_assets(&arguments.bundle)?;
+    let observer: Arc<dyn Observer> = Arc::new(Terminal);
+    let (bundle, observer, ending) = match arguments.updates.take() {
+        None => (Bundle::beside_assets(&arguments.bundle)?, observer, None),
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        Some(settings) => {
+            let launched =
+                updates::launch(&arguments.bundle, &settings, observer, updates::monotonic())?;
+            (launched.bundle, launched.observer, Some(launched.ending))
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        Some(_) => return Err(Error::UpdatesUnsupported),
+    };
     arguments.window.app_name = app_name(
         std::env::current_exe().ok().as_deref(),
         &arguments.window.title,
@@ -155,14 +179,16 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
     let measurement = arguments
         .timings
         .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now)));
-    let settings = Settings::of(Arc::new(Terminal), arguments.development, Scope::Single);
-    let wiring = Wiring::single(
-        settings,
-        arguments.window,
-        bundle,
-        measurement,
-        Box::new(exit_process),
-    );
+    let settings = Settings::of(observer, arguments.development, Scope::Single);
+    let exit: sessions::Exit = match ending {
+        None => Box::new(exit_process),
+        // The verdict a clean quit gives is written before the process exits.
+        Some(ending) => Box::new(move |outcome| {
+            ending.end(outcome);
+            exit_process(outcome);
+        }),
+    };
+    let wiring = Wiring::single(settings, arguments.window, bundle, measurement, exit);
     Ok(wiring.run())
 }
 

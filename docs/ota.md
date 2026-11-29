@@ -4,8 +4,8 @@ An app's UI and logic ship as a JS bundle, so a new bundle can reach installed a
 a new runner binary. This file is the format of an update package, how the
 `tansy-updates` crate verifies one, how its store installs packages and records which one
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
-and the commands that build and publish packages. The runner does not use the store yet,
-and fetching from a source is not built.
+the commands that build and publish packages, and how the runner launches with update
+settings. Installing from a source is not built yet: the runner runs what the store holds.
 
 ## Where trust comes from
 
@@ -457,3 +457,62 @@ A crash during any of these writes leaves the old state or the new one, like an 
   matching transition; the commit on a clean quit runs in the quit callback.
 - Never install while a trial runs. `install` also refuses while the trial has a launch
   counted, which is the case for the whole run of a trial.
+
+## Running with updates
+
+```sh
+tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir>
+```
+
+The three flags are the native update settings: the app id (the `tansy build` rule above,
+`tansy_updates::AppId`), the public key `tansy keygen` printed, and the store's directory
+(created when missing). They are given together or not at all, each once, and never under
+`--dev`, whose reloads are not updates; each misuse is its own usage error (exit status 2).
+The window flags, `--timings` and `--development` work as without them. Without the three
+flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
+
+With them, the bundle argument names the **embedded package**: a package directory as
+`tansy build` and `tansy publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
+`assets/`), signed for the same app, key, protocol and host interface. Its signed sequence
+is the floor no stored package may be at or below. A launch:
+
+1. Verifies the embedded package's signature and manifest, for its sequence. If that
+   fails, the floor is unknown: the runner reports `[fatal] the embedded update package:
+   …` and exits with status 1 before any window opens.
+2. Opens the store. When another instance holds its lock (`Busy`) or it cannot be opened,
+   the embedded package runs and nothing is recorded this launch: there is no read-only
+   view of a locked store, and the embedded package needs none.
+3. Calls `choose_launch` and runs what it returns: its bundle is read the way any bundle is,
+   with the package's `assets/` as the image root. The embedded package's files are
+   hashed only when it runs; if one does not match, that is the startup error of step 1.
+   A chosen stored package whose bundle cannot be read as a script (not UTF-8) is reported,
+   rejected if it is the trial, and the embedded package runs.
+4. Holds the store, and so its lock, until the process exits, so another instance never
+   collects a package this one runs from.
+
+A trial is judged while it runs. A thread of the runner owns the store and a
+`TrialMonitor`; the session's start, its first applied batch and its first stop (an uncaught
+exception or any `Stopped` report) reach it with the time since the launch began, read from
+the runner's monotonic clock, and its one timer waits for `next_deadline()`. Neither the
+main thread nor the JS thread waits for it. Its first verdict is recorded once:
+
+| Verdict                                    | Store call           | The app                          |
+| ------------------------------------------ | -------------------- | -------------------------------- |
+| Commit (settled, or a clean quit after it) | `commit_trial`       | runs on                          |
+| Reject (a stop)                            | `reject_trial`       | shows the stop notice, exits 1   |
+| Reject (no first commit by the deadline)   | `reject_trial`       | runs on until it quits           |
+| Inconclusive (a clean quit before it)      | `inconclusive_trial` | quits; the launch does not count |
+
+A rejected trial is rolled back at the next launch, which runs `current`, `previous` or the
+embedded package; replacing the stopped session in the window is not built. A clean quit is
+the quit path with a successful outcome: its verdict is written before the process exits.
+A failed outcome (a stop, a window error) or a process that dies records nothing, so the
+launch stays counted, and `MAX_TRIAL_LAUNCHES` such launches reject the trial. A store error
+while recording is reported and the app goes on. The exit status is the session's, as
+without updates: a trial that stops still exits 1.
+
+Everything a launch does is reported on standard error, one `[update]` line each: what runs
+(`running package 5`, `trying package 6`, `running the embedded package 1`), every
+`LaunchEvent`, an unavailable store, an unreadable package and every verdict. An observer
+sees them as `Observation::Update`. `tansy dev` never sees one, so its line protocol is
+unchanged.

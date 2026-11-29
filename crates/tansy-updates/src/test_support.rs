@@ -1,23 +1,19 @@
 //! Builds signed packages in temp directories with a fixed test key, so every fixture is
 //! reproducible. The seed is public and test-only; no real key exists in the repository.
 
-use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ed25519_dalek::{Signer, SigningKey};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 
-use crate::{PublicKey, Trust};
-
-/// The deterministic Ed25519 seed every test signs with.
-pub(crate) const TEST_SEED: [u8; 32] = [0x5a; 32];
+pub(crate) use crate::testing::{
+    TEST_APP as APP, TEST_SEED, base64, entry, hex, sha256_hex, sign, signature_bytes,
+};
+use crate::testing::{TestPackage, test_key};
+use crate::{AppId, Trust};
 
 /// A second key, for "signed by someone else".
 pub(crate) const OTHER_SEED: [u8; 32] = [0xa5; 32];
-
-pub(crate) const APP: &str = "dev.tansy.test";
 
 pub(crate) const PROTOCOL: u32 = 54;
 
@@ -27,69 +23,17 @@ pub(crate) const HOST_INTERFACE: u32 = 3;
 /// every stored sequence (at least 1) is above it.
 pub(crate) const NOTHING_EMBEDDED: u64 = 0;
 
-pub(crate) fn signing_key() -> SigningKey {
-    SigningKey::from_bytes(&TEST_SEED)
+pub(crate) fn signing_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&TEST_SEED)
 }
 
 pub(crate) fn trust() -> Trust {
     Trust {
-        app: APP.to_owned(),
-        key: PublicKey::from_bytes(&signing_key().verifying_key().to_bytes()).unwrap(),
+        app: AppId::new(APP).unwrap(),
+        key: test_key().unwrap(),
         protocol: PROTOCOL,
         host_interface: HOST_INTERFACE,
     }
-}
-
-/// The detached signature of `bytes`, raw.
-pub(crate) fn signature_bytes(seed: &[u8; 32], bytes: &[u8]) -> [u8; 64] {
-    SigningKey::from_bytes(seed).sign(bytes).to_bytes()
-}
-
-/// `manifest.sig` text for `bytes`: one base64 line and a newline.
-pub(crate) fn sign(bytes: &[u8]) -> String {
-    format!("{}\n", base64(&signature_bytes(&TEST_SEED, bytes)))
-}
-
-pub(crate) fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut encoded = String::new();
-    for group in bytes.chunks(3) {
-        let first = group[0];
-        let second = group.get(1).copied().unwrap_or(0);
-        let third = group.get(2).copied().unwrap_or(0);
-        encoded.push(char::from(ALPHABET[usize::from(first >> 2)]));
-        encoded.push(char::from(
-            ALPHABET[usize::from(((first & 3) << 4) | (second >> 4))],
-        ));
-        encoded.push(if group.len() > 1 {
-            char::from(ALPHABET[usize::from(((second & 15) << 2) | (third >> 6))])
-        } else {
-            '='
-        });
-        encoded.push(if group.len() > 2 {
-            char::from(ALPHABET[usize::from(third & 63)])
-        } else {
-            '='
-        });
-    }
-    encoded
-}
-
-/// Lowercase hex, two digits per byte.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").unwrap();
-        text
-    })
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-/// A `{path, bytes, sha256}` entry describing `contents` exactly.
-pub(crate) fn entry(path: &str, contents: &[u8]) -> Value {
-    json!({ "path": path, "bytes": contents.len(), "sha256": sha256_hex(contents) })
 }
 
 /// A valid format 1 manifest for [`trust`] describing these contents exactly.
@@ -103,15 +47,15 @@ pub(crate) fn manifest_with_sequence(
     assets: &[(&str, &[u8])],
     sequence: u64,
 ) -> Value {
-    json!({
-        "format": 1,
-        "app": APP,
-        "sequence": sequence,
-        "protocol": PROTOCOL,
-        "hostInterface": HOST_INTERFACE,
-        "bundle": entry("bundle.js", bundle),
-        "files": assets.iter().map(|(path, contents)| entry(path, contents)).collect::<Vec<_>>(),
-    })
+    TestPackage {
+        app: APP,
+        sequence,
+        protocol: PROTOCOL,
+        host_interface: HOST_INTERFACE,
+        bundle,
+        assets,
+    }
+    .manifest()
 }
 
 pub(crate) const BUNDLE: &[u8] = b"globalThis.ok = true;\n";

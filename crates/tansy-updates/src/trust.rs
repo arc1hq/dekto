@@ -3,6 +3,7 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use thiserror::Error;
 
+use crate::app::AppId;
 use crate::manifest::{Manifest, ManifestError};
 use crate::{MAX_MANIFEST_BYTES, codec};
 
@@ -62,8 +63,9 @@ impl PublicKey {
 /// What a package must match, supplied by native launch settings and never by a bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trust {
-    /// The app id the manifest's `app` must equal exactly.
-    pub app: String,
+    /// The app id the manifest's `app` must equal exactly; an [`AppId`], so a trust never
+    /// names an id `tansy build` would refuse.
+    pub app: AppId,
     /// The key the manifest signature must verify under.
     pub key: PublicKey,
     /// The runner's protocol version; the manifest's `protocol` must equal it.
@@ -133,7 +135,7 @@ pub fn verify_manifest(
         .verify_strict(manifest, &Signature::from_bytes(&signature))
         .map_err(|_| VerifyError::Signature)?;
     let manifest = Manifest::decode(manifest)?;
-    if manifest.app != trust.app {
+    if manifest.app != trust.app.as_str() {
         return Err(VerifyError::App);
     }
     if manifest.protocol != trust.protocol {

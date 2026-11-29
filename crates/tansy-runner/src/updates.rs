@@ -1,0 +1,562 @@
+//! Launching with update settings: the embedded package sets the floor, the store chooses
+//! what runs, and a trial is judged while it runs and its verdict recorded.
+//!
+//! The library reads no clock and starts no thread; this module does both. One thread,
+//! the judge, owns the store for a trial launch: the sessions' reports reach it over a
+//! channel, stamped with the runner's monotonic clock, and its one timer is a
+//! `recv_timeout` for the monitor's next deadline. No GPUI or JS thread ever waits for it,
+//! except the quit path, which waits for the verdict a clean quit gives to be written.
+use crate::{
+    Error, Observation, Observer, Outcome, Report, SessionNumber,
+    args::UpdateSettings,
+    sessions::{Bundle, Load},
+};
+use std::{
+    fmt,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+use tansy_updates::{
+    DropReason, Launch, LaunchEvent, PackageDir, RejectReason, Role, Store, StoreError, TrialError,
+    TrialMonitor, Trust, Verdict, VerifiedPackage,
+};
+
+// A package that verifies is never one `read_bundle` refuses for its size.
+const _: () = assert!(tansy_updates::MAX_BUNDLE_BYTES == crate::MAX_BUNDLE_BYTES);
+
+/// The time since the launch began, read by the runner: the library reads no clock.
+pub(crate) type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// The monotonic clock of a launch that begins now.
+pub(crate) fn monotonic() -> Clock {
+    let launched = Instant::now();
+    Arc::new(move || launched.elapsed())
+}
+
+/// What launching with update settings did or found. Reported as
+/// [`Observation::Update`], never under `--dev`.
+#[derive(Debug)]
+pub enum Update {
+    /// The store could not be opened: another instance holds its lock, or a filesystem
+    /// failure. The embedded package runs, and nothing is recorded this launch.
+    StoreUnavailable(StoreError),
+    /// Something choosing the launch did or found.
+    Launch(LaunchEvent),
+    /// What this launch runs.
+    Running(Running),
+    /// The chosen package's bundle cannot be read as a classic script (it is not UTF-8,
+    /// say), so the embedded package runs instead; a trial is rejected for it.
+    Unreadable {
+        /// The package's sequence.
+        sequence: u64,
+        /// Why.
+        error: Error,
+    },
+    /// The trial was judged, and the verdict recorded in the store unless `recorded` says
+    /// otherwise.
+    Verdict {
+        /// The trial's sequence.
+        sequence: u64,
+        /// The verdict; never [`Verdict::Pending`].
+        verdict: Verdict,
+        /// Whether the store took it.
+        recorded: Result<(), TrialError>,
+    },
+    /// A verdict was recorded, but removing the packages it left unnamed failed; they go
+    /// at the next launch.
+    CollectFailed(StoreError),
+    /// No thread could be started to judge the trial. Its launch stays counted, as one
+    /// the process died during would.
+    NotJudged {
+        /// The trial's sequence.
+        sequence: u64,
+        /// Why.
+        error: std::io::Error,
+    },
+}
+
+/// Which package a launch runs, by its signed sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Running {
+    /// The package the runner was given.
+    Embedded {
+        /// Its sequence.
+        sequence: u64,
+    },
+    /// The newest install, on trial.
+    Trial {
+        /// Its sequence.
+        sequence: u64,
+    },
+    /// The package that last proved healthy.
+    Current {
+        /// Its sequence.
+        sequence: u64,
+    },
+    /// The healthy package before it.
+    Previous {
+        /// Its sequence.
+        sequence: u64,
+    },
+}
+
+impl fmt::Display for Update {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StoreUnavailable(error) => write!(
+                formatter,
+                "the update store is unavailable, so the embedded package runs: {error}"
+            ),
+            Self::Launch(event) => launch_event(event, formatter),
+            Self::Running(Running::Embedded { sequence }) => {
+                write!(formatter, "running the embedded package {sequence}")
+            }
+            Self::Running(Running::Trial { sequence }) => {
+                write!(formatter, "trying package {sequence}")
+            }
+            Self::Running(Running::Current { sequence }) => {
+                write!(formatter, "running package {sequence}")
+            }
+            Self::Running(Running::Previous { sequence }) => {
+                write!(formatter, "running the previous package {sequence}")
+            }
+            Self::Unreadable { sequence, error } => write!(
+                formatter,
+                "package {sequence} cannot run, so the embedded package runs: {error}"
+            ),
+            Self::Verdict {
+                sequence,
+                verdict,
+                recorded,
+            } => {
+                write!(formatter, "package {sequence} ")?;
+                formatter.write_str(match verdict {
+                    Verdict::Commit => "committed",
+                    Verdict::Reject(RejectReason::Stopped) => "rejected: it stopped",
+                    Verdict::Reject(RejectReason::NoFirstCommit) => {
+                        "rejected: no first commit in time"
+                    }
+                    Verdict::Inconclusive => "not judged: the app quit before its first commit",
+                    Verdict::Pending => "pending",
+                })?;
+                match recorded {
+                    Ok(()) => Ok(()),
+                    Err(error) => write!(formatter, ", but recording it failed: {error}"),
+                }
+            }
+            Self::CollectFailed(error) => {
+                write!(formatter, "removing unused packages failed: {error}")
+            }
+            Self::NotJudged { sequence, error } => {
+                write!(formatter, "package {sequence} is not judged: {error}")
+            }
+        }
+    }
+}
+
+fn launch_event(event: &LaunchEvent, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match event {
+        LaunchEvent::Recovered { error, highest } => write!(
+            formatter,
+            "state.json was corrupt ({error}) and was replaced; highest sequence {highest}"
+        ),
+        LaunchEvent::RecoveryFailed { error } => write!(
+            formatter,
+            "state.json is corrupt and could not be replaced: {error}"
+        ),
+        LaunchEvent::TrialRejected { sequence, launches } => write!(
+            formatter,
+            "package {sequence} rejected: {launches} launches ended without a verdict"
+        ),
+        LaunchEvent::Dropped {
+            role,
+            sequence,
+            reason,
+        } => {
+            let role = match role {
+                Role::Trial => "trial",
+                Role::Current => "current",
+                Role::Previous => "previous",
+            };
+            write!(formatter, "{role} package {sequence} dropped: ")?;
+            match reason {
+                DropReason::NotAboveEmbedded { embedded } => {
+                    write!(formatter, "not above the embedded package {embedded}")
+                }
+                DropReason::Invalid(error) => write!(formatter, "{error}"),
+            }
+        }
+        LaunchEvent::WriteFailed { error } => {
+            write!(formatter, "the update state could not be written: {error}")
+        }
+        LaunchEvent::TrialNotCounted { sequence } => write!(
+            formatter,
+            "package {sequence} is not tried: its launch could not be counted"
+        ),
+        LaunchEvent::CollectFailed { error } => {
+            write!(formatter, "removing unused packages failed: {error}")
+        }
+    }
+}
+
+/// What a launch with update settings runs, and what ends with the process.
+pub(crate) struct Launched {
+    /// The bundle to run, read from the chosen package.
+    pub(crate) bundle: Bundle,
+    /// What the sessions report to: the given observer, or, for a trial, one that also
+    /// tells the judge.
+    pub(crate) observer: Arc<dyn Observer>,
+    /// Run as the process exits.
+    pub(crate) ending: Ending,
+}
+
+/// Chooses and reads what a launch with `settings` runs. `package` is the embedded update
+/// package's directory: its signed sequence is the floor no stored package may be at or
+/// below, and it runs when nothing stored is usable. `clock` reads the time since the
+/// launch began.
+///
+/// # Errors
+/// Returns why the embedded package does not verify, or cannot be read, when its sequence
+/// is needed or it runs: without it the floor is unknown. Every store failure is reported
+/// to `observer` instead, and the embedded package runs.
+pub(crate) fn launch(
+    package: &Path,
+    settings: &UpdateSettings,
+    observer: Arc<dyn Observer>,
+    clock: Clock,
+) -> Result<Launched, Error> {
+    let trust = Trust {
+        app: settings.app.clone(),
+        key: settings.key,
+        protocol: tansy_core::PROTOCOL_VERSION,
+        host_interface: tansy_js::HOST_INTERFACE_VERSION,
+    };
+    let report = |update| observer.observe(Observation::Update(update));
+    // The signature and manifest only: the files are hashed when it runs.
+    let embedded = PackageDir::open(package)
+        .and_then(|directory| directory.read_manifest(&trust))
+        .map_err(Error::Embedded)?
+        .sequence();
+    let mut store = match Store::open(&settings.store) {
+        Ok(store) => Some(store),
+        Err(error) => {
+            report(Update::StoreUnavailable(error));
+            None
+        }
+    };
+    let chosen = match &mut store {
+        Some(store) => {
+            let choice = store.choose_launch(embedded, &trust);
+            for event in choice.events {
+                report(Update::Launch(event));
+            }
+            choice.launch
+        }
+        None => Launch::Embedded,
+    };
+    let running = match &chosen {
+        Launch::Trial(package) => Running::Trial {
+            sequence: package.sequence(),
+        },
+        Launch::Current(package) => Running::Current {
+            sequence: package.sequence(),
+        },
+        Launch::Previous(package) => Running::Previous {
+            sequence: package.sequence(),
+        },
+        Launch::Embedded => Running::Embedded { sequence: embedded },
+    };
+    let stored = match chosen {
+        Launch::Trial(package) | Launch::Current(package) | Launch::Previous(package) => {
+            Some(package)
+        }
+        Launch::Embedded => None,
+    };
+    report(Update::Running(running));
+    let on_trial = matches!(running, Running::Trial { .. });
+    let (bundle, trial) = match stored.map(|package| (package.sequence(), read(&package))) {
+        Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence)),
+        Some((sequence, Err(error))) => {
+            report(Update::Unreadable { sequence, error });
+            if let (true, Some(store)) = (on_trial, &mut store) {
+                let failed = Verdict::Reject(RejectReason::Stopped);
+                record(store, sequence, failed, &*observer);
+            }
+            (read_embedded(package, &trust)?, None)
+        }
+        None => (read_embedded(package, &trust)?, None),
+    };
+    // o4b: start the background install from here, never while a trial runs.
+    Ok(match (store, trial) {
+        (Some(store), Some(sequence)) => judged(bundle, store, sequence, observer, clock),
+        (store, _) => Launched {
+            bundle,
+            observer,
+            ending: Ending::Hold(store),
+        },
+    })
+}
+
+/// The bundle of a verified stored package, by the same path every bundle is read by.
+fn read(package: &VerifiedPackage) -> Result<Bundle, Error> {
+    Bundle::read(Load {
+        session: SessionNumber::FIRST,
+        bundle: package.bundle_path(),
+        assets: Some(package.assets_dir()),
+    })
+}
+
+/// Verifies the embedded package's every file, then reads its bundle.
+fn read_embedded(package: &Path, trust: &Trust) -> Result<Bundle, Error> {
+    read(&VerifiedPackage::verify(package, trust).map_err(Error::Embedded)?)
+}
+
+/// A trial launch whose judge runs on a thread of its own, or, when none can be started,
+/// one that is not judged.
+fn judged(
+    bundle: Bundle,
+    store: Store,
+    sequence: u64,
+    observer: Arc<dyn Observer>,
+    clock: Clock,
+) -> Launched {
+    let (signals, received) = mpsc::channel();
+    let judging = observer.clone();
+    let judge_clock = clock.clone();
+    // The store moves to the thread only once it has started.
+    let (handover, store_slot) = mpsc::sync_channel::<Store>(1);
+    let started = std::thread::Builder::new()
+        .name("tansy-trial".into())
+        .spawn(move || {
+            if let Ok(store) = store_slot.recv() {
+                judge(store, sequence, &received, &judge_clock, &*judging);
+            }
+        });
+    let thread = match started {
+        Ok(thread) => thread,
+        Err(error) => {
+            observer.observe(Observation::Update(Update::NotJudged { sequence, error }));
+            return Launched {
+                bundle,
+                observer,
+                ending: Ending::Hold(Some(store)),
+            };
+        }
+    };
+    // A thread that ended before taking the store could only have panicked; the store
+    // comes back in the error and is dropped.
+    drop(handover.send(store));
+    let watching = Arc::new(Watching {
+        inner: observer,
+        signals: signals.clone(),
+        clock: clock.clone(),
+        stopped: AtomicBool::new(false),
+    });
+    Launched {
+        bundle,
+        observer: watching,
+        ending: Ending::Judge(Judge {
+            signals,
+            thread: Some(thread),
+            clock,
+        }),
+    }
+}
+
+/// What the judge is told, each at the time it happened.
+enum Signal {
+    Started(Duration),
+    Applied(Duration),
+    Stopped(Duration),
+    /// The time is this: a deadline may have passed.
+    Tick(Duration),
+    /// The app quits cleanly: record the verdict that gives, then end.
+    Quit(Duration),
+    /// End without a verdict, as a process that died would.
+    Abandon,
+}
+
+/// Judges the trial `sequence` until the app quits, and records its verdict once.
+fn judge(
+    mut store: Store,
+    sequence: u64,
+    signals: &mpsc::Receiver<Signal>,
+    clock: &Clock,
+    observer: &dyn Observer,
+) {
+    let mut monitor = TrialMonitor::new();
+    let mut recorded = false;
+    loop {
+        let signal = match monitor.next_deadline() {
+            Some(deadline) => match signals.recv_timeout(deadline.saturating_sub(clock())) {
+                Ok(signal) => signal,
+                Err(mpsc::RecvTimeoutError::Timeout) => Signal::Tick(clock()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            },
+            None => match signals.recv() {
+                Ok(signal) => signal,
+                Err(mpsc::RecvError) => return,
+            },
+        };
+        let (verdict, last) = match signal {
+            Signal::Started(at) => (monitor.started(at), false),
+            Signal::Applied(at) => (monitor.applied(at), false),
+            Signal::Stopped(at) => (monitor.stopped(at), false),
+            Signal::Tick(at) => (monitor.tick(at), false),
+            Signal::Quit(at) => (monitor.quit(at), true),
+            Signal::Abandon => return,
+        };
+        if !recorded && verdict != Verdict::Pending {
+            recorded = true;
+            record(&mut store, sequence, verdict, observer);
+        }
+        if last {
+            return;
+        }
+    }
+}
+
+/// Records `verdict` for the trial `sequence` and reports it.
+fn record(store: &mut Store, sequence: u64, verdict: Verdict, observer: &dyn Observer) {
+    let concluded = match verdict {
+        Verdict::Commit => store.commit_trial(sequence),
+        Verdict::Reject(_) => store.reject_trial(sequence),
+        Verdict::Inconclusive => store.inconclusive_trial(sequence),
+        Verdict::Pending => return,
+    };
+    let (recorded, collect_failed) = match concluded {
+        Ok(concluded) => (Ok(()), concluded.collected.err()),
+        Err(error) => (Err(error), None),
+    };
+    observer.observe(Observation::Update(Update::Verdict {
+        sequence,
+        verdict,
+        recorded,
+    }));
+    if let Some(error) = collect_failed {
+        observer.observe(Observation::Update(Update::CollectFailed(error)));
+    }
+}
+
+/// Passes every report on, and tells the judge what the trial session did. Called on the
+/// main and JS threads; a send never waits. At most one stop is sent, and a session
+/// reports one start and one first commit, so a bundle cannot grow the channel.
+struct Watching {
+    inner: Arc<dyn Observer>,
+    signals: mpsc::Sender<Signal>,
+    clock: Clock,
+    stopped: AtomicBool,
+}
+
+impl Observer for Watching {
+    fn observe(&self, observation: Observation) {
+        if let Observation::Session {
+            session: SessionNumber::FIRST,
+            report,
+        } = &observation
+        {
+            let signal: Option<fn(Duration) -> Signal> = match report {
+                Report::Started => Some(Signal::Started),
+                Report::Applied => Some(Signal::Applied),
+                // An uncaught exception stops the session; an unhandled rejection does not.
+                Report::Stopped(_)
+                | Report::Exception {
+                    rejection: false, ..
+                } => (!self.stopped.swap(true, Ordering::AcqRel)).then_some(Signal::Stopped),
+                _ => None,
+            };
+            // Sent before the report goes on, so whoever sees the report and then ticks the
+            // clock is behind it on the channel. A judge that has ended needs nothing.
+            if let Some(signal) = signal {
+                let _ = self.signals.send(signal((self.clock)()));
+            }
+        }
+        self.inner.observe(observation);
+    }
+}
+
+/// What a launch with update settings holds until the process exits.
+pub(crate) enum Ending {
+    /// The store, whose lock is held for the whole run so that no other instance changes
+    /// the packages this one runs from; `None` when it could not be opened.
+    Hold(Option<Store>),
+    /// A trial's judge.
+    Judge(Judge),
+}
+
+/// The trial's judge thread, which owns the store.
+pub(crate) struct Judge {
+    signals: mpsc::Sender<Signal>,
+    thread: Option<JoinHandle<()>>,
+    clock: Clock,
+}
+
+impl Ending {
+    /// The process exits with `outcome`. A trial is told that the app quit cleanly when
+    /// `outcome` is a success, and its verdict is written before this returns; a failed
+    /// outcome records nothing, so the launch stays counted. The store's lock is released.
+    pub(crate) fn end(self, outcome: Outcome) {
+        match self {
+            Self::Hold(store) => drop(store),
+            Self::Judge(mut judge) => {
+                let signal = if outcome == Outcome::Success {
+                    Signal::Quit((judge.clock)())
+                } else {
+                    Signal::Abandon
+                };
+                judge.stop(signal);
+            }
+        }
+    }
+
+    /// A handle that ticks a trial's judge, for tests whose clock is not the real one.
+    #[cfg(test)]
+    pub(crate) fn ticker(&self) -> Option<Ticker> {
+        match self {
+            Self::Hold(_) => None,
+            Self::Judge(judge) => Some(Ticker {
+                signals: judge.signals.clone(),
+                clock: judge.clock.clone(),
+            }),
+        }
+    }
+}
+
+impl Judge {
+    /// Sends the judge its last signal and waits for it to end.
+    fn stop(&mut self, signal: Signal) {
+        if let Some(thread) = self.thread.take() {
+            // A judge that has already ended takes no signal.
+            let _ = self.signals.send(signal);
+            // A judge that panicked leaves the state as it last wrote it.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Judge {
+    /// A judge never told that the app quit ends without a verdict.
+    fn drop(&mut self) {
+        self.stop(Signal::Abandon);
+    }
+}
+
+/// Tells a trial's judge to read the clock, as its timer does.
+#[cfg(test)]
+pub(crate) struct Ticker {
+    signals: mpsc::Sender<Signal>,
+    clock: Clock,
+}
+
+#[cfg(test)]
+impl Ticker {
+    pub(crate) fn tick(&self) {
+        let _ = self.signals.send(Signal::Tick((self.clock)()));
+    }
+}

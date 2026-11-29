@@ -99,7 +99,7 @@ impl Bundle {
     }
 
     /// Reads a requested load.
-    fn read(load: Load) -> Result<Self, Error> {
+    pub(crate) fn read(load: Load) -> Result<Self, Error> {
         Ok(Self::new(
             load.session,
             Script::read(&load.bundle)?,
