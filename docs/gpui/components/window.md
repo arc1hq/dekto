@@ -250,7 +250,10 @@ session in the window and replaces the running one there when a worker asks:
   one-slot wake. It never waits for the main thread; a request not served yet is
   superseded and its payload returned; after the window's end begins the payload comes
   back in `ReplaceClosed`. `Replacer::quit` asks for exit and refuses later requests at
-  once.
+  once; after the window's end begins it does nothing. The wake is posted while the slot
+  is held, so once the window's end has begun no other thread wakes the main thread: a
+  wake from another thread during the app's timed shutdown wait can deadlock GPUI's test
+  scheduler, which takes its two locks there in the opposite order to its wake path.
 - One foreground task serves requests. It calls `SessionSource::next` with the payload
   while the running session still runs; `None` keeps that session.
 - `Process::replace` then does everything in one update of its own, so no deferred effect

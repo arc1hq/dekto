@@ -921,7 +921,9 @@ struct Slot<T> {
 }
 
 impl<T> Requests<T> {
-    /// Held only to move values in and out, never across a callback or a drop of `T`.
+    /// Held only to move values in and out and across the wake that tells the main thread,
+    /// never across a callback or a drop of `T`. Because the wake is sent under it, no
+    /// thread wakes the main thread once [`Requests::close`] has returned.
     fn slot(&self) -> MutexGuard<'_, Slot<T>> {
         // Nothing panics while the slot is leased, so a poisoned slot is still whole.
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
@@ -945,25 +947,35 @@ impl<T> Replacer<T> {
     /// # Errors
     /// Returns the payload once the window is closed or the app is quitting.
     pub fn request(&self, payload: T) -> Result<Option<T>, ReplaceClosed<T>> {
-        let superseded = {
-            let mut slot = self.requests.slot();
-            if slot.closed {
-                drop(slot);
-                return Err(ReplaceClosed(payload));
-            }
-            slot.pending.replace(payload)
-        };
+        let mut slot = self.requests.slot();
+        if slot.closed {
+            drop(slot);
+            return Err(ReplaceClosed(payload));
+        }
+        let superseded = slot.pending.replace(payload);
         // A full channel already holds a wake; the slot holds the newest request.
         let _ = self.wake.try_send(());
+        drop(slot);
         Ok(superseded)
     }
 
     /// Requests exit, whatever session is running or requested. Repeated requests
-    /// coalesce; a request for a session not served yet is dropped with its payload.
+    /// coalesce; a request for a session not served yet is dropped with its payload. Once
+    /// requests are refused (after a quit, or once the window's end has begun) the app is
+    /// already quitting, and this does nothing.
     pub fn quit(&self) {
-        self.requests.slot().quit = true;
-        self.requests.close();
+        let mut slot = self.requests.slot();
+        if slot.closed {
+            // A wake now could reach the main thread while its shutdown waits, a wait
+            // GPUI's test scheduler can deadlock in when another thread wakes a task.
+            return;
+        }
+        slot.quit = true;
+        slot.closed = true;
+        let dropped = slot.pending.take();
         let _ = self.wake.try_send(());
+        drop(slot);
+        drop(dropped);
     }
 }
 

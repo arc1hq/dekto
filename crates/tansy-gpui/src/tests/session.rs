@@ -186,6 +186,22 @@ fn a_quit_while_a_request_is_pending_wins() -> TestResult {
 }
 
 #[test]
+fn a_quit_after_the_window_closed_wakes_nothing() -> TestResult {
+    let mut stage = Stage::open()?;
+    stage.close_window();
+    assert_eq!(*stage.shared.log.borrow(), ["quit"]);
+    // The runner's stream threads still quit when their streams end, which can be during
+    // the shutdown's timed wait. A wake from another thread then can deadlock GPUI's test
+    // scheduler, whose wait takes its two locks in the other order.
+    stage.replacer.quit();
+    assert!(!stage.cx.executor().tick(), "a task was woken");
+    assert!(stage.replacer.request(9).is_err());
+    assert!(!stage.cx.executor().tick(), "a task was woken");
+    assert_eq!(*stage.shared.log.borrow(), ["quit"]);
+    Ok(())
+}
+
+#[test]
 fn the_running_session_s_handle_quits_and_a_replaced_one_s_does_not() -> TestResult {
     let mut stage = Stage::open()?;
     let first = stage.handle();
