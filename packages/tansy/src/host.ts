@@ -6,6 +6,7 @@ import type {
   Event,
   Startup,
 } from "./protocol.js";
+import type { UpdateStatus } from "./updates.js";
 
 /** Exact data request for the native alert service; callbacks stay in JS. */
 export interface AlertRequest {
@@ -69,6 +70,10 @@ export interface ServiceHost extends Host {
   }): Promise<boolean>;
   getEnvironment(): EnvironmentSnapshot;
   listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
+  /** The frozen update status cache (host interface 4); native fills it before the bundle runs. */
+  getUpdates(): UpdateStatus;
+  /** Replaces the one callback that hears each later status. */
+  listenUpdates(listener: (status: UpdateStatus) => void): void;
 }
 
 declare global {

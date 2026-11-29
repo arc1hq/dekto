@@ -18,6 +18,10 @@
 //! has one owner at a time. Nothing waits for the check, the quit path included: a process
 //! that exits mid-install leaves a staging directory, which the next open of the store
 //! removes. All of an HTTPS check's network and TLS work happens on that thread.
+//!
+//! Each session's JS reads its update status (host interface 4) from a feed its bundle
+//! carries: the launch fills it before the session starts, and the check and the judge
+//! replace it, without waiting for JS, before they report what changed it.
 use crate::{
     Error, Loader, Observation, Observer, Outcome, Report, SessionNumber,
     args::{UpdateSettings, UpdateSource},
@@ -36,6 +40,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+use tansy_js::{PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus};
 use tansy_updates::{
     DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role, SourceCheck,
     SourceError, Store, StoreError, TrialError, TrialMonitor, Trust, Verdict,
@@ -137,6 +142,10 @@ pub enum Update {
         /// Why it was rejected.
         reason: RejectReason,
     },
+    /// A session's JS is not given this update status, since a sequence in it is too large
+    /// for a JS number; it keeps the status it had, or starts with the one of a runner
+    /// without update settings.
+    StatusRefused(tansy_js::UpdateStatusError),
 }
 
 /// Why a package cannot replace a rejected trial's session.
@@ -184,6 +193,103 @@ impl Running {
             }
             Self::Previous { sequence } => write!(formatter, "the previous package {sequence}"),
         }
+    }
+}
+
+impl Running {
+    /// The package as a session's JS sees it.
+    fn package(self) -> RunningPackage {
+        match self {
+            Self::Embedded { sequence } => RunningPackage {
+                kind: PackageKind::Embedded,
+                sequence,
+                trial: false,
+            },
+            Self::Trial { sequence } => RunningPackage {
+                kind: PackageKind::Stored,
+                sequence,
+                trial: true,
+            },
+            Self::Current { sequence } | Self::Previous { sequence } => RunningPackage {
+                kind: PackageKind::Stored,
+                sequence,
+                trial: false,
+            },
+        }
+    }
+}
+
+/// A session's update status and the feed its JS reads it from.
+#[derive(Clone)]
+struct Status {
+    feed: UpdateFeed,
+    running: RunningPackage,
+    pending: Option<u64>,
+    check: UpdateCheck,
+}
+
+impl Status {
+    /// The status of a session that runs `running`, and the feed it starts with. A status JS
+    /// cannot be given is reported, and the feed starts as a runner's without updates.
+    fn start(
+        running: RunningPackage,
+        pending: Option<u64>,
+        check: UpdateCheck,
+        observer: &dyn Observer,
+    ) -> Self {
+        let feed = match UpdateStatus::new(running, pending, check) {
+            Ok(status) => UpdateFeed::new(status),
+            Err(error) => {
+                observer.observe(Observation::Update(Update::StatusRefused(error)));
+                UpdateFeed::default()
+            }
+        };
+        Self {
+            feed,
+            running,
+            pending,
+            check,
+        }
+    }
+
+    /// The status of a launch that runs `running` from `store`, which `checks` the update
+    /// source when it is not a trial.
+    fn launched(
+        running: Running,
+        store: Option<&Store>,
+        checks: bool,
+        observer: &dyn Observer,
+    ) -> Self {
+        let on_trial = matches!(running, Running::Trial { .. });
+        // A trial that is not the one running (its launch could not be counted) is what the
+        // next launch tries.
+        let pending = store
+            .filter(|_| !on_trial)
+            .and_then(|store| store.state().ok())
+            .and_then(|state| state.trial)
+            .map(|trial| trial.sequence);
+        let check = if store.is_some() && checks {
+            UpdateCheck::Checking
+        } else {
+            UpdateCheck::None
+        };
+        Self::start(running.package(), pending, check, observer)
+    }
+
+    /// Gives the session's JS this status, without waiting for it; a session that has
+    /// stopped takes nothing.
+    fn post(&self, observer: &dyn Observer) {
+        match UpdateStatus::new(self.running, self.pending, self.check) {
+            Ok(status) => drop(self.feed.post(status)),
+            Err(error) => observer.observe(Observation::Update(Update::StatusRefused(error))),
+        }
+    }
+
+    /// Replaces the check's state, and the package the next launch tries, and posts it.
+    fn checked(&mut self, check: UpdateCheck, pending: Option<u64>, observer: &dyn Observer) {
+        self.check = check;
+        self.pending = pending;
+        self.post(observer);
     }
 }
 
@@ -290,6 +396,9 @@ impl fmt::Display for Update {
                 "package {rejected} rejected ({}); nothing can replace it",
                 reject_reason(*reason)
             ),
+            Self::StatusRefused(error) => {
+                write!(formatter, "the app is not told its update status: {error}")
+            }
         }
     }
 }
@@ -420,19 +529,27 @@ pub(crate) fn launch(
     };
     report(Update::Running(running));
     let on_trial = matches!(running, Running::Trial { .. });
-    let (bundle, trial) =
+    let (bundle, trial, running) =
         match stored.map(|package| (package.sequence(), read(package, SessionNumber::FIRST))) {
-            Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence)),
+            Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence), running),
             Some((sequence, Err(error))) => {
                 report(Update::Unreadable { sequence, error });
                 if let (true, Some(store)) = (on_trial, &mut store) {
                     let failed = Verdict::Reject(RejectReason::Stopped);
                     record(store, sequence, failed, &*observer);
                 }
-                (read_embedded(package, &trust, SessionNumber::FIRST)?, None)
+                let bundle = read_embedded(package, &trust, SessionNumber::FIRST)?;
+                (bundle, None, Running::Embedded { sequence: embedded })
             }
-            None => (read_embedded(package, &trust, SessionNumber::FIRST)?, None),
+            None => (
+                read_embedded(package, &trust, SessionNumber::FIRST)?,
+                None,
+                running,
+            ),
         };
+    let checks = trial.is_none() && settings.source.is_some();
+    let status = Status::launched(running, store.as_ref(), checks, &*observer);
+    let bundle = bundle.with_updates(status.feed.clone());
     let ending = match (store, trial, &settings.source) {
         (Some(store), Some(sequence), _) => {
             let floor = Floor {
@@ -440,11 +557,19 @@ pub(crate) fn launch(
                 trust,
                 sequence: embedded,
             };
-            return Ok(judged(bundle, store, sequence, floor, observer, clock));
+            return Ok(judged(
+                bundle, store, sequence, floor, observer, clock, status,
+            ));
         }
         // Never during a trial: an install would collect the running trial's files.
         (Some(store), None, Some(source)) => {
-            checked(store, source.clone(), trust, embedded, &observer)
+            let check = Check {
+                source: source.clone(),
+                trust,
+                embedded,
+                status,
+            };
+            checked(store, check, &observer)
         }
         (store, _, _) => Ending::Hold(store),
     };
@@ -456,59 +581,72 @@ pub(crate) fn launch(
     })
 }
 
-/// Starts the check of the update source `source` on a thread of its own, which owns
-/// `store` until it has installed or refused, and then hands it back to the ending.
-fn checked(
-    store: Store,
+/// What the check of the update source needs besides the store.
+struct Check {
     source: UpdateSource,
     trust: Trust,
     embedded: u64,
-    observer: &Arc<dyn Observer>,
-) -> Ending {
+    /// The running session's status, whose check state the check replaces.
+    status: Status,
+}
+
+/// Starts `check` on a thread of its own, which owns `store` until it has installed or
+/// refused, and then hands it back to the ending.
+fn checked(store: Store, check: Check, observer: &Arc<dyn Observer>) -> Ending {
     let (returning, returned) = mpsc::sync_channel::<Store>(1);
     let reporting = observer.clone();
+    let mut status = check.status.clone();
     // The store moves to the thread only once it has started, so a failed start keeps it.
     let (handover, store_slot) = mpsc::sync_channel::<Store>(1);
     let started = std::thread::Builder::new()
         .name("tansy-updates".into())
         .spawn(move || {
             if let Ok(store) = store_slot.recv() {
-                check(store, &source, &trust, embedded, &returning, &*reporting);
+                install(store, check, &returning, &*reporting);
             }
         });
     // The thread is detached: its handle is dropped here, and nothing joins it.
     if let Err(error) = started {
+        let pending = status.pending;
+        status.checked(UpdateCheck::Failed, pending, &**observer);
         observer.observe(Observation::Update(Update::NotChecked(error)));
         return Ending::Hold(Some(store));
     }
     // A thread that ended before taking the store could only have panicked; the store
     // comes back in the error and is dropped.
     drop(handover.send(store));
-    Ending::Check(Check { returned })
+    Ending::Check(Returned { returned })
 }
 
 /// Installs the update source's newest package if it is newer, hands the store back
-/// through `returning`, and only then reports what happened, so whoever sees the report
-/// can end the launch and find the store released.
-fn check(
+/// through `returning`, gives the session's JS the check's result, and only then reports
+/// what happened, so whoever sees the report can end the launch and find the store
+/// released and the status posted.
+fn install(
     mut store: Store,
-    source: &UpdateSource,
-    trust: &Trust,
-    embedded: u64,
+    check: Check,
     returning: &mpsc::SyncSender<Store>,
     observer: &dyn Observer,
 ) {
-    let checked = match source {
-        UpdateSource::Directory(directory) => store.install_latest(directory, trust, embedded),
+    let Check {
+        source,
+        trust,
+        embedded,
+        mut status,
+    } = check;
+    let checked = match &source {
+        UpdateSource::Directory(directory) => store.install_latest(directory, &trust, embedded),
         // Its HTTP client and TLS state are built and dropped inside, on this thread.
-        UpdateSource::Https(https) => store.install_latest_https(https, trust, embedded),
+        UpdateSource::Https(https) => store.install_latest_https(https, &trust, embedded),
     };
     // An ending that has gone takes no store: the process is exiting, and the store drops
     // here instead.
     drop(returning.send(store));
     let report = |update| observer.observe(Observation::Update(update));
+    let pending = status.pending;
     match checked {
         Ok(SourceCheck::Installed(installed)) => {
+            status.checked(UpdateCheck::Installed, Some(installed.sequence), observer);
             report(Update::Installed {
                 sequence: installed.sequence,
             });
@@ -517,9 +655,13 @@ fn check(
             }
         }
         Ok(SourceCheck::NothingNewer { latest, floor }) => {
+            status.checked(UpdateCheck::NothingNewer, pending, observer);
             report(Update::NothingNewer { latest, floor });
         }
-        Err(error) => report(Update::SourceRefused(error)),
+        Err(error) => {
+            status.checked(UpdateCheck::Failed, pending, observer);
+            report(Update::SourceRefused(error));
+        }
     }
 }
 
@@ -555,6 +697,7 @@ fn judged(
     floor: Floor,
     observer: Arc<dyn Observer>,
     clock: Clock,
+    status: Status,
 ) -> Launched {
     let (signals, received) = mpsc::channel();
     let judging = observer.clone();
@@ -565,6 +708,7 @@ fn judged(
         loader,
         notice: notice.clone(),
         floor,
+        status,
     };
     // The store moves to the thread only once it has started.
     let (handover, store_slot) = mpsc::sync_channel::<Store>(1);
@@ -688,6 +832,11 @@ fn judging(
         if !recorded && verdict != Verdict::Pending {
             recorded = true;
             record(store, sequence, verdict, observer);
+            if let Some(fallback) = fallback.as_mut() {
+                // Judged: the trial session's JS no longer runs a trial.
+                fallback.status.running.trial = false;
+                fallback.status.post(observer);
+            }
             if let Some(fallback) = fallback.take() {
                 match verdict {
                     Verdict::Reject(reason) => fallback.replace(store, sequence, reason, observer),
@@ -710,6 +859,8 @@ struct Fallback {
     /// The trial session's stop notice, held until the judge decides.
     notice: Arc<HeldNotice>,
     floor: Floor,
+    /// The trial session's update status.
+    status: Status,
 }
 
 impl Fallback {
@@ -766,7 +917,7 @@ impl Fallback {
                 .map_err(Unusable::Dropped)
                 .and_then(|package| read(package, FALLBACK).map_err(Unusable::Unreadable))
             {
-                Ok(bundle) => return Some((candidate, bundle)),
+                Ok(bundle) => return Some((candidate, replacing(bundle, candidate, observer))),
                 Err(error) => report(Update::CannotReplace { candidate, error }),
             }
         }
@@ -774,7 +925,7 @@ impl Fallback {
             sequence: floor.sequence,
         };
         match read_embedded(&floor.package, &floor.trust, FALLBACK) {
-            Ok(bundle) => Some((candidate, bundle)),
+            Ok(bundle) => Some((candidate, replacing(bundle, candidate, observer))),
             Err(error) => {
                 report(Update::CannotReplace {
                     candidate,
@@ -792,6 +943,13 @@ impl Fallback {
         // A closed window shows nothing more.
         let _ = self.notice.release_waiting();
     }
+}
+
+/// `bundle`, which replaces a rejected trial's session, with the update status of what it
+/// runs: no trial, and nothing pending or checked, since a trial launch checks no source.
+fn replacing(bundle: Bundle, running: Running, observer: &dyn Observer) -> Bundle {
+    let status = Status::start(running.package(), None, UpdateCheck::None, observer);
+    bundle.with_updates(status.feed)
 }
 
 /// Records `verdict` for the trial `sequence` and reports it.
@@ -861,12 +1019,12 @@ pub(crate) enum Ending {
     /// A trial's judge.
     Judge(Judge),
     /// The check of the update source, which holds the store until it hands it back.
-    Check(Check),
+    Check(Returned),
 }
 
 /// Where the check of the update source returns the store, to be held until the process
 /// exits.
-pub(crate) struct Check {
+pub(crate) struct Returned {
     returned: mpsc::Receiver<Store>,
 }
 

@@ -167,12 +167,15 @@ fn native_host_members_ignore_prototype_setters_during_installation() -> TestRes
     let sink: Rc<dyn Fn(Output)> = Rc::new(|_| {});
     let control = install(
         &context,
-        config,
-        &state,
-        &sink,
-        &clock,
-        &Rc::new(RefCell::new(Scheduler::default())),
-        &keys,
+        crate::host::Installing {
+            options: config,
+            updates: crate::UpdateStatus::OFF,
+            state: &state,
+            sink: &sink,
+            clock: &clock,
+            scheduler: &Rc::new(RefCell::new(Scheduler::default())),
+            keys: &keys,
+        },
     )?;
     context.with(|ctx| -> TestResult {
         assert!(ctx.eval::<bool, _>(

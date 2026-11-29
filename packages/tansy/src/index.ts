@@ -179,3 +179,10 @@ export {
   ToolbarSpacer,
   type ToolbarSpacerProps,
 } from "./toolbar.js";
+export {
+  type RunningPackage,
+  type UpdateCheck,
+  type UpdateStatus,
+  Updates,
+  useUpdateStatus,
+} from "./updates.js";

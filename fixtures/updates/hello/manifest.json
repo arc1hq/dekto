@@ -3,7 +3,7 @@
   "app": "dev.tansy.test",
   "sequence": 1,
   "protocol": 54,
-  "hostInterface": 3,
+  "hostInterface": 4,
   "bundle": {
     "path": "bundle.js",
     "bytes": 30,

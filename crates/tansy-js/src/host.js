@@ -1,4 +1,4 @@
-(startup, session, output, now, microtask, timers) => {
+(startup, session, output, now, microtask, timers, initialUpdates) => {
   const { acknowledge, commit, caught, alert, clipboard, linking } = session;
   const nativeSchedule = timers.schedule,
     nativeClear = timers.clear;
@@ -27,7 +27,7 @@
     freeze(locale.weekdays_standalone_short);
     freeze(locale);
   };
-  let eventHandler, fatalHandler, environmentHandler;
+  let eventHandler, fatalHandler, environmentHandler, updatesHandler;
   let environment = startup.environment;
   const inspect = (value, depth = 0, seen = []) => {
     try {
@@ -115,6 +115,11 @@
   freeze(startup.environment);
   freeze(startup.roots);
   freeze(startup);
+  const freezeUpdates = (status) => {
+    freeze(status.running);
+    return freeze(status);
+  };
+  let updates = freezeUpdates(initialUpdates);
   const host = {};
   for (const [key, value] of Object.entries({
     startup,
@@ -129,6 +134,12 @@
       if (typeof listener !== "function")
         throw new TypeErrorType("listenEnvironment requires a function");
       environmentHandler = listener;
+    },
+    getUpdates: () => updates,
+    listenUpdates(listener) {
+      if (typeof listener !== "function")
+        throw new TypeErrorType("listenUpdates requires a function");
+      updatesHandler = listener;
     },
     listen(handlers) {
       const event = handlers.event,
@@ -150,6 +161,11 @@
         environment = freeze(data);
         if (environmentHandler)
           apply(environmentHandler, undefined, [environment]);
+        return;
+      }
+      if (kind === "updates") {
+        updates = freezeUpdates(data);
+        if (updatesHandler) apply(updatesHandler, undefined, [updates]);
         return;
       }
       const handler = kind === "event" ? eventHandler : fatalHandler;

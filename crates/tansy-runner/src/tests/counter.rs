@@ -39,6 +39,7 @@ fn production_and_development_counter() -> Result {
                     environment: crate::initial_environment(renderer.root(), 640.0, 480.0),
                 },
                 limits: tansy_js::Limits::default(),
+                updates: tansy_js::UpdateFeed::default(),
             },
             renderer.handle(),
             output,

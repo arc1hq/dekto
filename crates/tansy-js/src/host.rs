@@ -15,15 +15,28 @@ pub(super) struct Control {
     _service_keys: Rc<crate::session::ServiceKeys>,
 }
 
-pub(super) fn install(
-    context: &Context,
-    options: Options,
-    state: &Rc<Session>,
-    sink: &Rc<dyn Fn(Output)>,
-    clock: &Rc<dyn Clock>,
-    scheduler: &Rc<RefCell<Scheduler>>,
-    keys: &Rc<decode::Keys>,
-) -> rquickjs::Result<Control> {
+/// What the host is installed from, before the bundle runs.
+pub(super) struct Installing<'run> {
+    pub(super) options: Options,
+    /// The update status JS starts with.
+    pub(super) updates: crate::UpdateStatus,
+    pub(super) state: &'run Rc<Session>,
+    pub(super) sink: &'run Rc<dyn Fn(Output)>,
+    pub(super) clock: &'run Rc<dyn Clock>,
+    pub(super) scheduler: &'run Rc<RefCell<Scheduler>>,
+    pub(super) keys: &'run Rc<decode::Keys>,
+}
+
+pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs::Result<Control> {
+    let Installing {
+        options,
+        updates,
+        state,
+        sink,
+        clock,
+        scheduler,
+        keys,
+    } = installing;
     context.with(|ctx| -> rquickjs::Result<_> {
         let expected = options.startup.version;
         let ack_keys = Rc::downgrade(keys);
@@ -59,42 +72,10 @@ pub(super) fn install(
                 .ok_or_else(|| Exception::throw_type(&ctx, "callback must be a function"))?;
             function.defer(())
         })?;
-        let schedule_tasks = Rc::downgrade(scheduler);
-        let schedule_clock = clock.clone();
-        let schedule = Function::new(
-            ctx.clone(),
-            move |kind: u8, callback: Function<'_>, delay: f64| {
-                let ctx = callback.ctx().clone();
-                let callback = Persistent::save(&ctx, callback);
-                let schedule_tasks = schedule_tasks.upgrade().ok_or(rquickjs::Error::Unknown)?;
-                schedule_tasks.borrow_mut().schedule(
-                    &ctx,
-                    callback,
-                    kind,
-                    delay,
-                    schedule_clock.now(),
-                )
-            },
-        )?;
-        let clear_tasks = Rc::downgrade(scheduler);
-        let clear = Function::new(ctx.clone(), move |id: f64| {
-            if id.is_finite() && id.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&id)
-            {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "the finite positive safe-integer check makes this exact"
-                )]
-                if let Some(clear_tasks) = clear_tasks.upgrade() {
-                    clear_tasks.borrow_mut().clear(id as u64);
-                }
-            }
-        })?;
+        let timers = timers(&ctx, scheduler, clock)?;
         let bootstrap: Function = ctx.eval(include_str!("host.js"))?;
         let startup = encode::startup(&ctx, &options.startup)?;
-        let timers = Object::new(ctx.clone())?;
-        define_own(&timers, "schedule", schedule)?;
-        define_own(&timers, "clear", clear)?;
+        let updates = self::updates(&ctx, &updates)?;
         let session = Object::new(ctx.clone())?;
         define_own(&session, "acknowledge", acknowledge)?;
         define_own(&session, "commit", commit)?;
@@ -102,7 +83,8 @@ pub(super) fn install(
         define_own(&session, "alert", alert)?;
         define_own(&session, "clipboard", services.clipboard)?;
         define_own(&session, "linking", services.linking)?;
-        let control: Object = bootstrap.call((startup, session, output, now, microtask, timers))?;
+        let control: Object =
+            bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
         eval.strict = false;
@@ -117,6 +99,44 @@ pub(super) fn install(
             _service_keys: services.keys,
         })
     })
+}
+
+/// The `schedule` and `clear` functions `host.js` builds the timer globals from.
+fn timers<'js>(
+    ctx: &Ctx<'js>,
+    scheduler: &Rc<RefCell<Scheduler>>,
+    clock: &Rc<dyn Clock>,
+) -> rquickjs::Result<Object<'js>> {
+    let schedule_tasks = Rc::downgrade(scheduler);
+    let schedule_clock = clock.clone();
+    let schedule = Function::new(
+        ctx.clone(),
+        move |kind: u8, callback: Function<'_>, delay: f64| {
+            let ctx = callback.ctx().clone();
+            let callback = Persistent::save(&ctx, callback);
+            let schedule_tasks = schedule_tasks.upgrade().ok_or(rquickjs::Error::Unknown)?;
+            schedule_tasks
+                .borrow_mut()
+                .schedule(&ctx, callback, kind, delay, schedule_clock.now())
+        },
+    )?;
+    let clear_tasks = Rc::downgrade(scheduler);
+    let clear = Function::new(ctx.clone(), move |id: f64| {
+        if id.is_finite() && id.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&id) {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the finite positive safe-integer check makes this exact"
+            )]
+            if let Some(clear_tasks) = clear_tasks.upgrade() {
+                clear_tasks.borrow_mut().clear(id as u64);
+            }
+        }
+    })?;
+    let timers = Object::new(ctx.clone())?;
+    define_own(&timers, "schedule", schedule)?;
+    define_own(&timers, "clear", clear)?;
+    Ok(timers)
 }
 
 pub(super) fn deliver<'js>(
@@ -313,6 +333,45 @@ pub(super) fn environment<'js>(
     define_own(&titlebar, "leading", snapshot.titlebar.leading)?;
     define_own(&object, "titlebar", titlebar)?;
     define_own(&object, "locale", locale(ctx, &snapshot.locale)?)?;
+    Ok(object.into_value())
+}
+
+/// The host interface 4 update status, `{ running: { kind, sequence, trial }, pending,
+/// check }`, as own data; `host.js` freezes it and `running`. Every sequence is at most
+/// [`crate::MAX_STATUS_SEQUENCE`], so each number is exact.
+pub(super) fn updates<'js>(
+    ctx: &Ctx<'js>,
+    status: &crate::UpdateStatus,
+) -> rquickjs::Result<Value<'js>> {
+    let running = status.running();
+    let package = Object::new(ctx.clone())?;
+    define_own(
+        &package,
+        "kind",
+        match running.kind {
+            crate::PackageKind::Embedded => "embedded",
+            crate::PackageKind::Stored => "stored",
+        },
+    )?;
+    define_own(&package, "sequence", running.sequence)?;
+    define_own(&package, "trial", running.trial)?;
+    let object = Object::new(ctx.clone())?;
+    define_own(&object, "running", package)?;
+    match status.pending() {
+        Some(sequence) => define_own(&object, "pending", sequence)?,
+        None => define_own(&object, "pending", Value::new_null(ctx.clone()))?,
+    }
+    define_own(
+        &object,
+        "check",
+        match status.check() {
+            crate::UpdateCheck::None => "none",
+            crate::UpdateCheck::Checking => "checking",
+            crate::UpdateCheck::Installed => "installed",
+            crate::UpdateCheck::NothingNewer => "nothing_newer",
+            crate::UpdateCheck::Failed => "failed",
+        },
+    )?;
     Ok(object.into_value())
 }
 

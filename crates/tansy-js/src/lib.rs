@@ -13,6 +13,7 @@ mod reserve;
 mod runtime;
 mod session;
 mod transport;
+mod updates;
 mod watchdog;
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 use host::{deliver, install};
@@ -38,10 +39,14 @@ use std::{
 use tansy_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
 use transport::{Clock, Message};
+pub use updates::{
+    MAX_STATUS_SEQUENCE, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus,
+    UpdateStatusError,
+};
 use watchdog::Watchdog;
 
 /// The version of the host interface this engine provides, which `docs/host.md` defines.
-pub const HOST_INTERFACE_VERSION: u32 = 3;
+pub const HOST_INTERFACE_VERSION: u32 = 4;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
@@ -101,6 +106,8 @@ pub struct Options {
     pub startup: Startup,
     /// Configurable resource budgets.
     pub limits: Limits,
+    /// The session's update status, read before evaluation and delivered on each change.
+    pub updates: UpdateFeed,
 }
 
 /// Console methods preserve their declared level.

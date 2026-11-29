@@ -42,7 +42,7 @@ Format 1, for example:
   "app": "com.example.notes",
   "sequence": 12,
   "protocol": 54,
-  "hostInterface": 3,
+  "hostInterface": 4,
   "bundle": {
     "path": "bundle.js",
     "bytes": 48213,
@@ -542,8 +542,10 @@ every failure is an event.
    `embedded_sequence` and `Store::package_for_launch` checks it (signature, the app,
    protocol and host interface, the bundle's bytes, and every asset's presence and size).
    A package that fails is dropped (`Dropped`, with the role, sequence and reason) and the
-   next is tried. So a new runner binary with a different protocol, or a newer embedded
-   bundle, runs its own bundle instead of a stale store.
+   next is tried. So a new runner binary with a different protocol or host interface, or a
+   newer embedded bundle, runs its own bundle instead of a stale store: a host interface 4
+   runner drops every stored package signed for host interface 3 and, with nothing else
+   usable, runs the embedded package.
    Packages behind the chosen one are checked for presence and the embedded floor but
    not verified, since they do not run. A dropped `current` is replaced by `previous`, so
    the next commit keeps it as the fallback.
@@ -760,6 +762,27 @@ process exits, as without a source. Its handle is dropped when it starts: nothin
 it. At exit the store is released if the check has handed it back; otherwise, a stalled
 HTTPS request included, the process exits at once with the install unfinished, which the store's crash safety covers (a leftover
 staging directory is removed when the store next opens).
+
+### What the app is told
+
+Each session's JS reads its update status through the `Updates` API
+([host-apis.md](host-apis.md#updates)), filled before its bundle runs:
+
+| Launch                                        | `running`                             | `pending`                                                | `check`                               |
+| --------------------------------------------- | ------------------------------------- | -------------------------------------------------------- | ------------------------------------- |
+| without update settings, or `--dev`           | `embedded`, sequence 0                | `null`                                                   | `none`                                |
+| the store unavailable (`Busy`)                | `embedded`, its sequence              | `null`                                                   | `none`                                |
+| a trial                                       | `stored`, its sequence, `trial: true` | `null`                                                   | `none`                                |
+| `current`, `previous` or the embedded package | its kind and sequence                 | a stored trial whose launch was not counted, else `null` | `checking` with a source, else `none` |
+
+The check thread changes `check` to `installed` (and `pending` to the installed sequence),
+`nothing_newer` or `failed` (a refused source, or a thread that could not start) before it
+reports its line; the judge sets `trial` to `false` once it has a verdict, before it reports
+or replaces anything. A session replacing a rejected trial starts with the status of what
+it runs, with `trial: false`, `pending: null` and `check: "none"`. Nothing waits for JS to
+take a status. A status with a sequence above 2^53 − 1, which `tansy build` never writes, is
+not given to JS (reported as `the app is not told its update status: …`): a session then
+keeps the status it has, or starts with that of a runner without update settings.
 
 Everything a launch does is reported on standard error, one `[update]` line each: what runs
 (`running package 5`, `trying package 6`, `running the embedded package 1`), every

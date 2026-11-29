@@ -81,6 +81,7 @@ impl Harness {
                     environment: crate::initial_environment(native.root(), 640.0, 480.0),
                 },
                 limits: tansy_js::Limits::development(),
+                updates: tansy_js::UpdateFeed::default(),
             },
             native.handle(),
             move |output| {

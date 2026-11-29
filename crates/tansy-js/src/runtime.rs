@@ -22,11 +22,12 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-struct EnvironmentGuard<'run>(&'run super::transport::EnvironmentSlot);
+/// Closes the environment and update status lanes however the run ends.
+struct StatusGuard<'run>(&'run super::transport::Inbox);
 
-impl Drop for EnvironmentGuard<'_> {
+impl Drop for StatusGuard<'_> {
     fn drop(&mut self) {
-        self.0.close();
+        self.0.close_status();
     }
 }
 
@@ -36,6 +37,7 @@ enum NativeSource {
     Clipboard,
     Link,
     Environment,
+    Updates,
     Event,
 }
 
@@ -45,7 +47,8 @@ impl NativeSource {
             Self::Alert => Self::Clipboard,
             Self::Clipboard => Self::Link,
             Self::Link => Self::Environment,
-            Self::Environment => Self::Event,
+            Self::Environment => Self::Updates,
+            Self::Updates => Self::Event,
             Self::Event => Self::Alert,
         }
     }
@@ -57,7 +60,7 @@ impl NativeSource {
         control: &super::host::Control,
     ) -> Result<bool, super::Error> {
         let mut worked = false;
-        for _ in 0..5 {
+        for _ in 0..6 {
             if entries.state.stopped() {
                 break;
             }
@@ -95,6 +98,14 @@ impl NativeSource {
                         });
                     }
                 }
+                NativeSource::Updates => {
+                    if let Some(status) = inbox.updates.take() {
+                        worked = true;
+                        entries.turn(|ctx| {
+                            deliver(ctx, control, "updates", super::host::updates(ctx, &status))
+                        });
+                    }
+                }
                 NativeSource::Event => {
                     if let Some(event) = inbox.pop()? {
                         worked = true;
@@ -120,7 +131,7 @@ pub(super) fn run(
     fatal_receiver: &Receiver<ApplyError>,
     inbox: &super::transport::Inbox,
 ) -> Result<StopReason, RunError> {
-    let _environment_guard = EnvironmentGuard(&inbox.environment);
+    let _status_guard = StatusGuard(inbox);
     inbox.environment.initialize(&options.startup.environment)?;
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(options.limits.memory_bytes);
@@ -153,8 +164,16 @@ pub(super) fn run(
         sink: sink.as_ref(),
         shutdown,
     };
-    let control =
-        entries.run(|| install(&context, options, &state, sink, clock, &scheduler, &keys))?;
+    let installing = super::host::Installing {
+        options,
+        updates: inbox.updates.initial(),
+        state: &state,
+        sink,
+        clock,
+        scheduler: &scheduler,
+        keys: &keys,
+    };
+    let control = entries.run(|| install(&context, installing))?;
     entries.drain();
     sink(Output::Ready);
     let mut source = Source::Native;
@@ -168,7 +187,7 @@ pub(super) fn run(
         }
         let fatal = state.take_fatal();
         if let Some(fatal) = fatal {
-            inbox.environment.close();
+            inbox.close_status();
             entries.turn(|ctx| deliver(ctx, &control, "fatal", encode::fatal(ctx, &fatal)));
             entries.drain();
         }

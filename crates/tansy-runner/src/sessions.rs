@@ -88,6 +88,9 @@ pub(crate) struct Bundle {
     session: SessionNumber,
     script: Script,
     image_roots: Arc<tansy_assets::Roots>,
+    /// The update status its JS reads: [`tansy_js::UpdateStatus::OFF`] unless the launch
+    /// with update settings gives it its own.
+    updates: tansy_js::UpdateFeed,
 }
 
 impl Bundle {
@@ -100,7 +103,14 @@ impl Bundle {
             session,
             script,
             image_roots,
+            updates: tansy_js::UpdateFeed::default(),
         }
+    }
+
+    /// The bundle whose JS reads its update status from `updates`.
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    pub(crate) fn with_updates(self, updates: tansy_js::UpdateFeed) -> Self {
+        Self { updates, ..self }
     }
 
     /// Reads a requested load.
@@ -485,6 +495,7 @@ fn native(
     let Bundle {
         script,
         image_roots,
+        updates,
         ..
     } = bundle;
     let outputs = session.borrow().outputs.clone();
@@ -523,7 +534,7 @@ fn native(
             sessions.borrow_mut().take_over(&session);
             session
                 .borrow_mut()
-                .launch(script, root, environment, renderer);
+                .launch(script, updates, root, environment, renderer);
         }),
     }
 }

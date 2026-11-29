@@ -128,6 +128,41 @@ stable behind a memoized boundary. **Rows that subscribe to dimensions request t
 own rerenders**; avoid that pattern for large lists. Appearance subscriptions have
 the same boundary considerations.
 
+## Updates
+
+```ts
+import { Updates, useUpdateStatus } from "tansy";
+
+const { running, pending, check } = Updates.getStatus();
+```
+
+`Updates.getStatus()` and `useUpdateStatus()` return this session's update status, a frozen
+`{ running, pending, check }` (needs host interface 4). It is read-only: nothing in it can
+change what runs.
+
+- `running` is `{ kind, sequence, trial }`, what this session runs: `kind` is `"embedded"`
+  (the package given to the runner) or `"stored"` (a package from the update store),
+  `sequence` its signed sequence, and `trial` whether it is a new install still being judged.
+- `pending` is the sequence of an installed package the next launch tries, or `null`.
+- `check` is this launch's check of its update source: `"none"` (no source, a trial launch,
+  a busy store), `"checking"`, then `"installed"`, `"nothing_newer"` or `"failed"`.
+
+A runner without update settings (`tansy-runner bundle.js`, `tansy dev`) runs its bundle as
+embedded package 0, below every sequence `tansy build` writes:
+`{ running: { kind: "embedded", sequence: 0, trial: false }, pending: null, check: "none" }`.
+So a sequence can be compared without a null check, and `check: "none"` claims no check.
+
+Native fills the status before your bundle runs, so the first render already sees what the
+launch chose. It changes at most twice in a session: when the check ends (`check` and, for
+an install, `pending`) and when a trial is judged (`trial` becomes `false`; one that is
+rejected is replaced in the window, and the session that replaces it starts with the status
+of what it runs). `Updates.addChangeListener((status) => …)` reports each later change, once,
+never the current value, and returns a subscription with an idempotent `remove()`; a
+listener that is not a function throws `invalid_argument`. The status carries no error text,
+path, URL or key: the runner's `[update]` lines on standard error say why
+([ota.md](ota.md#running-with-updates)). An app that imports neither name pays nothing for
+them in its bundle.
+
 ## Clipboard
 
 ```ts

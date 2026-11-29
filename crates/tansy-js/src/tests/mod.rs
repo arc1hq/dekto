@@ -14,6 +14,7 @@ fn options(source: &str) -> Options {
             environment: sample_environment(),
         },
         limits: Limits::default(),
+        updates: crate::UpdateFeed::default(),
     }
 }
 
@@ -210,6 +211,7 @@ mod stacks;
 mod tasks;
 mod uncaught;
 mod unsafe_scope;
+mod updates;
 mod watchdog;
 mod windowed_heap;
 

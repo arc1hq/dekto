@@ -30,6 +30,7 @@ pub(super) struct Inbox {
     pub(super) clipboard: Arc<ClipboardSlot>,
     pub(super) linking: Arc<LinkSlot>,
     pub(super) environment: EnvironmentSlot,
+    pub(super) updates: crate::UpdateFeed,
 }
 
 /// Independent of `EventLog`: ordered presses must never seal environment samples.
@@ -392,13 +393,20 @@ impl<S: Service> Reply<S> {
 }
 
 impl Inbox {
+    #[cfg(test)]
     pub(super) fn new(capacity: usize) -> Self {
+        Self::with_updates(capacity, crate::UpdateFeed::default())
+    }
+
+    /// An inbox whose update status comes from `updates`.
+    pub(super) fn with_updates(capacity: usize, updates: crate::UpdateFeed) -> Self {
         Self {
             log: Mutex::new(crate::log::EventLog::new(capacity)),
             alerts: Arc::default(),
             clipboard: Arc::default(),
             linking: Arc::default(),
             environment: EnvironmentSlot::default(),
+            updates,
         }
     }
 
@@ -410,6 +418,7 @@ impl Inbox {
             clipboard: Arc::default(),
             linking: Arc::default(),
             environment: EnvironmentSlot::default(),
+            updates: crate::UpdateFeed::default(),
         }
     }
 
@@ -451,8 +460,16 @@ impl Inbox {
         Ok(self.log.lock().map_err(|_| Error::Thread)?.pop())
     }
 
+    /// Ends delivery of the environment and the update status, which no fatal, shutdown
+    /// or ended runtime takes any more.
+    pub(super) fn close_status(&self) {
+        self.environment.close();
+        self.updates.close();
+    }
+
     pub(super) fn park(&self) -> Result<bool, Error> {
         if self.environment.pending()?
+            || self.updates.pending()
             || self.alerts.ready()?
             || self.clipboard.ready()?
             || self.linking.ready()?
@@ -613,7 +630,7 @@ impl Handle {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
-            self.shared.inbox.environment.close();
+            self.shared.inbox.close_status();
             self.shared
                 .fatal
                 .sender
@@ -626,7 +643,7 @@ impl Handle {
 
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
-        self.shared.inbox.environment.close();
+        self.shared.inbox.close_status();
         self.shared.shutdown.store(true, Ordering::Release);
         let _ = self.shared.sender.try_send(Message::Wake);
     }
@@ -680,8 +697,12 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
         .environment
         .validate(&options.startup.roots)?;
     let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
-    let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
+    let inbox = Arc::new(Inbox::with_updates(
+        options.limits.message_capacity,
+        options.updates.clone(),
+    ));
     inbox.environment.initialize(&options.startup.environment)?;
+    inbox.updates.connect(&sender);
     inbox.alerts.connect(&sender)?;
     inbox.clipboard.connect(&sender)?;
     inbox.linking.connect(&sender)?;

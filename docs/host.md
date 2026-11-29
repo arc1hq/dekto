@@ -1,4 +1,4 @@
-# Tansy host interface version 3
+# Tansy host interface version 4
 
 This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
 runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
@@ -131,7 +131,8 @@ operate while the sheet is up. Slot release precedes Promise settlement so react
 can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
-Native turns rotate through Alert, Clipboard, Linking, environment and ordinary events,
+Native turns rotate through Alert, Clipboard, Linking, environment, update status and
+ordinary events,
 skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
@@ -209,6 +210,39 @@ Rust-owned payload exists.
 Getters execute without holding session or slot borrows. Ordinary decode failure
 restores admission, while OOM follows the fatal heap policy. Tokens advance only for
 admitted requests and never wrap. There is no hidden queue of service requests.
+
+### Update status (host interface 4)
+
+Host interface 4 is host interface 3 plus two immutable members:
+
+```ts
+getUpdates(): UpdateStatus;
+listenUpdates(listener: (status: UpdateStatus) => void): void;
+```
+
+`UpdateStatus` is `{ running: { kind, sequence, trial }, pending, check }`: `kind` is
+`"embedded"` or `"stored"`, `sequence` a safe integer, `trial` a boolean, `pending` a safe
+integer or `null`, and `check` one of `"none"`, `"checking"`, `"installed"`,
+`"nothing_newer"` and `"failed"`. Native builds it as own data and the host freezes it and
+`running`. It carries no error text, path, URL, key or store location. What each field
+means, and what the runner puts in it, is the public `Updates` API
+([host-apis.md](host-apis.md#updates)); `startup` is unchanged, so this needs no wire change.
+
+The status reaches the engine through `Options::updates`, a `tansy_js::UpdateFeed` the
+native launcher creates with the session's first status and keeps to post later ones
+(`UpdateFeed::post`). Each sequence in a `tansy_js::UpdateStatus` is at most
+`MAX_STATUS_SEQUENCE` (2^53 − 1), which `UpdateStatus::new` checks, so JS sees it exactly.
+getUpdates reads a frozen JS-thread cache synchronously. The engine fills it from the feed
+before the bundle runs, so a status posted before then is the initial one, not a change.
+The feed keeps one newest status, independently of the event log. A post equal to the
+newest is ignored; any other replaces it and wakes JS, which delivers it in a later native
+turn, rotating with the other sources: the cache is replaced even without a listener, then
+the listener is called with the new object. Two posts JS has not taken yet are delivered
+as one change, the newer. listenUpdates replaces one callback, owned by the facade module;
+a non-function throws `TypeError` and keeps the previous one. A throwing listener follows
+the ordinary task exception policy. Posting never waits for JS, so no main-thread or GPUI
+path waits on it. A fatal, shutdown or ended runtime closes the feed: later posts return
+`Stopped` and nothing more is delivered.
 
 ## Heap exhaustion
 
@@ -433,10 +467,10 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
   callback, an immediate callback, or the delivery of one native message.
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
-- Node events retain EventLog ordering. Service replies and environment snapshots have
-  no ordering fence with node input or commits and may overtake queued events.
-- Native turns rotate among ready service replies, environment and node events,
-  delivering at most one before draining microtasks. Timers and immediates retain
+- Node events retain EventLog ordering. Service replies, environment snapshots and update
+  statuses have no ordering fence with node input or commits and may overtake queued events.
+- Native turns rotate among ready service replies, environment, update status and node
+  events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

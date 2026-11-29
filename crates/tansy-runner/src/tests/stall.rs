@@ -144,6 +144,7 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
                 environment: crate::initial_environment(native.root(), 640.0, 480.0),
             },
             limits: tansy_js::Limits::default(),
+            updates: tansy_js::UpdateFeed::default(),
         },
         native.handle(),
         output,

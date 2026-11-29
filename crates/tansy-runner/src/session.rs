@@ -119,11 +119,12 @@ impl Session {
         }
     }
 
-    /// Starts `script` on a JS thread of its own, with `root` and the window's
-    /// `environment`, or fails the session.
+    /// Starts `script` on a JS thread of its own, with `root`, the window's `environment`
+    /// and the update status in `updates`, or fails the session.
     pub(crate) fn launch(
         &mut self,
         script: Script,
+        updates: tansy_js::UpdateFeed,
         root: tansy_core::NodeId,
         environment: EnvironmentSnapshot,
         renderer: tansy_gpui::Handle,
@@ -137,6 +138,7 @@ impl Session {
                 environment,
             },
             limits: self.limits.clone(),
+            updates,
         };
         self.start(options, renderer);
     }

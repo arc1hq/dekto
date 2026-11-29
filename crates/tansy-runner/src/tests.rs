@@ -63,6 +63,7 @@ fn options(source: &str) -> tansy_js::Options {
             ),
         },
         limits: tansy_js::Limits::default(),
+        updates: tansy_js::UpdateFeed::default(),
     }
 }
 
@@ -528,6 +529,9 @@ mod updates;
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod update_source;
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod update_status;
 
 mod windowed;
 

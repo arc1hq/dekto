@@ -544,7 +544,7 @@ console.log("second", boom);
     await other.event("gone");
     expect(await other.ended).toEqual({ code: 1, signal: null });
     expect(other.errorOutput).toBe(
-      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol 54 with host interface 3, but tansy 0.0.0 in ${other.app}/node_modules/tansy needs protocol 52 with host interface 3; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.\n`,
+      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol 54 with host interface 4, but tansy 0.0.0 in ${other.app}/node_modules/tansy needs protocol 52 with host interface 3; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>.\n`,
     );
     expect(other.output).not.toContain("Loaded");
   });
