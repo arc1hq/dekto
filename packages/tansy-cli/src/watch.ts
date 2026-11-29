@@ -97,7 +97,8 @@ function failedBuild(error: unknown): Built {
   return { errors: [{ ...none, text, location: null }], warnings: [] };
 }
 
-function isBuildFailure(error: unknown): error is BuildFailure {
+/** Whether esbuild rejected with the messages of a build that failed. */
+export function isBuildFailure(error: unknown): error is BuildFailure {
   return (
     error instanceof Error &&
     "errors" in error &&

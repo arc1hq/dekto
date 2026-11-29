@@ -1,0 +1,185 @@
+#![cfg(test)]
+//! The package `tansy build` and `tansy publish` wrote to `fixtures/updates/hello` with the
+//! test-only key, verified by this crate: the TypeScript tooling and the Rust verifier agree
+//! on the format byte for byte. `packages/tansy-cli/src/update-fixture.test.ts` writes it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ed25519_dalek::SigningKey;
+use tansy_updates::{
+    ContentError, PackageError, PackageFile, PublicKey, Trust, VerifiedPackage, VerifyError,
+};
+
+/// The test-only seed `update.test-helper.ts` signs with; public, so never trusted by a runner.
+const TEST_SEED: [u8; 32] = [0x5a; 32];
+
+const APP: &str = "dev.tansy.test";
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/updates")
+}
+
+/// The runner versions `packages/tansy/package.json` states, which the fixture's manifest
+/// names and `rust-constants.test.ts` pins to the runner's own constants.
+fn runner_versions() -> (u32, u32) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/tansy/package.json");
+    let package: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let version =
+        |name: &str| u32::try_from(package["tansyRunner"][name].as_u64().unwrap()).unwrap();
+    (version("protocol"), version("hostInterface"))
+}
+
+fn public_key_text() -> String {
+    fs::read_to_string(fixtures().join("test-key.pub")).unwrap()
+}
+
+fn trust() -> Trust {
+    let (protocol, host_interface) = runner_versions();
+    Trust {
+        app: APP.to_owned(),
+        key: PublicKey::from_base64(&public_key_text()).unwrap(),
+        protocol,
+        host_interface,
+    }
+}
+
+/// A copy of the fixture package in a fresh temp directory, removed on drop.
+struct TamperedCopy(PathBuf);
+
+impl TamperedCopy {
+    fn new(name: &str) -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "tansy-updates-fixture-{}-{name}",
+            std::process::id()
+        ));
+        if directory.exists() {
+            fs::remove_dir_all(&directory).unwrap();
+        }
+        copy_tree(&fixtures().join("hello"), &directory);
+        Self(directory)
+    }
+
+    /// Flips the low bit of the byte at `offset` in the package file `path`.
+    fn flip(&self, path: &str, offset: usize) {
+        let target = self.0.join(path);
+        let mut bytes = fs::read(&target).unwrap();
+        bytes[offset] ^= 1;
+        fs::write(target, bytes).unwrap();
+    }
+}
+
+impl Drop for TamperedCopy {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_published_fixture_verifies() {
+    let package = VerifiedPackage::verify(&fixtures().join("hello"), &trust()).unwrap();
+    let manifest = package.manifest();
+    assert_eq!(package.sequence(), 1);
+    assert_eq!(manifest.app(), APP);
+    assert_eq!(
+        (manifest.protocol(), manifest.host_interface()),
+        runner_versions()
+    );
+    assert_eq!(manifest.bundle().path.as_str(), "bundle.js");
+    let files: Vec<&str> = manifest
+        .files()
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert_eq!(files, ["assets/pixel.png"]);
+}
+
+#[test]
+fn the_fixture_key_is_the_test_seed_in_the_runner_key_form() {
+    let derived = SigningKey::from_bytes(&TEST_SEED)
+        .verifying_key()
+        .to_bytes();
+    assert_eq!(
+        PublicKey::from_base64(&public_key_text())
+            .unwrap()
+            .to_bytes(),
+        derived
+    );
+}
+
+#[test]
+fn a_tampered_asset_fails_its_digest() {
+    let copy = TamperedCopy::new("asset");
+    copy.flip("assets/pixel.png", 20);
+    assert!(matches!(
+        VerifiedPackage::verify(&copy.0, &trust()),
+        Err(PackageError::Content {
+            file: PackageFile::Asset(0),
+            error: ContentError::Digest,
+        })
+    ));
+}
+
+#[test]
+fn a_tampered_bundle_fails_its_digest() {
+    let copy = TamperedCopy::new("bundle");
+    copy.flip("bundle.js", 0);
+    assert!(matches!(
+        VerifiedPackage::verify(&copy.0, &trust()),
+        Err(PackageError::Content {
+            file: PackageFile::Bundle,
+            error: ContentError::Digest,
+        })
+    ));
+}
+
+#[test]
+fn a_tampered_manifest_fails_its_signature() {
+    let copy = TamperedCopy::new("manifest");
+    let manifest = fs::read_to_string(copy.0.join("manifest.json")).unwrap();
+    let offset = manifest.find("\"sequence\": 1").unwrap() + "\"sequence\": ".len();
+    // Sequence 1 becomes 0: still a valid manifest, so only the signature can refuse it.
+    copy.flip("manifest.json", offset);
+    assert!(matches!(
+        VerifiedPackage::verify(&copy.0, &trust()),
+        Err(PackageError::Verify(VerifyError::Signature))
+    ));
+}
+
+#[test]
+fn another_key_or_app_refuses_the_fixture() {
+    let other = Trust {
+        key: PublicKey::from_bytes(
+            &SigningKey::from_bytes(&[0xa5; 32])
+                .verifying_key()
+                .to_bytes(),
+        )
+        .unwrap(),
+        ..trust()
+    };
+    assert!(matches!(
+        VerifiedPackage::verify(&fixtures().join("hello"), &other),
+        Err(PackageError::Verify(VerifyError::Signature))
+    ));
+    let elsewhere = Trust {
+        app: "dev.tansy.other".to_owned(),
+        ..trust()
+    };
+    assert!(matches!(
+        VerifiedPackage::verify(&fixtures().join("hello"), &elsewhere),
+        Err(PackageError::Verify(VerifyError::App))
+    ));
+}

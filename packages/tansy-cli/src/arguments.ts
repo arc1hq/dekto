@@ -1,7 +1,18 @@
 import { parseArgs } from "node:util";
 
 /** What `tansy --help` prints. */
-export const HELP = `Usage: tansy dev [entry] [options]
+export const HELP = `Usage: tansy <command> [options]
+
+Commands
+  dev [entry]           run the app and reload it on every save
+  build [entry]         write a production update package
+  keygen                make a key pair for signing updates
+  publish <package>     sign a package into an update source
+
+Run tansy <command> --help for its options.`;
+
+/** What `tansy dev --help` prints. */
+export const DEV_HELP = `Usage: tansy dev [entry] [options]
 
 Bundles the app, opens it in a window and reloads it on every save.
 
@@ -21,6 +32,49 @@ object in the app's package.json.
 
 Keys while it runs: r reloads, q quits (Ctrl-C too).`;
 
+/** What `tansy build --help` prints. */
+export const BUILD_HELP = `Usage: tansy build [entry] --sequence <n> [options]
+
+Bundles the app for production and writes it, with the files of its assets
+directory, as an unsigned update package: bundle.js, assets/ and
+manifest.json. The source map goes beside the package, in <out>.map/.
+
+  entry                 module to start from (default: "tansy".entry in
+                        package.json, else src/index.tsx)
+
+Options
+  --sequence <n>        the update's number, 1 to 2^53 - 1; each published
+                        update needs a higher one
+  --out <dir>           where to write the package (default: dist/update
+                        in the app); it must not exist or be empty
+  --help                print this text
+
+The app id comes from "tansy".app in the app's package.json.`;
+
+/** What `tansy keygen --help` prints. */
+export const KEYGEN_HELP = `Usage: tansy keygen --out <file>
+
+Makes an Ed25519 key pair for signing updates. Writes the private key to
+<file>, readable by you only, and prints the public key, the text the runner
+takes as its update key. Never replaces an existing file.
+
+Options
+  --out <file>          where to write the private key
+  --help                print this text`;
+
+/** What `tansy publish --help` prints. */
+export const PUBLISH_HELP = `Usage: tansy publish <package> --key <file> --to <dir>
+
+Checks the package tansy build wrote, signs its manifest and adds it to an
+update source as <dir>/<sequence>/, then points <dir>/latest.json at it.
+
+  package               the package directory tansy build wrote
+
+Options
+  --key <file>          the private key tansy keygen wrote
+  --to <dir>            the update source; made if it does not exist
+  --help                print this text`;
+
 /** The flags of `tansy dev`, as typed. */
 export interface DevFlags {
   readonly entry?: string;
@@ -31,60 +85,181 @@ export interface DevFlags {
   readonly runner?: string;
 }
 
+/** The arguments of `tansy build`. */
+export interface BuildFlags {
+  readonly entry?: string;
+  readonly sequence: number;
+  readonly out?: string;
+}
+
 /** One parsed command line. */
 export type Command =
-  | { readonly type: "help" }
-  | { readonly type: "dev"; readonly flags: DevFlags };
+  | { readonly type: "help"; readonly text: string }
+  | { readonly type: "dev"; readonly flags: DevFlags }
+  | { readonly type: "build"; readonly flags: BuildFlags }
+  | { readonly type: "keygen"; readonly out: string }
+  | {
+      readonly type: "publish";
+      readonly package: string;
+      readonly key: string;
+      readonly to: string;
+    };
 
 /** A command line that names something the CLI does not have. */
 export class UsageError extends Error {
   override readonly name = "UsageError";
 }
 
+/** The largest sequence: JavaScript holds every whole number up to it exactly. */
+const MAX_SEQUENCE = Number.MAX_SAFE_INTEGER;
+
+type Options = Record<string, { readonly type: "string" | "boolean" }>;
+
+const COMMANDS = {
+  dev: {
+    help: DEV_HELP,
+    options: {
+      title: { type: "string" },
+      width: { type: "string" },
+      height: { type: "string" },
+      titlebar: { type: "string" },
+      runner: { type: "string" },
+    },
+  },
+  build: {
+    help: BUILD_HELP,
+    options: { sequence: { type: "string" }, out: { type: "string" } },
+  },
+  keygen: { help: KEYGEN_HELP, options: { out: { type: "string" } } },
+  publish: {
+    help: PUBLISH_HELP,
+    options: { key: { type: "string" }, to: { type: "string" } },
+  },
+} as const satisfies Record<
+  string,
+  { readonly help: string; readonly options: Options }
+>;
+
+type CommandName = keyof typeof COMMANDS;
+
 /**
- * Parses the arguments after the executable name. Unknown commands and flags, repeated
- * flags and surplus arguments throw a {@link UsageError}.
+ * Parses the arguments after the executable name; the command comes first. Unknown
+ * commands and flags, repeated flags, missing required flags and surplus arguments throw
+ * a {@link UsageError}.
  */
 export function parseCommand(argv: readonly string[]): Command {
-  const parsed = parse(argv);
-  const seen = new Set<string>();
-  for (const token of parsed.tokens) {
-    if (token.kind !== "option") continue;
-    if (seen.has(token.name))
-      throw new UsageError(`--${token.name} is given twice`);
-    seen.add(token.name);
-  }
-  const { help, ...flags } = parsed.values;
-  if (help === true) return { type: "help" };
-  const [command, entry, surplus] = parsed.positionals;
+  const [command, ...rest] = argv;
   if (command === undefined) throw new UsageError("no command given");
-  if (command !== "dev") throw new UsageError(`unknown command ${command}`);
-  if (surplus !== undefined)
-    throw new UsageError(`unexpected argument ${surplus}`);
-  return {
-    type: "dev",
-    flags: { ...flags, ...(entry === undefined ? {} : { entry }) },
-  };
+  if (command.startsWith("-")) {
+    const { values } = parse(argv, {});
+    if (values.help === true) return { type: "help", text: HELP };
+    throw new UsageError("no command given");
+  }
+  if (!isCommandName(command))
+    throw new UsageError(`unknown command ${command}`);
+  const { help, options } = COMMANDS[command];
+  const { values, positionals } = parse(rest, options);
+  if (values.help === true) return { type: "help", text: help };
+  const flags: Record<string, string> = {};
+  for (const [name, value] of Object.entries(values))
+    if (typeof value === "string") flags[name] = value;
+  switch (command) {
+    case "dev": {
+      const entry = optionalPositional(positionals);
+      return {
+        type: "dev",
+        flags: { ...flags, ...(entry === undefined ? {} : { entry }) },
+      };
+    }
+    case "build": {
+      const entry = optionalPositional(positionals);
+      const { out } = flags;
+      return {
+        type: "build",
+        flags: {
+          sequence: sequence(required(flags, "sequence")),
+          ...(entry === undefined ? {} : { entry }),
+          ...(out === undefined ? {} : { out }),
+        },
+      };
+    }
+    case "keygen":
+      noPositionals(positionals);
+      return { type: "keygen", out: required(flags, "out") };
+    case "publish": {
+      const [directory, surplus] = positionals;
+      if (directory === undefined)
+        throw new UsageError("name the package directory to publish");
+      if (surplus !== undefined)
+        throw new UsageError(`unexpected argument ${surplus}`);
+      return {
+        type: "publish",
+        package: directory,
+        key: required(flags, "key"),
+        to: required(flags, "to"),
+      };
+    }
+  }
 }
 
-function parse(argv: readonly string[]) {
+function isCommandName(name: string): name is CommandName {
+  return Object.hasOwn(COMMANDS, name);
+}
+
+function optionalPositional(
+  positionals: readonly string[],
+): string | undefined {
+  const [entry, surplus] = positionals;
+  if (surplus !== undefined)
+    throw new UsageError(`unexpected argument ${surplus}`);
+  return entry;
+}
+
+function noPositionals(positionals: readonly string[]): void {
+  const [surplus] = positionals;
+  if (surplus !== undefined)
+    throw new UsageError(`unexpected argument ${surplus}`);
+}
+
+function required(
+  flags: Readonly<Record<string, string>>,
+  name: string,
+): string {
+  const value = flags[name];
+  if (value === undefined) throw new UsageError(`--${name} is required`);
+  if (value === "") throw new UsageError(`--${name} must not be empty`);
+  return value;
+}
+
+function sequence(text: string): number {
+  const value = /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN;
+  if (!(value <= MAX_SEQUENCE))
+    throw new UsageError(
+      `--sequence must be a whole number from 1 to ${MAX_SEQUENCE}`,
+    );
+  return value;
+}
+
+function parse(argv: readonly string[], options: Options) {
+  let parsed: ReturnType<typeof parseArgs>;
   try {
-    return parseArgs({
+    parsed = parseArgs({
       args: [...argv],
       allowPositionals: true,
       strict: true,
       tokens: true,
-      options: {
-        help: { type: "boolean" },
-        title: { type: "string" },
-        width: { type: "string" },
-        height: { type: "string" },
-        titlebar: { type: "string" },
-        runner: { type: "string" },
-      },
+      options: { help: { type: "boolean" }, ...options },
     });
   } catch (error) {
     // Node reports an unknown flag or a missing value as an error with a readable message.
     throw new UsageError(error instanceof Error ? error.message : `${error}`);
   }
+  const seen = new Set<string>();
+  for (const token of parsed.tokens ?? []) {
+    if (token.kind !== "option") continue;
+    if (seen.has(token.name))
+      throw new UsageError(`--${token.name} is given twice`);
+    seen.add(token.name);
+  }
+  return parsed;
 }

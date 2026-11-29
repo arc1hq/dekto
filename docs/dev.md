@@ -45,12 +45,13 @@ package.json holds it under `"tansy"`; every key is optional:
 }
 ```
 
-| Key               | Value                                                                     |
-| ----------------- | ------------------------------------------------------------------------- |
-| `entry`           | The module to start from, relative to the app                             |
-| `title`           | A string                                                                  |
-| `width`, `height` | Points, above 0                                                           |
-| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points |
+| Key               | Value                                                                        |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it |
+| `entry`           | The module to start from, relative to the app                                |
+| `title`           | A string                                                                     |
+| `width`, `height` | Points, above 0                                                              |
+| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points    |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -357,4 +358,6 @@ Checking the packaged runner's hash costs about 7 ms at the start.
 - Type checking: run `tsc --noEmit --watch` beside it.
 - esbuild plugins or options of the app's own.
 - Other platforms than macOS on Apple silicon, and remote devices.
-- `tansy build`, a command that creates an app, and published packages.
+- A command that creates an app, and published npm packages. Update packages are
+  `tansy build`, `tansy keygen` and `tansy publish`, in
+  [ota.md](ota.md#building-and-publishing).

@@ -257,6 +257,29 @@ const RUNNER_PINS: readonly Pin[] = [
   },
 ];
 
+const CLI_UPDATE_LIMITS = "packages/tansy-cli/src/update-limits.ts";
+
+const UPDATES_LIB = "crates/tansy-updates/src/lib.rs";
+
+/** The update package caps `tansy build` and `tansy publish` enforce, read as text. */
+const UPDATE_PINS: readonly Pin[] = [
+  "MANIFEST_FORMAT",
+  "MAX_MANIFEST_BYTES",
+  "MAX_FILES",
+  "MAX_BUNDLE_BYTES",
+  "MAX_ASSET_BYTES",
+  "MAX_TOTAL_BYTES",
+].map((name) => ({
+  typescript: `${CLI_UPDATE_LIMITS} ${name}`,
+  value: () =>
+    typescriptConstant(
+      readRepoFile(CLI_UPDATE_LIMITS),
+      name,
+      CLI_UPDATE_LIMITS,
+    ),
+  rust: { file: UPDATES_LIB, name },
+}));
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -271,11 +294,21 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     expect(new Set(pinned).size).toBe(pinned.length);
   });
 
+  test("every constant of the CLI's update limits has a pin", () => {
+    const declared = [
+      ...readRepoFile(CLI_UPDATE_LIMITS).matchAll(/^export const (\w+)/gm),
+    ].map(([, name]) => `${CLI_UPDATE_LIMITS} ${name}`);
+    expect(UPDATE_PINS.map(({ typescript }) => typescript).sort()).toEqual(
+      declared.sort(),
+    );
+  });
+
   // A loop rather than test.each: `$label` interpolation truncates long names.
   for (const { typescript, value, rust } of [
     ...PROTOCOL_PINS,
     ...PACKAGE_PINS,
     ...RUNNER_PINS,
+    ...UPDATE_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));

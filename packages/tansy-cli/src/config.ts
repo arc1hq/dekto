@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
 
 /** Reserved heights the runner accepts for a transparent titlebar, in points. */
@@ -9,6 +10,8 @@ const DEFAULT_ENTRY = "src/index.tsx";
 
 /** The `"tansy"` object of an app's package.json, validated. */
 export interface AppConfig {
+  /** The app id an update's manifest names (key `app`); `tansy build` needs it. */
+  readonly appId?: string;
   readonly entry?: string;
   readonly title?: string;
   readonly width?: number;
@@ -22,6 +25,8 @@ export interface DevSettings {
   readonly app: string;
   /** Absolute path of the entry module. */
   readonly entry: string;
+  /** The app id; see {@link AppConfig.appId}. */
+  readonly appId?: string;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -70,6 +75,9 @@ export function parseConfig(value: unknown): AppConfig {
   for (const [key, member] of Object.entries(value)) {
     const name = `package.json "tansy".${key}`;
     switch (key) {
+      case "app":
+        config = { ...config, appId: appId(member, name) };
+        break;
       case "entry":
         config = { ...config, entry: nonEmpty(text(member, name), name) };
         break;
@@ -85,7 +93,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (entry, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, title, width, height, titlebar)`,
         );
     }
   }
@@ -141,6 +149,12 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 function text(value: unknown, name: string): string {
   if (typeof value !== "string" || value.includes("\0"))
     throw new ConfigError(`${name} must be a string without NUL characters`);
+  return value;
+}
+
+function appId(value: unknown, name: string): string {
+  if (typeof value !== "string" || !isAppId(value))
+    throw new ConfigError(`${name} must be ${APP_ID_RULE}`);
   return value;
 }
 

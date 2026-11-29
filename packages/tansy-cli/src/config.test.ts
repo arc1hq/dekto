@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
+import { APP_ID_RULE } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
 import {
   type AppConfig,
@@ -29,6 +30,9 @@ describe("parseConfig", () => {
       titlebar: "transparent:40.5",
     };
     expect(parseConfig(config)).toEqual(config);
+    expect(parseConfig({ app: "com.example.notes" })).toEqual({
+      appId: "com.example.notes",
+    });
     expect(parseConfig(undefined)).toEqual({});
     for (const titlebar of [
       "standard",
@@ -46,6 +50,7 @@ describe("parseConfig", () => {
   });
 
   const points = "must be a finite positive number of points";
+  const appId = `must be ${APP_ID_RULE}`;
   const text = "must be a string without NUL characters";
   const titlebar =
     "must be standard, transparent or transparent:<points> (28 to 96)";
@@ -53,13 +58,17 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (entry, title, width, height, titlebar)",
+      "is not a known key (app, entry, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (entry, title, width, height, titlebar)",
+      "is not a known key (app, entry, title, width, height, titlebar)",
     ],
+    ["app", 7, appId],
+    ["app", "", appId],
+    ["app", "notes", appId],
+    ["app", "com.Example.notes", appId],
     ["entry", 7, text],
     ["entry", "", "must not be empty"],
     ["title", null, text],

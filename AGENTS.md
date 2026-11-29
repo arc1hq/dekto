@@ -56,6 +56,7 @@ scripts/              example bundler, benchmark, and the repository checks `pnp
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
+fixtures/updates/     an update package tansy build + publish wrote, signed with a test-only key; both suites check it
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
 ```
 

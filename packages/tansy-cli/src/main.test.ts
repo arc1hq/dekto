@@ -1,10 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { HELP } from "./arguments.js";
-import { type InstalledCli, installCli } from "./dev-run.test-helper.js";
+import { BUILD_HELP, HELP } from "./arguments.js";
+import {
+  type InstalledCli,
+  installCli,
+  tansyFiles,
+} from "./dev-run.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+import { writeFiles } from "./update.test-helper.js";
 
 // The installed executable, up to the point where it would start a runner.
 
@@ -147,5 +152,80 @@ test("a package without dist says what to run", () => {
   ).toMatchObject({
     status: 1,
     stderr: "tansy: the CLI is not built; run `pnpm build` at the repo root\n",
+  });
+});
+
+test("a command's --help prints its own usage", () => {
+  expect(tansy(["build", "--help"])).toEqual({
+    status: 0,
+    stdout: `${BUILD_HELP}\n`,
+    stderr: "",
+  });
+});
+
+test.each([
+  [["build"], "--sequence is required"],
+  [["build", "--sequence", "0"], "--sequence must be a whole number from 1"],
+  [["build", "--sequence", "9007199254740992"], "--sequence must be"],
+  [["dev", "--sequence", "1"], "'--sequence'"],
+  [["keygen"], "--out is required"],
+  [["publish", "--key", "k", "--to", "s"], "name the package directory"],
+  [["publish", "p", "--to", "s"], "--key is required"],
+])("%j is a usage error", (args, message) => {
+  const { status, stderr } = tansy(args);
+  expect(status).toBe(2);
+  expect(stderr).toContain(message);
+});
+
+test("keygen, build and publish make a signed update source, and never print the private key", () => {
+  const cwd = temporaryDirectory();
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({ tansy: { app: "com.example.notes" } }),
+    "src/index.tsx": 'import "tansy";\nglobalThis.ok = true;\n',
+    "assets/logo.png": "logo",
+    ...tansyFiles(),
+  });
+  const keygen = tansy(["keygen", "--out", "update.pem"], { cwd });
+  expect(keygen.status).toBe(0);
+  const publicKey = /Public key \(the runner's update key\): (\S+)\n/.exec(
+    keygen.stdout,
+  )?.[1];
+  expect(publicKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+  const pem = readFileSync(join(cwd, "update.pem"), "utf8");
+  const secret = pem.split("\n")[1] ?? "";
+  expect(secret.length).toBeGreaterThan(0);
+  expect(keygen.stdout + keygen.stderr).not.toContain(secret);
+  expect(tansy(["keygen", "--out", "update.pem"], { cwd })).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining("already exists; keygen never replaces"),
+  });
+  const built = tansy(["build", "--sequence", "3"], { cwd });
+  expect(built).toMatchObject({ status: 0, stderr: "" });
+  expect(built.stdout).toContain(
+    "Built update 3 of com.example.notes in dist/update",
+  );
+  const published = tansy(
+    ["publish", "dist/update", "--key", "update.pem", "--to", "source"],
+    { cwd },
+  );
+  expect(published).toEqual({
+    status: 0,
+    stdout: `Published update 3 to source/3, signed by ${publicKey}.\n`,
+    stderr: "",
+  });
+  expect(readFileSync(join(cwd, "source/latest.json"), "utf8")).toBe(
+    '{"format":1,"sequence":3,"path":"3"}\n',
+  );
+  const again = tansy(
+    ["publish", "dist/update", "--key", "update.pem", "--to", "source"],
+    { cwd },
+  );
+  expect(again.status).toBe(1);
+  expect(again.stderr).toContain("is at 3 already");
+  expect(tansy(["build", "--sequence", "4"], { cwd })).toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining(
+      "already exists and is not an empty directory",
+    ),
   });
 });

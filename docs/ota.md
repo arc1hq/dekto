@@ -2,8 +2,9 @@
 
 An app's UI and logic ship as a JS bundle, so a new bundle can reach installed apps without
 a new runner binary. This file is the format of an update package and how the
-`tansy-updates` crate verifies one. Fetching, storing, choosing and rolling back packages
-are built on top of it and are not described here yet.
+`tansy-updates` crate verifies one, the layout of an update source, and the commands that
+build and publish packages. Fetching, storing, choosing and rolling back packages are
+built on top of it and are not described here yet.
 
 ## Where trust comes from
 
@@ -69,8 +70,8 @@ out of its range is rejected with an error that names the field (`files[3].sha25
 error never echoes manifest text. Duplicate keys are found by parsing into a tree that
 keeps every object entry; `serde_json::Value` would silently keep only the last.
 
-A JSON number above 2^53 loses precision in JavaScript. The publishing tools should keep
-`sequence` below that even though the verifier reads the full `u64` range.
+A JSON number above 2^53 loses precision in JavaScript. `tansy build` and `tansy publish`
+keep `sequence` from 1 to 2^53 - 1 even though the verifier reads the full `u64` range.
 
 ## Paths
 
@@ -100,8 +101,9 @@ On top of that rule the manifest requires:
 | `MAX_ASSET_BYTES`    | 8 MiB   | Equals `tansy_assets::MAX_ENCODED_BYTES`, pinned by a test.     |
 | `MAX_TOTAL_BYTES`    | 256 MiB | The bundle and every file together, from the declared sizes.    |
 
-Every entry costs about 100 manifest bytes, so the manifest cap leaves room for `MAX_FILES`
-entries of ordinary path length. `tansy-updates` does not depend on
+In the two-space form `tansy build` writes, an entry costs about 130 bytes plus its path,
+so the manifest cap leaves room for `MAX_FILES` entries with paths of up to about 120
+characters (a test checks 4096 entries of ordinary names). `tansy-updates` does not depend on
 `tansy-runner`, so the bundle cap is a second constant; the runner asserts that the two are
 equal when it starts using this crate.
 
@@ -137,3 +139,90 @@ store verifies it in the same pass.
 - **Later changes on disk.** A package verified in place can change afterwards; reads
   through `VerifiedPackage::directory` with a `VerifyingReader` re-check the bytes they
   return, a path-based read does not.
+
+## Update source
+
+An update source is a directory that holds signed packages and names the newest:
+
+```
+latest.json      {"format":1,"sequence":12,"path":"12"}
+11/              a package, as above, manifest.sig included
+12/
+```
+
+`latest.json` is one UTF-8 JSON object with exactly these keys, each once:
+
+| Key        | Rule                                                                             |
+| ---------- | -------------------------------------------------------------------------------- |
+| `format`   | `1`, checked first so a newer format reports itself.                             |
+| `sequence` | The newest package's signed `sequence`: an integer from 1 to 2^53 - 1.           |
+| `path`     | The package's directory, relative to the source; a string obeying the path rule. |
+
+Decoding is strict like the manifest's: an unknown, missing or duplicate key, a value of
+the wrong type, and a number with a sign, fraction or exponent are refused. The file may
+end in one `\n`. `tansy publish` writes it compact, in the key order above, with that
+newline, and reads back only a file in exactly that form.
+
+`latest.json` is not signed. A runner reads it only as a hint of where to look: it trusts
+the signed `sequence` in the package's manifest, never this one, refuses the package by
+the rules above whatever `latest.json` says, and ignores a package whose signed sequence
+is not above the newest it has accepted. `tansy publish` writes `latest.json` in exactly
+the form above with a final newline, through a temporary file and a rename, so a reader
+sees the old or the new file whole. The runner's reading of a source is not built yet.
+
+## Building and publishing
+
+```sh
+tansy keygen --out update.pem          # once; prints the public key for the runner
+tansy build --sequence 12              # writes dist/update, the map to dist/update.map/
+tansy publish dist/update --key update.pem --to ../updates
+```
+
+`tansy build [entry] --sequence <n> [--out <dir>]` bundles the app for production
+(minified, `NODE_ENV` production, the same esbuild options as every other bundle) and
+writes an unsigned package: `bundle.js`, the files of the app's `assets` directory under
+`assets/`, and `manifest.json` with the app id from package.json `"tansy".app` and the
+protocol and host interface versions from the `tansyRunner` field of the `tansy` the app
+resolves. `--out` defaults to `dist/update` in the app and must not exist or be an empty
+directory: the build never deletes files, so remove an old package first. The package is
+written beside `--out` under another name and renamed into place, so `--out` holds a whole
+package or nothing. The source map goes to `<out>.map/bundle.js.map`, outside the package,
+so it is never shipped; it is replaced on every build.
+
+The app id is a reverse-DNS name such as `com.example.notes`: two or more `.`-separated
+labels of lowercase ASCII letters, digits and inner hyphens, each at most 63 characters
+and 253 in all (a DNS name's limits). Lowercase keeps one spelling per app, since the
+verifier compares the id byte for byte. `tansy dev` does not need it.
+
+`tansy build` refuses every asset a package cannot carry, by name: a name outside the path
+rule, two names one case-insensitive disk stores as one file, a file that is also another's
+directory, a symlink (file or directory, `assets` itself included), anything but a regular
+file or directory, an asset over `MAX_ASSET_BYTES`, more than `MAX_FILES` assets, and a
+bundle, total or manifest over its cap. Every file of `assets` ships, `.DS_Store` included;
+the build adds nothing it does not find and skips nothing it finds. Assets are listed in
+byte order of their paths, so a build of the same files writes the same manifest.
+
+`manifest.json` is two-space-indented JSON with its keys in the order of the example above
+and a final newline. That form is part of the contract between the two commands:
+
+`tansy publish <package> --key <file> --to <dir>` signs only what `tansy build` wrote. It
+refuses a manifest that is not exactly in that form (which also refuses duplicate keys and
+other number spellings that a JSON parser would hide), a manifest that breaks any rule
+above, a package with a file its manifest does not list or without one it lists, a package
+that already has `manifest.sig`, and a listed file whose size or sha256 differs or that is
+a symlink. It refuses a sequence that is not above `latest.json`'s, a sequence whose
+directory exists, and a `latest.json` it did not write. Each file's bytes are checked and
+then written into a temporary directory in the source; the signature is made from the
+exact manifest bytes with the Ed25519 private key, checked against its public key, and
+written as `manifest.sig`. Then the directory is renamed to `<sequence>/` and
+`latest.json` is replaced. The source changes only by those two renames. One publisher
+at a time: two publishes into one source at once are not guarded against.
+
+`tansy keygen --out <file>` writes a new Ed25519 private key as PKCS#8 PEM with mode
+0600, refusing any existing file, and prints the public key as the runner takes it
+(`PublicKey::from_base64`): the 32 raw bytes in standard base64 with padding, 44
+characters. It never prints the private key. Keep the private key out of the app's
+repository; anyone who has it can sign updates the runner trusts.
+
+`fixtures/updates/hello` is a package these commands wrote with a test-only key; both
+suites check it (`fixtures/updates/README.md`).

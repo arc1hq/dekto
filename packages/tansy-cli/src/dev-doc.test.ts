@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { HELP } from "./arguments.js";
+import { DEV_HELP } from "./arguments.js";
 import { parseConfig, TITLEBAR_HEIGHT } from "./config.js";
 import { formatCommand, LINE_PROTOCOL, parseRunnerLine } from "./lines.js";
 import { SCREEN_LIMITS } from "./screen-data.js";
@@ -232,12 +232,15 @@ test("the options and the configuration are the CLI's", () => {
     .slice(1)
     .flatMap(([name]) => codeIn(name));
   expect(options).toEqual(
-    [...HELP.matchAll(/^ {2}(--\S+(?: <\w+>)?)/gm)].map(([, option]) => option),
+    [...DEV_HELP.matchAll(/^ {2}(--\S+(?: <\w+>)?)/gm)].map(
+      ([, option]) => option,
+    ),
   );
   const keys = rowsUnder("Configuration")
     .slice(1)
     .flatMap(([name]) => codeIn(name));
   const example = {
+    app: "com.example.app",
     entry: "a.tsx",
     title: "",
     width: 1,
@@ -245,7 +248,9 @@ test("the options and the configuration are the CLI's", () => {
     titlebar: "standard",
   };
   expect([...keys].sort()).toEqual(Object.keys(example).sort());
-  expect(parseConfig(example)).toEqual(example);
+  const { app, ...rest } = example;
+  // The key is `app`; in the code it is the app id, beside the app's directory.
+  expect(parseConfig(example)).toEqual({ ...rest, appId: app });
   expect(doc).toContain(
     `from ${TITLEBAR_HEIGHT.min} to ${TITLEBAR_HEIGHT.max} points`,
   );
