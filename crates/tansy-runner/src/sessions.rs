@@ -91,6 +91,9 @@ pub(crate) struct Bundle {
     /// The update status its JS reads: [`tansy_js::UpdateStatus::OFF`] unless the launch
     /// with update settings gives it its own.
     updates: tansy_js::UpdateFeed,
+    /// Where its stop notice waits while another session may still replace it: a trial's,
+    /// until its judge decides.
+    notice: Option<Arc<HeldNotice>>,
 }
 
 impl Bundle {
@@ -104,6 +107,7 @@ impl Bundle {
             script,
             image_roots,
             updates: tansy_js::UpdateFeed::default(),
+            notice: None,
         }
     }
 
@@ -111,6 +115,22 @@ impl Bundle {
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     pub(crate) fn with_updates(self, updates: tansy_js::UpdateFeed) -> Self {
         Self { updates, ..self }
+    }
+
+    /// The bundle whose session holds its stop notice in `notice` until it is released.
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    pub(crate) fn holding(self, notice: Arc<HeldNotice>) -> Self {
+        Self {
+            notice: Some(notice),
+            ..self
+        }
+    }
+
+    /// Gives `session`, made for this bundle and not yet started, the notice it holds.
+    fn hold_notice(&mut self, session: &Rc<RefCell<Session>>) {
+        if let Some(notice) = self.notice.take() {
+            session.borrow_mut().hold_notice(notice);
+        }
     }
 
     /// Reads a requested load.
@@ -239,12 +259,11 @@ pub(crate) fn exit_process(outcome: Outcome) {
     let _ = outcome;
 }
 
-/// What lets a process that runs one bundle replace its first session in its window: the
-/// main thread's end of the [`Loader`] that asks, and the first session's stop notice,
-/// held until the asker decides whether a replacement covers it.
+/// What lets a process that runs one bundle replace its session in its window: the main
+/// thread's end of the [`Loader`] that asks. A bundle whose stop notice a replacement may
+/// cover carries the notice itself ([`Bundle::holding`]).
 pub(crate) struct Replaceable {
     pub(crate) requests: Replacements<Bundle>,
-    pub(crate) notice: Arc<HeldNotice>,
 }
 
 /// The arguments of [`tansy_gpui::run_sessions`] and the state their callbacks share.
@@ -262,7 +281,7 @@ impl Wiring {
     pub(crate) fn single(
         settings: Settings,
         window: tansy_gpui::Options,
-        bundle: Bundle,
+        mut bundle: Bundle,
         measurement: Option<Timings>,
         exit: Exit,
         replaceable: Option<Replaceable>,
@@ -271,8 +290,8 @@ impl Wiring {
         let session = sessions.borrow().session(bundle.session, measurement);
         let startup = session.borrow().outputs.measurement().cloned();
         sessions.borrow_mut().current = Some(session.clone());
-        let requests = if let Some(Replaceable { requests, notice }) = replaceable {
-            session.borrow_mut().hold_notice(notice);
+        bundle.hold_notice(&session);
+        let requests = if let Some(Replaceable { requests }) = replaceable {
             requests
         } else {
             // The replacer is dropped at once, so no request can come.
@@ -325,9 +344,10 @@ impl Wiring {
             },
             source: SessionSource {
                 requests,
-                next: Box::new(move |bundle: Bundle| {
+                next: Box::new(move |mut bundle: Bundle| {
                     made.set(Some(bundle.session));
                     let session = making.borrow().attempt(bundle.session);
+                    bundle.hold_notice(&session);
                     Some(native(&making, session, bundle))
                 }),
                 refused: Box::new(move |error| {

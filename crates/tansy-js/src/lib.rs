@@ -40,7 +40,7 @@ use tansy_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
 use transport::{Clock, Message};
 pub use updates::{
-    MAX_STATUS_SEQUENCE, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus,
+    Apply, MAX_STATUS_SEQUENCE, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus,
     UpdateStatusError,
 };
 use watchdog::Watchdog;

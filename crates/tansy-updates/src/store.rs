@@ -21,6 +21,7 @@ macro_rules! crash_point {
     ($($ignored:tt)*) => {};
 }
 
+mod apply;
 mod install;
 mod launch;
 mod remove;
@@ -36,6 +37,7 @@ use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags, flock, mkdirat
 use rustix::io::Errno;
 use thiserror::Error;
 
+pub use apply::ApplyError;
 pub use install::{InstallError, Installed};
 pub use launch::{DropReason, Launch, LaunchChoice, LaunchEvent, MAX_TRIAL_LAUNCHES, Role};
 pub use source::{SourceCheck, SourceError};
@@ -228,9 +230,9 @@ pub enum LoadedState {
 /// exclusive advisory lock on `<root>/lock` is taken when it opens and released when it
 /// drops, so two app instances never change one store at once.
 ///
-/// The package [`Store::choose_launch`] chose to run is never collected while this store
-/// is open, even after a verdict leaves the state without it: the running app may still
-/// read its assets. The next store to open collects it if its state does not name it.
+/// The package [`Store::choose_launch`] chose to run, or [`Store::apply_trial`] tried
+/// after it, is never collected while this store is open, even after a verdict leaves the
+/// state without it: the running app may still read its assets. The next store to open collects it if its state does not name it.
 #[derive(Debug)]
 pub struct Store {
     root: PackageDir,
@@ -238,8 +240,9 @@ pub struct Store {
     /// Held, never read: closing it releases the lock.
     _lock: File,
     loaded: LoadedState,
-    /// The sequence the last [`Store::choose_launch`] chose to run, kept by every
-    /// collection; `None` before a launch is chosen and when the embedded bundle runs.
+    /// The sequence the last [`Store::choose_launch`] chose to run, or the trial
+    /// [`Store::apply_trial`] tried since, kept by every collection; `None` before a
+    /// launch is chosen and when the embedded bundle runs.
     running: Option<u64>,
 }
 

@@ -163,6 +163,26 @@ path, URL or key: the runner's `[update]` lines on standard error say why
 ([ota.md](ota.md#running-with-updates)). An app that imports neither name pays nothing for
 them in its bundle.
 
+`Updates.applyPending()` tries the pending package now, in the same window, instead of at the
+next launch. It returns nothing and never waits: it only asks, and native decides on a thread
+of its own. It throws `code: "unavailable"` (an `Error`) when nothing can be applied: `pending`
+is `null`, this session runs a trial, `check` is still `"checking"`, an apply was already
+asked for in this process (whatever came of it), or the runner has no update settings
+(`tansy dev` included). A taken request goes on exactly as a launch of that trial would
+([ota.md](ota.md#applying-the-pending-package-now)):
+
+- The window shows the package in a new session, whose status is `running: { kind: "stored",
+  sequence: N, trial: true }` with `pending: null`; this session ends, so save what the user
+  would lose first. Until the new session's first commit the window keeps this one's last
+  frame, inert.
+- When it settles (10 s after its first commit) it is committed and its status changes to
+  `trial: false`; the next launch runs it.
+- When it throws or never commits within 30 s it is rejected, and what ran before (or the
+  package before that) replaces it in the window, without a "stopped" notice.
+- When it cannot be tried at all (its files changed on disk, say) nothing changes: this
+  session goes on, the reason is an `[update]` line, and the app cannot ask again until the
+  next launch.
+
 ## Clipboard
 
 ```ts

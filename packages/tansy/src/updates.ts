@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react";
-import { checkListener, type EnvironmentSubscription } from "./environment.js";
+import {
+  checkListener,
+  type EnvironmentSubscription,
+  environmentError,
+} from "./environment.js";
 
 /** The package this session runs. */
 export interface RunningPackage {
@@ -94,7 +98,23 @@ export const Updates = {
     checkListener(listener);
     return { remove: subscribe(listener) };
   },
+  applyPending,
 };
+
+/**
+ * Asks native to try the pending package now, in this window, exactly as the next launch
+ * would: the window then shows it as a trial, judged as one, and falls back to what ran
+ * before if it fails. Only asks, and never waits; the status changes when it runs.
+ * Throws `code: "unavailable"` when nothing can be applied: no pending package, a trial
+ * or a check still running, an apply already asked for, or a runner without updates.
+ */
+function applyPending(): void {
+  if (!globalThis.__tansy.applyUpdate())
+    throw environmentError(
+      "unavailable",
+      "Updates.applyPending: no pending update can be applied now",
+    );
+}
 
 /** The current update status; rerenders only the calling component when it changes. */
 export function useUpdateStatus(): UpdateStatus {

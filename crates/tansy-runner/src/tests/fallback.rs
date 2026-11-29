@@ -13,13 +13,13 @@ use tansy_js::Output;
 use tansy_updates::{SETTLE, STARTUP_DEADLINE};
 
 /// A bundle that throws as it starts, before it commits anything.
-fn throws(name: &str) -> String {
+pub(super) fn throws(name: &str) -> String {
     format!("{HELLO}console.log('{name}');throw Error('bad update')")
 }
 
 /// A process launched with `launcher`'s settings whose engines signal each output `picked`
 /// picks once its session has handled it, with every report going to `observer`.
-fn launched(
+pub(super) fn launched(
     launcher: &Launcher,
     observer: Arc<dyn Observer>,
     picked: fn(&Output) -> bool,
@@ -34,7 +34,7 @@ fn launched(
 
 /// What the window shows once the main thread has settled: how many nodes, and whether
 /// it says that the app stopped.
-fn shown(single: &mut Single) -> (Option<usize>, bool) {
+pub(super) fn shown(single: &mut Single) -> (Option<usize>, bool) {
     single.native.settle();
     let nodes = single.native.inspect(|tree| tree.nodes().count());
     let notice = single.native.stop_notice().is_some_and(inside_the_window);
@@ -42,7 +42,7 @@ fn shown(single: &mut Single) -> (Option<usize>, bool) {
 }
 
 /// The highest session number `watch` saw: the replacements made, plus one.
-fn sessions(watch: &Watch) -> Option<u64> {
+pub(super) fn sessions(watch: &Watch) -> Option<u64> {
     watch.all().iter().filter_map(|seen| seen.session).max()
 }
 

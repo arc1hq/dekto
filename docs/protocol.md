@@ -40,7 +40,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
-- The protocol requires host interface 4 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 adds the update status (getUpdates, listenUpdates) and changes no wire type.
+- The protocol requires host interface 4 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 adds the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate), and changes no wire type.
 - Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
 
 ### Environment
@@ -3660,7 +3660,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and no wire change.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, and no wire change.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |

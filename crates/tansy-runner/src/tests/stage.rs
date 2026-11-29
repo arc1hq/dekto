@@ -516,6 +516,24 @@ impl Watch {
         found: impl Fn(&str) -> bool,
         wanted: &str,
     ) -> String {
+        self.wait_seen(native, |seen| found(&seen.what), wanted)
+    }
+
+    /// Waits for `session` to report `what`, giving `native` the main thread's turns.
+    pub(super) fn wait_of(&self, native: &mut headless::Sessions, session: u64, what: &str) {
+        self.wait_seen(
+            native,
+            |seen| seen.session == Some(session) && seen.what == what,
+            &format!("{what:?} from session {session}"),
+        );
+    }
+
+    fn wait_seen(
+        &self,
+        native: &mut headless::Sessions,
+        found: impl Fn(&Seen) -> bool,
+        wanted: &str,
+    ) -> String {
         loop {
             // Taken first, so a report after the check is still signalled.
             let _ = self.nudged.try_recv();
@@ -524,7 +542,7 @@ impl Watch {
                 .recorder
                 .seen()
                 .iter()
-                .find(|seen| found(&seen.what))
+                .find(|seen| found(seen))
                 .map(|seen| seen.what.clone());
             if let Some(reported) = reported {
                 return reported;

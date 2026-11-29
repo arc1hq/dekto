@@ -166,7 +166,7 @@ pub(super) fn run(
     };
     let installing = super::host::Installing {
         options,
-        updates: inbox.updates.initial(),
+        updates: &inbox.updates,
         state: &state,
         sink,
         clock,

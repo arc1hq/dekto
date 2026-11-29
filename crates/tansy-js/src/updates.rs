@@ -1,9 +1,14 @@
 //! The update status of one session (host interface 4): what it runs, the package the next
 //! launch tries and the state of this launch's update source check. Native fills a feed
 //! before the bundle runs and replaces its status later; JS reads it from a cache through
-//! `__tansy.getUpdates()` and hears each change through `__tansy.listenUpdates`.
+//! `__tansy.getUpdates()` and hears each change through `__tansy.listenUpdates`. JS asks
+//! native to try the pending package now through `__tansy.applyUpdate()`, which only asks:
+//! native decides on a thread of its own.
 use super::{Arc, Error, Message, Mutex, SyncSender};
-use std::sync::{MutexGuard, PoisonError};
+use std::{
+    fmt,
+    sync::{MutexGuard, PoisonError},
+};
 
 /// The largest sequence a status carries: a JS number holds every integer up to it
 /// exactly (`Number.MAX_SAFE_INTEGER`). `tansy build` and `tansy publish` keep sequences
@@ -125,6 +130,14 @@ impl Default for UpdateStatus {
     }
 }
 
+/// What native does when a session's JS asks to try the pending package now.
+pub trait Apply: Send + Sync {
+    /// Asks for the installed package `pending` to be tried now, in a session whose
+    /// newest status has `check`, and returns whether the request was taken. Called on the
+    /// JS thread, so it never waits: it only hands the request to a thread that decides.
+    fn request(&self, pending: u64, check: UpdateCheck) -> bool;
+}
+
 /// One session's update status, shared between the native code that posts it and the JS
 /// thread that reads it. Clones share one feed; give each runtime its own. Posting never
 /// waits for JS: the feed keeps the newest status, and JS takes it in a later native turn.
@@ -140,6 +153,18 @@ struct Feed {
     closed: bool,
     /// Wakes the runtime the feed was given to, once it is spawned.
     wake: Option<SyncSender<Message>>,
+    /// Takes the session's request to try the pending package now; without it, every
+    /// request is refused.
+    apply: Option<Applier>,
+}
+
+#[derive(Clone)]
+struct Applier(Arc<dyn Apply>);
+
+impl fmt::Debug for Applier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Applier")
+    }
 }
 
 impl UpdateFeed {
@@ -150,6 +175,39 @@ impl UpdateFeed {
             latest: initial,
             ..Feed::default()
         })))
+    }
+
+    /// A feed whose status starts as `initial`, and whose session's requests to try the
+    /// pending package now go to `apply`.
+    #[must_use]
+    pub fn applying(initial: UpdateStatus, apply: Arc<dyn Apply>) -> Self {
+        Self(Arc::new(Mutex::new(Feed {
+            latest: initial,
+            apply: Some(Applier(apply)),
+            ..Feed::default()
+        })))
+    }
+
+    /// The session's JS asks to try the pending package now. Refused, without asking
+    /// native, unless the newest status names a pending package, runs no trial and has no
+    /// check running, and the feed has somewhere to send the request; otherwise the
+    /// feed's [`Apply`] decides. Never waits: the lock is not held while it is asked.
+    pub(super) fn request_apply(&self) -> bool {
+        let (apply, pending, check) = {
+            let feed = self.lock();
+            let status = feed.latest;
+            match (&feed.apply, status.pending) {
+                (Some(apply), Some(pending))
+                    if !feed.closed
+                        && !status.running.trial
+                        && status.check != UpdateCheck::Checking =>
+                {
+                    (apply.clone(), pending, status.check)
+                }
+                _ => return false,
+            }
+        };
+        apply.0.request(pending, check)
     }
 
     /// Replaces the status. A status equal to the newest is ignored, so JS hears at most

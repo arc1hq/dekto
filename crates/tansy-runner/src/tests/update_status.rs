@@ -14,7 +14,7 @@ use tansy_updates::{
 };
 
 /// Logs the status as `status <json>`, then each change as `change <json>`.
-const LOGS_STATUS: &str = "const show = () => JSON.stringify(__tansy.getUpdates());\
+pub(super) const LOGS_STATUS: &str = "const show = () => JSON.stringify(__tansy.getUpdates());\
     console.log('status ' + show());\
     __tansy.listenUpdates(() => console.log('change ' + show()));";
 
@@ -24,7 +24,13 @@ fn status_bundle() -> String {
 }
 
 /// The JSON `__tansy.getUpdates()` has for this status.
-fn json(kind: &str, sequence: u64, trial: bool, pending: Option<u64>, check: &str) -> String {
+pub(super) fn json(
+    kind: &str,
+    sequence: u64,
+    trial: bool,
+    pending: Option<u64>,
+    check: &str,
+) -> String {
     let pending = pending.map_or_else(|| "null".to_owned(), |sequence| sequence.to_string());
     format!(
         r#"{{"running":{{"kind":"{kind}","sequence":{sequence},"trial":{trial}}},"pending":{pending},"check":"{check}"}}"#

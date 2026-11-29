@@ -213,11 +213,12 @@ admitted requests and never wrap. There is no hidden queue of service requests.
 
 ### Update status (host interface 4)
 
-Host interface 4 is host interface 3 plus two immutable members:
+Host interface 4 is host interface 3 plus three immutable members:
 
 ```ts
 getUpdates(): UpdateStatus;
 listenUpdates(listener: (status: UpdateStatus) => void): void;
+applyUpdate(): boolean;
 ```
 
 `UpdateStatus` is `{ running: { kind, sequence, trial }, pending, check }`: `kind` is
@@ -243,6 +244,18 @@ a non-function throws `TypeError` and keeps the previous one. A throwing listene
 the ordinary task exception policy. Posting never waits for JS, so no main-thread or GPUI
 path waits on it. A fatal, shutdown or ended runtime closes the feed: later posts return
 `Stopped` and nothing more is delivered.
+
+applyUpdate asks native to try the pending package now and returns whether native took
+the request; it never throws and takes no arguments. It reads the feed's newest status,
+which may be newer than the cache, and returns `false` without asking native unless that
+status names a pending package, runs no trial and has no check running, and the feed was
+made with somewhere to send it (`UpdateFeed::applying`, a `tansy_js::Apply`). A feed made
+with `UpdateFeed::new`, every feed under `tansy dev` and without update settings, and a
+closed feed refuse. Otherwise `Apply::request(pending, check)` decides, on the JS thread:
+it must not wait, and the runner's only starts a thread and moves the update store to it
+(at most once per process; a second request returns `false`). The feed's lock is not held
+while it is asked. What the runner then does is in
+[ota.md](ota.md#applying-the-pending-package-now).
 
 ## Heap exhaustion
 

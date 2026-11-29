@@ -74,6 +74,8 @@ export interface ServiceHost extends Host {
   getUpdates(): UpdateStatus;
   /** Replaces the one callback that hears each later status. */
   listenUpdates(listener: (status: UpdateStatus) => void): void;
+  /** Asks native to try the pending package now; false when it refuses (host interface 4). */
+  applyUpdate(): boolean;
 }
 
 declare global {

@@ -20,7 +20,7 @@ use tansy_updates::{
 };
 
 /// Writes `latest.json` into `source` exactly as `tansy publish` does.
-fn latest(source: &Path, sequence: u64, path: &str) {
+pub(super) fn latest(source: &Path, sequence: u64, path: &str) {
     std::fs::create_dir_all(source).unwrap();
     std::fs::write(
         source.join("latest.json"),

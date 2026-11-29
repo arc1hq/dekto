@@ -18,8 +18,9 @@ pub(super) struct Control {
 /// What the host is installed from, before the bundle runs.
 pub(super) struct Installing<'run> {
     pub(super) options: Options,
-    /// The update status JS starts with.
-    pub(super) updates: crate::UpdateStatus,
+    /// The update status JS starts with, read before the bundle runs, and where
+    /// `applyUpdate` sends the session's request to try the pending package now.
+    pub(super) updates: &'run crate::UpdateFeed,
     pub(super) state: &'run Rc<Session>,
     pub(super) sink: &'run Rc<dyn Fn(Output)>,
     pub(super) clock: &'run Rc<dyn Clock>,
@@ -73,9 +74,12 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             function.defer(())
         })?;
         let timers = timers(&ctx, scheduler, clock)?;
+        // Only asks: native decides on a thread of its own, so JS never waits for it.
+        let feed = updates.clone();
+        let apply_update = Function::new(ctx.clone(), move || feed.request_apply())?;
         let bootstrap: Function = ctx.eval(include_str!("host.js"))?;
         let startup = encode::startup(&ctx, &options.startup)?;
-        let updates = self::updates(&ctx, &updates)?;
+        let updates = self::updates(&ctx, &updates.initial())?;
         let session = Object::new(ctx.clone())?;
         define_own(&session, "acknowledge", acknowledge)?;
         define_own(&session, "commit", commit)?;
@@ -83,6 +87,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "alert", alert)?;
         define_own(&session, "clipboard", services.clipboard)?;
         define_own(&session, "linking", services.linking)?;
+        define_own(&session, "applyUpdate", apply_update)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let mut eval = rquickjs::context::EvalOptions::default();

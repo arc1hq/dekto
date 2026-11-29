@@ -207,7 +207,7 @@ impl Launcher {
     }
 
     /// The trial's counted launches, or `None` when there is no trial.
-    fn trial_launches(&self) -> Option<u64> {
+    pub(super) fn trial_launches(&self) -> Option<u64> {
         self.state()["trial"]["launches"].as_u64()
     }
 }

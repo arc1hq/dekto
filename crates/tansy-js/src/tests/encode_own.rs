@@ -169,7 +169,7 @@ fn native_host_members_ignore_prototype_setters_during_installation() -> TestRes
         &context,
         crate::host::Installing {
             options: config,
-            updates: crate::UpdateStatus::OFF,
+            updates: &crate::UpdateFeed::default(),
             state: &state,
             sink: &sink,
             clock: &clock,

@@ -55,9 +55,9 @@ pub use source::{Latest, LatestError, LatestField};
 pub use state::{MAX_STATE_BYTES, STATE_FORMAT, State, StateError, StateField, Trial};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub use store::{
-    Concluded, DropReason, InstallError, Installed, InstalledError, Launch, LaunchChoice,
-    LaunchEvent, LoadedState, MAX_TRIAL_LAUNCHES, Operation, Role, SourceCheck, SourceError, Store,
-    StoreError, TrialError,
+    ApplyError, Concluded, DropReason, InstallError, Installed, InstalledError, Launch,
+    LaunchChoice, LaunchEvent, LoadedState, MAX_TRIAL_LAUNCHES, Operation, Role, SourceCheck,
+    SourceError, Store, StoreError, TrialError,
 };
 pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
 

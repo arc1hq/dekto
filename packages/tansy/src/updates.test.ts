@@ -27,6 +27,7 @@ interface Api {
   readonly Updates: {
     getStatus(): UpdateStatus;
     addChangeListener(listener: unknown): { remove(): void };
+    applyPending(): void;
   };
   readonly renders: UpdateStatus[];
   mount(): void;
@@ -41,11 +42,12 @@ function status(change: Partial<UpdateStatus> = {}): UpdateStatus {
   } as const);
 }
 
-/** A bundle whose host serves the update status as host.js does. */
-function runtime(initial: UpdateStatus = status()) {
+/** A bundle whose host serves the update status as host.js does, and answers each apply with the next of `answers`. */
+function runtime(initial: UpdateStatus = status(), answers: boolean[] = []) {
   let cache = initial;
   let listener: ((status: UpdateStatus) => void) | undefined;
   let registrations = 0;
+  let applies = 0;
   const realm = createRealm(code, {
     settle: true,
     services: () => ({
@@ -54,12 +56,14 @@ function runtime(initial: UpdateStatus = status()) {
         registrations++;
         listener = callback;
       },
+      applyUpdate: () => answers[applies++] ?? false,
     }),
   });
   return {
     api: realm.globals.api as Api,
     realm,
     registrations: () => registrations,
+    applies: () => applies,
     /** One native turn: cache first, then the callback, then the queue. */
     publish(next: UpdateStatus) {
       cache = next;
@@ -166,4 +170,24 @@ test("the Updates facade stays within its gzip budget and is dropped when unused
   );
   await expectUnused(full, ["updates.ts"], "listenUpdates");
   await expectUnused(full, ["updates.ts"], "getUpdates");
+  await expectUnused(full, ["updates.ts"], "applyUpdate");
+});
+
+test("applyPending only asks native, and returns once native takes the request", () => {
+  const { api, applies } = runtime(installed, [true]);
+  expect(api.Updates.applyPending()).toBeUndefined();
+  expect(applies()).toBe(1);
+  // Nothing changes until native posts the applied session's status.
+  expect(api.Updates.getStatus()).toBe(installed);
+});
+
+test("applyPending throws unavailable when native refuses, and asks again each call", () => {
+  const { api, applies } = runtime(installed, [true, false]);
+  api.Updates.applyPending();
+  for (const call of [1, 2]) {
+    expect(() => api.Updates.applyPending()).toThrow(
+      expect.objectContaining({ name: "Error", code: "unavailable" }),
+    );
+    expect(applies()).toBe(call + 1);
+  }
 });

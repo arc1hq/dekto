@@ -263,7 +263,7 @@ fn listen_updates_takes_only_a_function_and_keeps_the_previous_one() {
 fn the_host_members_of_interface_4_are_immutable() -> TestResult {
     let outputs = evaluate(
         r"
-        for (const key of ['getUpdates', 'listenUpdates']) {
+        for (const key of ['getUpdates', 'listenUpdates', 'applyUpdate']) {
             const descriptor = Object.getOwnPropertyDescriptor(__tansy, key);
             console.log(key, typeof descriptor.value, descriptor.writable, descriptor.configurable);
         }
@@ -273,7 +273,8 @@ fn the_host_members_of_interface_4_are_immutable() -> TestResult {
         console_text(&outputs),
         [
             "getUpdates function false false",
-            "listenUpdates function false false"
+            "listenUpdates function false false",
+            "applyUpdate function false false"
         ]
     );
     Ok(())
@@ -288,4 +289,117 @@ fn a_stopped_runtime_takes_no_more_status() {
         feed.post(status(stored(3, false), None, UpdateCheck::Failed)),
         Err(Error::Stopped)
     ));
+}
+
+/// Records each request to try a pending package, and takes it when `takes` says so.
+struct Requests {
+    seen: Mutex<Vec<u64>>,
+    takes: bool,
+}
+
+impl Apply for Requests {
+    fn request(&self, pending: u64, check: UpdateCheck) -> bool {
+        assert_ne!(check, UpdateCheck::Checking);
+        self.seen.lock().unwrap().push(pending);
+        self.takes
+    }
+}
+
+/// What `__tansy.applyUpdate()` returns in a session whose feed starts as `initial` and
+/// sends to an applier that `takes` or refuses, and the sequences that applier was asked.
+fn apply_once(initial: UpdateStatus, takes: bool) -> (Vec<String>, Vec<u64>) {
+    let requests = Arc::new(Requests {
+        seen: Mutex::default(),
+        takes,
+    });
+    let feed = UpdateFeed::applying(initial, requests.clone());
+    let outputs = evaluate_options(Options {
+        updates: feed,
+        ..options("console.log(String(__tansy.applyUpdate()));")
+    })
+    .unwrap();
+    let returned = console_text(&outputs)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let seen = requests.seen.lock().unwrap().clone();
+    (returned, seen)
+}
+
+#[test]
+fn apply_update_asks_native_for_the_pending_package_and_returns_its_answer() {
+    let installed = status(stored(4, false), Some(5), UpdateCheck::Installed);
+    assert_eq!(
+        apply_once(installed, true),
+        (vec!["true".to_owned()], vec![5])
+    );
+    // Native refuses: an apply was already asked for in this process, say.
+    assert_eq!(
+        apply_once(installed, false),
+        (vec!["false".to_owned()], vec![5])
+    );
+    // No source, but a package left pending by an earlier launch.
+    let embedded = RunningPackage {
+        kind: PackageKind::Embedded,
+        sequence: 1,
+        trial: false,
+    };
+    let left = status(embedded, Some(5), UpdateCheck::None);
+    assert_eq!(apply_once(left, true), (vec!["true".to_owned()], vec![5]));
+}
+
+#[test]
+fn apply_update_is_refused_without_asking_native_when_nothing_can_be_applied() {
+    let refusals = [
+        // Nothing pending.
+        status(stored(4, false), None, UpdateCheck::NothingNewer),
+        // The session runs a trial.
+        status(stored(5, true), Some(6), UpdateCheck::None),
+        // The check is still running.
+        status(stored(4, false), Some(5), UpdateCheck::Checking),
+        // A runner without update settings.
+        UpdateStatus::OFF,
+    ];
+    for refused in refusals {
+        assert_eq!(
+            apply_once(refused, true),
+            (vec!["false".to_owned()], vec![]),
+            "{refused:?}"
+        );
+    }
+    // A feed nobody applies from: a runner without update settings, `--dev`, or a session
+    // that replaced another.
+    let installed = status(stored(4, false), Some(5), UpdateCheck::Installed);
+    let outputs = evaluate_options(Options {
+        updates: UpdateFeed::new(installed),
+        ..options("console.log(String(__tansy.applyUpdate()));")
+    })
+    .unwrap();
+    assert_eq!(console_text(&outputs), ["false"]);
+}
+
+#[test]
+fn apply_update_reads_the_newest_status_not_the_one_the_session_started_with() {
+    let requests = Arc::new(Requests {
+        seen: Mutex::default(),
+        takes: true,
+    });
+    let feed = UpdateFeed::applying(
+        status(stored(4, false), None, UpdateCheck::Checking),
+        requests.clone(),
+    );
+    let mut running = Running::spawn(
+        "__tansy.listenUpdates(() => console.log('applied ' + __tansy.applyUpdate()));\
+         console.log('before ' + __tansy.applyUpdate());",
+        feed.clone(),
+    );
+    assert_eq!(running.settled(), ["before false"]);
+    feed.post(status(stored(4, false), Some(5), UpdateCheck::Installed))
+        .unwrap();
+    assert_eq!(running.settled(), ["applied true"]);
+    assert_eq!(*requests.seen.lock().unwrap(), [5]);
+    running.stop();
+    // A stopped session asks for nothing.
+    assert!(!feed.request_apply());
+    assert_eq!(*requests.seen.lock().unwrap(), [5]);
 }

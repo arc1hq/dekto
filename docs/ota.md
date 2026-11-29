@@ -478,8 +478,8 @@ of the root at that moment.
 name of a sequence the state names (`current`, `previous`, `trial`), including entries
 that are not sequence names at all (`007`, `+7`, files, symlinks), and every leftover
 `staging-*` directory. It never touches an entry the state names, nor the package this
-store's `choose_launch` chose to run: the store remembers that sequence for as long as it
-is open, so a verdict recorded while the app runs (a trial rejected at its startup
+store's `choose_launch` chose to run, or the trial `apply_trial` tried after it: the store
+remembers that sequence for as long as it is open, so a verdict recorded while the app runs (a trial rejected at its startup
 deadline goes on running) never removes the files the app is still loading images from.
 The next store to open collects it if its state does not name it. Removal unlinks a
 symlink instead of following it and empties a directory with an explicit stack, so a deep
@@ -559,6 +559,20 @@ every failure is an event.
    collection. A launch of `current` or `previous` with nothing dropped writes nothing and
    removes nothing.
 
+### Trying the trial while the app runs
+
+`Store::apply_trial(sequence, embedded_sequence, trust)` tries the trial in a process that
+already runs another package, as the next launch's `choose_launch` would. It refuses, and
+writes nothing, when the state is corrupt, when its trial is not `sequence`
+(`ApplyError::NotOnTrial`), when the trial was launched `MAX_TRIAL_LAUNCHES` times
+(`Exhausted`) and when `sequence` is not above `embedded_sequence` (`NotAboveEmbedded`).
+Otherwise it raises `launches` by one and writes it to storage first (a failure is
+`NotCounted`, and nothing runs), then opens the package with the launch check
+(`Store::package_for_launch`). A package that fails the check after the count is `Invalid`
+and stays counted, as a launch that died would; the next launch's choice drops it. On
+success the package is the one this store runs, kept by every collection until the store
+closes, and is judged like a launched trial.
+
 ### Judging a trial
 
 `TrialMonitor` is a state machine fed the trial session's signals with `at`, the monotonic
@@ -602,9 +616,9 @@ A crash during any of these writes leaves the old state or the new one, like an 
 
 - Call `choose_launch` before loading a bundle, run what it returns and report every
   event.
-- Run a `TrialMonitor` only for `Launch::Trial`, feed it the session's signals and one
-  timer at `next_deadline()`, and record its first verdict other than `Pending` with the
-  matching transition; the commit on a clean quit runs in the quit callback.
+- Run a `TrialMonitor` only for `Launch::Trial` or a trial `apply_trial` opened, feed it
+  the session's signals and one timer at `next_deadline()`, and record its first verdict
+  other than `Pending` with the matching transition; the commit on a clean quit runs in the quit callback.
 - Never install while a trial runs. `install` also refuses while the trial has a launch
   counted, which is the case for the whole run of a trial.
 
@@ -697,11 +711,14 @@ What the user sees:
   closing, or the window refuses the new session (reported as a refused session after the
   `running package 4` line), the notice is shown as without updates. A trial rejected for
   no first commit has not stopped: when nothing replaces it, it runs on.
-- **At most one replacement per process.** Only the trial is judged, once. If the
-  replacement also stops, its window shows the stop notice, and nothing replaces it; its
-  stop is an ordinary app's and records nothing. A committed trial that stops later shows
-  the notice too, as does a launch of `current`, `previous` or the embedded package: none
-  of them is judged.
+- **At most one applied update and one fallback per process.** Only one trial is judged
+  per process, once: the one launched, or the one applied
+  ([Applying the pending package now](#applying-the-pending-package-now)); a trial launch
+  cannot apply. If the fallback also stops, its window shows the stop notice, and nothing
+  replaces it; its stop is an ordinary app's and records nothing, and it cannot apply. A
+  committed trial that stops later shows the notice too, as does a launch of `current`,
+  `previous` or the embedded package that applies nothing: none of them is judged. So a
+  window changes session at most twice, and never in a loop.
 - **The exit status is that of the session the window shows**, as without updates: a
   replacement that runs and quits cleanly exits 0, one that stops exits 1, and a trial that
   stops with nothing to replace it still exits 1. The rejection is in the `[update]` lines
@@ -758,10 +775,64 @@ unavailable, so the embedded package runs: …`.
 
 Neither the main thread nor the JS thread waits for the check, and neither does quitting.
 The thread hands the store back before it reports, and the launch holds it until the
-process exits, as without a source. Its handle is dropped when it starts: nothing joins
+process exits, as without a source, unless an apply takes it from there
+([Applying the pending package now](#applying-the-pending-package-now)). Its handle is dropped when it starts: nothing joins
 it. At exit the store is released if the check has handed it back; otherwise, a stalled
 HTTPS request included, the process exits at once with the install unfinished, which the store's crash safety covers (a leftover
 staging directory is removed when the store next opens).
+
+### Applying the pending package now
+
+A launch that is not a trial and holds the store lets its first session ask to try the
+pending package now, through `Updates.applyPending()` ([host-apis.md](host-apis.md#updates);
+`__tansy.applyUpdate()` in [host.md](host.md#update-status-host-interface-4)). The engine
+refuses without asking the runner when the session's newest status has no `pending`, runs a
+trial or still says `checking`, and under a runner without update settings or `tansy dev`,
+whose sessions have nowhere to send it. The runner refuses a second request in the process,
+and one that comes as the app quits. Each refusal is `false` to JS, which the facade throws
+as `unavailable`, and changes nothing.
+
+The store has one owner at a time. The launch holds it, or the check of the update source
+does until it hands it back; the check posts its result to the status only after that, so
+a status that no longer says `checking` means the store is back. A taken request moves it
+to a thread started for it, `tansy-apply`, and from then on that thread owns it until the
+process exits. The JS thread only starts that thread: it never waits for the store, the
+disk, the check or the window, and neither does the main thread. If the thread cannot
+start, that is reported (`package 5 is not applied now: no thread could apply it: …`), the
+store stays where it was and the request is `false`. A store the check has not handed back
+is never waited for (`… the update source's check still holds the store`).
+
+The thread, in order:
+
+1. Calls `Store::apply_trial` with the embedded sequence: the state is re-read, the launch
+   is counted on storage, then the package gets the launch check. A refusal is reported,
+   `[update] package 5 is not applied now: <reason>`, and the session that asked goes on,
+   with its status unchanged; no notice is shown and nothing replaces it. A package that
+   fails its check stays counted, as a launch that died would, and the next launch drops it.
+   A bundle that is not UTF-8 is reported the same way and rejected, as at a launch.
+2. Asks for the package's session (session 2) through the same replacement the judge's
+   fallback and `tansy dev` use, and once the window has taken the request reports
+   `[update] trying package 5`; a window that is closing takes none, and nothing is
+   reported. The window keeps the first session's last frame, inert, until the new
+   session's first commit.
+3. Judges it with a `TrialMonitor` exactly as a launched trial, on the same thread: the
+   same signals, the same `SETTLE` and `STARTUP_DEADLINE`, counted from the moment the apply
+   began (the time since the launch, less the time at the apply), and the same verdicts
+   recorded the same way. Its stop notice is held from its start until the verdict, as a
+   launched trial's is.
+
+| Verdict                               | State                                         | The window                                    |
+| ------------------------------------- | --------------------------------------------- | --------------------------------------------- |
+| Commit                                | `previous` = the old `current`, `current` = 5 | runs on                                       |
+| Reject (a stop, or no first commit)   | the trial ends, never installed again         | replaced by `current`, `previous` or embedded |
+| Inconclusive (a clean quit before it) | `launches` − 1: the apply does not count      | quits                                         |
+
+The fallback follows "Replacing a rejected trial in the window" exactly: what the store
+would launch next, never the trial, each candidate re-checked, the same reports and the same
+notice rules. Quitting during the applied trial is a quit during a trial: a clean quit sends
+the judge its quit and waits only for that verdict's write, and a failed exit or a death
+records nothing, so the launch stays counted. The exit status is that of the session the
+window shows last: the applied trial's, or its fallback's.
 
 ### What the app is told
 
@@ -778,8 +849,11 @@ Each session's JS reads its update status through the `Updates` API
 The check thread changes `check` to `installed` (and `pending` to the installed sequence),
 `nothing_newer` or `failed` (a refused source, or a thread that could not start) before it
 reports its line; the judge sets `trial` to `false` once it has a verdict, before it reports
-or replaces anything. A session replacing a rejected trial starts with the status of what
-it runs, with `trial: false`, `pending: null` and `check: "none"`. Nothing waits for JS to
+or replaces anything. An applied trial's session starts with `running: { kind: "stored",
+sequence, trial: true }`, `pending: null` and the launch's `check`. A session replacing a
+rejected trial starts with the status of what it runs, with `trial: false`, `pending: null`
+and the trial session's `check` (`"none"` after a trial launch). The first session's status
+does not change when an apply is refused. Nothing waits for JS to
 take a status. A status with a sequence above 2^53 − 1, which `tansy build` never writes, is
 not given to JS (reported as `the app is not told its update status: …`): a session then
 keeps the status it has, or starts with that of a runner without update settings.
@@ -787,7 +861,7 @@ keeps the status it has, or starts with that of a runner without update settings
 Everything a launch does is reported on standard error, one `[update]` line each: what runs
 (`running package 5`, `trying package 6`, `running the embedded package 1`), every
 `LaunchEvent`, an unavailable store, an unreadable package, every verdict, each replacement
-of a rejected trial and the check of
+of a rejected trial, each apply that is refused, and the check of
 the update source. An observer
 sees them as `Observation::Update`. `tansy dev` never sees one, so its line protocol is
 unchanged.

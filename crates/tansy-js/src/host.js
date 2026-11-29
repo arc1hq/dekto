@@ -141,6 +141,7 @@
         throw new TypeErrorType("listenUpdates requires a function");
       updatesHandler = listener;
     },
+    applyUpdate: session.applyUpdate,
     listen(handlers) {
       const event = handlers.event,
         fatal = handlers.fatal;
