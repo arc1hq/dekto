@@ -1,0 +1,66 @@
+//! Signed update packages: the manifest format, its limits and path rules, Ed25519
+//! signature checking and sha256 verification of every listed file.
+//!
+//! Everything read from a package is untrusted (AGENTS.md invariant 6): every failure is
+//! a typed error, never a panic or a hang, and nothing in the manifest is acted on before
+//! its signature verifies. Which app, key and versions a package must match comes only
+//! from [`Trust`], which the native launch settings build; a bundle cannot supply it.
+//!
+//! No UI, no JS engine, no network. Filesystem reads have no deadline, so call this on a
+//! background thread. `docs/ota.md` describes the package format and verification order.
+
+mod codec;
+mod json;
+mod manifest;
+mod package;
+mod path;
+mod reader;
+mod trust;
+
+pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
+pub use package::{OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage};
+pub use path::{PackagePath, PathError, validate_relative_path};
+pub use reader::{ContentError, VerifyingReader};
+pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
+
+/// The only manifest format this crate reads; any other value rejects.
+pub const MANIFEST_FORMAT: u64 = 1;
+
+/// Largest `manifest.json` accepted, checked while reading even when metadata is stale.
+pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+/// Most entries the manifest's `files` array may list (the bundle is not counted).
+///
+/// [`MAX_MANIFEST_BYTES`] leaves room for this many entries of ordinary path length, so the
+/// file count, not the manifest size, is what bounds a package with many small assets.
+pub const MAX_FILES: usize = 4096;
+
+/// Largest bundle accepted; equals `tansy_runner::MAX_BUNDLE_BYTES`, so a verified bundle
+/// is never one the runner refuses to read.
+pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Largest asset accepted; equals `tansy_assets::MAX_ENCODED_BYTES`, so a verified image is
+/// never one the image loader refuses for its size.
+pub const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Largest sum of the bundle's and every asset's declared bytes, checked from the manifest
+/// before any file is opened.
+pub const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The signed manifest's file name inside a package directory.
+pub const MANIFEST_FILE: &str = "manifest.json";
+
+/// The manifest signature's file name inside a package directory.
+pub const SIGNATURE_FILE: &str = "manifest.sig";
+
+/// The bundle's only accepted path inside a package directory.
+pub const BUNDLE_PATH: &str = "bundle.js";
+
+/// The directory every listed file other than the bundle lives under.
+pub const ASSETS_DIR: &str = "assets";
+
+#[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
+mod tests;

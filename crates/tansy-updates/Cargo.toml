@@ -1,0 +1,23 @@
+[package]
+name = "tansy-updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+# Pins MAX_ASSET_BYTES to the image loader's own cap.
+tansy-assets = { path = "../tansy-assets" }

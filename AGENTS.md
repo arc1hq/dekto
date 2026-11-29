@@ -41,6 +41,7 @@ crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
 crates/tansy-runner   the binary that wires the crates together
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
+crates/tansy-updates  signed update packages: manifest, path rules, signature and file checks
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
@@ -48,6 +49,7 @@ examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
+docs/ota.md           update package format, limits and verification order
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs

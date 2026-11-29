@@ -21,6 +21,11 @@ unicode-segmentation = "=1.13.3"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
 proptest = "=1.12.0"
+# Update packages are Ed25519-signed; tansy-updates verifies with `verify_strict` (it rejects
+# small-order keys and R, and non-canonical S). Default features off: verify needs no tables.
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+# Update file hashes; the exact sha2 GPUI and ed25519-dalek already lock.
+sha2 = "=0.10.9"
 # Dev-only: tansy-gpui's memory test counts live heap bytes through this global allocator,
 # which declares the allocator without unsafe code (the workspace denies unsafe_code).
 stats_alloc = "=0.1.10"
