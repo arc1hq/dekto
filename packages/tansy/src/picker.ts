@@ -165,6 +165,9 @@ function parseItems(children: ReactNode): ParsedItems {
   return visited;
 }
 
+// NSColor.labelColor under aqua: black at 216/255.
+const LABEL_LIGHT = "#000000d8";
+
 const styles = StyleSheet.create({
   trigger: {
     flexDirection: "row",
@@ -185,6 +188,20 @@ const styles = StyleSheet.create({
   // trigger is. The 1 pt border keeps its width for the focus ring and is clear
   // otherwise, and the shader blends the border over the face, so the face fills it.
   darkTrigger: { backgroundColor: AppKitColor.CONTROL_FILL_DARK },
+  // NSPopUpButton keeps its value at the left and right-aligns its chevrons, whose ink
+  // ends 10 pt from the face's right edge at every width (look-6's probe). The content
+  // fills the trigger and spreads the two apart, at least 8 pt. The chevron View is its
+  // ink box, so the 1 pt border, the 8 pt padding and a 1 pt margin end it 10 pt from
+  // the edge; the margin is on the chevron so an app's padding still replaces the
+  // trigger's.
+  content: {
+    flexDirection: "row",
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  chevron: { marginRight: 1 },
   // NSColor.controlAccentColor is the same in both appearances.
   focus: { borderColor: AppKitColor.ACCENT },
   // A disabled NSPopUpButton (look-4's headless probe): the same face as a disabled push
@@ -199,10 +216,12 @@ const styles = StyleSheet.create({
   },
   fadedContent: { opacity: 67 / 255 },
   darkFadedContent: { opacity: AppKitOpacity.DISABLED },
-  // The Light face keeps the black that was the Text default before v51. Dark takes
-  // NSColor.labelColor (white at 216/255: 223 on the 47 face, AppKit's ink) as an
-  // explicit colour, so the face, text and chevron flip in one batch.
-  value: { color: "#000000" },
+  // NSColor.labelColor (look-6's headless probe: black at 216/255 under aqua, white at
+  // 216/255 under darkAqua): 36 on the 235 Light face and 223 on the 47 Dark one,
+  // AppKit's inks. Explicit colours, so the face, text and chevron flip in one batch. A
+  // disabled Light trigger keeps opaque black, which its 67/255 fade lands on 181.
+  value: { color: LABEL_LIGHT },
+  disabledValue: { color: "#000000" },
   darkValue: { color: AppKitColor.LABEL_DARK },
   // NSColor.secondaryLabelColor: black at 127/255 is #808080 on white; white at
   // 140/255 in Dark.
@@ -212,6 +231,10 @@ const styles = StyleSheet.create({
 
 // NSPopUpButton's up-and-down pair in the value's ink.
 const LIGHT_CHEVRON = {
+  direction: "up_down",
+  color: [0, 0, 0, 216],
+} as const satisfies Chevron;
+const DISABLED_LIGHT_CHEVRON = {
   direction: "up_down",
   color: [0, 0, 0, 255],
 } as const satisfies Chevron;
@@ -352,7 +375,7 @@ export function Picker(props: PickerProps): ReactNode {
         {
           accessibilityElementsHidden: true,
           style: [
-            { flexDirection: "row", alignItems: "center", gap: 8 },
+            styles.content,
             !enabled && (dark ? styles.darkFadedContent : styles.fadedContent),
           ],
         },
@@ -360,7 +383,11 @@ export function Picker(props: PickerProps): ReactNode {
           Text,
           {
             style: [
-              dark ? styles.darkValue : styles.value,
+              dark
+                ? styles.darkValue
+                : enabled
+                  ? styles.value
+                  : styles.disabledValue,
               props.itemStyle,
               selected < 0 &&
                 (dark ? styles.darkPlaceholder : styles.placeholder),
@@ -369,11 +396,14 @@ export function Picker(props: PickerProps): ReactNode {
           text,
         ),
         createElement("View", {
+          style: styles.chevron,
           chevron:
             appInk === undefined
               ? dark
                 ? DARK_CHEVRON
-                : LIGHT_CHEVRON
+                : enabled
+                  ? LIGHT_CHEVRON
+                  : DISABLED_LIGHT_CHEVRON
               : { direction: "up_down", color: appInk },
         }),
       ),

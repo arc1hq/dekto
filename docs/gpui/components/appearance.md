@@ -192,13 +192,16 @@ pixel for colour and alpha (look-2's method; macOS 26.5, no window on screen). G
 convert 1:1 between the probe and desk-5's on-screen readings within about one level;
 desk-5's chromatic values went to sRGB through each capture's ICC profile.
 
-| Control (enabled)       | AppKit, probed                                         | Tansy                                             | On screen (desk-5)       |
-| ----------------------- | ------------------------------------------------------ | ------------------------------------------------- | ------------------------ |
-| Picker trigger face     | black / white at 20/255, no stroke, 24 pt tall         | `CONTROL_FILL_LIGHT` / `_DARK`, clear 1 pt border | 236 / 47, 26 pt AX frame |
-| SegmentedControl track  | black / white at 20/255, 24 pt tall                    | the same; no track padding                        | 236 / 47                 |
-| Its separator           | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track          | 213 / 67                 |
-| Off Switch track        | black / white at 25/255                                | the same                                          | 227–229 / 52             |
-| On Switch thumb (Light) | no grey ring; the blue darkens towards the thumb       | white, clear 1 pt border                          | no ring                  |
+| Control (enabled)        | AppKit, probed                                         | Tansy                                             | AppKit on screen (desk-5, desk-6) |
+| ------------------------ | ------------------------------------------------------ | ------------------------------------------------- | --------------------------------- |
+| Picker trigger face      | black / white at 20/255, no stroke, 24 pt tall         | `CONTROL_FILL_LIGHT` / `_DARK`, clear 1 pt border | 236 / 47, 26 pt AX frame          |
+| SegmentedControl track   | black / white at 20/255, 24 pt tall                    | the same; no track padding                        | 236 / 47                          |
+| Its separator            | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track          | 213 / 67                          |
+| Off Switch track         | black / white at 25/255                                | the same                                          | 227–229 / 52                      |
+| Off Switch thumb (Light) | a soft shadow: 221 beside the thumb on a 230 track     | white, 1 pt edge of black at 39/255: 216          | 216–218 at the sides              |
+| On Switch thumb (Light)  | no grey ring; the blue darkens towards the thumb       | white, clear 1 pt border                          | no ring                           |
+| Picker value, chevrons   | `labelColor`: black / white at 216/255                 | the same                                          | 36 / 223                          |
+| Picker chevron position  | ink ends 10 pt from the right edge at any width        | the same (desk-6: 23.5 pt before)                 | 10 pt                             |
 
 - **Height.** NSPopUpButton and NSSegmentedControl are both 24 pt at `sizeToFit`, filled
   edge to edge; their accessibility frames add 1 pt on each side, the 26 pt desk-5 read
@@ -208,14 +211,23 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
 - **Composites.** 20/255 lands on 235 on white and 47.6 on the 30 window, 25/255 on 230
   and 52, and a separator on 212 and 67.9. desk-5's Light switch track read 223 to 225
   inside the thumb's shadow and 227 to 229 away from it, over a 249 to 254 window.
-- **Kept from Tansy's design:** black value ink on the Light Picker (AppKit: `labelColor`,
-  36 on its face), 14 pt segment labels (AppKit 13 pt), the nominal accent for selected
-  fills, a round 20 pt thumb on a 40 pt track (NSSwitch is 54 × 24), and no drop shadow
-  under the thumb ([button](button.md#disabled-faces)).
+- **look-6.** `NSColor.labelColor` resolves under aqua to black at exactly 216/255
+  (darkAqua: white at 216/255), so the enabled Light Picker value and chevrons take it:
+  36 on the 235 face, AppKit's ink (desk-6: Tansy's black read 0). The chevrons end
+  10 pt from the face's right edge, where NSPopUpButton ends them at every width; the
+  trigger's 100 pt minimum stays, because without it a "Medium" trigger is 86.5 pt
+  (AppKit 97: it has no minimum, but spaces its value and chevrons 19 to 20 pt apart and
+  starts its value 12 to 13 pt in, Tansy 8 and 9) ([picker](picker.md#appearance)). The
+  enabled off Light thumb's edge is black at 39/255, 216, 14 below its 230 track
+  ([button](button.md#disabled-faces)).
+- **Kept from Tansy's design:** 14 pt segment labels (AppKit 13 pt), the Picker's 100 pt
+  minimum width, its 8 pt value-to-chevron gap and 9 pt value inset, the nominal accent
+  for selected fills, a round 20 pt thumb on a 40 pt track (NSSwitch is 54 × 24), and no
+  drop shadow under the thumb ([button](button.md#disabled-faces)).
 - **Shared with the disabled looks.** The track and separators are the same enabled and
   disabled, as look-4's probe read them, so the disabled SegmentedControl draws the new
-  track too; its segment styles are unchanged. A disabled Picker's face, a disabled off
-  Switch track and every off thumb are unchanged.
+  track too; its segment styles are unchanged. A disabled Picker's face and black ink, a
+  disabled off Switch track and the disabled off thumb's 229 edge are unchanged.
 
 ## Disabled controls
 

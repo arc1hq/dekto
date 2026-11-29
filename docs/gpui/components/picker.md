@@ -95,16 +95,19 @@ The trigger reads `useColorScheme()` once (`null` counts as Light). A live flip 
 the face, text and chevron in one batch; a flip to the same appearance sends nothing.
 The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in both
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
-wide, value and chevron 8 pt apart.
+wide. The content View fills the trigger (`flexGrow: 1`, `justifyContent:
+"space-between"`), so the value starts at the left and the chevrons end at the right, at
+least 8 pt apart; the chevron View's 1 pt right margin ends its ink box 10 pt from the
+face's right edge.
 
 | Part         | Light                                     | Dark                                               |
 | ------------ | ----------------------------------------- | -------------------------------------------------- |
 | Face         | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
 | Border       | clear                                     | clear                                              |
 | Focus border | `#007aff`                                 | `#007aff` (`controlAccentColor`)                   |
-| Value text   | `#000000`                                 | white at 216/255 (`labelColor`)                    |
+| Value text   | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
 | Placeholder  | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron      | black, opaque                             | white at 216/255                                   |
+| Chevron      | black at 216/255                          | white at 216/255                                   |
 | Disabled     | see below                                 | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
@@ -123,10 +126,29 @@ and white at 25/255 in Dark) and the face fills it; it keeps its width for the f
 border, so focusing moves nothing. The trigger is 24 pt tall, as NSPopUpButton is at
 `sizeToFit` (look-5's probe; its accessibility frame adds 1 pt on each side, the 26 pt
 desk-5 read). Light's `#808080` placeholder is `secondaryLabelColor` composited on white.
-The Light value keeps black ink; NSPopUpButton's is `labelColor` (36 on its face),
-recorded but not adopted. App colours win while enabled: `style` merges over the face, and `itemStyle`
+The value and chevrons take `labelColor` in both appearances (look-6): look-6's headless
+probe resolves it under aqua to black at exactly 216/255, 36 on the 235 face, where
+desk-6 read NSPopUpButton's ink at 36 and Tansy's opaque black at 0. App colours win while enabled: `style` merges over the face, and `itemStyle`
 styles both the trigger's value and the item titles, its colour also drawing the chevron,
 so a Picker on an app's own surface reads in either appearance.
+
+**Chevron position (look-6).** NSPopUpButton right-aligns its chevrons: look-6's headless
+probe, at `sizeToFit` for "A", "Medium" and "A much longer title" (57, 97 and 163 pt
+wide), ends their ink 10 pt from the face's right edge every time. Tansy's ended 23.5 pt
+from the edge of a 100 pt "Medium" trigger (desk-6): the trigger's one child, the content
+View, was content sized, so the trigger's `space-between` had nothing to spread and the
+minimum width left its slack after the chevrons. The content View now grows and spreads
+the value and chevrons apart, and the chevron View's 1 pt margin (on the chevron, so an
+app `style` padding still replaces the trigger's) ends them 10 pt from the edge at any
+width. The tansy-gpui test `picker_layout` lays out both trees.
+
+**Width.** NSPopUpButton has no minimum width: every probed width is the title's plus
+48.3 to 48.7 pt. Tansy keeps its 100 pt minimum, because its content alone is narrower
+than AppKit's: its value starts 9 pt in and sits at least 8 pt from the chevrons, where
+AppKit's ink starts 12 to 13 pt in and sits 19 to 20 pt from them, so a "Medium" trigger
+without the minimum is 86.5 pt against AppKit's 97 (desk-6's on-screen value box is 52 pt:
+2 + 16 + 52 + 8 + 7.5 + 1) (its 13 pt title is also narrower than
+Tansy's 14 pt one). Dropping the minimum alone would move it further from AppKit.
 
 **Disabled (look-4).** The trigger keeps full opacity and draws a disabled NSPopUpButton's
 face. look-4's headless probe (`cacheDisplay` over black and over white, solved for
@@ -136,17 +158,16 @@ Button's `AppKitColor.DISABLED_FACE` (grey 135 at 21/255: 245.1 on white, 38.65 
 30 window; desk-2 read 245 and 38 on screen, where the faded trigger read 255 with a 238
 border, and 35 with a 41 border) and a transparent border, which the face fills. The face
 replaces an app `style`'s colours while disabled, as Button ignores its `color`. Only the
-content View (value or placeholder, and the chevron) fades: by 67/255 in Light, so the
-opaque black value lands on 181 over the face, the 181 desk-2 read on AppKit's disabled
+content View (value or placeholder, and the chevron) fades: by 67/255 in Light, over an opaque black value and chevrons (the enabled ones are
+`labelColor`), so the value lands on 181 over the face, the 181 desk-2 read on AppKit's disabled
 title and Tansy's faded one alike; by the shared 0.2917 in Dark, where `labelColor` at
 that opacity is `disabledControlTextColor`, 92 over the face (AppKit 92; the faded
 trigger read 89). The face is the same in both appearances, so a flip of a disabled
 Picker patches only the content's opacity and inks. No node or prop is added. `highlightColor` sets the open list's
 highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
 reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
-checked on screen: the enabled Light face and the clear border beside an NSPopUpButton
-(look-5 has no desktop), the Dark text and chevron (223), and the disabled rows and
-placeholder in Dark.
+checked on screen: the Light `labelColor` value and chevrons and their new position
+(look-6 has no desktop), and the disabled rows and placeholder in Dark.
 
 ## Invariants
 

@@ -51,7 +51,9 @@
             "view": {
               "style": {
                 "direction": "row",
+                "grow": 1,
                 "align": "center",
+                "justify": "space_between",
                 "gap": 8
               },
               "accessibility": {
@@ -66,7 +68,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 216]
               }
             }
           }
@@ -93,9 +95,12 @@
           "id": 65540,
           "kind": {
             "view": {
+              "style": {
+                "margin": [0, 1, 0, 0]
+              },
               "chevron": {
                 "direction": "up_down",
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 216]
               }
             }
           }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { type Creation, created } from "./batch-styles.test-helper.js";
-import { over, type Rgba } from "./contrast.test-helper.js";
+import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { PickerProps } from "./picker.js";
 import type { Batch, Event, Modifiers, Props } from "./protocol.js";
@@ -387,7 +387,7 @@ test("the trigger draws NSPopUpButton's native up-and-down chevrons, not a glyph
     (node) => node.props.chevron !== undefined,
   );
   expect(marks.map((node) => node.props.chevron)).toEqual([
-    { direction: "up_down", color: [0, 0, 0, 255] },
+    { direction: "up_down", color: [0, 0, 0, 216] },
   ]);
   // The mark is a childless View with no accessibility declaration of its own.
   expect(marks[0]?.props.accessibility).toBeUndefined();
@@ -1171,13 +1171,13 @@ function pickerLook(runtime: ReturnType<typeof realm>) {
 }
 
 // NSPopUpButton's face measured offscreen (look-5): black (aqua) or white (darkAqua) at
-// 20/255 with no stroke, so the border is clear; black ink in Light and labelColor ink
-// (white at 216) in Dark for text and chevrons.
+// 20/255 with no stroke, so the border is clear; labelColor ink (black or white at 216,
+// look-6) for text and chevrons.
 const LIGHT_PICKER = {
   face: [0, 0, 0, 20],
   border: [0, 0, 0, 0],
-  value: [0, 0, 0, 255],
-  chevron: { direction: "up_down", color: [0, 0, 0, 255] },
+  value: [0, 0, 0, 216],
+  chevron: { direction: "up_down", color: [0, 0, 0, 216] },
 };
 const DARK_PICKER = {
   face: [255, 255, 255, 20],
@@ -1261,6 +1261,60 @@ test.each([
     });
   },
 );
+
+// NSColor.labelColor resolved under aqua and darkAqua (look-6's headless probe): black or
+// white at 216/255. NSPopUpButton draws its value and chevrons in it: 36 on its 235
+// Light face, where desk-6 read AppKit's at 36 and Tansy's black at 0, and 223 on the
+// 47.6 Dark face, unchanged. A disabled Picker keeps its opaque black at 67/255 (181).
+test.each([
+  ["light", 255, 36],
+  ["dark", 30, 223],
+] as const)(
+  "an enabled %s Picker inks its value and chevrons in labelColor",
+  (scheme, window, level) => {
+    const runtime = realm(script, scheme);
+    runtime.page(spec);
+    expect(runtime.errors).toEqual([]);
+    const look = pickerLook(runtime);
+    const ground = [window, window, window, 255] as const;
+    const face = over(look.face as unknown as Rgba, ground);
+    const ink = over(look.value as unknown as Rgba, face);
+    expect(Math.round(ink[0])).toBe(level);
+    expect(look.chevron?.color).toEqual(look.value);
+    expect(contrast(ink, face)).toBeGreaterThanOrEqual(4.5);
+  },
+);
+
+// NSPopUpButton right-aligns its chevrons, whose ink ends 10 pt from the face's right
+// edge at every width (look-6's probe: 57, 97 and 163 pt at sizeToFit), while the value
+// starts at the left. desk-6 read Tansy's chevrons right after the value, ending 23.5 pt
+// from the edge of a 100 pt trigger: the trigger's one child was content sized, so
+// `space-between` had nothing to spread. The content View fills the trigger and spreads
+// the value and chevrons apart; the 1 pt border, 8 pt padding and the chevron View's
+// 1 pt margin put its ink box (the View's intrinsic size) 10 pt from the edge.
+// tansy-gpui's `picker_layout` test
+// lays this tree out.
+test("the trigger's content fills it, so its chevrons end 10 pt from the face's right edge", () => {
+  const runtime = realm(script, "light");
+  runtime.page(spec);
+  expect(runtime.errors).toEqual([]);
+  const nodes = replayed(runtime.batches);
+  const trigger = nodes.get(triggerOf(runtime).id)?.style;
+  const content = parentOf(runtime.batches, textOf(runtime.batches, "Medium"));
+  const contentStyle = nodes.get(content)?.style;
+  expect(contentStyle?.grow).toBe(1);
+  expect(contentStyle?.justify).toBe("space_between");
+  expect(contentStyle?.gap).toBe(8);
+  const mark = created(runtime.batches).find((node) => node.props.chevron);
+  expect(parentOf(runtime.batches, mark?.id ?? -1)).toBe(content);
+  const margin = nodes.get(mark?.id ?? -1)?.style?.margin ?? [];
+  const [, right, , left] = trigger?.padding ?? [];
+  expect(left).toBe(8);
+  expect((trigger?.border_width ?? 0) + (right ?? 0) + (margin[1] ?? 0)).toBe(
+    10,
+  );
+  expect(trigger?.min_width).toEqual({ points: 100 });
+});
 
 test("a live flip repaints the closed and the open Picker in one batch each, both ways", () => {
   const runtime = realm(script, "light");

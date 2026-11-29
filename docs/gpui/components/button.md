@@ -122,21 +122,22 @@ AppKit's disabled ones:
   drawn as declared.
 - **Kept from Tansy's design:** a selected radio is a ring and dot over the off face, not
   AppKit's filled disc.
-- **Light thumb edge (look-4, look-5):** NSSwitch separates its thumb from the off track
+- **Light thumb edge (look-4, look-5, look-6):** NSSwitch separates its thumb from the off track
   with a soft shadow, enabled and disabled alike: look-4's headless probe solves the
   pixels next to the thumb to black at 9/255 more than the track, and on screen desk-3
   read a 2 pt ring about 12 levels below the track at the sides (226 to 234 beside a
   disabled 240 track) and about 21 at the bottom. Tansy maps no shadow style key, so an
-  off Light thumb, enabled or disabled and whatever its `thumbColor`, takes a 1 pt border
-  of black at 26/255 (`#0000001a`), 229 over its white face; the quad shader draws it
-  over the thumb's own fill, inside its 20 pt box, so the layout does not move. The
-  disabled Light thumb, before white on its 242 track and nearly invisible, now stands
-  off it. The border is not a drop shadow: AppKit's is darker below the thumb. On the
+  off Light thumb, whatever its `thumbColor`, takes a 1 pt border; the quad shader draws
+  it over the thumb's own fill, inside its 20 pt box, so the layout does not move.
+  Disabled, the border is black at 26/255 (`#0000001a`), 229 over the white face: the
+  disabled Light thumb, before white on its 242 track and nearly invisible, stands off
+  it. Enabled, it is black at 39/255 (`#00000027`), 216, 14 levels below look-5's 230
+  track, where desk-6 read AppKit's shadow at 216 to 218 at the sides (13 to 23 below
+  its track) and the 229 edge one level below the track, invisible (look-6). The border is not a drop shadow: AppKit's is darker below the thumb. On the
   blue AppKit draws no grey ring (desk-5: the blue darkens towards the thumb instead,
   which Tansy does not imitate), so an on thumb's border is clear (look-5). Dark and the
-  on state keep the 1 pt width with a transparent colour, so a flip or a toggle patches
-  only the colour. Beside the enabled off track (230) the 229 edge barely shows, where
-  AppKit's shadow reads 216 to 217 at the sides.
+  on state keep the 1 pt width with a transparent colour, so a flip, a toggle or a
+  disable patches only the colour.
 - **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
   layout (`direction: row`, `align: center`, `gap: 8`) whether or not it is disabled, so
   disabling patches its opacity and never remounts the label. It is one more node per

@@ -66,7 +66,8 @@ export interface SwitchProps extends ToggleProps {
   trackColor?: { false?: string; true?: string };
   /**
    * Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. In
-   * Light an off thumb keeps a 1 pt edge of black at 26/255, for AppKit's thumb shadow.
+   * Light an off thumb keeps a 1 pt edge for AppKit's thumb shadow: black at 39/255, or
+   * at 26/255 while disabled.
    */
   thumbColor?: string;
 }
@@ -180,22 +181,25 @@ const styles = StyleSheet.create({
   // NSSwitch separates its thumb from the off track with a soft shadow, enabled and
   // disabled alike (look-4's headless probe adds black at 9/255 next to the thumb; on
   // screen desk-3 read a 2 pt ring about 12 below the track at the sides and 21 at the
-  // bottom). Tansy has no shadow, so an off Light thumb takes a 1 pt border of black at
-  // 26/255, 229 over its white face, which AppKit's ring reads at the sides (226 to 234
-  // beside a disabled 240 track). On the blue AppKit draws no grey ring (desk-5), so an
-  // on thumb's border is clear (look-5). The width stays in Dark and in the on state,
-  // where the thumb already stands off its track, so a flip or a toggle patches only
-  // the colour.
+  // bottom). Tansy has no shadow, so an off Light thumb takes a 1 pt border over its
+  // white face. Enabled, it is black at 39/255, 216, 14 below the 230 track, where
+  // desk-6 read AppKit's shadow at 216 to 218 at the sides (the 229 edge before was one
+  // level below that track, look-6). Disabled, it is black at 26/255, 229, which
+  // AppKit's ring reads at the sides (226 to 234 beside a disabled 240 track). On the
+  // blue AppKit draws no grey ring (desk-5), so an on thumb's border is clear (look-5).
+  // The width stays in Dark and in the on state, where the thumb already stands off its
+  // track, so a flip, a toggle or a disable patches only the colour.
   thumb: {
     width: 20,
     height: 20,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#0000001a",
+    borderColor: "#00000027",
     marginLeft: 0,
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
+  disabledThumb: { borderColor: "#0000001a" },
   darkThumb: { borderColor: "transparent" },
   thumbOn: { marginLeft: 16, borderColor: "transparent" },
 });
@@ -343,6 +347,7 @@ export function Switch(props: SwitchProps): ReactNode {
   const thumb = createElement(View, {
     style: [
       styles.thumb,
+      disabled && styles.disabledThumb,
       dark && styles.darkThumb,
       value && styles.thumbOn,
       {

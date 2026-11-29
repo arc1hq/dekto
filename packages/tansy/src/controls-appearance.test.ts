@@ -604,13 +604,16 @@ test("an enabled Button keeps its accent face and white title", () => {
 });
 
 // NSSwitch separates its thumb from the off track with a soft shadow (look-4's headless
-// probe: black at 9/255 more than the track beside the thumb, enabled and disabled;
-// desk-3 read a ring about 12 below the track on screen). Tansy has no shadow, so an
-// off Light thumb takes a 1 pt border of black at 26/255, 229 over its white face, what
-// AppKit's ring reads at the sides. On the blue AppKit draws no grey ring (desk-5: the
-// blue darkens towards the thumb), so an on thumb's border is clear (look-5). Dark and
-// the on state keep the width with a clear colour, so a flip, a toggle or a disable
-// never patches a layout key.
+// probe: black at 9/255 more than the track beside the thumb, enabled and disabled).
+// Tansy has no shadow, so an off Light thumb takes a 1 pt border over its white face.
+// Disabled, it is black at 26/255, 229, what AppKit's ring reads at the sides beside a
+// disabled track (desk-3). Enabled, on look-5's 230 track, 229 was one level below the
+// track and invisible (desk-6), while AppKit's shadow reads 216 to 218 at the sides
+// (13 to 23 below the track), so the enabled edge is black at 39/255, 216, 14 below the
+// track (look-6). On the blue AppKit draws no grey ring (desk-5: the blue darkens
+// towards the thumb), so an on thumb's border is clear (look-5). Dark and the on state
+// keep the width with a clear colour, so a flip, a toggle or a disable never patches a
+// layout key.
 test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
   const thumbs = (scheme: "light" | "dark", props: Record<string, unknown>) => {
     const runtime = realm(scheme);
@@ -625,11 +628,15 @@ test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
       return { width: style?.border_width, edge: style?.border_color };
     });
   };
-  const LIGHT_EDGE = [0, 0, 0, 26];
+  const LIGHT_EDGE = [0, 0, 0, 39];
+  const DISABLED_LIGHT_EDGE = [0, 0, 0, 26];
   for (const props of [{}, { disabled: true }, { thumbColor: "#123456" }]) {
     // The off thumb first, then the on one.
     expect(thumbs("light", props)).toEqual([
-      { width: 1, edge: LIGHT_EDGE },
+      {
+        width: 1,
+        edge: "disabled" in props ? DISABLED_LIGHT_EDGE : LIGHT_EDGE,
+      },
       { width: 1, edge: CLEAR },
     ]);
     expect(thumbs("dark", props)).toEqual([
@@ -638,7 +645,9 @@ test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
     ]);
   }
   const white = [255, 255, 255, 255] as const;
-  expect(Math.round(over(LIGHT_EDGE as unknown as Rgba, white)[0])).toBe(229);
+  expect(
+    Math.round(over(DISABLED_LIGHT_EDGE as unknown as Rgba, white)[0]),
+  ).toBe(229);
   // A flip changes the edge's colour and keeps its width.
   const runtime = realm("light");
   runtime.panel({ switch: { disabled: true } });
@@ -652,4 +661,59 @@ test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
     expect(styles.get(thumb)?.border_color).toEqual(CLEAR);
   }
   expect(runtime.errors).toEqual([]);
+});
+
+// desk-6: on look-5's 230 track the enabled off thumb's 229 edge sat one level below the
+// track, while AppKit's shadow reads 216 to 218 at the sides, 13 to 23 below it. The
+// enabled edge lands 14 below its track; the disabled one keeps look-4's 229 on its 242
+// track byte for byte. Disabling and enabling patch only the edge's colour.
+test("an enabled off Light thumb's edge stands 14 below its track; the disabled one keeps 229", () => {
+  const offThumb = (props: Record<string, unknown>) => {
+    const runtime = realm("light");
+    runtime.panel({ switch: props });
+    expect(runtime.errors).toEqual([]);
+    const styles = currentStyles(runtime.batches);
+    const tree = childrenOf(runtime.batches);
+    const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
+    const track = tree.get(row)?.[0] ?? -1;
+    return {
+      track: styles.get(track)?.background as unknown as Rgba,
+      edge: styles.get(tree.get(track)?.[0] ?? -1)
+        ?.border_color as unknown as Rgba,
+    };
+  };
+  const white = [255, 255, 255, 255] as const;
+  const drawn = (props: Record<string, unknown>) => {
+    const { track, edge } = offThumb(props);
+    return {
+      track: Math.round(over(track, white)[0]),
+      edge: Math.round(over(edge, white)[0]),
+    };
+  };
+  expect(drawn({})).toEqual({ track: 230, edge: 216 });
+  expect(drawn({ disabled: true })).toEqual({ track: 242, edge: 229 });
+  expect(offThumb({ disabled: true }).edge).toEqual([0, 0, 0, 26]);
+
+  const runtime = realm("light");
+  runtime.panel({ switch: {} });
+  runtime.panel({ switch: { disabled: true } });
+  runtime.panel({ switch: {} });
+  expect(runtime.errors).toEqual([]);
+  const tree = childrenOf(runtime.batches);
+  const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
+  const thumb = tree.get(tree.get(row)?.[0] ?? -1)?.[0] ?? -1;
+  const edges: unknown[] = [];
+  for (const batch of runtime.batches.slice(1))
+    for (const op of batch?.ops ?? [])
+      if (op.op === "patch" && op.id === thumb) {
+        const style = op.props.style;
+        if (style === undefined || style === "keep" || style === "reset")
+          throw new Error("the thumb's style must be set");
+        expect(style.set.border_width).toBe(1);
+        edges.push(style.set.border_color);
+      }
+  expect(edges).toEqual([
+    [0, 0, 0, 26],
+    [0, 0, 0, 39],
+  ]);
 });
