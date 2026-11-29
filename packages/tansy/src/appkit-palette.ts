@@ -66,6 +66,15 @@ export enum AppKitColor {
    * any panel fill.
    */
   POPUP_RIM_DARK = "#575757",
+
+  /**
+   * Grey 135 at 21/255: a disabled push button's and pop-up button's face in both
+   * appearances. Headless probes (look-2, look-4) draw both NSButton and NSPopUpButton
+   * disabled with a face of black at 10/255 under aqua and white at 10/255 under
+   * darkAqua; this one grey composites to 245.1 on white and 38.65 on the 30 Dark window,
+   * where desk-1 and desk-2 read 245 and 38 on screen.
+   */
+  DISABLED_FACE = "#87878715",
 }
 
 /** Internal: opacities that more than one component applies for the same AppKit role. */

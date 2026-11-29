@@ -97,15 +97,15 @@ The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in b
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
 wide, value and chevron 8 pt apart.
 
-| Part         | Light          | Dark                                               |
-| ------------ | -------------- | -------------------------------------------------- |
-| Face         | `#ffffff`      | white at 20/255 (`#ffffff14`): 47 on the 30 window |
-| Border       | `#c6c6c8`      | white at 25/255 (`separatorColor`)                 |
-| Focus border | `#007aff`      | `#007aff` (`controlAccentColor`)                   |
-| Value text   | `#000000`      | white at 216/255 (`labelColor`)                    |
-| Placeholder  | `#808080`      | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron      | black, opaque  | white at 216/255                                   |
-| Disabled     | opacity 0.2917 | opacity 0.2917                                     |
+| Part         | Light         | Dark                                               |
+| ------------ | ------------- | -------------------------------------------------- |
+| Face         | `#ffffff`     | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Border       | `#c6c6c8`     | white at 25/255 (`separatorColor`)                 |
+| Focus border | `#007aff`     | `#007aff` (`controlAccentColor`)                   |
+| Value text   | `#000000`     | white at 216/255 (`labelColor`)                    |
+| Placeholder  | `#808080`     | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron      | black, opaque | white at 216/255                                   |
+| Disabled     | see below     | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
 a child View. Dark is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
@@ -121,9 +121,24 @@ The 1 pt border is Tansy's (AppKit draws no stroke); it keeps the Light geometry
 carries the focus border. Light's `#808080` placeholder is `secondaryLabelColor`
 composited on white. Light keeps Tansy's white bordered face with black ink;
 NSPopUpButton's own Light face is 236 with label ink (36 on it), recorded but not
-adopted. App colours win: `style` merges over the face, and `itemStyle` styles both the
-trigger's value and the item titles, its colour also drawing the chevron, so a Picker on
-an app's own surface reads in either appearance. `highlightColor` sets the open list's
+adopted. App colours win while enabled: `style` merges over the face, and `itemStyle`
+styles both the trigger's value and the item titles, its colour also drawing the chevron,
+so a Picker on an app's own surface reads in either appearance.
+
+**Disabled (look-4).** The trigger keeps full opacity and draws a disabled NSPopUpButton's
+face. look-4's headless probe (`cacheDisplay` over black and over white, solved for
+alpha, macOS 26.5) draws it as black at 10/255 under aqua and white at 10/255 under
+darkAqua with no stroke, the same face as a disabled push button, so the trigger takes
+Button's `AppKitColor.DISABLED_FACE` (grey 135 at 21/255: 245.1 on white, 38.65 on the
+30 window; desk-2 read 245 and 38 on screen, where the faded trigger read 255 with a 238
+border, and 35 with a 41 border) and a transparent border, which the face fills. The face
+replaces an app `style`'s colours while disabled, as Button ignores its `color`. Only the
+content View (value or placeholder, and the chevron) fades: by 67/255 in Light, so the
+opaque black value lands on 181 over the face, the 181 desk-2 read on AppKit's disabled
+title and Tansy's faded one alike; by the shared 0.2917 in Dark, where `labelColor` at
+that opacity is `disabledControlTextColor`, 92 over the face (AppKit 92; the faded
+trigger read 89). The face is the same in both appearances, so a flip of a disabled
+Picker patches only the content's opacity and inks. No node or prop is added. `highlightColor` sets the open list's
 highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
 reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
 checked on screen: the Dark Picker beside an NSPopUpButton (face 47 on 30, text and

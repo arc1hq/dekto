@@ -54,7 +54,7 @@ Light is unchanged by DARK-3.
 | Off Checkbox box, radio circle                        | white, #8c9096 1 pt ring | white at 25/255, no ring (`TOGGLE_OFF_DARK`) |
 | Selected radio circle                                 | white, accent ring       | white at 25/255, accent ring                 |
 | Off Switch track                                      | #c9ccd1                  | white at 25/255 (`TOGGLE_OFF_DARK`)          |
-| Switch thumb                                          | white                    | white at 221/255                             |
+| Switch thumb                                          | white, 1 pt edge         | white at 221/255                             |
 | Checked or mixed box, on track, radio dot, focus ring | #007AFF                  | #007AFF                                      |
 | Check mark and dash                                   | white                    | white                                        |
 
@@ -103,7 +103,7 @@ AppKit's disabled ones:
 | Off box, radio circle, off Switch track            | black at 13/255, no ring | white at 13/255, no ring |
 | Checked or mixed box, on track, radio ring and dot | `#9ec2fc` (158,194,252)  | `#204a81` (32,74,129)    |
 | Check mark and dash                                | white                    | white at 129/255         |
-| Switch thumb                                       | white                    | white at 219/255         |
+| Switch thumb                                       | white, 1 pt edge         | white at 219/255         |
 
 - **Off faces and thumbs** come from look-2's offscreen probe (`cacheDisplay` over black and
   over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
@@ -119,9 +119,18 @@ AppKit's disabled ones:
   its alpha (DARK-3's probe of AppKit's disabled filled states); an app `thumbColor` is
   drawn as declared.
 - **Kept from Tansy's design:** a selected radio is a ring and dot over the off face, not
-  AppKit's filled disc. The Light disabled thumb is white on a 242 track with no shadow:
-  AppKit separates them with a shadow, and Tansy maps no shadow style key, so the Light
-  off thumb stays faint.
+  AppKit's filled disc.
+- **Light thumb edge (look-4):** NSSwitch separates its thumb from the track with a soft
+  shadow, enabled and disabled alike: look-4's headless probe solves the pixels next to
+  the thumb to black at 9/255 more than the track in both states, and on screen desk-3
+  read a 2 pt ring about 12 levels below the track at the sides (226 to 234 beside a
+  disabled 240 track) and about 21 at the bottom. Tansy maps no shadow style key, so a
+  Light thumb, in every state and whatever its `thumbColor`, takes a 1 pt border of black
+  at 26/255 (`#0000001a`), 229 over its white face; the quad shader draws it over the
+  thumb's own fill, inside its 20 pt box, so the layout does not move. The disabled
+  Light thumb, before white on its 242 track and nearly invisible, now stands off it.
+  The border is not a drop shadow: AppKit's is darker below the thumb. Dark keeps the
+  1 pt width with a transparent colour, so a flip patches only the colour.
 - **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
   layout (`direction: row`, `align: center`, `gap: 8`) whether or not it is disabled, so
   disabling patches its opacity and never remounts the label. It is one more node per

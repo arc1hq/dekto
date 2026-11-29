@@ -61,7 +61,8 @@ export interface PickerProps
   highlightColor?: string;
   /**
    * Applied directly to the trigger Pressable, which is also the menu anchor, over the
-   * default face, which follows the window's appearance; its colours win.
+   * default face, which follows the window's appearance; its colours win while enabled.
+   * A disabled Picker draws AppKit's disabled face, whatever this style's colours.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -187,7 +188,18 @@ const styles = StyleSheet.create({
   },
   // NSColor.controlAccentColor is the same in both appearances.
   focus: { borderColor: AppKitColor.ACCENT },
-  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
+  // A disabled NSPopUpButton (look-4's headless probe): the same face as a disabled push
+  // button and no stroke, so the border is transparent and the face fills it. Only the
+  // value and chevron fade: Light's opaque black at 67/255 over that face lands on 181,
+  // as desk-2 read AppKit's disabled title; Dark's labelColor at the shared opacity is
+  // disabledControlTextColor, 92 over the face, as AppKit's.
+  disabled: {
+    backgroundColor: AppKitColor.DISABLED_FACE,
+    borderColor: "transparent",
+    cursor: "default",
+  },
+  fadedContent: { opacity: 67 / 255 },
+  darkFadedContent: { opacity: AppKitOpacity.DISABLED },
   // The Light face keeps the black that was the Text default before v51. Dark takes
   // NSColor.labelColor (white at 216/255: 223 on the 47 face, AppKit's ink) as an
   // explicit colour, so the face, text and chevron flip in one batch.
@@ -340,7 +352,10 @@ export function Picker(props: PickerProps): ReactNode {
         View,
         {
           accessibilityElementsHidden: true,
-          style: { flexDirection: "row", alignItems: "center", gap: 8 },
+          style: [
+            { flexDirection: "row", alignItems: "center", gap: 8 },
+            !enabled && (dark ? styles.darkFadedContent : styles.fadedContent),
+          ],
         },
         createElement(
           Text,

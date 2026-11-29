@@ -414,6 +414,29 @@ function length(
   }
   return { points: numeric(value, component, key, signed) };
 }
+
+/**
+ * Internal: `color` with its RGB scaled by `fraction` and its alpha by `opacity`, as
+ * hex. Throws as `parseColor` does for a colour it cannot read.
+ */
+export function shade(
+  color: string,
+  fraction: number,
+  opacity: number,
+  component: string,
+  key: string,
+): string {
+  const [red, green, blue, alpha] = parseColor(color, component, key);
+  return `#${[
+    red * fraction,
+    green * fraction,
+    blue * fraction,
+    alpha * opacity,
+  ]
+    .map((channel) => Math.round(channel).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
 /** CSS numeric colors only; named colors deliberately require explicit hex. */
 export function parseColor(
   value: unknown,

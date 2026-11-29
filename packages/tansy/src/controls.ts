@@ -14,6 +14,7 @@ import {
   parseColor,
   type StyleInput,
   StyleSheet,
+  shade,
   type ViewStyle,
 } from "./style.js";
 
@@ -63,7 +64,10 @@ export interface SwitchProps extends ToggleProps {
    * A disabled switch draws an app track at 111/255 of its alpha.
    */
   trackColor?: { false?: string; true?: string };
-  /** Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. */
+  /**
+   * Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. In
+   * Light every thumb keeps a 1 pt edge of black at 26/255, for AppKit's thumb shadow.
+   */
   thumbColor?: string;
 }
 
@@ -171,14 +175,24 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
+  // NSSwitch separates its thumb from the track with a soft shadow, enabled and
+  // disabled alike (look-4's headless probe adds black at 9/255 next to the thumb in
+  // both states; on screen desk-3 read a 2 pt ring about 12 below the track at the
+  // sides and 21 at the bottom). Tansy has no shadow, so a Light thumb takes a 1 pt
+  // border of black at 26/255, 229 over its white face, which AppKit's ring reads at
+  // the sides (226 to 234 beside a disabled 240 track). The width stays in Dark, where
+  // the thumb already stands off its track, so a flip patches only the colour.
   thumb: {
     width: 20,
     height: 20,
     borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#0000001a",
     marginLeft: 0,
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
+  darkThumb: { borderColor: "transparent" },
   thumbOn: { marginLeft: 16 },
 });
 
@@ -325,6 +339,7 @@ export function Switch(props: SwitchProps): ReactNode {
   const thumb = createElement(View, {
     style: [
       styles.thumb,
+      dark && styles.darkThumb,
       value && styles.thumbOn,
       {
         backgroundColor:
@@ -763,28 +778,9 @@ const buttonStyles = StyleSheet.create({
   // 21/255 composites to both faces over the window colour, so Button reads no
   // appearance; the title is the unset label ink at the shared disabled opacity, which
   // is that ink.
-  disabled: { backgroundColor: "#87878715", cursor: "default" },
+  disabled: { backgroundColor: AppKitColor.DISABLED_FACE, cursor: "default" },
   disabledTitle: { fontSize: 13, opacity: AppKitOpacity.DISABLED },
 });
-
-/** `color` with its RGB scaled by `fraction` and its alpha by `opacity`, as hex. */
-function shade(
-  color: string,
-  fraction: number,
-  opacity: number,
-  component: string,
-  key: string,
-): string {
-  const [red, green, blue, alpha] = parseColor(color, component, key);
-  return `#${[
-    red * fraction,
-    green * fraction,
-    blue * fraction,
-    alpha * opacity,
-  ]
-    .map((channel) => Math.round(channel).toString(16).padStart(2, "0"))
-    .join("")}`;
-}
 
 /**
  * One Pressable and one Text; native overlays keep interaction live while JS is

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { type Creation, created } from "./batch-styles.test-helper.js";
+import { over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { PickerProps } from "./picker.js";
 import type { Batch, Event, Modifiers, Props } from "./protocol.js";
@@ -340,7 +341,9 @@ test("disabled trigger has no activation or focus and declares disabled", () => 
     disabled: true,
     expanded: false,
   });
-  expect(trigger.props.style?.opacity).toBe(0.2917);
+  // The trigger keeps full opacity: it draws AppKit's disabled face and only its
+  // content fades ("a disabled … Picker draws NSPopUpButton's disabled face").
+  expect(trigger.props.style?.opacity).toBeUndefined();
   runtime.press(trigger.id);
   key(runtime, "down");
   expect(runtime.batches).toHaveLength(1);
@@ -1362,3 +1365,82 @@ test.each(["light", "dark"] as const)(
     expect(runtime.errors).toEqual([]);
   },
 );
+
+/** The node that appends `child`, after replaying `batches`. */
+function parentOf(batches: (Batch | undefined)[], child: number): number {
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if ((op.op === "append" || op.op === "insert") && op.child === child)
+        return op.parent;
+  throw new Error(`no parent of ${child}`);
+}
+
+// A disabled NSPopUpButton (look-4's headless probe): the disabled push button's face,
+// black (aqua) or white (darkAqua) at 10/255 with no stroke, 245 on white and 38.8 on
+// the 30 Dark window (desk-2 read 245 and 38 on screen), and its title over that face
+// at 181 in Light and 92 in Dark (desk-2). The face replaces an app's colours while
+// disabled; only the value and chevrons fade, in one content View.
+test.each([
+  ["light", 255, 245.1, 67 / 255, [0, 0, 0, 255], 181],
+  ["dark", 30, 38.65, 0.2917, [255, 255, 255, 216], 92],
+] as const)(
+  "a disabled %s Picker draws NSPopUpButton's disabled face and fades only its content",
+  (scheme, window, face, opacity, ink, title) => {
+    for (const style of [
+      undefined,
+      { backgroundColor: "#fafafa", borderColor: "#123456" },
+    ]) {
+      const runtime = realm(script, scheme);
+      runtime.page({
+        ...spec,
+        enabled: false,
+        ...(style === undefined ? {} : { style }),
+      });
+      expect(runtime.errors).toEqual([]);
+      const nodes = replayed(runtime.batches);
+      const trigger = nodes.get(triggerOf(runtime).id)?.style;
+      expect(trigger?.background).toEqual([135, 135, 135, 21]);
+      expect(trigger?.border_color).toEqual([0, 0, 0, 0]);
+      expect(trigger?.opacity).toBeUndefined();
+      const value = textOf(runtime.batches, "Medium");
+      const content = parentOf(runtime.batches, value);
+      expect(nodes.get(content)?.style?.opacity).toBe(opacity);
+      expect(nodes.get(value)?.style?.color).toEqual(ink);
+      const ground = [window, window, window, 255] as const;
+      const drawnFace = over(trigger?.background as unknown as Rgba, ground);
+      expect(drawnFace[0]).toBeCloseTo(face, 1);
+      // The value, and the chevron that takes the same ink, over the face.
+      expect(Math.round(over(ink, drawnFace, opacity)[0])).toBe(title);
+      expect(pickerLook(runtime).chevron).toEqual({
+        direction: "up_down",
+        color: ink,
+      });
+    }
+  },
+);
+
+test("disabling a Picker and flipping it patch the trigger in place", () => {
+  const runtime = realm(script, "light");
+  runtime.page(spec);
+  runtime.page({ ...spec, enabled: false });
+  runtime.flip("dark");
+  runtime.page(spec);
+  expect(runtime.batches).toHaveLength(4);
+  for (const batch of runtime.batches.slice(1))
+    expect(batch?.ops.every((op) => op.op === "patch")).toBe(true);
+  // A disabled face is the same in both appearances, so the flip patched no trigger
+  // style; only the content's opacity and the value and chevron inks.
+  const trigger = triggerOf(runtime).id;
+  expect(
+    runtime.batches[2]?.ops.some(
+      (op) => op.op === "patch" && op.id === trigger,
+    ),
+  ).toBe(false);
+  expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
+  const value = textOf(runtime.batches, "Medium");
+  expect(
+    replayed(runtime.batches).get(parentOf(runtime.batches, value))?.style
+      ?.opacity,
+  ).toBeUndefined();
+  expect(runtime.errors).toEqual([]);
+});

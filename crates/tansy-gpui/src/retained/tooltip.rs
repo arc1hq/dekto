@@ -69,9 +69,13 @@ const DARK_BACKGROUND: Hsla = hsla(0.0, 0.0, 39.0 / 255.0, 1.0);
 /// separator, since the probe shows no measured border.
 const DARK_BORDER_COLOUR: Hsla = hsla(0.0, 0.0, 1.0, 25.0 / 255.0);
 
-/// `toolTipTextColor` under `darkAqua`, white at 216/255, the same ink as the Dark
-/// `labelColor`.
-const DARK_TEXT_COLOUR: Hsla = crate::selection_colors::TextInks::DARK.label;
+/// The ink a real Dark `NSToolTip` draws on screen: desk-4 found its glyph stems flat at
+/// exactly 233 (1,067 pixels at 2x, macOS 26.5), where white at 216/255
+/// (`toolTipTextColor` under `darkAqua`, the Dark `labelColor`) gave Tansy 222 on the 39
+/// fill. Opaque, as the Light ink is: the fill is always opaque, so both composite alike,
+/// and the opaque value lands on 233 without alpha rounding. WCAG contrast 12.3:1 on the
+/// fill.
+const DARK_TEXT_COLOUR: Hsla = hsla(0.0, 0.0, 233.0 / 255.0, 1.0);
 
 /// Which measured colours the tooltip draws in: the window's appearance, recorded on
 /// the appearance lane outside render, layout and paint.

@@ -57,7 +57,7 @@ Replacing or clearing the deadline drops the old task. Headless `advance_clock(m
 
 | Property   | Light                                      | Dark                  |
 | ---------- | ------------------------------------------ | --------------------- |
-| Text ink   | grey 70, opaque                            | white at 216/255      |
+| Text ink   | grey 70, opaque                            | grey 233, opaque      |
 | Background | grey 233                                   | grey 39               |
 | Border     | 1 pt, HSL lightness 0.75 (191)             | 1 pt, white at 25/255 |
 | Font       | 11 pt, default family                      | same                  |
@@ -78,8 +78,14 @@ The Dark values come from an offscreen probe (DARK-1): an `NSVisualEffectView` o
 `.toolTip` material under `darkAqua`, blended within a window over the Dark window colour
 30, draws 39 (the same probe reads the `.popover` material as Popover's 36, and 27 over
 black). The probe draws no border, so the border is `NSColor.separatorColor` in Dark,
-white at 25/255, the package's Dark separator. The ink is `toolTipTextColor` under
-`darkAqua`, white at 216/255, which equals the Dark `labelColor`.
+white at 25/255, the package's Dark separator.
+
+The Dark ink is what a real Dark NSToolTip draws on screen (desk-4, macOS 26.5, 2x): its
+glyph stems are flat at exactly 233, on 1,067 pixels. Tansy draws an opaque grey 233
+(contrast 12.3:1 on the 39 fill). `toolTipTextColor` under `darkAqua` is white at
+216/255, the Dark `labelColor`, which gave Tansy 222 on the fill and an ink mass 0.94
+times AppKit's. As in Light, the opaque value is exact where a white at alpha would
+carry rounding.
 
 The Light ink is what a real NSToolTip draws on screen (desk-3, macOS 26.5, 2x): its
 glyph stems are flat at exactly 70 on the 233 fill, on 682 pixels, so that is the ink

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { created, currentStyles } from "./batch-styles.test-helper.js";
+import { over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -113,11 +114,11 @@ test("StrictMode segments declare labelled radio states, disabled focus and hidd
     true,
     undefined,
   ]);
-  // Only the disabled segment fades, by AppKit's disabled control ink (look-1).
+  // No segment fades as a whole: a disabled one fades only its label (look-4).
   expect(radios.map((node) => node.props.style?.opacity)).toEqual([
     undefined,
     undefined,
-    0.2917,
+    undefined,
   ]);
   expect(
     created(runtime.batches).filter((node) => node.props.accessibility?.hidden),
@@ -605,3 +606,71 @@ function lookOf(
   expect(session.errors).toEqual([]);
   return look(session);
 }
+
+// A disabled NSSegmentedControl keeps its track and separators (look-4's headless
+// probe draws both at the same alpha enabled and disabled) and dims its selected fill,
+// which needs a key window: desk-2's on-screen reading over the track, in sRGB, is
+// (145,184,241) in Light and (43,83,139) in Dark, with the selected label white at
+// 128/255 over it. Unselected labels land where they did before look-4: 172 on the
+// Light track and 99 on the Dark one (AppKit: 175 and 98).
+test.each([
+  ["light", LIGHT_LOOK, [145, 184, 241, 255], [200, 220, 248], 255, 172],
+  ["dark", DARK_LOOK, [43, 83, 139, 255], [149, 169, 197], 30, 99],
+] as const)(
+  "a disabled %s SegmentedControl dims its selected fill and fades only its labels",
+  (scheme, enabled, fill, selectedLabel, window, unselected) => {
+    const runtime = realm(script, scheme);
+    runtime.segments({ ...three, enabled: false });
+    expect(runtime.errors).toEqual([]);
+    const drawn = look(runtime);
+    expect(drawn).toEqual({ ...enabled, fills: [fill, CLEAR, CLEAR] });
+    const current = currentStyles(runtime.batches);
+    const segments = withRole(runtime.batches, "radio");
+    for (const segment of segments) {
+      expect(current.get(segment.id)?.opacity).toBeUndefined();
+      expect(current.get(segment.id)?.cursor).toBe("default");
+    }
+    const texts = created(runtime.batches)
+      .filter((node) => node.props.style?.color !== undefined)
+      .map((node) => current.get(node.id)?.opacity);
+    expect(texts).toEqual([128 / 255, 0.2917, 0.2917]);
+    const label = over(WHITE as unknown as Rgba, fill, 128 / 255);
+    expect(label.slice(0, 3).map(Math.round)).toEqual(selectedLabel);
+    const ground = [window, window, window, 255] as const;
+    const track = over(enabled.track as unknown as Rgba, ground);
+    const ink = enabled.labels[1] as unknown as Rgba;
+    expect(Math.round(over(ink, track, 0.2917)[0])).toBe(unselected);
+  },
+);
+
+test("a disabled selected segment draws an app tint at AppKit's dimmed alpha", () => {
+  for (const scheme of ["light", "dark"] as const) {
+    const colours = lookOf(scheme, {
+      ...three,
+      tintColor: "#ff0000",
+      enabled: false,
+    });
+    expect(colours.fills).toEqual([[255, 0, 0, 111], CLEAR, CLEAR]);
+    // One disabled segment in an enabled control takes the same dimmed fill.
+    const one = lookOf(scheme, {
+      values: [{ label: "A", enabled: false }, "B"],
+      selectedIndex: 0,
+    });
+    expect(one.fills).toEqual([
+      scheme === "dark" ? [43, 83, 139, 255] : [145, 184, 241, 255],
+      CLEAR,
+    ]);
+  }
+});
+
+test("disabling and enabling a SegmentedControl patches it in place", () => {
+  const runtime = realm(script, "dark");
+  runtime.segments(three);
+  runtime.segments({ ...three, enabled: false });
+  runtime.segments(three);
+  expect(runtime.batches).toHaveLength(3);
+  for (const batch of runtime.batches.slice(1))
+    expect(batch?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(look(runtime)).toEqual(DARK_LOOK);
+  expect(runtime.errors).toEqual([]);
+});

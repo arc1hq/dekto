@@ -31,14 +31,16 @@ SegmentedControl (`packages/tansy/src/segmented-control.ts`) takes its inks from
 `controlAccentColor`, `#007AFF`) fills the selected segment and draws the focus ring in
 both.
 
-| Part                                        | Light          | Dark             |
-| ------------------------------------------- | -------------- | ---------------- |
-| Track                                       | `#e5e5ea`      | white at 20/255  |
-| Separator, 1 pt, hidden beside the selected | `#c6c6c8`      | white at 25/255  |
-| Unselected label                            | `#222222`      | white at 216/255 |
-| Selected fill                               | `tintColor`    | same             |
-| Selected label                              | white          | same             |
-| Disabled segment                            | opacity 0.2917 | same             |
+| Part                                        | Light           | Dark             |
+| ------------------------------------------- | --------------- | ---------------- |
+| Track                                       | `#e5e5ea`       | white at 20/255  |
+| Separator, 1 pt, hidden beside the selected | `#c6c6c8`       | white at 25/255  |
+| Unselected label                            | `#222222`       | white at 216/255 |
+| Selected fill                               | `tintColor`     | same             |
+| Selected label                              | white           | same             |
+| Disabled selected fill                      | `#91b8f1`       | `#2b538b`        |
+| Disabled label                              | opacity 0.2917  | same             |
+| Disabled selected label                     | opacity 128/255 | same             |
 
 The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 (`.selectOne`, `.automatic` style, `fillEqually`, three segments, the first selected)
@@ -58,11 +60,19 @@ put on screen.
   the nominal accent in both, as Light already did, so the fill and the focus ring are
   one colour. The selected label is white in both.
 
-Two AppKit states are not followed, in either appearance. A disabled control fades the
-selected fill to 123/255 and the unselected label to 78/255 (81 in Light) and leaves the
-track and separators; Tansy fades a disabled segment by the shared disabled opacity,
-0.2917 ([appearance](appearance.md#disabled-controls)). In a window that is
-not key, AppKit draws the selected segment as label ink at 50/255 with a label-ink label;
+A disabled segment (look-4) keeps full opacity, its separator and the track, as AppKit
+does (look-4's headless probe reads the track and separators at the same alpha enabled
+and disabled), and fades only its label Text. An unselected label fades by the shared
+0.2917 and lands where the faded segment did, 172 on the Light track and 99 on the Dark
+one (AppKit 175 and 98). The selected fill needs a key window, which the probe cannot
+draw (it draws the grey inactive look), so it is desk-2's on-screen reading of AppKit's
+over the track, converted from the capture's display profile to sRGB: (145,184,241) in
+Light and (43,83,139) in Dark (the same transform returns Tansy's on-screen accent as
+exactly (0,122,255)). The selected label is white at 128/255 over it, as desk-2's
+capture solves AppKit's in both appearances ((200,220,249) and (151,169,198)). An app
+`tintColor` draws at 111/255 of its alpha while disabled, as a disabled toggle draws an
+app colour ([appearance](appearance.md#disabled-controls)). In a window that is not
+key, AppKit draws the selected segment as label ink at 50/255 with a label-ink label;
 Tansy draws the key look. Not checked on screen: the Dark control beside a real
 NSSegmentedControl.
 

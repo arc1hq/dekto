@@ -736,14 +736,14 @@ fn the_palette_follows_the_window_appearance_and_light_takes_the_appkit_fill() {
     assert!(ratio >= 4.5, "Light: {ratio}");
     assert!((7.7..7.9).contains(&ratio), "Light: {ratio}");
     // Dark: the `.toolTip` material over the Dark window colour, the Dark separator and
-    // the Dark label ink.
+    // the flat 233 AppKit's Dark glyph stems reach (desk-4), about 12.3:1.
     let dark = Palette::Dark.colors();
     assert_eq!(levels(dark.background), bits([39.0, 39.0, 39.0, 255.0]));
     assert_eq!(levels(dark.border), bits([255.0, 255.0, 255.0, 25.0]));
-    assert_eq!(levels(dark.text), bits([255.0, 255.0, 255.0, 216.0]));
-    assert_eq!(dark.text, crate::selection_colors::TextInks::DARK.label);
+    assert_eq!(levels(dark.text), bits([233.0, 233.0, 233.0, 255.0]));
     let ratio = contrast(dark.text, dark.background);
     assert!(ratio >= 4.5, "Dark: {ratio}");
+    assert!((12.2..12.4).contains(&ratio), "Dark: {ratio}");
 }
 
 /// Records `appearance` on the renderer as the appearance lane would, without the

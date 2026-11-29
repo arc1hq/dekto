@@ -204,15 +204,24 @@ Tansy's disabled text read 147 on white and 131 on a 40 card.
 - **Button** draws AppKit's disabled push button: a grey face and its title in the unset
   label ink at this opacity, so the title is `disabledControlTextColor`
   ([button](button.md#props-and-look)).
-- A **DisclosureGroup header, Picker trigger, SegmentedControl segment, Menu item and
-  Toolbar item** fades its whole row by this opacity. Text with its own opaque ink fades
-  from that ink: Menu's and Picker's Light `#000000` reaches 181, SegmentedControl's
-  `#222222` 190 and a Toolbar label's `#1d1d1f` 189 on white (AppKit's disabled toolbar
-  label: 191). Their faces fade too. desk-2's numbers for the Picker face (AppKit 245
-  Light and 38 Dark against Tansy's faded 255 with a 238 border, and 35 with a 41 border)
-  and the SegmentedControl's selected segment (display-space (153,183,236) Light and
-  (53,82,135) Dark against Tansy's (169,197,236) and (43,69,105)) differ and are
-  recorded, not yet followed.
+- A **Picker trigger** (look-4) keeps full opacity and draws a disabled NSPopUpButton's
+  face, the disabled push button's (`AppKitColor.DISABLED_FACE`, 245 on white and 38.65
+  on the 30 window; desk-2 read AppKit's at 245 and 38), with no border. Only its content
+  View fades: by 67/255 in Light, so the black value lands on 181 as before (AppKit 181),
+  and by this opacity in Dark, 92 (AppKit 92; before 89) ([picker](picker.md)).
+- A **SegmentedControl segment** (look-4) keeps full opacity, its separator and the track
+  (look-4's headless probe draws both unchanged when disabled), and fades only its label
+  Text: an unselected label by this opacity, 172 on the Light track and 99 on the Dark
+  one as before (AppKit 175 and 98), and the selected label, white, by 128/255, as
+  desk-2's capture solves AppKit's in both appearances. A selected disabled segment
+  fills with AppKit's dimmed accent as desk-2 read it over the track, converted to sRGB:
+  `#91b8f1` (145,184,241) in Light and `#2b538b` (43,83,139) in Dark (Tansy's faded
+  accent read (162,198,240) and (34,70,108)); an app `tintColor` draws at 111/255 of its
+  alpha instead.
+- A **DisclosureGroup header, Menu item and Toolbar item** fades its whole row by this
+  opacity. Text with its own opaque ink fades from that ink: Menu's Light `#000000`
+  reaches 181 and a Toolbar label's `#1d1d1f` 189 on white (AppKit's disabled toolbar
+  label: 191). Their faces fade too.
 
 A TextInput with `editable={false}` keeps the label ink, as a non-editable `NSTextField`
 does. A disabled DateCalendar keeps opacity 0.5 over its own measured day inks.

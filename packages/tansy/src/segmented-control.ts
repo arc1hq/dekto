@@ -6,6 +6,7 @@ import { Pressable, type PressableProps, Text, View } from "./renderer.js";
 import {
   type StyleInput,
   StyleSheet,
+  shade,
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
@@ -36,6 +37,7 @@ export interface SegmentedControlProps
   /** Arrow navigation also selects the focused segment; defaults to false. */
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
+  /** Selected fill and focus ring; a disabled selected segment draws it at 111/255 of its alpha. */
   tintColor?: string;
   /** Track colour, in both appearances; defaults to #e5e5ea in Light, white at 20/255 in Dark. */
   backgroundColor?: string;
@@ -44,6 +46,14 @@ export interface SegmentedControlProps
   activeFontStyle?: StyleInput<TextStyle>;
   style?: StyleInput<ViewStyle>;
 }
+
+// AppKit's dimmed selected fill needs a key window, which a headless probe cannot draw,
+// so a disabled selected segment takes desk-2's on-screen reading of it over the track,
+// converted from the capture's display profile to sRGB (the same transform returns
+// Tansy's on-screen accent as exactly #007AFF). An app tintColor draws at 111/255 of its
+// alpha instead, as a disabled toggle draws an app colour.
+const DISABLED_SELECTED = "#91b8f1";
+const DISABLED_SELECTED_DARK = "#2b538b";
 
 // Dark is NSSegmentedControl drawn offscreen under darkAqua (DARK-2): a track of white
 // at 20/255, NSColor.separatorColor over it, and labelColor ink. AppKit fills the
@@ -66,7 +76,14 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  disabled: { opacity: AppKitOpacity.DISABLED, cursor: "default" },
+  // A disabled segment keeps its separator, as NSSegmentedControl does (look-4's
+  // headless probe), and fades only its label: the selected one is white at 128/255
+  // over the dimmed fill in both appearances, as desk-2 read AppKit's; an unselected one
+  // lands on 172 on the Light track and 99 on the Dark one, as before (AppKit: 175 and
+  // 98).
+  disabled: { cursor: "default" },
+  disabledText: { opacity: AppKitOpacity.DISABLED },
+  disabledActiveText: { opacity: 128 / 255 },
   text: { color: "#222222" },
   darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },
@@ -167,7 +184,23 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         focusable: enabled,
         style: [
           styles.segment,
-          { backgroundColor: active ? tint : "transparent" },
+          {
+            backgroundColor: !active
+              ? "transparent"
+              : enabled
+                ? tint
+                : props.tintColor === undefined
+                  ? dark
+                    ? DISABLED_SELECTED_DARK
+                    : DISABLED_SELECTED
+                  : shade(
+                      props.tintColor,
+                      1,
+                      111 / 255,
+                      "SegmentedControl",
+                      "tintColor",
+                    ),
+          },
           !enabled && styles.disabled,
         ],
       };
@@ -193,6 +226,8 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
               props.fontStyle,
               active && styles.activeText,
               active && props.activeFontStyle,
+              !enabled &&
+                (active ? styles.disabledActiveText : styles.disabledText),
             ],
           },
           segment.label,

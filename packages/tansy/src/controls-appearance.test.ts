@@ -581,3 +581,51 @@ test("an enabled Button keeps its accent face and white title", () => {
     font_size: 13,
   });
 });
+
+// NSSwitch separates its thumb from the track with a soft shadow in both states
+// (look-4's headless probe: black at 9/255 more than the track beside the thumb,
+// enabled and disabled; desk-3 read a ring about 12 below the track on screen). Tansy
+// has no shadow, so a Light thumb takes a 1 pt border of black at 26/255, 229 over its
+// white face, what AppKit's ring reads at the sides. Dark keeps the width with a clear
+// colour, so a flip or a disable never patches a layout key.
+test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
+  const thumbs = (scheme: "light" | "dark", props: Record<string, unknown>) => {
+    const runtime = realm(scheme);
+    runtime.panel({ switch: props });
+    expect(runtime.errors).toEqual([]);
+    const styles = currentStyles(runtime.batches);
+    const tree = childrenOf(runtime.batches);
+    const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+    return rows.slice(3, 5).map((row) => {
+      const track = tree.get(row)?.[0] ?? -1;
+      const style = styles.get(tree.get(track)?.[0] ?? -1);
+      return { width: style?.border_width, edge: style?.border_color };
+    });
+  };
+  const LIGHT_EDGE = [0, 0, 0, 26];
+  for (const props of [{}, { disabled: true }, { thumbColor: "#123456" }]) {
+    expect(thumbs("light", props)).toEqual([
+      { width: 1, edge: LIGHT_EDGE },
+      { width: 1, edge: LIGHT_EDGE },
+    ]);
+    expect(thumbs("dark", props)).toEqual([
+      { width: 1, edge: CLEAR },
+      { width: 1, edge: CLEAR },
+    ]);
+  }
+  const white = [255, 255, 255, 255] as const;
+  expect(Math.round(over(LIGHT_EDGE as unknown as Rgba, white)[0])).toBe(229);
+  // A flip changes the edge's colour and keeps its width.
+  const runtime = realm("light");
+  runtime.panel({ switch: { disabled: true } });
+  runtime.flip("dark");
+  const styles = currentStyles(runtime.batches);
+  const tree = childrenOf(runtime.batches);
+  const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+  for (const row of rows.slice(3, 5)) {
+    const thumb = tree.get(tree.get(row)?.[0] ?? -1)?.[0] ?? -1;
+    expect(styles.get(thumb)?.border_width).toBe(1);
+    expect(styles.get(thumb)?.border_color).toEqual(CLEAR);
+  }
+  expect(runtime.errors).toEqual([]);
+});
