@@ -37,13 +37,25 @@ pub enum InstallError {
     /// presence, size or digest). Nothing it holds is installed.
     #[error("the update package is not valid: {0}")]
     Package(#[from] PackageError),
-    /// The package's sequence does not exceed the store's highest; nothing was copied.
-    #[error("update {sequence} is not newer than the highest accepted sequence, {highest}")]
+    /// The package's sequence does not exceed both the store's highest and the embedded
+    /// bundle's sequence; nothing was copied.
+    #[error(
+        "update {sequence} is not newer than both the highest accepted sequence, {highest}, and the embedded bundle's, {embedded}"
+    )]
     Stale {
         /// The package's signed sequence.
         sequence: u64,
         /// The state's `highest`.
         highest: u64,
+        /// The embedded bundle's sequence.
+        embedded: u64,
+    },
+    /// A package on trial has been launched and has no verdict yet: it may be the one
+    /// running, and replacing it would collect its directory underneath it. Nothing was read.
+    #[error("update {sequence} is on trial; install after its verdict")]
+    TrialInProgress {
+        /// The trial's sequence.
+        sequence: u64,
     },
     /// The store could not hold the package, or the state could not be written. A
     /// [`Operation::SyncRoot`] failure comes after `state.json` was replaced.
@@ -64,8 +76,10 @@ pub struct Installed {
 impl Store {
     /// Installs the package in `source` and puts it on trial.
     ///
-    /// In order: verify the source's signature and manifest, refuse a sequence that does not
-    /// exceed `highest`, copy `manifest.json` and `manifest.sig` (the exact bytes that
+    /// In order: refuse while a launched trial has no verdict, verify the source's signature
+    /// and manifest, refuse a sequence that does not exceed both `highest` and
+    /// `embedded_sequence` (the bundle shipped in the runner binary, which a stored package
+    /// must be newer than to ever run), copy `manifest.json` and `manifest.sig` (the exact bytes that
     /// verified) and every listed file into a new staging directory, checking each file's
     /// size and sha256 as it is copied and flushing each file and directory, move the
     /// staging directory to `packages/<sequence>`, then write the state with
@@ -77,17 +91,31 @@ impl Store {
     /// removes what this install created and leaves the state as it was.
     ///
     /// # Errors
-    /// Returns [`InstallError::Stale`], the source's verification failure, or a store failure;
-    /// [`StoreError::StateUnreadable`] when the state is corrupt.
-    pub fn install(&mut self, source: &Path, trust: &Trust) -> Result<Installed, InstallError> {
+    /// Returns [`InstallError::TrialInProgress`], [`InstallError::Stale`], the source's
+    /// verification failure, or a store failure; [`StoreError::StateUnreadable`] when the
+    /// state is corrupt.
+    pub fn install(
+        &mut self,
+        source: &Path,
+        trust: &Trust,
+        embedded_sequence: u64,
+    ) -> Result<Installed, InstallError> {
         let state = self.state().map_err(|_| StoreError::StateUnreadable)?;
+        if let Some(trial) = state.trial
+            && trial.launches > 0
+        {
+            return Err(InstallError::TrialInProgress {
+                sequence: trial.sequence,
+            });
+        }
         let source = PackageDir::open(source)?;
         let signed = source.read_signed(trust)?;
         let sequence = signed.manifest.sequence();
-        if sequence <= state.highest {
+        if sequence <= state.highest.max(embedded_sequence) {
             return Err(InstallError::Stale {
                 sequence,
                 highest: state.highest,
+                embedded: embedded_sequence,
             });
         }
         let staging_name = staging_name();

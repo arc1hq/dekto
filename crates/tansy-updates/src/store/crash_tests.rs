@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::state::Trial;
-use crate::test_support::{TestDirectory, package_with_sequence, trust};
+use crate::test_support::{NOTHING_EMBEDDED, TestDirectory, package_with_sequence, trust};
 
 #[derive(Default)]
 struct Recorder {
@@ -106,7 +106,9 @@ impl Scenario {
         let root = TestDirectory::new();
         let sources: Vec<_> = [6, 7, 8].into_iter().map(package_with_sequence).collect();
         let mut store = Store::open(root.path()).unwrap();
-        store.install(sources[0].path(), &trust()).unwrap();
+        store
+            .install(sources[0].path(), &trust(), NOTHING_EMBEDDED)
+            .unwrap();
         store
             .write_state(State {
                 current: Some(6),
@@ -115,7 +117,9 @@ impl Scenario {
                 highest: 6,
             })
             .unwrap();
-        store.install(sources[1].path(), &trust()).unwrap();
+        store
+            .install(sources[1].path(), &trust(), NOTHING_EMBEDDED)
+            .unwrap();
         let old = store.state().unwrap();
         assert_eq!(
             old,
@@ -155,7 +159,9 @@ fn reference_log() -> Vec<Operation> {
     let scenario = Scenario::new();
     let mut store = Store::open(scenario.root.path()).unwrap();
     record(None);
-    let installed = store.install(scenario.source(), &trust()).unwrap();
+    let installed = store
+        .install(scenario.source(), &trust(), NOTHING_EMBEDDED)
+        .unwrap();
     installed.collected.unwrap();
     recorded()
 }
@@ -221,7 +227,7 @@ fn a_crash_after_any_install_step_leaves_the_old_state_or_the_new_one() {
         let crash_copy = snapshot.path().join("store");
         let mut store = Store::open(scenario.root.path()).unwrap();
         record(Some((at, scenario.root.path(), &crash_copy)));
-        let result = store.install(scenario.source(), &trust());
+        let result = store.install(scenario.source(), &trust(), NOTHING_EMBEDDED);
         let context = format!("crash after change {at} ({operation:?})");
         let state_written = at >= renamed_at;
 
@@ -275,14 +281,15 @@ fn a_crash_after_any_install_step_leaves_the_old_state_or_the_new_one() {
                 .any(|name| name.starts_with(STAGING_PREFIX) || name == STATE_TEMP_FILE),
             "{context}"
         );
-        let retried = reopened.install(scenario.source(), &trust());
+        let retried = reopened.install(scenario.source(), &trust(), NOTHING_EMBEDDED);
         if state_written {
             assert!(
                 matches!(
                     retried,
                     Err(InstallError::Stale {
                         sequence: 8,
-                        highest: 8
+                        highest: 8,
+                        embedded: NOTHING_EMBEDDED,
                     })
                 ),
                 "{context}: {retried:?}"
@@ -356,7 +363,7 @@ fn a_growing_source_file_is_copied_at_most_one_byte_past_its_size() {
         let mut store = Store::open(copy.path()).unwrap();
         record(None);
         assert!(matches!(
-            store.install(scenario.source(), &trust()),
+            store.install(scenario.source(), &trust(), NOTHING_EMBEDDED),
             Err(InstallError::Package(PackageError::Content {
                 file: crate::PackageFile::Bundle,
                 error: crate::ContentError::Longer
@@ -372,7 +379,11 @@ fn a_growing_source_file_is_copied_at_most_one_byte_past_its_size() {
     let snapshot = TestDirectory::new();
     let crash_copy = snapshot.path().join("store");
     record(Some((last_write, scenario.root.path(), &crash_copy)));
-    assert!(store.install(scenario.source(), &trust()).is_err());
+    assert!(
+        store
+            .install(scenario.source(), &trust(), NOTHING_EMBEDDED)
+            .is_err()
+    );
     let staging = names(&crash_copy)
         .into_iter()
         .find(|name| name.starts_with(STAGING_PREFIX))
@@ -381,4 +392,293 @@ fn a_growing_source_file_is_copied_at_most_one_byte_past_its_size() {
         .unwrap()
         .len();
     assert_eq!(staged, declared + 1);
+}
+
+/// One run of a change crashed after its filesystem change number `at`.
+struct Crashed<'a, T> {
+    /// What the change returned (it saw the crash as a failure).
+    result: T,
+    /// Whether `state.json` had been replaced when the crash happened.
+    renamed: bool,
+    /// The store the change ran on, as a plain failure leaves it.
+    live: &'a Store,
+    /// The crash copy, reopened as the next launch would.
+    reopened: &'a Store,
+    /// Which change, for messages.
+    context: String,
+}
+
+/// Runs `change` on a copy of the store at `setup` once per filesystem change it makes,
+/// crashing right after that change, and hands each outcome to `check`.
+fn crash_each_change<T>(
+    setup: &Path,
+    change: impl Fn(&mut Store) -> T,
+    mut check: impl FnMut(Crashed<'_, T>),
+) {
+    let log = {
+        let copy = TestDirectory::new();
+        copy_tree(setup, copy.path());
+        let mut store = Store::open(copy.path()).unwrap();
+        record(None);
+        change(&mut store);
+        recorded()
+    };
+    let renamed_at = log
+        .iter()
+        .position(|operation| *operation == Operation::RenameState)
+        .unwrap();
+    for (at, operation) in log.iter().enumerate() {
+        let root = TestDirectory::new();
+        copy_tree(setup, root.path());
+        let snapshot = TestDirectory::new();
+        let crash_copy = snapshot.path().join("store");
+        let mut store = Store::open(root.path()).unwrap();
+        record(Some((at, root.path(), &crash_copy)));
+        let result = change(&mut store);
+        record(None);
+        let reopened = Store::open(&crash_copy).unwrap();
+        check(Crashed {
+            result,
+            renamed: at >= renamed_at,
+            live: &store,
+            reopened: &reopened,
+            context: format!("crash after change {at} ({operation:?})"),
+        });
+    }
+}
+
+/// Asserts that `store` holds `expected`, every package it names verifies, and nothing else
+/// is in `packages/` (the reopened copy has collected whatever the crash left).
+fn assert_consistent(store: &Store, expected: State, context: &str) {
+    assert_eq!(store.state().unwrap(), expected, "{context}");
+    for sequence in expected.named() {
+        let verified = store.package(sequence, &trust());
+        assert!(
+            verified.is_ok(),
+            "{context}: package {sequence}: {verified:?}"
+        );
+    }
+    let mut kept: Vec<String> = expected
+        .named()
+        .map(|sequence| sequence.to_string())
+        .collect();
+    kept.sort();
+    assert_eq!(names(&store.root().join(PACKAGES_DIR)), kept, "{context}");
+}
+
+/// The [`Scenario`] store with package 7's trial launched once.
+fn launched_scenario() -> (Scenario, State) {
+    let scenario = Scenario::new();
+    let launched = State {
+        trial: Some(Trial {
+            sequence: 7,
+            launches: 1,
+        }),
+        ..scenario.old
+    };
+    let mut store = Store::open(scenario.root.path()).unwrap();
+    store.write_state(launched).unwrap();
+    (scenario, launched)
+}
+
+#[test]
+fn a_crash_while_recording_any_verdict_leaves_the_old_state_or_the_new_one() {
+    type Transition = fn(&mut Store, u64) -> Result<Concluded, TrialError>;
+    let (scenario, old) = launched_scenario();
+    let transitions: [(Transition, State); 3] = [
+        (
+            Store::commit_trial,
+            State {
+                current: Some(7),
+                previous: Some(6),
+                trial: None,
+                highest: 7,
+            },
+        ),
+        (Store::reject_trial, State { trial: None, ..old }),
+        (
+            Store::inconclusive_trial,
+            State {
+                trial: Some(Trial {
+                    sequence: 7,
+                    launches: 0,
+                }),
+                ..old
+            },
+        ),
+    ];
+    for (transition, new) in transitions {
+        crash_each_change(
+            scenario.root.path(),
+            |store| transition(store, 7),
+            |crashed| {
+                let context = &crashed.context;
+                let expected = if crashed.renamed { new } else { old };
+                match &crashed.result {
+                    // Only the garbage collection after the write can fail without failing
+                    // the transition.
+                    Ok(concluded) => {
+                        assert!(concluded.collected.is_err(), "{context}");
+                        assert_eq!(concluded.state, new, "{context}");
+                    }
+                    Err(TrialError::Store(StoreError::Io { .. })) => {}
+                    Err(other) => panic!("{context}: {other:?}"),
+                }
+                assert_eq!(crashed.live.state().unwrap(), expected, "{context}");
+                assert_consistent(crashed.reopened, expected, context);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_crash_while_counting_a_trial_launch_never_runs_it_uncounted() {
+    let (scenario, old) = launched_scenario();
+    let counted = State {
+        trial: Some(Trial {
+            sequence: 7,
+            launches: 2,
+        }),
+        ..old
+    };
+    crash_each_change(
+        scenario.root.path(),
+        |store| store.choose_launch(0, &trust()),
+        |crashed| {
+            let context = &crashed.context;
+            let expected = if crashed.renamed { counted } else { old };
+            assert_eq!(crashed.live.state().unwrap(), expected, "{context}");
+            assert_consistent(crashed.reopened, expected, context);
+            match &crashed.result.launch {
+                // Run only when the count is on storage; then only the collection failed.
+                Launch::Trial(_) => {
+                    assert_eq!(crashed.reopened.state().unwrap(), counted, "{context}");
+                    assert!(
+                        matches!(
+                            &crashed.result.events[..],
+                            [LaunchEvent::CollectFailed { .. }]
+                        ),
+                        "{context}: {:?}",
+                        crashed.result.events
+                    );
+                }
+                Launch::Current(package) => {
+                    assert_eq!(package.sequence(), 6, "{context}");
+                    assert!(
+                        matches!(
+                            &crashed.result.events[..],
+                            [
+                                LaunchEvent::WriteFailed { .. },
+                                LaunchEvent::TrialNotCounted { sequence: 7 }
+                            ]
+                        ),
+                        "{context}: {:?}",
+                        crashed.result.events
+                    );
+                }
+                other => panic!("{context}: {other:?}"),
+            }
+        },
+    );
+}
+
+#[test]
+fn a_crash_while_recovering_a_corrupt_state_keeps_it_corrupt_or_replaces_it() {
+    let scenario = Scenario::new();
+    std::fs::write(scenario.root.path().join(STATE_FILE), b"{").unwrap();
+    let fresh = State {
+        highest: 7,
+        ..State::EMPTY
+    };
+    crash_each_change(
+        scenario.root.path(),
+        |store| store.choose_launch(3, &trust()),
+        |crashed| {
+            let context = &crashed.context;
+            assert!(
+                matches!(crashed.result.launch, Launch::Embedded),
+                "{context}"
+            );
+            if crashed.renamed {
+                // The live store may still hold garbage if the collection was the crash.
+                assert_eq!(crashed.live.state().unwrap(), fresh, "{context}");
+                assert_consistent(crashed.reopened, fresh, context);
+            } else {
+                assert!(
+                    matches!(
+                        &crashed.result.events[..],
+                        [LaunchEvent::RecoveryFailed { .. }]
+                    ),
+                    "{context}: {:?}",
+                    crashed.result.events
+                );
+                // Still corrupt, so neither store installs or collects anything.
+                for store in [crashed.live, crashed.reopened] {
+                    assert!(
+                        matches!(store.loaded(), LoadedState::Corrupt(_)),
+                        "{context}"
+                    );
+                    assert_eq!(
+                        names(&store.root().join(PACKAGES_DIR)),
+                        ["6", "7"],
+                        "{context}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn a_crash_while_dropping_a_package_still_runs_the_next_one() {
+    let scenario = Scenario::new();
+    std::fs::write(
+        scenario
+            .root
+            .path()
+            .join(PACKAGES_DIR)
+            .join("7")
+            .join("bundle.js"),
+        b"tampered",
+    )
+    .unwrap();
+    let dropped = State {
+        trial: None,
+        ..scenario.old
+    };
+    crash_each_change(
+        scenario.root.path(),
+        |store| store.choose_launch(0, &trust()),
+        |crashed| {
+            let context = &crashed.context;
+            assert!(
+                matches!(&crashed.result.launch, Launch::Current(package) if package.sequence() == 6),
+                "{context}: {:?}",
+                crashed.result.launch
+            );
+            assert!(
+                matches!(
+                    &crashed.result.events[..],
+                    [
+                        LaunchEvent::Dropped { sequence: 7, .. },
+                        LaunchEvent::WriteFailed { .. } | LaunchEvent::CollectFailed { .. }
+                    ]
+                ),
+                "{context}: {:?}",
+                crashed.result.events
+            );
+            let expected = if crashed.renamed {
+                dropped
+            } else {
+                scenario.old
+            };
+            assert_eq!(crashed.live.state().unwrap(), expected, "{context}");
+            assert_eq!(crashed.reopened.state().unwrap(), expected, "{context}");
+            // Before the rename the tampered trial is still named (the next launch drops it
+            // again), so only the new state has every named package verifying.
+            if crashed.renamed {
+                assert_consistent(crashed.reopened, dropped, context);
+            }
+        },
+    );
 }

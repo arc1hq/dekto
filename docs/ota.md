@@ -3,9 +3,9 @@
 An app's UI and logic ship as a JS bundle, so a new bundle can reach installed apps without
 a new runner binary. This file is the format of an update package, how the
 `tansy-updates` crate verifies one, how its store installs packages and records which one
-to run, the layout of an update source, and the commands that build and publish packages.
-Fetching, choosing at launch and rolling back are built on top of it and are not described
-here yet.
+to run, how a launch chooses a package and judges a trial, the layout of an update source,
+and the commands that build and publish packages. The runner does not use the store yet,
+and fetching from a source is not built.
 
 ## Where trust comes from
 
@@ -294,13 +294,16 @@ writing anything, so a written state never names a package that is not there.
 
 ### Install
 
-`Store::install(source, trust)`:
+`Store::install(source, trust, embedded_sequence)`:
 
-1. Refuse when the state is corrupt.
+1. Refuse when the state is corrupt, and while the trial has a launch counted
+   (`InstallError::TrialInProgress`): that trial may be the package running, and
+   replacing it would collect its directory underneath it. Nothing is read.
 2. Open the source with `PackageDir` and verify its manifest: signature first, then the
    format and the trust.
-3. Refuse a sequence that does not exceed `highest` (`InstallError::Stale`). Nothing has
-   been created yet.
+3. Refuse a sequence that does not exceed both `highest` and `embedded_sequence`, the
+   sequence of the bundle shipped in the runner binary (`InstallError::Stale`): a package
+   at or below it would never run. Nothing has been created yet.
 4. Create `staging-<pid>-<counter>-<time>` exclusively (a clash fails, never reuses).
 5. Write the exact `manifest.json` and `manifest.sig` bytes that verified in step 2 (not
    a re-read), then copy the bundle and every listed file through a `VerifyingReader`,
@@ -359,3 +362,98 @@ directories and the state temp file.
 symlink, verifies it in place exactly like `VerifiedPackage::verify`, and checks that its
 signed sequence equals `sequence`, so a renamed directory cannot run an older package
 under a newer name. Whether the state names it is the caller's decision.
+
+## Launching and rollback
+
+A launch runs one of four things: the package on trial, `current`, `previous`, or the
+bundle embedded in the runner binary, which is the floor and never changes. The store
+chooses (`Store::choose_launch(embedded_sequence, trust)`); `tansy_updates::TrialMonitor`
+judges a trial while it runs; the store records the verdict. All of it is library code:
+it reads no clock and starts no thread.
+
+### Choosing a package
+
+`choose_launch` returns a `Launch` (`Trial`, `Current` or `Previous` with the
+`VerifiedPackage`, or `Embedded`) and the `LaunchEvent`s that explain it. It never fails;
+every failure is an event.
+
+1. A corrupt `state.json` is replaced by a fresh state that names no package
+   (`LaunchEvent::Recovered`), and the packages are collected. Its `highest` is the largest
+   of the embedded sequence and every directory in `packages/` whose name is a canonical
+   sequence (`7`, not `07` or `+7`). Only an install creates such a directory, and only for
+   a sequence at most `highest`, so this never lowers `highest` below a package still on
+   disk and a replayed older update stays `Stale`. Rejected sequences whose package is
+   already gone are not evidenced; nothing else records them. Names are counted without
+   verifying the packages, so a package signed for an older runner still counts; a local
+   process that can create directories in the store could as well have written
+   `state.json`. The launch then runs the embedded bundle. If the listing or the write
+   fails, the state stays corrupt (`RecoveryFailed`) and the embedded bundle runs.
+2. A trial already launched `MAX_TRIAL_LAUNCHES` (2) times without a verdict is rejected
+   without running (`TrialRejected`): the process died during each of those launches.
+   One power loss or force quit therefore does not reject a good update.
+3. Otherwise the trial, then `current`, then `previous`, runs if its sequence is above
+   `embedded_sequence` and `Store::package` verifies it (signature, every file, the app,
+   protocol and host interface). A package that fails is dropped (`Dropped`, with the role,
+   sequence and reason) and the next is tried. So a new runner binary with a different
+   protocol, or a newer embedded bundle, runs its own bundle instead of a stale store.
+   Packages behind the chosen one are checked for presence and the embedded floor but
+   not verified, since they do not run. A dropped `current` is replaced by `previous`, so
+   the next commit keeps it as the fallback.
+4. When the trial is chosen, its `launches` is raised by one and written to storage before
+   `Trial` is returned, so a crash during the run is counted at the next launch. If that
+   write fails (`WriteFailed`, then `TrialNotCounted`), the trial does not run and the
+   launch falls back to `current`, `previous` or the embedded bundle; a failure flushing
+   the root after the rename may still have counted the launch, which only rejects the
+   trial sooner.
+5. Every drop, rejection and count goes into one state write, followed by a garbage
+   collection. A launch of `current` or `previous` with nothing dropped writes nothing and
+   removes nothing.
+
+### Judging a trial
+
+`TrialMonitor` is a state machine fed the trial session's signals with `at`, the monotonic
+time since launch, which the caller reads: `started(at)`, `applied(at)` (the first batch
+reached the tree), `stopped(at)`, `quit(at)` (a clean quit) and `tick(at)`. Each returns a
+`Verdict`, and `next_deadline()` says when to call `tick` next, so the caller needs one
+timer.
+
+| Signal                                                  | Verdict                 |
+| ------------------------------------------------------- | ----------------------- |
+| `SETTLE` (10 s) after the first `applied`, with no stop | `Commit`                |
+| a clean quit after `applied`                            | `Commit`                |
+| a stop before the verdict                               | `Reject(Stopped)`       |
+| no `applied` by `STARTUP_DEADLINE` (30 s after launch)  | `Reject(NoFirstCommit)` |
+| a clean quit before `applied`                           | `Inconclusive`          |
+
+The startup deadline counts from launch, not from `started`, so a session that never
+starts is caught too. A deadline is reached when `at` is at or past it, and it applies
+before an event with the same `at`: a first commit at exactly 30 s is too late, and a stop
+at exactly 10 s after the first commit comes after the commit. So the verdict depends on
+the events' times, not on whether the timer or a session signal is delivered first. An
+`at` earlier than one already seen counts as the latest time seen. Once the verdict is not
+`Pending`, later events return it unchanged.
+
+### Recording the verdict
+
+Each transition refuses (`TrialError::NotOnTrial`, `NotLaunched`, or the store's
+`StateUnreadable`) and writes nothing when the state's trial is not the given sequence,
+has no launch counted, or the state is corrupt. Otherwise it writes the state once and
+collects garbage (`Concluded::collected` reports a collection failure separately).
+
+| Call                      | New state                                                        |
+| ------------------------- | ---------------------------------------------------------------- |
+| `commit_trial(sequence)`  | `previous` = old `current`, `current` = `sequence`, no trial     |
+| `reject_trial(sequence)`  | no trial; `highest` stays at or above `sequence`, so never again |
+| `inconclusive_trial(seq)` | `launches` − 1: the launch is not counted, the trial stays       |
+
+A crash during any of these writes leaves the old state or the new one, like an install.
+
+### What the runner must do
+
+- Call `choose_launch` before loading a bundle, run what it returns and report every
+  event.
+- Run a `TrialMonitor` only for `Launch::Trial`, feed it the session's signals and one
+  timer at `next_deadline()`, and record its first verdict other than `Pending` with the
+  matching transition; the commit on a clean quit runs in the quit callback.
+- Never install while a trial runs. `install` also refuses while the trial has a launch
+  counted, which is the case for the whole run of a trial.

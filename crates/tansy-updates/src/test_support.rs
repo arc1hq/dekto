@@ -23,6 +23,10 @@ pub(crate) const PROTOCOL: u32 = 54;
 
 pub(crate) const HOST_INTERFACE: u32 = 3;
 
+/// The embedded bundle's sequence where a test is not about it: nothing is embedded, so
+/// every stored sequence (at least 1) is above it.
+pub(crate) const NOTHING_EMBEDDED: u64 = 0;
+
 pub(crate) fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&TEST_SEED)
 }

@@ -22,7 +22,9 @@ macro_rules! crash_point {
 }
 
 mod install;
+mod launch;
 mod remove;
+mod trial;
 
 use std::fmt;
 use std::fs::File;
@@ -34,6 +36,8 @@ use rustix::io::Errno;
 use thiserror::Error;
 
 pub use install::{InstallError, Installed};
+pub use launch::{DropReason, Launch, LaunchChoice, LaunchEvent, MAX_TRIAL_LAUNCHES, Role};
+pub use trial::{Concluded, TrialError};
 
 use crate::package::{OpenError, PackageDir, PackageError, VerifiedPackage};
 use crate::state::{MAX_STATE_BYTES, State, StateError};

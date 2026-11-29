@@ -3,14 +3,14 @@ use std::path::Path;
 use super::crash_tests::{names, record, recorded};
 use super::*;
 use crate::state::Trial;
-use crate::test_support::{BUNDLE, TestDirectory, package_with_sequence, trust};
+use crate::test_support::{BUNDLE, NOTHING_EMBEDDED, TestDirectory, package_with_sequence, trust};
 use crate::{ContentError, PackageFile};
 
-fn packages(root: &TestDirectory) -> Vec<String> {
+pub(super) fn packages(root: &TestDirectory) -> Vec<String> {
     names(&root.path().join(PACKAGES_DIR))
 }
 
-fn trial(sequence: u64) -> Trial {
+pub(super) fn trial(sequence: u64) -> Trial {
     Trial {
         sequence,
         launches: 0,
@@ -19,12 +19,14 @@ fn trial(sequence: u64) -> Trial {
 
 /// Installs each sequence in turn, committing all but the last as `current`, the one
 /// before as `previous`.
-fn store_with(root: &TestDirectory, sequences: &[u64]) -> Store {
+pub(super) fn store_with(root: &TestDirectory, sequences: &[u64]) -> Store {
     let mut store = Store::open(root.path()).unwrap();
     let mut state = State::EMPTY;
     for (index, sequence) in sequences.iter().enumerate() {
         let source = package_with_sequence(*sequence);
-        store.install(source.path(), &trust()).unwrap();
+        store
+            .install(source.path(), &trust(), NOTHING_EMBEDDED)
+            .unwrap();
         if index + 1 < sequences.len() {
             state = State {
                 current: Some(*sequence),
@@ -57,7 +59,9 @@ fn an_install_copies_exactly_the_listed_files_and_puts_the_package_on_trial() {
     source.write("assets/unlisted.png", b"x");
     source.write("notes.txt", b"x");
     let mut store = Store::open(root.path()).unwrap();
-    let installed = store.install(source.path(), &trust()).unwrap();
+    let installed = store
+        .install(source.path(), &trust(), NOTHING_EMBEDDED)
+        .unwrap();
     assert_eq!(installed.sequence, 7);
     installed.collected.unwrap();
     let expected = State {
@@ -107,8 +111,8 @@ fn a_sequence_not_above_highest_is_refused_before_anything_is_copied() {
         let source = package_with_sequence(sequence);
         record(None);
         assert!(matches!(
-            store.install(source.path(), &trust()),
-            Err(InstallError::Stale { sequence: found, highest: 7 }) if found == sequence
+            store.install(source.path(), &trust(), NOTHING_EMBEDDED),
+            Err(InstallError::Stale { sequence: found, highest: 7, embedded: NOTHING_EMBEDDED }) if found == sequence
         ));
         assert!(
             recorded().is_empty(),
@@ -136,7 +140,7 @@ fn a_tampered_source_aborts_the_install_and_leaves_the_store_as_it_was() {
         let state = std::fs::read(root.path().join(STATE_FILE)).unwrap();
         let source = package_with_sequence(8);
         source.write("bundle.js", &bundle);
-        let result = store.install(source.path(), &trust());
+        let result = store.install(source.path(), &trust(), NOTHING_EMBEDDED);
         let Err(InstallError::Package(PackageError::Content {
             file: PackageFile::Bundle,
             error,
@@ -162,7 +166,7 @@ fn a_source_that_fails_verification_installs_nothing() {
     let source = package_with_sequence(7);
     source.remove("assets/logo.png");
     assert!(matches!(
-        store.install(source.path(), &trust()),
+        store.install(source.path(), &trust(), NOTHING_EMBEDDED),
         Err(InstallError::Package(PackageError::Open {
             file: PackageFile::Asset(0),
             error: OpenError::Missing
@@ -171,7 +175,7 @@ fn a_source_that_fails_verification_installs_nothing() {
     source.write("manifest.sig", b"not a signature");
     record(None);
     assert!(matches!(
-        store.install(source.path(), &trust()),
+        store.install(source.path(), &trust(), NOTHING_EMBEDDED),
         Err(InstallError::Package(PackageError::Verify(_)))
     ));
     assert!(recorded().is_empty());
@@ -188,7 +192,7 @@ fn a_newer_install_replaces_an_untried_package_which_is_collected() {
     assert_eq!(state.trial, Some(trial(6)));
     let source = package_with_sequence(8);
     store
-        .install(source.path(), &trust())
+        .install(source.path(), &trust(), NOTHING_EMBEDDED)
         .unwrap()
         .collected
         .unwrap();
@@ -290,14 +294,14 @@ fn a_corrupt_state_is_reported_and_blocks_install_and_gc_until_a_state_is_writte
     );
     let source = package_with_sequence(8);
     assert!(matches!(
-        store.install(source.path(), &trust()),
+        store.install(source.path(), &trust(), NOTHING_EMBEDDED),
         Err(InstallError::Store(StoreError::StateUnreadable))
     ));
     assert!(matches!(store.gc(), Err(StoreError::StateUnreadable)));
     assert_eq!(packages(&root), ["3", "7"]);
     store.write_state(State::EMPTY).unwrap();
     store
-        .install(source.path(), &trust())
+        .install(source.path(), &trust(), NOTHING_EMBEDDED)
         .unwrap()
         .collected
         .unwrap();
@@ -448,14 +452,16 @@ fn a_package_directory_left_after_open_is_replaced_by_a_retried_install() {
     std::fs::create_dir(root.path().join(PACKAGES_DIR).join("8")).unwrap();
     let source = package_with_sequence(8);
     assert!(matches!(
-        store.install(source.path(), &trust()),
+        store.install(source.path(), &trust(), NOTHING_EMBEDDED),
         Err(InstallError::Store(StoreError::AlreadyInstalled {
             sequence: 8
         }))
     ));
     assert!(packages(&root).is_empty());
     assert!(matches!(store.loaded(), LoadedState::Absent));
-    store.install(source.path(), &trust()).unwrap();
+    store
+        .install(source.path(), &trust(), NOTHING_EMBEDDED)
+        .unwrap();
     store.package(8, &trust()).unwrap();
 }
 
@@ -487,4 +493,43 @@ fn writing_a_state_replaces_any_corrupt_state_file() {
             b"outside"
         );
     }
+}
+
+#[test]
+fn an_install_while_a_launched_trial_has_no_verdict_is_refused_before_reading() {
+    let root = TestDirectory::new();
+    let mut store = store_with(&root, &[6, 7]);
+    store.choose_launch(NOTHING_EMBEDDED, &trust());
+    let source = package_with_sequence(8);
+    record(None);
+    assert!(matches!(
+        store.install(source.path(), &trust(), NOTHING_EMBEDDED),
+        Err(InstallError::TrialInProgress { sequence: 7 })
+    ));
+    assert!(recorded().is_empty());
+    assert_eq!(packages(&root), ["6", "7"]);
+    store.inconclusive_trial(7).unwrap();
+    assert_eq!(store.state().unwrap().trial, Some(trial(7)));
+    store
+        .install(source.path(), &trust(), NOTHING_EMBEDDED)
+        .unwrap();
+}
+
+#[test]
+fn an_install_not_above_the_embedded_sequence_is_refused_before_anything_is_copied() {
+    let root = TestDirectory::new();
+    let mut store = Store::open(root.path()).unwrap();
+    for (sequence, embedded) in [(5, 5), (5, 9)] {
+        let source = package_with_sequence(sequence);
+        record(None);
+        assert!(matches!(
+            store.install(source.path(), &trust(), embedded),
+            Err(InstallError::Stale { sequence: found, highest: 0, embedded: floor })
+                if found == sequence && floor == embedded
+        ));
+        assert!(recorded().is_empty());
+    }
+    assert!(!root.path().join(STATE_FILE).exists());
+    let source = package_with_sequence(5);
+    store.install(source.path(), &trust(), 4).unwrap();
 }

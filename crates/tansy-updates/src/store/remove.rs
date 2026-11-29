@@ -14,6 +14,13 @@ pub(super) struct Listed {
     kind: FileType,
 }
 
+impl Listed {
+    /// Whether the entry is a directory (a symlink to one is not).
+    pub(super) fn is_directory(&self) -> bool {
+        self.kind == FileType::Directory
+    }
+}
+
 /// Every entry of `directory` except `.` and `..`, read before anything is removed.
 pub(super) fn list(directory: &File) -> io::Result<Vec<Listed>> {
     let mut entries = Vec::new();

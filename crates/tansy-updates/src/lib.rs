@@ -8,15 +8,18 @@
 //!
 //! [`Store`] keeps verified copies of installed packages and the state that says which one
 //! to run, with crash-safe installs, garbage collection and a lock against a second app
-//! instance (macOS and Linux, which have the no-replace rename it needs).
+//! instance (macOS and Linux, which have the no-replace rename it needs). It chooses what a
+//! launch runs ([`Store::choose_launch`]) and records a trial's verdict, which
+//! [`TrialMonitor`] decides from the session's signals and caller-supplied times.
 //!
 //! No UI, no JS engine, no network. Filesystem work has no deadline, so call this on a
-//! background thread. `docs/ota.md` describes the package format, verification order and
-//! the store.
+//! background thread. `docs/ota.md` describes the package format, verification order,
+//! the store, and launching and rollback.
 
 mod codec;
 mod json;
 mod manifest;
+mod monitor;
 mod package;
 mod path;
 mod reader;
@@ -26,13 +29,15 @@ mod store;
 mod trust;
 
 pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
+pub use monitor::{RejectReason, SETTLE, STARTUP_DEADLINE, TrialMonitor, Verdict};
 pub use package::{OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage};
 pub use path::{PackagePath, PathError, validate_relative_path};
 pub use reader::{ContentError, VerifyingReader};
 pub use state::{MAX_STATE_BYTES, STATE_FORMAT, State, StateError, StateField, Trial};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub use store::{
-    InstallError, Installed, InstalledError, LoadedState, Operation, Store, StoreError,
+    Concluded, DropReason, InstallError, Installed, InstalledError, Launch, LaunchChoice,
+    LaunchEvent, LoadedState, MAX_TRIAL_LAUNCHES, Operation, Role, Store, StoreError, TrialError,
 };
 pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
 
