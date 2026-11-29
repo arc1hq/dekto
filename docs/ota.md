@@ -6,8 +6,8 @@ a new runner binary. This file is the format of an update package, how the
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
 the commands that build and publish packages, and how the runner launches with update
 settings and installs from a source. A source is a local directory or an `https://` URL
-that serves the same layout. Only `tansy-updates` has network code; the runner takes a
-local directory today, and its flag for an HTTPS source arrives in unit h2.
+that serves the same layout. Only `tansy-updates` has network code; the runner's
+`--update-source` takes either.
 
 ## Where trust comes from
 
@@ -246,7 +246,9 @@ signature, not TLS, is what makes a package trusted: TLS keeps the check private
 a network from serving its own `latest.json`, and a network that blocks the source only
 delays updates, as an unreachable directory does. Tests may replace the roots with a
 test-only root (`HttpsConfig::with_test_root`, only in test builds); nothing turns
-certificate verification off.
+certificate verification off. The runner's tests pass such a source to the launch in its
+`UpdateSettings`; the runner's command line has no way to, and reads no root from the
+environment or a file.
 
 Every request:
 
@@ -607,17 +609,24 @@ A crash during any of these writes leaves the old state or the new one, like an 
 ## Running with updates
 
 ```sh
-tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>]
+tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>]
 ```
 
 The three flags are the native update settings: the app id (the `tansy build` rule above,
 `tansy_updates::AppId`), the public key `tansy keygen` printed, and the store's directory
 (created when missing). They are given together or not at all, each once, and never under
 `--dev`, whose reloads are not updates; each misuse is its own usage error (exit status 2).
-`--update-source` names a local update source directory and needs the three; it is
-refused when empty or when it starts like a URL (`file://`, `https://`, any
-`<scheme>://`), since the runner supports only a directory so far. Unit h2 adds an
-`https://` source (`Store::install_latest_https`).
+`--update-source` names the update source and needs the three. A value that starts like a
+URL (`<scheme>://`) is an HTTPS source, parsed by `HttpsSource::new` with
+`HttpsConfig::default()` (see "Installing from an HTTPS source"): `https://` only, so
+`http://`, `file://` and every other scheme are refused with `--update-source takes a local
+directory or an https:// URL; no other URL scheme is supported`, and a URL that breaks one
+of the URL rules is refused as `--update-source: <the rule>` (a user, a query, a fragment,
+the host, the port, the path; a byte that is not UTF-8 breaks the rule of the part it is
+in). Any other value is a local directory, including names that only contain `://` later
+on, such as `./https://x`. An empty value is refused. The command line cannot name another
+trust root or other timeouts: a release runner checks only with Mozilla's roots and the
+named limits.
 The window flags, `--timings` and `--development` work as without them. Without the three
 flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
 
@@ -703,8 +712,9 @@ if recording the rejection failed, it tries the trial again, as before.
 ### Installing from the update source
 
 With `--update-source`, a launch that is not a trial checks the source once, after the
-launch choice: one thread, `tansy-updates`, takes the store and calls `install_latest` with
-the embedded package's sequence. It never runs during a trial, whose judge owns the store
+launch choice: one thread, `tansy-updates`, takes the store and calls `install_latest` (a
+directory) or `install_latest_https` (an `https://` URL) with the embedded package's
+sequence. It never runs during a trial, whose judge owns the store
 and whose files an install's garbage collection would remove; nor when the store is
 unavailable (`Busy`), since there is nothing to install into. A launch starts at most one
 check and the runner never checks again while it runs. An installed package is the trial
@@ -717,11 +727,38 @@ above <floor>`, or `nothing installed from the update source: <reason>`, the typ
 package that does not verify, a store failure). A refusal changes nothing and the app runs
 on. If the thread cannot start, that is reported and nothing is checked.
 
+From an `https://` source the check fetches, in order, `latest.json`, and only when it names
+a sequence above the floor the package's `manifest.json` and `manifest.sig`, and only when
+those verify each listed file (see "Installing from an HTTPS source"). Nothing is fetched
+during a trial, with a busy store, or by `--dev`, and nothing is fetched again while the app
+runs: there is no periodic check. All of it, the TLS handshake included, runs on the
+`tansy-updates` thread: the main thread and the JS thread do no network or TLS work, and
+none is done before that thread starts (parsing the URL is the only HTTPS step before it).
+It runs with `HttpsConfig::default()`: each name lookup and connection (with its handshake)
+within `CONNECT_TIMEOUT` (15 s), each wait for data within `READ_TIMEOUT` (30 s), and the
+whole check within `CHECK_DEADLINE` (30 min). A refusal is reported as the typed
+`SourceError`, a request failure as the `FetchError` inside it with the file it was for:
+for example `nothing installed from the update source: latest.json could not be fetched:
+the update source timed out (waiting for data)`, or `… the update source's certificate did
+not verify: …`, `the TLS connection to the update source failed: …`, `the update source
+could not be reached: …`, `the update source answered 404, not 200`, `the update source answered 302,
+a redirect, which is never followed`. The certificate is checked against Mozilla's roots
+(webpki-roots), fixed when the runner is built, not against the machine's trust settings:
+on a network that inspects TLS with its own certificate authority, the check fails closed
+with the certificate refusal and the app runs on, unchanged.
+
+A slow check holds the store's lock for as long as it runs, up to `CHECK_DEADLINE`, and the
+launch holds it after that until it exits, as every launch with update settings does. A
+second instance of the app launched meanwhile finds the store `Busy`: it runs the embedded
+package (not `current`, since a locked store cannot be read), records nothing, judges no
+trial and checks no source, as step 2 above says, and reports `the update store is
+unavailable, so the embedded package runs: …`.
+
 Neither the main thread nor the JS thread waits for the check, and neither does quitting.
 The thread hands the store back before it reports, and the launch holds it until the
 process exits, as without a source. Its handle is dropped when it starts: nothing joins
-it. At exit the store is released if the check has handed it back; otherwise the process
-exits with the install unfinished, which the store's crash safety covers (a leftover
+it. At exit the store is released if the check has handed it back; otherwise, a stalled
+HTTPS request included, the process exits at once with the install unfinished, which the store's crash safety covers (a leftover
 staging directory is removed when the store next opens).
 
 Everything a launch does is reported on standard error, one `[update]` line each: what runs

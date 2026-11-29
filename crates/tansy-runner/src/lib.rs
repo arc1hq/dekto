@@ -10,7 +10,7 @@ mod timings;
 // The update store needs a no-replace rename, which macOS and Linux have.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod updates;
-pub use args::{Arguments, Command, Dimension, UpdateSettings, UsageError};
+pub use args::{Arguments, Command, Dimension, UpdateSettings, UpdateSource, UsageError};
 #[cfg(feature = "test-support")]
 pub use dev::headless;
 pub use dev::{LINE_PROTOCOL, dev, version};

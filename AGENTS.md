@@ -39,9 +39,9 @@ working around it.
 crates/tansy-core     node arena, style and prop schema, op protocol, events
 crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
-crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-*
+crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL)
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
-crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages and lets tests trust a test-only TLS root
+crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, and `tansy build`/`keygen`/`publish` for updates; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/

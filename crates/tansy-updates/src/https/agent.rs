@@ -1,6 +1,7 @@
 //! The production [`Transport`]: ureq 3 over rustls (ring), verifying certificates against
-//! Mozilla's root set (webpki-roots). The only file that names an HTTP or TLS crate outside
-//! tests. ureq is told to hand every status back, follow no redirect, use no proxy, send
+//! Mozilla's root set (webpki-roots). The only production file that names an HTTP or TLS
+//! crate; the other is the test server, `testing::tls`, built only for tests. ureq is told
+//! to hand every status back, follow no redirect, use no proxy, send
 //! `Accept-Encoding: identity` and this crate's `User-Agent`, and decompress nothing (its
 //! gzip and brotli features are off).
 

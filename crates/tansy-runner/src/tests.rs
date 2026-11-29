@@ -504,6 +504,9 @@ mod counter;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod fallback;
 
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod https_source;
+
 mod reports;
 
 mod sessions;

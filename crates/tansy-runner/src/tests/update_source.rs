@@ -31,7 +31,7 @@ fn latest(source: &Path, sequence: u64, path: &str) {
 
 /// Publishes a package of `bundle` with `sequence` into the launcher's source, as
 /// `tansy publish` lays it out: at `<sequence>/`, named by `latest.json`.
-fn publish(launcher: &Launcher, sequence: u64, bundle: &str) {
+pub(super) fn publish(launcher: &Launcher, sequence: u64, bundle: &str) {
     launcher.write(
         &format!("source/{sequence}"),
         sequence,
@@ -43,7 +43,7 @@ fn publish(launcher: &Launcher, sequence: u64, bundle: &str) {
 }
 
 /// What a check could change in the store: `state.json` and the installed packages.
-fn store_contents(launcher: &Launcher) -> (Vec<u8>, Vec<String>) {
+pub(super) fn store_contents(launcher: &Launcher) -> (Vec<u8>, Vec<String>) {
     let state = std::fs::read(launcher.store().join("state.json")).unwrap();
     let mut packages: Vec<String> = std::fs::read_dir(launcher.store().join("packages"))
         .unwrap()
@@ -54,7 +54,7 @@ fn store_contents(launcher: &Launcher) -> (Vec<u8>, Vec<String>) {
 }
 
 /// Whether any report is about the update source.
-fn mentions_the_source(watch: &Watch) -> bool {
+pub(super) fn mentions_the_source(watch: &Watch) -> bool {
     watch
         .texts()
         .iter()
@@ -246,11 +246,44 @@ fn a_store_another_instance_holds_starts_no_check() {
 
 /// Passes every report on, but holds the check's thread inside its report until the test
 /// releases it, and records whether it ever stopped waiting on its own.
-struct Parking {
+pub(super) struct Parking {
     inner: Arc<Recorder>,
     entered: mpsc::SyncSender<()>,
     release: Mutex<mpsc::Receiver<()>>,
     waited_out: AtomicBool,
+}
+
+/// A [`Parking`] observer, where the check's report is signalled, and how the test
+/// releases it.
+pub(super) struct Parked {
+    pub(super) observer: Arc<Parking>,
+    /// Receives once the check is inside its report.
+    pub(super) entered: mpsc::Receiver<()>,
+    /// Lets the check's report go on.
+    pub(super) release: mpsc::Sender<()>,
+}
+
+/// A [`Parking`] observer that passes every report on to `watch`.
+pub(super) fn parking(watch: &Watch) -> Parked {
+    let (signal, entered) = mpsc::sync_channel(1);
+    let (release, released) = mpsc::channel();
+    Parked {
+        observer: Arc::new(Parking {
+            inner: watch.recorder.clone(),
+            entered: signal,
+            release: Mutex::new(released),
+            waited_out: AtomicBool::new(false),
+        }),
+        entered,
+        release,
+    }
+}
+
+impl Parking {
+    /// Whether the check's report stopped waiting for the test on its own.
+    pub(super) fn waited_out(&self) -> bool {
+        self.waited_out.load(Ordering::Acquire)
+    }
 }
 
 impl Observer for Parking {
@@ -276,24 +309,18 @@ fn the_exit_neither_waits_for_the_check_nor_keeps_the_store() {
     let launcher = Launcher::new().checking();
     publish(&launcher, 5, &mounting("package 5"));
     let watch = Watch::new();
-    let (entered, parked) = mpsc::sync_channel(1);
-    let (release, released) = mpsc::channel();
-    let observer = Arc::new(Parking {
-        inner: watch.recorder.clone(),
-        entered,
-        release: Mutex::new(released),
-        waited_out: AtomicBool::new(false),
-    });
+    let Parked {
+        observer,
+        entered: parked,
+        release,
+    } = parking(&watch);
     let mut single = Single::launched(launcher.launch_to(observer.clone()).unwrap()).unwrap();
     parked
         .recv_timeout(WATCHDOG)
         .expect("the check reports what it did");
     // The check's thread is still running, held inside its report.
     assert_eq!(single.close(), Outcome::Success);
-    assert!(
-        !observer.waited_out.load(Ordering::Acquire),
-        "the exit waited for the check"
-    );
+    assert!(!observer.waited_out(), "the exit waited for the check");
     // The store went back before the report, and the exit released it.
     drop(Store::open(&launcher.store()).expect("released at exit"));
     release.send(()).unwrap();

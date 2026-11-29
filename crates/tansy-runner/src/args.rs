@@ -65,9 +65,20 @@ pub struct UpdateSettings {
     pub key: tansy_updates::PublicKey,
     /// The update store's directory, created when missing.
     pub store: PathBuf,
-    /// A local directory to install newer packages from, checked once per launch; `None`
-    /// installs nothing.
-    pub source: Option<PathBuf>,
+    /// Where to install newer packages from, checked once per launch that is not a trial;
+    /// `None` installs nothing.
+    pub source: Option<UpdateSource>,
+}
+
+/// An update source: a local directory, or an `https://` URL serving the same layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateSource {
+    /// A local directory, read as `tansy publish` writes it.
+    Directory(PathBuf),
+    /// An `https://` URL, parsed by [`tansy_updates::HttpsSource::new`]; from the command
+    /// line always with [`tansy_updates::HttpsConfig::default`]'s timeouts and Mozilla's
+    /// roots.
+    Https(tansy_updates::HttpsSource),
 }
 
 /// Selects only the explicitly requested heap budget.
@@ -84,7 +95,7 @@ pub(crate) fn limits(development: bool) -> tansy_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>] [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -122,13 +133,18 @@ pub enum UsageError {
     #[error("--update-source needs --update-app, --update-key and --update-store")]
     SourceWithoutUpdates,
     /// The `--update-source` value is empty.
-    #[error("--update-source needs a directory")]
+    #[error("--update-source needs a directory or an https:// URL")]
     UpdateSource,
-    /// The `--update-source` value is a URL; the runner reads no network.
+    /// The `--update-source` value is a URL whose scheme is not `https` (`http://`,
+    /// `file://`, any other `<scheme>://`).
     #[error(
-        "--update-source takes a local directory; a URL such as file:// or https:// is not supported"
+        "--update-source takes a local directory or an https:// URL; no other URL scheme is supported"
     )]
-    SourceUrl,
+    SourceScheme,
+    /// The `--update-source` value is an `https://` URL that breaks a rule of
+    /// [`tansy_updates::HttpsSource::new`].
+    #[error("--update-source: {0}")]
+    SourceUrl(tansy_updates::UrlError),
 }
 
 impl Arguments {
@@ -184,7 +200,7 @@ struct Flags {
     update_app: Option<tansy_updates::AppId>,
     update_key: Option<tansy_updates::PublicKey>,
     update_store: Option<PathBuf>,
-    update_source: Option<PathBuf>,
+    update_source: Option<UpdateSource>,
 }
 
 impl Flags {
@@ -240,10 +256,7 @@ impl Flags {
                     if value.is_empty() {
                         return Err(UsageError::UpdateSource);
                     }
-                    if is_url(&value) {
-                        return Err(UsageError::SourceUrl);
-                    }
-                    result.update_source = Some(value.into());
+                    result.update_source = Some(update_source(value)?);
                 }
                 "--title" => {
                     result.window.title = arguments
@@ -300,9 +313,28 @@ impl std::fmt::Display for Dimension {
     }
 }
 
+/// The source `value` names: a URL when it starts like one, parsed as an HTTPS source with
+/// the production configuration, and otherwise a local directory.
+fn update_source(value: OsString) -> Result<UpdateSource, UsageError> {
+    if !is_url(&value) {
+        return Ok(UpdateSource::Directory(value.into()));
+    }
+    // A byte that is not UTF-8 becomes U+FFFD, which no part of an accepted URL allows, so
+    // the parser names the part it is in.
+    tansy_updates::HttpsSource::new(
+        &value.to_string_lossy(),
+        tansy_updates::HttpsConfig::default(),
+    )
+    .map(UpdateSource::Https)
+    .map_err(|error| match error {
+        tansy_updates::UrlError::Scheme => UsageError::SourceScheme,
+        other => UsageError::SourceUrl(other),
+    })
+}
+
 /// Whether `value` starts like a URL, `<scheme>://` (RFC 3986: a letter, then letters,
-/// digits, `+`, `-` or `.`), so a source meant for the network is refused rather than read
-/// as a directory of that name.
+/// digits, `+`, `-` or `.`), so a source meant for the network is never read as a
+/// directory of that name.
 fn is_url(value: &std::ffi::OsStr) -> bool {
     let bytes = value.as_encoded_bytes();
     let scheme_length = bytes

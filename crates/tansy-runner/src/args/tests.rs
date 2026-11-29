@@ -296,24 +296,22 @@ fn an_update_source_is_a_local_directory_given_with_the_update_settings() {
         Ok(_) => panic!("a bundle was given"),
         Err(error) => Err(error),
     };
-    assert_eq!(source("/tmp/source"), Ok(Some("/tmp/source".into())));
+    let directory = |path: &str| Ok(Some(UpdateSource::Directory(path.into())));
+    assert_eq!(source("/tmp/source"), directory("/tmp/source"));
     // Names that only look like part of a URL are directories.
-    for directory in ["./https://example.com", "1http://x", "a:/b", "source"] {
-        assert_eq!(source(directory), Ok(Some(directory.into())), "{directory}");
+    for name in [
+        "./https://example.com",
+        "1http://x",
+        "a:/b",
+        "https:/x",
+        "source",
+    ] {
+        assert_eq!(source(name), directory(name), "{name}");
     }
     let Ok(Command::Run(without)) = with_updates(&[]) else {
         panic!("every update flag was given")
     };
     assert_eq!(without.updates.expect("update settings").source, None);
-    for url in [
-        "https://example.com/updates",
-        "file:///tmp/source",
-        "http://localhost",
-        "git+ssh://host/updates",
-        "S3://bucket",
-    ] {
-        assert_eq!(source(url), Err(UsageError::SourceUrl), "{url}");
-    }
     assert_eq!(source(""), Err(UsageError::UpdateSource));
     for (arguments, error) in [
         (
@@ -344,6 +342,105 @@ fn an_update_source_is_a_local_directory_given_with_the_update_settings() {
     );
 }
 
+/// The source `--update-source <value>` gives, after every other update flag.
+fn source_of(value: impl Into<std::ffi::OsString>) -> Result<Option<UpdateSource>, UsageError> {
+    let key = test_key();
+    let mut arguments: Vec<std::ffi::OsString> = [
+        "app",
+        "--update-app",
+        "dev.tansy.test",
+        "--update-key",
+        &key,
+        "--update-store",
+        "/tmp/store",
+        "--update-source",
+    ]
+    .map(Into::into)
+    .into();
+    arguments.push(value.into());
+    match Command::parse(arguments)? {
+        Command::Run(arguments) => Ok(arguments.updates.expect("update settings").source),
+        other => panic!("a bundle was given: {other:?}"),
+    }
+}
+
+#[test]
+fn an_update_source_may_be_an_https_url_parsed_with_the_production_configuration() {
+    use tansy_updates::{HttpsConfig, HttpsSource, UrlError};
+    for url in [
+        "https://example.com/updates",
+        "https://example.com/updates/",
+        "HTTPS://example.com",
+        "https://127.0.0.1:8443/u",
+        "https://[::1]/u",
+    ] {
+        // The one parser, with the named timeouts and Mozilla's roots: the command line
+        // has no way to name another trust root.
+        let expected = HttpsSource::new(url, HttpsConfig::default()).unwrap();
+        assert_eq!(expected.config(), &HttpsConfig::default());
+        assert_eq!(
+            source_of(url),
+            Ok(Some(UpdateSource::Https(expected))),
+            "{url}"
+        );
+    }
+    // Any other scheme, and nothing falls back to plain HTTP.
+    for url in [
+        "http://localhost",
+        "http://example.com/updates",
+        "file:///tmp/source",
+        "git+ssh://host/updates",
+        "S3://bucket",
+        "httpss://example.com",
+    ] {
+        assert_eq!(source_of(url), Err(UsageError::SourceScheme), "{url}");
+    }
+    for (url, error) in [
+        ("https://user@example.com/u", UrlError::Userinfo),
+        ("https://user:secret@example.com/u", UrlError::Userinfo),
+        ("https://example.com/u?channel=beta", UrlError::Query),
+        ("https://example.com/u#top", UrlError::Fragment),
+        ("https://", UrlError::Host),
+        ("https://exa mple.com/u", UrlError::Host),
+        ("https://example.com:0/u", UrlError::Port),
+        ("https://example.com:65536/u", UrlError::Port),
+        ("https://example.com:http/u", UrlError::Port),
+        ("https://example.com:/u", UrlError::Port),
+        ("https://example.com/a b", UrlError::Path),
+    ] {
+        assert_eq!(source_of(url), Err(UsageError::SourceUrl(error)), "{url}");
+    }
+    assert_eq!(
+        UsageError::SourceScheme.to_string(),
+        "--update-source takes a local directory or an https:// URL; no other URL scheme is supported"
+    );
+    assert_eq!(
+        UsageError::SourceUrl(UrlError::Query).to_string(),
+        "--update-source: an update source URL must not have a query"
+    );
+    // Still never under --dev, whatever the source.
+    assert_eq!(
+        command(&["--dev", "--update-source", "https://example.com/u"]).err(),
+        Some(UsageError::DevUpdates)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_https_source_that_is_not_utf_8_is_refused_for_the_part_it_is_in() {
+    use std::os::unix::ffi::OsStringExt;
+    use tansy_updates::UrlError;
+    for (bytes, error) in [
+        (b"https://ex\xffample.com/u".to_vec(), UrlError::Host),
+        (b"https://example.com/\xff".to_vec(), UrlError::Path),
+    ] {
+        assert_eq!(
+            source_of(std::ffi::OsString::from_vec(bytes)),
+            Err(UsageError::SourceUrl(error))
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn an_update_source_that_is_not_utf_8_is_kept_as_given() {
@@ -368,6 +465,6 @@ fn an_update_source_that_is_not_utf_8_is_kept_as_given() {
     };
     assert_eq!(
         parsed.updates.expect("update settings").source,
-        Some(directory.into())
+        Some(UpdateSource::Directory(directory.into()))
     );
 }

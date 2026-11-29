@@ -7,7 +7,7 @@ use super::{
     uncaught::MOUNT,
 };
 use crate::{
-    Error, Observation, Observer, Outcome, Running, Update, UpdateSettings,
+    Error, Observation, Observer, Outcome, Running, Update, UpdateSettings, UpdateSource,
     observer::Line,
     updates::{Clock, Launched, launch},
 };
@@ -28,11 +28,11 @@ pub(super) const EMBEDDED: u64 = 1;
 type Assets<'contents> = &'contents [(&'contents str, &'contents [u8])];
 
 /// A directory with an embedded package, an update store, the clock launches read, and,
-/// when [`Launcher::checking`] says so, an update source.
+/// when [`Launcher::checking`] or [`Launcher::fetching`] says so, an update source.
 pub(super) struct Launcher {
     directory: ImageTestDirectory,
     now: Arc<Mutex<Duration>>,
-    source: Option<PathBuf>,
+    source: Option<UpdateSource>,
 }
 
 /// A bundle that logs `name` and commits one node.
@@ -59,9 +59,15 @@ impl Launcher {
         launcher
     }
 
-    /// Launches with the update source [`Self::source`].
+    /// Launches with the update source directory [`Self::source`].
     pub(super) fn checking(mut self) -> Self {
-        self.source = Some(self.source());
+        self.source = Some(UpdateSource::Directory(self.source()));
+        self
+    }
+
+    /// Launches with the HTTPS update source `source`.
+    pub(super) fn fetching(mut self, source: tansy_updates::HttpsSource) -> Self {
+        self.source = Some(UpdateSource::Https(source));
         self
     }
 
@@ -178,12 +184,17 @@ impl Launcher {
 
     /// Launches as `run` does, with every report going to `observer`.
     pub(super) fn launch_to(&self, observer: Arc<dyn Observer>) -> Result<Launched, Error> {
-        launch(
-            &self.path("embedded"),
-            &self.settings(),
-            observer,
-            self.clock(),
-        )
+        self.launch_as(&self.settings(), observer)
+    }
+
+    /// Launches as `run` does with `settings` instead of this launcher's, with every report
+    /// going to `observer`.
+    pub(super) fn launch_as(
+        &self,
+        settings: &UpdateSettings,
+        observer: Arc<dyn Observer>,
+    ) -> Result<Launched, Error> {
+        launch(&self.path("embedded"), settings, observer, self.clock())
     }
 
     /// A process launched as `run` launches it, its window open.

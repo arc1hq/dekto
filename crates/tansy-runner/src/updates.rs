@@ -13,13 +13,14 @@
 //! so the window never says that the app stopped when a replacement follows.
 //!
 //! On a launch that is not a trial, a second kind of thread, the check, owns the store
-//! instead: it installs the update source's newest package once and hands the store back.
-//! A trial and a check never share a launch, so the store has one owner at a time. Nothing
-//! waits for the check, the quit path included: a process that exits mid-install leaves
-//! a staging directory, which the next open of the store removes.
+//! instead: it installs the update source's newest package once, from a directory or over
+//! HTTPS, and hands the store back. A trial and a check never share a launch, so the store
+//! has one owner at a time. Nothing waits for the check, the quit path included: a process
+//! that exits mid-install leaves a staging directory, which the next open of the store
+//! removes. All of an HTTPS check's network and TLS work happens on that thread.
 use crate::{
     Error, Loader, Observation, Observer, Outcome, Report, SessionNumber,
-    args::UpdateSettings,
+    args::{UpdateSettings, UpdateSource},
     notice::HeldNotice,
     sessions::{Bundle, Replaceable},
 };
@@ -455,11 +456,11 @@ pub(crate) fn launch(
     })
 }
 
-/// Starts the check of the update source at `source` on a thread of its own, which owns
+/// Starts the check of the update source `source` on a thread of its own, which owns
 /// `store` until it has installed or refused, and then hands it back to the ending.
 fn checked(
     store: Store,
-    source: PathBuf,
+    source: UpdateSource,
     trust: Trust,
     embedded: u64,
     observer: &Arc<dyn Observer>,
@@ -491,13 +492,17 @@ fn checked(
 /// can end the launch and find the store released.
 fn check(
     mut store: Store,
-    source: &Path,
+    source: &UpdateSource,
     trust: &Trust,
     embedded: u64,
     returning: &mpsc::SyncSender<Store>,
     observer: &dyn Observer,
 ) {
-    let checked = store.install_latest(source, trust, embedded);
+    let checked = match source {
+        UpdateSource::Directory(directory) => store.install_latest(directory, trust, embedded),
+        // Its HTTP client and TLS state are built and dropped inside, on this thread.
+        UpdateSource::Https(https) => store.install_latest_https(https, trust, embedded),
+    };
     // An ending that has gone takes no store: the process is exiting, and the store drops
     // here instead.
     drop(returning.send(store));
