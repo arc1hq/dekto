@@ -331,3 +331,5 @@ mod session_support;
 mod stopped;
 
 mod toggle_label;
+
+mod segmented_layout;

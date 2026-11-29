@@ -39,7 +39,7 @@ export interface SegmentedControlProps
   accessibilityRole?: "radiogroup" | "tablist";
   /** Selected fill and focus ring; a disabled selected segment draws it at 111/255 of its alpha. */
   tintColor?: string;
-  /** Track colour, in both appearances; defaults to #e5e5ea in Light, white at 20/255 in Dark. */
+  /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
   backgroundColor?: string;
   /** Unselected label style, over #222222 ink in Light and white at 216/255 in Dark. */
   fontStyle?: StyleInput<TextStyle>;
@@ -55,20 +55,28 @@ export interface SegmentedControlProps
 const DISABLED_SELECTED = "#91b8f1";
 const DISABLED_SELECTED_DARK = "#2b538b";
 
-// Dark is NSSegmentedControl drawn offscreen under darkAqua (DARK-2): a track of white
-// at 20/255, NSColor.separatorColor over it, and labelColor ink. AppKit fills the
-// selected segment with its own shade of the accent in each appearance; Tansy keeps the
-// nominal accent in both, so the fill and the focus ring stay one colour. The selected
-// label is white in both.
+// NSColor.separatorColor under aqua, the Light mirror of AppKitColor.SEPARATOR_DARK.
+const SEPARATOR = "#00000019";
+
+// NSSegmentedControl drawn offscreen under aqua and darkAqua (DARK-2, look-5): a track
+// of black or white at 20/255, NSColor.separatorColor (black or white at 25/255) over
+// it, and labelColor ink in Dark. AppKit fills the selected segment with its own shade
+// of the accent in each appearance; Tansy keeps the nominal accent in both, so the fill
+// and the focus ring stay one colour. The selected label is white in both.
+//
+// Geometry (look-5's probe): the control is 24 pt tall, the selected fill covers the
+// whole face, and a separator is 14 pt long, 5 pt from the top and bottom. So the track
+// has no padding, and a segment keeps its 2 pt ring border and pads a 17 pt default
+// line by 1.5 pt; an app font still sizes it, as no height is fixed.
 const styles = StyleSheet.create({
-  track: { flexDirection: "row", borderRadius: 6, padding: 2 },
+  track: { flexDirection: "row", borderRadius: 6 },
   segment: {
     flexGrow: 1,
     flexBasis: 0,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 1.5,
     borderWidth: 2,
     borderColor: "transparent",
     borderRadius: 5,
@@ -87,13 +95,17 @@ const styles = StyleSheet.create({
   text: { color: "#222222" },
   darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },
+  // AppKit's separator ends fade over one device pixel (the probe's end rows solve to
+  // 78 % of the line); a half-point radius rounds each end of the 1 pt line over the
+  // same pixel.
   separator: {
     position: "absolute",
     right: -1,
     top: 3,
     bottom: 3,
     width: 1,
-    backgroundColor: AppKitColor.SEPARATOR_LIGHT,
+    borderRadius: 0.5,
+    backgroundColor: SEPARATOR,
   },
   darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
 });
@@ -166,7 +178,9 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         {
           backgroundColor:
             props.backgroundColor ??
-            (dark ? AppKitColor.CONTROL_FILL_DARK : "#e5e5ea"),
+            (dark
+              ? AppKitColor.CONTROL_FILL_DARK
+              : AppKitColor.CONTROL_FILL_LIGHT),
         },
         props.style,
       ],

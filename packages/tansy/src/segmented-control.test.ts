@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { created, currentStyles } from "./batch-styles.test-helper.js";
+import {
+  created,
+  createdViews,
+  currentStyles,
+} from "./batch-styles.test-helper.js";
 import { over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event } from "./protocol.js";
@@ -508,14 +512,16 @@ function look(runtime: ReturnType<typeof realm>) {
 const ACCENT = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
 const CLEAR = [0, 0, 0, 0];
-// The shipped Light control: an opaque track, #222222 ink and the Light separator grey.
+// NSSegmentedControl under aqua, drawn offscreen (look-5): the Light mirror of Dark, a
+// track of black at 20/255 and a separator of NSColor.separatorColor (black at 25/255)
+// over it, with the shipped #222222 ink.
 const LIGHT_LOOK = {
-  track: [229, 229, 234, 255],
+  track: [0, 0, 0, 20],
   fills: [ACCENT, CLEAR, CLEAR],
   labels: [WHITE, [34, 34, 34, 255], [34, 34, 34, 255]],
   separators: [
-    [198, 198, 200, 255],
-    [198, 198, 200, 255],
+    [0, 0, 0, 25],
+    [0, 0, 0, 25],
   ],
 };
 // NSSegmentedControl under darkAqua, drawn offscreen (DARK-2): the track is white at
@@ -549,6 +555,75 @@ test.each([
     expect(runtime.errors).toEqual([]);
   },
 );
+
+// What the default track and separator composite to (look-5's headless probe of
+// NSSegmentedControl: 20/255 for the track and 43/255 where a separator crosses it, in
+// both appearances): 235 and 212 over the white window, 47.6 and 67.9 over the 30 Dark
+// one. desk-5 read AppKit's at 236 and 213 in Light and 47 and 67 in Dark on screen.
+test.each([
+  ["light", 255, 235, 212],
+  ["dark", 30, 47.6, 67.9],
+] as const)(
+  "the %s track and separator land on NSSegmentedControl's",
+  (scheme, window, track, separator) => {
+    const drawn = lookOf(scheme, three);
+    const ground = [window, window, window, 255] as const;
+    const face = over(drawn.track as unknown as Rgba, ground);
+    expect(face[0]).toBeCloseTo(track, 0);
+    for (const line of drawn.separators)
+      expect(over(line as unknown as Rgba, face)[0]).toBeCloseTo(separator, 0);
+  },
+);
+
+// look-5's headless probe: NSSegmentedControl's intrinsic height is 24 pt (its
+// accessibility frame adds 1 pt on each side, the 26 pt desk-5 read). Its selected fill
+// covers the whole face, and each separator is 1 pt wide and 14 pt long, 5 pt from the
+// top and bottom. Tansy's 31 pt was chrome around one line: 2 pt of track padding, the
+// 2 pt ring border and 3 pt of padding on each side of the 17 pt default line (the
+// tansy-gpui layout test `segmented_layout` measures both trees). The ring border stays
+// for the focus ring, so the label takes 1.5 pt on each side and the track none; an
+// app font still sizes the control, since no height is fixed.
+test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt separators", () => {
+  const runtime = realm(script, "light");
+  runtime.segments({ ...three, fontStyle: { fontSize: 20 } });
+  expect(runtime.errors).toEqual([]);
+  const current = currentStyles(runtime.batches);
+  const track = current.get(
+    withRole(runtime.batches, "radiogroup")[0]?.id ?? -1,
+  );
+  const LINE = 17;
+  const trackPadding = track?.padding ?? [0, 0, 0, 0];
+  expect(trackPadding).toEqual([0, 0, 0, 0]);
+  expect(track?.height).toBeUndefined();
+  expect(track?.min_height).toBeUndefined();
+  for (const segment of withRole(runtime.batches, "radio")) {
+    const style = current.get(segment.id);
+    expect(style?.padding).toEqual([1.5, 8, 1.5, 8]);
+    expect(style?.border_width).toBe(2);
+    expect(style?.height).toBeUndefined();
+    expect(style?.min_height).toBeUndefined();
+    const chrome = (trackPadding[0] ?? 0) + 2 + (style?.padding?.[0] ?? 0);
+    expect(2 * chrome + LINE).toBe(24);
+  }
+  const separators = createdViews(runtime.batches).filter(
+    (node) =>
+      node.props.accessibility?.hidden === true &&
+      node.props.accessibility.role === undefined,
+  );
+  expect(separators).toHaveLength(2);
+  for (const separator of separators) {
+    const style = current.get(separator.id);
+    expect(style?.width).toEqual({ points: 1 });
+    // Its ends round over one device pixel, as AppKit's fade.
+    expect(style?.border_radius).toBe(0.5);
+    // Insets are measured from the segment's padding box, inside its 2 pt border.
+    const [top, , bottom] = style?.inset ?? [];
+    const from = (inset: unknown) =>
+      (trackPadding[0] ?? 0) + 2 + ((inset as { points: number }).points ?? 0);
+    expect(from(top)).toBe(5);
+    expect(24 - from(top) - from(bottom)).toBe(14);
+  }
+});
 
 test("a live flip repaints the control in one patch batch each way", () => {
   const runtime = realm(script, "light");
@@ -611,10 +686,10 @@ function lookOf(
 // probe draws both at the same alpha enabled and disabled) and dims its selected fill,
 // which needs a key window: desk-2's on-screen reading over the track, in sRGB, is
 // (145,184,241) in Light and (43,83,139) in Dark, with the selected label white at
-// 128/255 over it. Unselected labels land where they did before look-4: 172 on the
-// Light track and 99 on the Dark one (AppKit: 175 and 98).
+// 128/255 over it. Unselected labels land on 176 over the Light track (172 over the
+// opaque track before look-5) and 99 over the Dark one (AppKit: 175 and 98).
 test.each([
-  ["light", LIGHT_LOOK, [145, 184, 241, 255], [200, 220, 248], 255, 172],
+  ["light", LIGHT_LOOK, [145, 184, 241, 255], [200, 220, 248], 255, 176],
   ["dark", DARK_LOOK, [43, 83, 139, 255], [149, 169, 197], 30, 99],
 ] as const)(
   "a disabled %s SegmentedControl dims its selected fill and fades only its labels",

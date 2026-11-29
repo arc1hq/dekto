@@ -174,18 +174,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 5,
     borderWidth: 1,
-    borderColor: AppKitColor.SEPARATOR_LIGHT,
-    backgroundColor: "#ffffff",
+    borderColor: "transparent",
+    backgroundColor: AppKitColor.CONTROL_FILL_LIGHT,
     cursor: "pointer",
     minWidth: 100,
   },
-  // NSPopUpButton's Dark face, measured offscreen (PICKER-DARK): white at 20/255 with
-  // no stroke, 47 on the 30 window as CUA-5 saw on screen. The 1 pt border stays for
-  // the focus ring and the Light geometry, in NSColor.separatorColor (white at 25/255).
-  darkTrigger: {
-    backgroundColor: AppKitColor.CONTROL_FILL_DARK,
-    borderColor: AppKitColor.SEPARATOR_DARK,
-  },
+  // NSPopUpButton's face, measured offscreen (PICKER-DARK, look-5): black (aqua) or white
+  // (darkAqua) at 20/255 with no stroke, 235 on white and 47 on the 30 window, where
+  // desk-5 read 236 and 47 on screen. Its frame is 24 pt tall at sizeToFit, as the
+  // trigger is. The 1 pt border keeps its width for the focus ring and is clear
+  // otherwise, and the shader blends the border over the face, so the face fills it.
+  darkTrigger: { backgroundColor: AppKitColor.CONTROL_FILL_DARK },
   // NSColor.controlAccentColor is the same in both appearances.
   focus: { borderColor: AppKitColor.ACCENT },
   // A disabled NSPopUpButton (look-4's headless probe): the same face as a disabled push

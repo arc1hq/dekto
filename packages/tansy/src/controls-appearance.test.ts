@@ -158,7 +158,8 @@ const WHITE = [255, 255, 255, 255];
 const CLEAR = [0, 0, 0, 0];
 const BORDER = [140, 144, 150, 255];
 
-// The shipped Light controls, unchanged by DARK-3.
+// The shipped Light controls; the off switch track is NSSwitch's black at 25/255
+// (look-5), the mirror of Dark's white at 25/255.
 const LIGHT_LOOK = {
   checkboxes: [
     { ring: ACCENT, fill: WHITE, border: BORDER, mark: undefined },
@@ -166,7 +167,7 @@ const LIGHT_LOOK = {
     { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
   ],
   switches: [
-    { ring: ACCENT, track: [201, 204, 209, 255], thumb: WHITE },
+    { ring: ACCENT, track: [0, 0, 0, 25], thumb: WHITE },
     { ring: ACCENT, track: ACCENT, thumb: WHITE },
   ],
   progress: { track: [217, 220, 225, 255], fill: ACCENT },
@@ -230,6 +231,26 @@ test("a live flip repaints every control in one patch batch each way", () => {
   expect(runtime.batches).toHaveLength(3);
   expect(runtime.errors).toEqual([]);
 });
+
+// look-5's headless probe of an enabled off NSSwitch: one flat track of black (aqua) or
+// white (darkAqua) at 25/255, 230 on white and 52 on the 30 Dark window. desk-5 read
+// 227 to 229 on screen away from the thumb (223 to 225 inside its shadow, the numbers
+// it first recorded) over a 249 to 254 window, and 52 in Dark. Before look-5 the Light
+// track was an opaque #c9ccd1, 201.
+test.each([
+  ["light", 255, 230],
+  ["dark", 30, 52],
+] as const)(
+  "an enabled %s off switch track is NSSwitch's 25/255 ink",
+  (scheme, window, level) => {
+    const runtime = realm(scheme);
+    runtime.panel();
+    expect(runtime.errors).toEqual([]);
+    const track = look(runtime.batches).switches[0]?.track as unknown as Rgba;
+    const ground = [window, window, window, 255] as const;
+    expect(Math.round(over(track, ground)[0])).toBe(level);
+  },
+);
 
 /** The look of a fresh panel rendered once with `props` in `scheme`. */
 function lookOf(scheme: "light" | "dark", props: PanelProps) {
@@ -582,12 +603,14 @@ test("an enabled Button keeps its accent face and white title", () => {
   });
 });
 
-// NSSwitch separates its thumb from the track with a soft shadow in both states
-// (look-4's headless probe: black at 9/255 more than the track beside the thumb,
-// enabled and disabled; desk-3 read a ring about 12 below the track on screen). Tansy
-// has no shadow, so a Light thumb takes a 1 pt border of black at 26/255, 229 over its
-// white face, what AppKit's ring reads at the sides. Dark keeps the width with a clear
-// colour, so a flip or a disable never patches a layout key.
+// NSSwitch separates its thumb from the off track with a soft shadow (look-4's headless
+// probe: black at 9/255 more than the track beside the thumb, enabled and disabled;
+// desk-3 read a ring about 12 below the track on screen). Tansy has no shadow, so an
+// off Light thumb takes a 1 pt border of black at 26/255, 229 over its white face, what
+// AppKit's ring reads at the sides. On the blue AppKit draws no grey ring (desk-5: the
+// blue darkens towards the thumb), so an on thumb's border is clear (look-5). Dark and
+// the on state keep the width with a clear colour, so a flip, a toggle or a disable
+// never patches a layout key.
 test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
   const thumbs = (scheme: "light" | "dark", props: Record<string, unknown>) => {
     const runtime = realm(scheme);
@@ -604,9 +627,10 @@ test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
   };
   const LIGHT_EDGE = [0, 0, 0, 26];
   for (const props of [{}, { disabled: true }, { thumbColor: "#123456" }]) {
+    // The off thumb first, then the on one.
     expect(thumbs("light", props)).toEqual([
       { width: 1, edge: LIGHT_EDGE },
-      { width: 1, edge: LIGHT_EDGE },
+      { width: 1, edge: CLEAR },
     ]);
     expect(thumbs("dark", props)).toEqual([
       { width: 1, edge: CLEAR },

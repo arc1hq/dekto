@@ -97,31 +97,34 @@ The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in b
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
 wide, value and chevron 8 pt apart.
 
-| Part         | Light         | Dark                                               |
-| ------------ | ------------- | -------------------------------------------------- |
-| Face         | `#ffffff`     | white at 20/255 (`#ffffff14`): 47 on the 30 window |
-| Border       | `#c6c6c8`     | white at 25/255 (`separatorColor`)                 |
-| Focus border | `#007aff`     | `#007aff` (`controlAccentColor`)                   |
-| Value text   | `#000000`     | white at 216/255 (`labelColor`)                    |
-| Placeholder  | `#808080`     | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron      | black, opaque | white at 216/255                                   |
-| Disabled     | see below     | see below                                          |
+| Part         | Light                                     | Dark                                               |
+| ------------ | ----------------------------------------- | -------------------------------------------------- |
+| Face         | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Border       | clear                                     | clear                                              |
+| Focus border | `#007aff`                                 | `#007aff` (`controlAccentColor`)                   |
+| Value text   | `#000000`                                 | white at 216/255 (`labelColor`)                    |
+| Placeholder  | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron      | black, opaque                             | white at 216/255                                   |
+| Disabled     | see below                                 | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
-a child View. Dark is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
-RGBA): the face is white at 20/255 with no stroke, 47.6 composited on the 30 window,
-matching the on-screen 47. A translucent face keeps AppKit's relation to whatever is
+a child View. The face is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
+RGBA; PICKER-DARK, and look-5 for Light): black or white at 20/255 with no stroke, 235 on
+white and 47.6 on the 30 window, where desk-5 read 236 and 47 on screen
+([appearance](appearance.md#enabled-controls)). A translucent face keeps AppKit's relation to whatever is
 under it; an opaque 47 would nearly vanish on a 40 card (it reads 57 there). For text
 and chevron ink the coverage peak reads 219, but the on-screen inks (36 on 236, 223
 on 47) are exactly `labelColor` at 216/255, so Tansy uses that. The colours are explicit
 rather than the native unset ink, so face, text and chevron change in the same JS batch;
 the chevron colour must be explicit on the wire anyway.
 
-The 1 pt border is Tansy's (AppKit draws no stroke); it keeps the Light geometry and
-carries the focus border. Light's `#808080` placeholder is `secondaryLabelColor`
-composited on white. Light keeps Tansy's white bordered face with black ink;
-NSPopUpButton's own Light face is 236 with label ink (36 on it), recorded but not
-adopted. App colours win while enabled: `style` merges over the face, and `itemStyle`
+AppKit draws no stroke, so the 1 pt border is clear (look-5; it was `#c6c6c8` in Light
+and white at 25/255 in Dark) and the face fills it; it keeps its width for the focus
+border, so focusing moves nothing. The trigger is 24 pt tall, as NSPopUpButton is at
+`sizeToFit` (look-5's probe; its accessibility frame adds 1 pt on each side, the 26 pt
+desk-5 read). Light's `#808080` placeholder is `secondaryLabelColor` composited on white.
+The Light value keeps black ink; NSPopUpButton's is `labelColor` (36 on its face),
+recorded but not adopted. App colours win while enabled: `style` merges over the face, and `itemStyle`
 styles both the trigger's value and the item titles, its colour also drawing the chevron,
 so a Picker on an app's own surface reads in either appearance.
 
@@ -141,9 +144,9 @@ trigger read 89). The face is the same in both appearances, so a flip of a disab
 Picker patches only the content's opacity and inks. No node or prop is added. `highlightColor` sets the open list's
 highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
 reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
-checked on screen: the Dark Picker beside an NSPopUpButton (face 47 on 30, text and
-chevron 223, the weight of the white-at-25 rim) and the disabled rows and placeholder in
-Dark.
+checked on screen: the enabled Light face and the clear border beside an NSPopUpButton
+(look-5 has no desktop), the Dark text and chevron (223), and the disabled rows and
+placeholder in Dark.
 
 ## Invariants
 

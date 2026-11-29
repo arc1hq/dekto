@@ -182,6 +182,41 @@ the SearchField's lines (243 and 49 expected); NSAlert's glass panel against the
 dialogs; the 47 border against an `NSTextField` on an `NSBox`; a System Settings flip
 repainting fill and text together.
 
+## Enabled controls
+
+The enabled faces follow the same rule as the disabled ones below: AppKit's own ink, as a
+headless probe solves it, as a translucent colour, so it keeps AppKit's relation to
+whatever is under it. look-5's probe draws each control at `sizeToFit` with
+`cacheDisplay` at 2x into sRGB, once over black and once over white, and solves each
+pixel for colour and alpha (look-2's method; macOS 26.5, no window on screen). Greys
+convert 1:1 between the probe and desk-5's on-screen readings within about one level;
+desk-5's chromatic values went to sRGB through each capture's ICC profile.
+
+| Control (enabled)       | AppKit, probed                                         | Tansy                                             | On screen (desk-5)       |
+| ----------------------- | ------------------------------------------------------ | ------------------------------------------------- | ------------------------ |
+| Picker trigger face     | black / white at 20/255, no stroke, 24 pt tall         | `CONTROL_FILL_LIGHT` / `_DARK`, clear 1 pt border | 236 / 47, 26 pt AX frame |
+| SegmentedControl track  | black / white at 20/255, 24 pt tall                    | the same; no track padding                        | 236 / 47                 |
+| Its separator           | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track          | 213 / 67                 |
+| Off Switch track        | black / white at 25/255                                | the same                                          | 227–229 / 52             |
+| On Switch thumb (Light) | no grey ring; the blue darkens towards the thumb       | white, clear 1 pt border                          | no ring                  |
+
+- **Height.** NSPopUpButton and NSSegmentedControl are both 24 pt at `sizeToFit`, filled
+  edge to edge; their accessibility frames add 1 pt on each side, the 26 pt desk-5 read
+  (its edge profiles show the face starting 2 device pixels inside the frame). The Picker
+  trigger was already 24 pt. The SegmentedControl was 31 pt, all chrome around its 17 pt
+  line, and is now 24 pt ([tabs](tabs.md#segmentedcontrol-colours)).
+- **Composites.** 20/255 lands on 235 on white and 47.6 on the 30 window, 25/255 on 230
+  and 52, and a separator on 212 and 67.9. desk-5's Light switch track read 223 to 225
+  inside the thumb's shadow and 227 to 229 away from it, over a 249 to 254 window.
+- **Kept from Tansy's design:** black value ink on the Light Picker (AppKit: `labelColor`,
+  36 on its face), 14 pt segment labels (AppKit 13 pt), the nominal accent for selected
+  fills, a round 20 pt thumb on a 40 pt track (NSSwitch is 54 × 24), and no drop shadow
+  under the thumb ([button](button.md#disabled-faces)).
+- **Shared with the disabled looks.** The track and separators are the same enabled and
+  disabled, as look-4's probe read them, so the disabled SegmentedControl draws the new
+  track too; its segment styles are unchanged. A disabled Picker's face, a disabled off
+  Switch track and every off thumb are unchanged.
+
 ## Disabled controls
 
 Disabled text fades by one shared opacity, `AppKitOpacity.DISABLED` in
@@ -211,8 +246,8 @@ Tansy's disabled text read 147 on white and 131 on a 40 card.
   and by this opacity in Dark, 92 (AppKit 92; before 89) ([picker](picker.md)).
 - A **SegmentedControl segment** (look-4) keeps full opacity, its separator and the track
   (look-4's headless probe draws both unchanged when disabled), and fades only its label
-  Text: an unselected label by this opacity, 172 on the Light track and 99 on the Dark
-  one as before (AppKit 175 and 98), and the selected label, white, by 128/255, as
+  Text: an unselected label by this opacity, 176 on the Light track (172 on the opaque
+  track before look-5) and 99 on the Dark one (AppKit 175 and 98), and the selected label, white, by 128/255, as
   desk-2's capture solves AppKit's in both appearances. A selected disabled segment
   fills with AppKit's dimmed accent as desk-2 read it over the track, converted to sRGB:
   `#91b8f1` (145,184,241) in Light and `#2b538b` (43,83,139) in Dark (Tansy's faded

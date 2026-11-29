@@ -120,7 +120,7 @@ const width = (points: number) => (props: Props) =>
 const BLUE = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
 const BORDER = [140, 144, 150, 255];
-const GREY = [201, 204, 209, 255];
+const OFF_TRACK = [0, 0, 0, 25];
 
 test("the JS accent equals the native Slider default fill colour", () => {
   const palette = readFileSync(
@@ -377,7 +377,7 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
   });
   expect(nodes.get(track)).toMatchObject({
     style: {
-      background: GREY,
+      background: OFF_TRACK,
       transition_duration: 150,
       transition_easing: "ease_out",
     },

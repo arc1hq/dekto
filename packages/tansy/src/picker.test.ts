@@ -1170,17 +1170,18 @@ function pickerLook(runtime: ReturnType<typeof realm>) {
   };
 }
 
+// NSPopUpButton's face measured offscreen (look-5): black (aqua) or white (darkAqua) at
+// 20/255 with no stroke, so the border is clear; black ink in Light and labelColor ink
+// (white at 216) in Dark for text and chevrons.
 const LIGHT_PICKER = {
-  face: [255, 255, 255, 255],
-  border: [198, 198, 200, 255],
+  face: [0, 0, 0, 20],
+  border: [0, 0, 0, 0],
   value: [0, 0, 0, 255],
   chevron: { direction: "up_down", color: [0, 0, 0, 255] },
 };
-// NSPopUpButton's Dark face measured offscreen (white at 20, no stroke), the
-// separatorColor rim, and labelColor ink (white at 216) for text and chevrons.
 const DARK_PICKER = {
   face: [255, 255, 255, 20],
-  border: [255, 255, 255, 25],
+  border: [0, 0, 0, 0],
   value: [255, 255, 255, 216],
   chevron: { direction: "up_down", color: [255, 255, 255, 216] },
 };
@@ -1231,6 +1232,33 @@ test.each([
         ?.color,
     ).toEqual(placeholder);
     expect(runtime.errors).toEqual([]);
+  },
+);
+
+// look-5's headless probe: an enabled NSPopUpButton at sizeToFit is 24 pt tall (its
+// accessibility frame adds 1 pt on each side, the 26 pt desk-5 read), filled edge to
+// edge with black or white at 20/255 and no stroke: 235 on white and 47.6 on the 30
+// Dark window, where desk-5 read AppKit's at 236 and 47 on screen. The 1 pt border
+// keeps its width for the focus ring, so focusing moves nothing.
+test.each([
+  ["light", 255, 235],
+  ["dark", 30, 47.6],
+] as const)(
+  "an enabled %s Picker draws NSPopUpButton's face with no border at its 24 pt height",
+  (scheme, window, face) => {
+    const runtime = realm(script, scheme);
+    runtime.page(spec);
+    expect(runtime.errors).toEqual([]);
+    const trigger = replayed(runtime.batches).get(triggerOf(runtime).id)?.style;
+    const ground = [window, window, window, 255] as const;
+    const drawn = over(trigger?.background as unknown as Rgba, ground);
+    expect(drawn[0]).toBeCloseTo(face, 0);
+    expect(trigger?.border_color).toEqual([0, 0, 0, 0]);
+    expect(trigger?.border_width).toBe(1);
+    expect(trigger?.height).toEqual({ points: 24 });
+    expect(triggerOf(runtime).props.focus_style).toEqual({
+      border_color: [0, 122, 255, 255],
+    });
   },
 );
 

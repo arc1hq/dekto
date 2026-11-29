@@ -33,8 +33,8 @@ both.
 
 | Part                                        | Light           | Dark             |
 | ------------------------------------------- | --------------- | ---------------- |
-| Track                                       | `#e5e5ea`       | white at 20/255  |
-| Separator, 1 pt, hidden beside the selected | `#c6c6c8`       | white at 25/255  |
+| Track                                       | black at 20/255 | white at 20/255  |
+| Separator, 1 pt, hidden beside the selected | black at 25/255 | white at 25/255  |
 | Unselected label                            | `#222222`       | white at 216/255 |
 | Selected fill                               | `tintColor`     | same             |
 | Selected label                              | white           | same             |
@@ -47,14 +47,28 @@ The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 under `darkAqua`, drawn with `cacheDisplay` into an sRGB bitmap over black and again over
 white, so each ink is solved for colour and alpha. Fills of `controlAccentColor`,
 `labelColor` and `separatorColor` read back exactly through the same path. Nothing is
-put on screen.
+put on screen. look-5 ran the same probe under `aqua` for the Light track and separator.
 
-- Track: white at 20/255. Light draws black at 20/255; the Light column keeps the shipped
-  opaque track.
-- Separator: 43/255 over the backdrop, which is `separatorColor` (white at 25/255) over
-  the 20/255 track. Tansy draws its separator over the track the same way.
+- Track: black (Light) or white (Dark) at 20/255, 235 on white and 47.6 on the 30 window;
+  desk-5 read AppKit's at 236 and 47 on screen. Before look-5 Light kept an opaque
+  `#e5e5ea` (229).
+- Separator: 43/255 over the backdrop, which is `separatorColor` (black or white at
+  25/255) over the 20/255 track: 212 on white (desk-5: 213) and 67.9 on the 30 window
+  (desk-5: 67). Tansy draws its separator over the track the same way; before look-5 the
+  Light one was an opaque `#c6c6c8` (198).
 - Unselected label: the interior of a 40 pt label reads 219/255 with edges at 216, which
   is `labelColor` (216/255) plus glyph rendering. Tansy takes 216.
+- Geometry (look-5): NSSegmentedControl is 24 pt tall at `sizeToFit` (its accessibility
+  frame adds 1 pt on each side, the 26 pt desk-5 read), its selected fill covers the
+  whole face, and each separator is 1 pt wide and 14 pt long, 5 pt from the top and the
+  bottom, its end device rows at 78 % of the line. Tansy's control was 31 pt: 2 pt of
+  track padding, the 2 pt ring border and 3 pt of segment padding on each side of the
+  17 pt default line, with 17 pt separators (the tansy-gpui test `segmented_layout`
+  measures both trees). The track now has no padding and a segment pads its label by
+  1.5 pt, so the default control is 24 pt and its separators 14 pt, at AppKit's rows;
+  a separator's half-point radius rounds its ends over one device pixel. No height is
+  fixed, so an app `fontStyle` still sizes the control (a 20 pt label makes it 31 pt).
+  Labels stay at Tansy's 14 pt where AppKit draws 13 pt.
 - Selected segment: the fill is (6, 125, 255) in Dark and (0, 119, 249) in Light,
   AppKit's shading of `controlAccentColor`, which is (0, 122, 255) in both. Tansy keeps
   the nominal accent in both, as Light already did, so the fill and the focus ring are
@@ -63,8 +77,8 @@ put on screen.
 A disabled segment (look-4) keeps full opacity, its separator and the track, as AppKit
 does (look-4's headless probe reads the track and separators at the same alpha enabled
 and disabled), and fades only its label Text. An unselected label fades by the shared
-0.2917 and lands where the faded segment did, 172 on the Light track and 99 on the Dark
-one (AppKit 175 and 98). The selected fill needs a key window, which the probe cannot
+0.2917 and lands on 176 over the Light track (172 over the opaque track before look-5)
+and 99 over the Dark one (AppKit 175 and 98). The selected fill needs a key window, which the probe cannot
 draw (it draws the grey inactive look), so it is desk-2's on-screen reading of AppKit's
 over the track, converted from the capture's display profile to sRGB: (145,184,241) in
 Light and (43,83,139) in Dark (the same transform returns Tansy's on-screen accent as

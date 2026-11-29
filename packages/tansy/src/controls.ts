@@ -60,18 +60,20 @@ export interface SwitchProps extends ToggleProps {
   onValueChange?: (value: boolean) => void;
   /**
    * Track fill for each state; the `true` fill also colours the focus ring. Off
-   * defaults to #c9ccd1 in Light and white at 25/255 in Dark, on to #007AFF in both.
+   * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to #007AFF in both.
    * A disabled switch draws an app track at 111/255 of its alpha.
    */
   trackColor?: { false?: string; true?: string };
   /**
    * Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. In
-   * Light every thumb keeps a 1 pt edge of black at 26/255, for AppKit's thumb shadow.
+   * Light an off thumb keeps a 1 pt edge of black at 26/255, for AppKit's thumb shadow.
    */
   thumbColor?: string;
 }
 
-const TRACK_OFF = "#c9ccd1";
+// An enabled off NSSwitch track under aqua (look-5's headless probe): black at 25/255,
+// 230 on white, the mirror of Dark's AppKitColor.TOGGLE_OFF_DARK.
+const TRACK_OFF = "#00000019";
 const THUMB = "#ffffff";
 // Dark is AppKit drawn offscreen under darkAqua (DARK-3). An off NSButton checkbox or
 // radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke,
@@ -175,13 +177,15 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  // NSSwitch separates its thumb from the track with a soft shadow, enabled and
-  // disabled alike (look-4's headless probe adds black at 9/255 next to the thumb in
-  // both states; on screen desk-3 read a 2 pt ring about 12 below the track at the
-  // sides and 21 at the bottom). Tansy has no shadow, so a Light thumb takes a 1 pt
-  // border of black at 26/255, 229 over its white face, which AppKit's ring reads at
-  // the sides (226 to 234 beside a disabled 240 track). The width stays in Dark, where
-  // the thumb already stands off its track, so a flip patches only the colour.
+  // NSSwitch separates its thumb from the off track with a soft shadow, enabled and
+  // disabled alike (look-4's headless probe adds black at 9/255 next to the thumb; on
+  // screen desk-3 read a 2 pt ring about 12 below the track at the sides and 21 at the
+  // bottom). Tansy has no shadow, so an off Light thumb takes a 1 pt border of black at
+  // 26/255, 229 over its white face, which AppKit's ring reads at the sides (226 to 234
+  // beside a disabled 240 track). On the blue AppKit draws no grey ring (desk-5), so an
+  // on thumb's border is clear (look-5). The width stays in Dark and in the on state,
+  // where the thumb already stands off its track, so a flip or a toggle patches only
+  // the colour.
   thumb: {
     width: 20,
     height: 20,
@@ -193,7 +197,7 @@ const styles = StyleSheet.create({
     transitionEasing: "ease_out",
   },
   darkThumb: { borderColor: "transparent" },
-  thumbOn: { marginLeft: 16 },
+  thumbOn: { marginLeft: 16, borderColor: "transparent" },
 });
 
 /**

@@ -43,7 +43,7 @@ crates/tansy-runner   the binary that wires the crates together, and launches up
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trial verdicts and installs from a local update source; its test-support feature signs test packages
 packages/tansy        npm package: components, React reconciler host config
-packages/tansy-cli    the `tansy` command: bundler, `tansy dev`; `pnpm build` writes its dist/
+packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, and `tansy build`/`keygen`/`publish` for updates; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract

@@ -47,16 +47,16 @@ These hold for every focused pressable (`Renderer::route_key` in `retained::focu
 Checkbox and Switch (`packages/tansy/src/controls.ts`) and RadioGroup
 (`packages/tansy/src/radio-group.ts`) are Views on a pressable row, like Button. Each reads
 `useColorScheme()`, so a live appearance change repaints them in one patch-only batch.
-Light is unchanged by DARK-3.
+Light is unchanged by DARK-3, except the off Switch track and the on thumb (look-5).
 
-| Default ink                                           | Light                    | Dark                                         |
-| ----------------------------------------------------- | ------------------------ | -------------------------------------------- |
-| Off Checkbox box, radio circle                        | white, #8c9096 1 pt ring | white at 25/255, no ring (`TOGGLE_OFF_DARK`) |
-| Selected radio circle                                 | white, accent ring       | white at 25/255, accent ring                 |
-| Off Switch track                                      | #c9ccd1                  | white at 25/255 (`TOGGLE_OFF_DARK`)          |
-| Switch thumb                                          | white, 1 pt edge         | white at 221/255                             |
-| Checked or mixed box, on track, radio dot, focus ring | #007AFF                  | #007AFF                                      |
-| Check mark and dash                                   | white                    | white                                        |
+| Default ink                                           | Light                     | Dark                                         |
+| ----------------------------------------------------- | ------------------------- | -------------------------------------------- |
+| Off Checkbox box, radio circle                        | white, #8c9096 1 pt ring  | white at 25/255, no ring (`TOGGLE_OFF_DARK`) |
+| Selected radio circle                                 | white, accent ring        | white at 25/255, accent ring                 |
+| Off Switch track                                      | black at 25/255           | white at 25/255 (`TOGGLE_OFF_DARK`)          |
+| Switch thumb                                          | white, 1 pt edge when off | white at 221/255                             |
+| Checked or mixed box, on track, radio dot, focus ring | #007AFF                   | #007AFF                                      |
+| Check mark and dash                                   | white                     | white                                        |
 
 The Dark ring is transparent, not the face colour: the quad shader composites the border
 over the background, so the 16 pt shape stays one flat ink as AppKit draws it. An app's
@@ -88,9 +88,11 @@ each in sRGB. Readings on macOS 26:
 
 Shapes differ on macOS 26 and are not followed: NSSwitch is 54 × 24 pt with a capsule
 thumb (Tansy 40 × 24 with a round thumb). The Light literals predate macOS 26, which draws
-an off box as black at 25/255 (230 on white) where Tansy draws white with a #8c9096 ring,
-and an off track as 230 on white where Tansy draws #c9ccd1. Neither the Dark controls
-beside real AppKit ones nor these Light differences have been checked on screen.
+an off box as black at 25/255 (230 on white) where Tansy draws white with a #8c9096 ring.
+The enabled off Switch track follows AppKit since look-5: black at 25/255, 230 on white
+(it was an opaque #c9ccd1, 201), as look-5's headless probe reads it again and desk-5 read
+227 to 229 on screen away from the thumb ([appearance](appearance.md#enabled-controls)).
+The Light off box has not been checked on screen.
 
 ### Disabled faces
 
@@ -98,12 +100,12 @@ A disabled Checkbox, Switch or RadioGroup item keeps its row and face at full op
 fades only its label ([appearance](appearance.md#disabled-controls)). Its faces are
 AppKit's disabled ones:
 
-| Default ink (disabled)                             | Light                    | Dark                     |
-| -------------------------------------------------- | ------------------------ | ------------------------ |
-| Off box, radio circle, off Switch track            | black at 13/255, no ring | white at 13/255, no ring |
-| Checked or mixed box, on track, radio ring and dot | `#9ec2fc` (158,194,252)  | `#204a81` (32,74,129)    |
-| Check mark and dash                                | white                    | white at 129/255         |
-| Switch thumb                                       | white, 1 pt edge         | white at 219/255         |
+| Default ink (disabled)                             | Light                     | Dark                     |
+| -------------------------------------------------- | ------------------------- | ------------------------ |
+| Off box, radio circle, off Switch track            | black at 13/255, no ring  | white at 13/255, no ring |
+| Checked or mixed box, on track, radio ring and dot | `#9ec2fc` (158,194,252)   | `#204a81` (32,74,129)    |
+| Check mark and dash                                | white                     | white at 129/255         |
+| Switch thumb                                       | white, 1 pt edge when off | white at 219/255         |
 
 - **Off faces and thumbs** come from look-2's offscreen probe (`cacheDisplay` over black and
   over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
@@ -120,17 +122,21 @@ AppKit's disabled ones:
   drawn as declared.
 - **Kept from Tansy's design:** a selected radio is a ring and dot over the off face, not
   AppKit's filled disc.
-- **Light thumb edge (look-4):** NSSwitch separates its thumb from the track with a soft
-  shadow, enabled and disabled alike: look-4's headless probe solves the pixels next to
-  the thumb to black at 9/255 more than the track in both states, and on screen desk-3
+- **Light thumb edge (look-4, look-5):** NSSwitch separates its thumb from the off track
+  with a soft shadow, enabled and disabled alike: look-4's headless probe solves the
+  pixels next to the thumb to black at 9/255 more than the track, and on screen desk-3
   read a 2 pt ring about 12 levels below the track at the sides (226 to 234 beside a
-  disabled 240 track) and about 21 at the bottom. Tansy maps no shadow style key, so a
-  Light thumb, in every state and whatever its `thumbColor`, takes a 1 pt border of black
-  at 26/255 (`#0000001a`), 229 over its white face; the quad shader draws it over the
-  thumb's own fill, inside its 20 pt box, so the layout does not move. The disabled
-  Light thumb, before white on its 242 track and nearly invisible, now stands off it.
-  The border is not a drop shadow: AppKit's is darker below the thumb. Dark keeps the
-  1 pt width with a transparent colour, so a flip patches only the colour.
+  disabled 240 track) and about 21 at the bottom. Tansy maps no shadow style key, so an
+  off Light thumb, enabled or disabled and whatever its `thumbColor`, takes a 1 pt border
+  of black at 26/255 (`#0000001a`), 229 over its white face; the quad shader draws it
+  over the thumb's own fill, inside its 20 pt box, so the layout does not move. The
+  disabled Light thumb, before white on its 242 track and nearly invisible, now stands
+  off it. The border is not a drop shadow: AppKit's is darker below the thumb. On the
+  blue AppKit draws no grey ring (desk-5: the blue darkens towards the thumb instead,
+  which Tansy does not imitate), so an on thumb's border is clear (look-5). Dark and the
+  on state keep the 1 pt width with a transparent colour, so a flip or a toggle patches
+  only the colour. Beside the enabled off track (230) the 229 edge barely shows, where
+  AppKit's shadow reads 216 to 217 at the sides.
 - **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
   layout (`direction: row`, `align: center`, `gap: 8`) whether or not it is disabled, so
   disabling patches its opacity and never remounts the label. It is one more node per

@@ -19,11 +19,18 @@ export enum AppKitColor {
   /** Button's pale blue focus ring (A7), which Toolbar items and DateCalendar cells copy. */
   FOCUS_RING = "#99caff",
 
-  /** The Light border and separator grey of Menu, Picker, Popover and SegmentedControl. */
+  /** The Light border and separator grey of Menu and Popover. */
   SEPARATOR_LIGHT = "#c6c6c8",
 
   /** `NSColor.separatorColor` in Dark: white at 25/255. */
   SEPARATOR_DARK = "#ffffff19",
+
+  /**
+   * Black at 20/255: a Light control face, as AppKit draws it offscreen under aqua (look-5):
+   * NSPopUpButton's face (Picker) and NSSegmentedControl's track, 235 on white, where
+   * desk-5 read both at 236 on screen. The mirror of `CONTROL_FILL_DARK`.
+   */
+  CONTROL_FILL_LIGHT = "#00000014",
 
   /**
    * White at 20/255: a Dark control face, as AppKit draws it offscreen under darkAqua.
