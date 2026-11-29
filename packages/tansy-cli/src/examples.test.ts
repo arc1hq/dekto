@@ -48,3 +48,19 @@ test("the gallery has the same window in production", () => {
     ),
   });
 });
+
+test("updates runs with tansy dev, and its production script sets up the update demo and runs the runner on it", () => {
+  const app = join(ROOT, "examples/updates");
+  expect(scriptsOf(app)).toMatchObject({ dev: "tansy dev" });
+  expect(existsSync(join(app, "node_modules/.bin/tansy"))).toBe(true);
+  const settings = resolveSettings(app, app, readConfig(app), {});
+  expect(existsSync(settings.entry)).toBe(true);
+  expect(settings.appId).toBe("dev.tansy.example.updates");
+  expect(runnerArguments(settings)).toEqual(["--dev", "--title", "Updates"]);
+  expect(scriptsOf(ROOT)).toMatchObject({
+    "dev:updates":
+      "pnpm --filter tansy-cli build && pnpm --dir examples/updates dev",
+    // Its production run is a signed package with update settings, not dist/updates.js.
+    updates: "pnpm build && node examples/updates/demo.mjs run",
+  });
+});

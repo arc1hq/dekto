@@ -12,9 +12,11 @@
     "dev:counter": "pnpm --filter tansy-cli build && pnpm --dir examples/counter dev",
     "dev:stall": "pnpm --filter tansy-cli build && pnpm --dir examples/stall dev",
     "dev:gallery": "pnpm --filter tansy-cli build && pnpm --dir examples/gallery dev",
+    "dev:updates": "pnpm --filter tansy-cli build && pnpm --dir examples/updates dev",
     "counter": "pnpm build && cargo run --release -p tansy-runner -- examples/counter/dist/counter.js",
     "stall": "pnpm build && cargo run --release -p tansy-runner -- examples/stall/dist/stall.js",
-    "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860"
+    "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860",
+    "updates": "pnpm build && node examples/updates/demo.mjs run"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

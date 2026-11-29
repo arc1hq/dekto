@@ -355,6 +355,30 @@ repository; anyone who has it can sign updates the runner trusts.
 `fixtures/updates/hello` is a package these commands wrote with a test-only key; both
 suites check it (`fixtures/updates/README.md`).
 
+## Try it
+
+`examples/updates` is an app that shows its update status (`useUpdateStatus`) and has an
+"Apply update now" button that calls `Updates.applyPending()`. From the repo root:
+
+```sh
+pnpm updates
+```
+
+builds the CLI, then `node examples/updates/demo.mjs run`: the first time, it makes a key
+and publishes release 1 (`src/index.tsx`) and release 2 (`src/next.tsx`) into the local
+update source `examples/updates/dist/demo/source`, then starts
+`cargo run --release -p tansy-runner --` with package 1 embedded and the four update flags
+(`node examples/updates/demo.mjs setup` prints the same command without running it). The
+window shows the first release while the runner checks the source and installs package 2;
+it then says package 2 is pending and enables the button. Pressing it shows the next release
+in the same window as a trial, which is kept 10 s after it first draws. A later launch runs
+package 2 and finds nothing newer. `node examples/updates/demo.mjs publish src/next.tsx`
+publishes another release; `node examples/updates/demo.mjs publish src/broken.tsx` publishes
+one that throws at startup, so applying it rejects the trial and the window falls back to
+package 2 without a stop notice. `node examples/updates/demo.mjs setup --fresh` starts over;
+it removes only the demo's own directory. The private key stays in
+`examples/updates/dist/demo/update.pem` (mode 0600) and is never printed.
+
 ## The store
 
 `tansy_updates::Store` keeps verified copies of installed packages for one app. Its root

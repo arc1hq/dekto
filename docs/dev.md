@@ -24,11 +24,14 @@ The app is the directory of the nearest package.json at or above the working dir
 | `--runner <path>`    | The runner to start (see [The runner](#the-runner)) |
 | `--help`             | Print the usage                                     |
 
-In this repository, `pnpm dev` in `examples/counter`, `examples/stall` or
-`examples/gallery`, and `pnpm dev:counter`, `pnpm dev:stall` and `pnpm dev:gallery` at the
-root, run an example this way. The ones at the root build the command first; in an example's
-directory it has to be built once, with `pnpm build` at the root. `pnpm counter`, `pnpm stall`
-and `pnpm gallery` still build and run the production bundle.
+In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/gallery` or
+`examples/updates`, and `pnpm dev:counter`, `pnpm dev:stall`, `pnpm dev:gallery` and
+`pnpm dev:updates` at the root, run an example this way. The ones at the root build the
+command first; in an example's directory it has to be built once, with `pnpm build` at the
+root. `pnpm counter`, `pnpm stall` and `pnpm gallery` still build and run the production
+bundle; `pnpm updates` builds and runs the update demo
+([ota.md](ota.md#try-it)). Under `tansy dev` the updates example has no update settings, so
+it shows embedded package 0 and its button stays disabled.
 
 ## Configuration
 

@@ -1,0 +1,22 @@
+{
+  "name": "@tansy/updates",
+  "private": true,
+  "type": "module",
+  "tansy": {
+    "title": "Updates",
+    "app": "dev.tansy.example.updates"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tansy dev",
+    "demo": "node demo.mjs"
+  },
+  "dependencies": {
+    "tansy": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "tansy-cli": "workspace:*"
+  }
+}
