@@ -7,10 +7,12 @@
 //! the package's manifest.
 
 use std::fmt;
-use std::io::{self, Read};
+use std::io;
 
 use thiserror::Error;
 
+use crate::files::{self, FileError, Files};
+use crate::https::FetchError;
 use crate::json::{self, Json, KeyProblem, keys};
 use crate::manifest::Expected;
 use crate::package::{OpenError, PackageDir};
@@ -63,6 +65,9 @@ pub enum LatestError {
     /// Reading `latest.json` failed.
     #[error("{LATEST_FILE} could not be read: {0}")]
     Read(io::Error),
+    /// The HTTPS source refused or failed the request for `latest.json`.
+    #[error("{LATEST_FILE} could not be fetched: {0}")]
+    Fetch(FetchError),
     /// The bytes are not one UTF-8 JSON document.
     #[error("{LATEST_FILE} is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
@@ -161,11 +166,21 @@ impl Latest {
     /// # Errors
     /// Returns why the file could not be opened, read or decoded.
     pub fn read(source: &PackageDir) -> Result<Self, LatestError> {
-        let file = source.open_entry(LATEST_FILE).map_err(LatestError::Open)?;
-        let mut bytes = Vec::new();
-        file.take(MAX_LATEST_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(LatestError::Read)?;
+        Self::read_from(source)
+    }
+
+    /// Reads `latest.json` from the root of a source, local or HTTPS, at most one byte past
+    /// [`MAX_LATEST_BYTES`], and decodes it.
+    pub(crate) fn read_from(source: &impl Files) -> Result<Self, LatestError> {
+        let bytes =
+            files::read_capped(source, LATEST_FILE, MAX_LATEST_BYTES).map_err(
+                |error| match error {
+                    FileError::Open(error) => LatestError::Open(error),
+                    FileError::TooLarge => LatestError::TooLarge,
+                    FileError::Read(error) => LatestError::Read(error),
+                    FileError::Fetch(error) => LatestError::Fetch(error),
+                },
+            )?;
         Self::decode(&bytes)
     }
 }

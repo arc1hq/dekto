@@ -13,15 +13,20 @@
 //! instance (macOS and Linux, which have the no-replace rename it needs). It chooses what a
 //! launch runs ([`Store::choose_launch`]) and records a trial's verdict, which
 //! [`TrialMonitor`] decides from the session's signals and caller-supplied times. It
-//! installs the newest package of a local update source ([`Store::install_latest`]), which
+//! installs the newest package of an update source, a local directory
+//! ([`Store::install_latest`]) or an HTTPS URL ([`Store::install_latest_https`]), which
 //! names it in an unsigned [`Latest`] file.
 //!
-//! No UI, no JS engine, no network. Filesystem work has no deadline, so call this on a
-//! background thread. `docs/ota.md` describes the package format, verification order,
-//! the store, and launching and rollback.
+//! No UI and no JS engine. The only network code is the HTTPS source's, which runs only when
+//! a caller asks for a check and is bounded by [`HttpsConfig`]'s timeouts and deadline;
+//! filesystem work has no deadline, so call all of this on a background thread.
+//! `docs/ota.md` describes the package format, verification order, the store, launching and
+//! rollback, and update sources.
 
 mod app;
 mod codec;
+mod files;
+mod https;
 mod json;
 mod manifest;
 mod monitor;
@@ -35,6 +40,10 @@ mod store;
 mod trust;
 
 pub use app::{AppId, AppIdError, MAX_APP_ID_LENGTH, MAX_APP_LABEL_LENGTH};
+pub use https::{
+    CHECK_DEADLINE, CONNECT_TIMEOUT, FetchError, HttpsConfig, HttpsSource, READ_TIMEOUT, Timeout,
+    TransportError, USER_AGENT, UrlError,
+};
 pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
 pub use monitor::{RejectReason, SETTLE, STARTUP_DEADLINE, TrialMonitor, Verdict};
 pub use package::{

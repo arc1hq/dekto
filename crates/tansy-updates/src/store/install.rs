@@ -17,8 +17,9 @@ use super::{
     DIRECTORY_MODE, Operation, STAGING_PREFIX, Store, StoreError, create_new_file, failed, remove,
     step,
 };
+use crate::files::{self, Bound, Files};
 use crate::manifest::Entry;
-use crate::package::{PackageDir, PackageError, PackageFile, SignedManifest};
+use crate::package::{self, PackageDir, PackageError, PackageFile, SignedManifest};
 use crate::reader::{ContentError, VerifyingReader};
 use crate::state::{State, Trial};
 use crate::trust::Trust;
@@ -119,16 +120,18 @@ impl Store {
         Ok(state)
     }
 
-    /// [`Self::install`] from `source`, already open, and `state`, which
-    /// [`Self::installable`] returned.
+    /// [`Self::install`] from `source`, a local package directory already open or a package
+    /// of an HTTPS source, and `state`, which [`Self::installable`] returned. Both kinds of
+    /// source go through this one path: the signature, trust and floor are checked before
+    /// any listed file is opened, and every file is copied through a [`VerifyingReader`].
     pub(super) fn install_opened(
         &mut self,
         state: State,
-        source: &PackageDir,
+        source: &impl Files,
         trust: &Trust,
         embedded_sequence: u64,
     ) -> Result<Installed, InstallError> {
-        let signed = source.read_signed(trust)?;
+        let signed = package::read_signed(source, trust)?;
         let sequence = signed.manifest.sequence();
         if sequence <= state.highest.max(embedded_sequence) {
             return Err(InstallError::Stale {
@@ -213,7 +216,7 @@ fn staging_name() -> String {
 fn stage(
     root: &File,
     staging_name: &str,
-    source: &PackageDir,
+    source: &impl Files,
     signed: &SignedManifest,
 ) -> Result<(), InstallError> {
     let staging = open_directory(root, staging_name)?;
@@ -264,21 +267,21 @@ fn write_file(staging: &File, name: &str, bytes: &[u8]) -> Result<(), StoreError
 /// creating the directories its path needs, then flushes it to the drive.
 fn copy_file(
     staging: &File,
-    source: &PackageDir,
+    source: &impl Files,
     file: PackageFile,
     entry: &Entry,
     directories: &mut BTreeSet<String>,
 ) -> Result<(), InstallError> {
     let opened = source
-        .open_file(&entry.path)
-        .map_err(|error| PackageError::Open { file, error })?;
+        .open(entry.path.as_str(), Bound::Exactly(entry.bytes))
+        .map_err(|error| error.package(file))?;
     let (parent, name) = match entry.path.as_str().rsplit_once('/') {
         Some((parent, name)) => (create_directories(staging, parent, directories)?, name),
         None => (open_directory(staging, ".")?, entry.path.as_str()),
     };
     let mut target = step(Operation::CreateFile, create_new_file(&parent, name))?;
     let mut reader = VerifyingReader::new(opened, entry);
-    let content = |error| PackageError::Content { file, error };
+    let content = |error| files::content_failure(file, error);
     let mut buffer = vec![0; COPY_BUFFER_BYTES];
     loop {
         let count = match reader.read(&mut buffer) {

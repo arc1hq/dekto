@@ -1,6 +1,7 @@
-//! Installing the newest package of a local update source: read its `latest.json`, skip
-//! it when the hint is not above the floor, otherwise open the package it names inside the
-//! source without following a symlink and install it.
+//! Installing the newest package of an update source, a local directory or an HTTPS URL,
+//! through one code path: read its `latest.json`, skip it when the hint is not above the
+//! floor, otherwise open the package it names (a local one without following a symlink)
+//! and install it.
 
 use std::io;
 use std::path::Path;
@@ -8,8 +9,12 @@ use std::path::Path;
 use thiserror::Error;
 
 use super::{InstallError, Installed, Store};
+use crate::files::Files;
+use crate::https::{Agent, HttpsFiles, HttpsSource, Transport};
 use crate::package::{OpenError, PackageDir};
+use crate::path::PackagePath;
 use crate::source::{Latest, LatestError};
+use crate::state::State;
 use crate::trust::Trust;
 
 /// What [`Store::install_latest`] did.
@@ -72,7 +77,69 @@ impl Store {
     ) -> Result<SourceCheck, SourceError> {
         let state = self.installable()?;
         let source = PackageDir::open_path(source).map_err(SourceError::Directory)?;
-        let latest = Latest::read(&source)?;
+        self.install_from(state, &source, trust, embedded_sequence)
+    }
+
+    /// [`Self::install_latest`] for an HTTPS source: the same steps over the same layout,
+    /// one GET per file, under the rules of [`HttpsSource`] and before its one deadline.
+    ///
+    /// In order: refuse, requesting nothing, when the state is corrupt or a launched trial
+    /// has no verdict; fetch `latest.json` within its cap; when its sequence does not
+    /// exceed the floor, stop with [`SourceCheck::NothingNewer`]; otherwise fetch the
+    /// package's `manifest.json` and `manifest.sig` within their caps and verify the
+    /// signature, the trust and the signed sequence against the floor before any listed file
+    /// is requested; then fetch each listed file into staging, at most one byte past its
+    /// signed size, hashing it as it streams, exactly as a local install copies.
+    ///
+    /// The HTTP client and its TLS state are built here, on the caller's thread, and dropped
+    /// before this returns.
+    ///
+    /// # Errors
+    /// Returns why nothing was installed (a refused or failed request is a
+    /// [`crate::FetchError`] inside the error); the store is unchanged.
+    pub fn install_latest_https(
+        &mut self,
+        source: &HttpsSource,
+        trust: &Trust,
+        embedded_sequence: u64,
+    ) -> Result<SourceCheck, SourceError> {
+        let state = self.installable()?;
+        let agent = Agent::new(source.config());
+        self.install_from(
+            state,
+            &HttpsFiles::root(&agent, source),
+            trust,
+            embedded_sequence,
+        )
+    }
+
+    /// [`Self::install_latest_https`] through `transport` instead of the production client.
+    #[cfg(test)]
+    pub(crate) fn install_latest_through(
+        &mut self,
+        transport: &impl Transport,
+        source: &HttpsSource,
+        trust: &Trust,
+        embedded_sequence: u64,
+    ) -> Result<SourceCheck, SourceError> {
+        let state = self.installable()?;
+        self.install_from(
+            state,
+            &HttpsFiles::root(transport, source),
+            trust,
+            embedded_sequence,
+        )
+    }
+
+    /// The steps both kinds of source share, from reading `latest.json` on.
+    fn install_from(
+        &mut self,
+        state: State,
+        source: &impl SourceRoot,
+        trust: &Trust,
+        embedded_sequence: u64,
+    ) -> Result<SourceCheck, SourceError> {
+        let latest = Latest::read_from(source)?;
         let floor = state.highest.max(embedded_sequence);
         if latest.sequence <= floor {
             return Ok(SourceCheck::NothingNewer {
@@ -80,9 +147,7 @@ impl Store {
                 floor,
             });
         }
-        let package = source
-            .open_subdirectory(&latest.path)
-            .map_err(SourceError::Package)?;
+        let package = source.package(&latest.path)?;
         Ok(SourceCheck::Installed(self.install_opened(
             state,
             &package,
@@ -92,5 +157,34 @@ impl Store {
     }
 }
 
+/// The root directory of an update source: its `latest.json`, and the package directories
+/// below it.
+trait SourceRoot: Files {
+    /// A package directory of this source.
+    type Package: Files;
+
+    /// The package directory at `path` below the root.
+    fn package(&self, path: &PackagePath) -> Result<Self::Package, SourceError>;
+}
+
+impl SourceRoot for PackageDir {
+    type Package = PackageDir;
+
+    fn package(&self, path: &PackagePath) -> Result<PackageDir, SourceError> {
+        self.open_subdirectory(path).map_err(SourceError::Package)
+    }
+}
+
+impl<'check, T: Transport> SourceRoot for HttpsFiles<'check, T> {
+    type Package = HttpsFiles<'check, T>;
+
+    fn package(&self, path: &PackagePath) -> Result<Self::Package, SourceError> {
+        Ok(self.subdirectory(path))
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod https_tests;

@@ -13,19 +13,19 @@ use crate::testing::TestPackage;
 use crate::{ContentError, LATEST_FILE, PackageError, PackageFile, PathError, VerifyError};
 
 /// An update source in a temp directory, laid out as `tansy publish` writes one.
-struct Source(TestDirectory);
+pub(super) struct Source(pub(super) TestDirectory);
 
 impl Source {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(TestDirectory::new())
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.0.path()
     }
 
     /// Writes a package signed for `protocol` with `sequence` at the source-relative `path`.
-    fn package_for(&self, path: &str, sequence: u64, protocol: u32) -> PathBuf {
+    pub(super) fn package_for(&self, path: &str, sequence: u64, protocol: u32) -> PathBuf {
         let directory = self.path().join(path);
         TestPackage {
             app: APP,
@@ -40,12 +40,12 @@ impl Source {
         directory
     }
 
-    fn package(&self, path: &str, sequence: u64) -> PathBuf {
+    pub(super) fn package(&self, path: &str, sequence: u64) -> PathBuf {
         self.package_for(path, sequence, PROTOCOL)
     }
 
     /// Writes `latest.json` exactly as `tansy publish` does.
-    fn latest(&self, sequence: u64, path: &str) {
+    pub(super) fn latest(&self, sequence: u64, path: &str) {
         self.0.write(
             LATEST_FILE,
             format!("{{\"format\":1,\"sequence\":{sequence},\"path\":\"{path}\"}}\n").as_bytes(),
@@ -53,7 +53,7 @@ impl Source {
     }
 
     /// A package of `sequence` at `<sequence>/`, named by `latest.json`.
-    fn publish(&self, sequence: u64) -> PathBuf {
+    pub(super) fn publish(&self, sequence: u64) -> PathBuf {
         self.latest(sequence, &sequence.to_string());
         self.package(&sequence.to_string(), sequence)
     }
@@ -61,13 +61,13 @@ impl Source {
 
 /// Everything in a store root that an install could change.
 #[derive(Debug, PartialEq, Eq)]
-struct Snapshot {
+pub(super) struct Snapshot {
     root: Vec<String>,
     packages: Vec<String>,
     state: Option<Vec<u8>>,
 }
 
-fn snapshot(root: &TestDirectory) -> Snapshot {
+pub(super) fn snapshot(root: &TestDirectory) -> Snapshot {
     Snapshot {
         root: names(root.path()),
         packages: names(&root.path().join(PACKAGES_DIR)),

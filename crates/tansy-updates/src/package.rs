@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::files::{self, Files};
+use crate::https::FetchError;
 use crate::manifest::{Entry, Manifest};
 use crate::path::PackagePath;
 use crate::reader::{ContentError, VerifyingReader};
@@ -94,6 +96,15 @@ pub enum PackageError {
     /// The manifest is not signed by the trusted key, malformed, or not for this runner.
     #[error(transparent)]
     Verify(#[from] VerifyError),
+    /// The HTTPS source refused or failed the request for a file, or its connection broke
+    /// or timed out while the body was read.
+    #[error("{file}: {error}")]
+    Fetch {
+        /// Which file.
+        file: PackageFile,
+        /// Why.
+        error: FetchError,
+    },
     /// A listed file's contents do not match its entry.
     #[error("{file}: {error}")]
     Content {
@@ -147,19 +158,7 @@ impl PackageDir {
     /// [`Self::read_manifest`], keeping the exact bytes that verified, so a copy writes
     /// what was checked rather than re-reading files that may have changed since.
     pub(crate) fn read_signed(&self, trust: &Trust) -> Result<SignedManifest, PackageError> {
-        let manifest_bytes =
-            self.read_bounded(PackageFile::Manifest, MANIFEST_FILE, MAX_MANIFEST_BYTES)?;
-        let signature_bytes = self.read_bounded(
-            PackageFile::Signature,
-            SIGNATURE_FILE,
-            MAX_SIGNATURE_FILE_BYTES,
-        )?;
-        let manifest = verify_manifest(&manifest_bytes, &signature_bytes, trust)?;
-        Ok(SignedManifest {
-            manifest,
-            manifest_bytes,
-            signature_bytes,
-        })
+        read_signed(self, trust)
     }
 
     /// The open directory handle, for descriptor-relative writes beside it.
@@ -267,40 +266,10 @@ impl PackageDir {
         }
     }
 
-    fn read_bounded(
-        &self,
-        file: PackageFile,
-        name: &str,
-        limit: u64,
-    ) -> Result<Vec<u8>, PackageError> {
-        let opened = self
-            .open_confined(std::iter::once(name))
-            .map_err(|error| PackageError::Open { file, error })?;
-        let metadata = opened
-            .metadata()
-            .map_err(|error| PackageError::Read { file, error })?;
-        if !metadata.is_file() {
-            return Err(PackageError::Open {
-                file,
-                error: OpenError::NotRegularFile,
-            });
-        }
-        if metadata.len() > limit {
-            return Err(PackageError::TooLarge { file });
-        }
-        let mut bytes = Vec::new();
-        opened
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| PackageError::Read { file, error })?;
-        if bytes.len() as u64 > limit {
-            return Err(PackageError::TooLarge { file });
-        }
-        Ok(bytes)
-    }
-
+    /// Opens the entry at `segments` below this directory, one segment at a time, never
+    /// following a symlink and never blocking on a FIFO. The entry may be of any kind.
     #[cfg(unix)]
-    fn open_confined<'a>(
+    pub(crate) fn open_confined<'a>(
         &self,
         segments: impl Iterator<Item = &'a str>,
     ) -> Result<File, OpenError> {
@@ -321,7 +290,7 @@ impl PackageDir {
     }
 
     #[cfg(not(unix))]
-    fn open_confined<'a>(
+    pub(crate) fn open_confined<'a>(
         &self,
         _segments: impl Iterator<Item = &'a str>,
     ) -> Result<File, OpenError> {
@@ -330,7 +299,7 @@ impl PackageDir {
 }
 
 /// Passes `file` through only if it is a regular file.
-fn regular(file: File) -> Result<File, OpenError> {
+pub(crate) fn regular(file: File) -> Result<File, OpenError> {
     if !file.metadata().map_err(OpenError::Io)?.is_file() {
         return Err(OpenError::NotRegularFile);
     }
@@ -370,6 +339,25 @@ fn open_directory(path: &Path) -> io::Result<File> {
 #[cfg(not(unix))]
 fn open_directory(_path: &Path) -> io::Result<File> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// Reads `manifest.json` and `manifest.sig` from `files` within their caps, then verifies
+/// the signature, the manifest and the trust, keeping the exact bytes that verified. Nothing
+/// else is read, so a source whose manifest does not verify serves no other file.
+pub(crate) fn read_signed(
+    files: &impl Files,
+    trust: &Trust,
+) -> Result<SignedManifest, PackageError> {
+    let manifest_bytes = files::read_capped(files, MANIFEST_FILE, MAX_MANIFEST_BYTES)
+        .map_err(|error| error.package(PackageFile::Manifest))?;
+    let signature_bytes = files::read_capped(files, SIGNATURE_FILE, MAX_SIGNATURE_FILE_BYTES)
+        .map_err(|error| error.package(PackageFile::Signature))?;
+    let manifest = verify_manifest(&manifest_bytes, &signature_bytes, trust)?;
+    Ok(SignedManifest {
+        manifest,
+        manifest_bytes,
+        signature_bytes,
+    })
 }
 
 /// A verified manifest with the exact bytes of `manifest.json` and `manifest.sig` it came from.

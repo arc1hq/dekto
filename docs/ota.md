@@ -5,8 +5,9 @@ a new runner binary. This file is the format of an update package, how the
 `tansy-updates` crate verifies one, how its store installs packages and records which one
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
 the commands that build and publish packages, and how the runner launches with update
-settings and installs from a source. A source is a local directory: the runner has no
-network code.
+settings and installs from a source. A source is a local directory or an `https://` URL
+that serves the same layout. Only `tansy-updates` has network code; the runner takes a
+local directory today, and its flag for an HTTPS source arrives in unit h2.
 
 ## Where trust comes from
 
@@ -154,7 +155,8 @@ store verifies it in the same pass.
 
 ## Update source
 
-An update source is a directory that holds signed packages and names the newest:
+An update source is a directory, or an `https://` URL that serves the same files (see
+"Installing from an HTTPS source"), that holds signed packages and names the newest:
 
 ```
 latest.json      {"format":1,"sequence":12,"path":"12"}
@@ -208,6 +210,91 @@ untrusted. In order:
 So a `latest.json` that names a higher sequence than its package is signed with installs
 nothing old, and one that names a lower sequence only skips a package the next publish
 names again. Every refusal is a `SourceError` and leaves the store as it was.
+
+### Installing from an HTTPS source
+
+`Store::install_latest_https(source, trust, embedded_sequence)` installs from an
+`HttpsSource`: the directory steps above, through the same code, one GET per file. The
+URL comes from the native launch settings, and it is opt-in: there is no default URL, no
+polling (a launch checks at most once) and no telemetry. Everything the server sends is
+untrusted.
+
+`HttpsSource::new(url, config)` parses the URL without any network or TLS work, so a
+launch can check it before anything starts. It accepts `https://host[:port][/path]` only
+(`UrlError`):
+
+- `http://`, `file://` and every other scheme are refused (`Scheme`), and nothing falls
+  back to plain HTTP;
+- a user (`https://user@host/`), a `?query` or a `#fragment` is refused;
+- the host is a DNS name or IPv4 address of ASCII letters, digits, `.` and `-`, or a
+  bracketed IPv6 address; the port is decimal, 1 to 65535; the path has only RFC 3986 path
+  characters and `%` with two hex digits.
+
+The URL names the source's directory, so a `/` is added when the path does not end with
+one: `https://example.com/updates` and `https://example.com/updates/` are the same source,
+and its `latest.json` is `https://example.com/updates/latest.json`. A file's URL is that
+base, the package path and the file's path, joined segment by segment. Every character the
+path rule allows is an RFC 3986 path character, so nothing is percent-encoded except `+`,
+sent as `%2B`, since some object stores read a bare `+` in a path as a space.
+
+The client is ureq 3 over rustls with the ring provider, and it verifies the server's
+certificate against Mozilla's root certificates (webpki-roots), in-process. Those roots
+are fixed when the runner is built: a certificate authority added or removed later reaches
+users with the next runner, and roots installed on the machine (an enterprise's own CA, a
+TLS-inspecting proxy) are not trusted, so such a network fails the check. The Ed25519
+signature, not TLS, is what makes a package trusted: TLS keeps the check private and stops
+a network from serving its own `latest.json`, and a network that blocks the source only
+delays updates, as an unreachable directory does. Tests may replace the roots with a
+test-only root (`HttpsConfig::with_test_root`, only in test builds); nothing turns
+certificate verification off.
+
+Every request:
+
+- is a GET with `Accept-Encoding: identity` and `User-Agent: tansy-updates/<version>`
+  (`USER_AGENT`), and nothing about the app, the user or the machine: no query string, no
+  cookie, no credentials;
+- goes straight to the host: no proxy from the environment (`HTTPS_PROXY` and the like are
+  ignored), and no redirect is followed;
+- must answer 200. A 3xx is `FetchError::Redirect`, any other status `FetchError::Status`,
+  each with the status;
+- must have no `Content-Encoding` other than `identity` (`FetchError::ContentEncoding`):
+  nothing is decompressed;
+- may have one `Content-Length`, a decimal number (`FetchError::ContentLength` otherwise).
+  Over the cap of `latest.json`, the manifest or the signature, it is refused as too
+  large; for a listed file, any value but the signed size is
+  `FetchError::LengthMismatch`. Both are refused before the body is read.
+
+Bodies are read exactly as files are: `latest.json`, `manifest.json` and `manifest.sig` at
+most one byte past their caps whatever `Content-Length` says, and each listed file through a
+`VerifyingReader`, at most one byte past its signed size, hashed as it streams into staging.
+In order:
+
+1. Refuse, requesting nothing, when the state is corrupt or a launched trial has no verdict.
+2. Fetch `latest.json` and decode it. When its sequence does not exceed the floor, stop
+   (`SourceCheck::NothingNewer`): nothing else is requested.
+3. Fetch the package's `manifest.json` and `manifest.sig` and verify the signature, the
+   trust and the signed sequence against the floor (`InstallError::Stale`) before any
+   listed file is requested.
+4. Fetch each listed file into staging and verify it, then finish as `Store::install`
+   does. A failure removes the staging directory; the store stays as it was.
+
+Time is bounded three ways, by `HttpsConfig` (`HttpsConfig::default()` holds the named
+constants; tests inject shorter ones through the same type):
+
+| Constant          | Value  | Bounds                                                                                     |
+| ----------------- | ------ | ------------------------------------------------------------------------------------------ |
+| `CONNECT_TIMEOUT` | 15 s   | A name lookup, and a connection with its TLS handshake: TCP's fourth SYN retry is at 15 s. |
+| `READ_TIMEOUT`    | 30 s   | Silence between two reads or writes of a connection.                                       |
+| `CHECK_DEADLINE`  | 30 min | The whole check. `MAX_TOTAL_BYTES` (256 MiB) arrives within it at 150 kB/s (1.2 Mbit/s).   |
+
+Each request is given what is left of the deadline, not a fresh budget, and one that
+would start after it is not sent. A server that accepts and never answers, or stops
+partway through a body, ends in `FetchError::Timeout` (`Connect`, `Read` or `Deadline`),
+never a hang. A request failure is a `FetchError` inside the `SourceError`:
+`LatestError::Fetch` for `latest.json`, `PackageError::Fetch` with the file for a package
+file. The HTTP client and its TLS state are built inside `install_latest_https`, on the
+caller's thread, and dropped before it returns, so a launch that does not check does no
+TLS work.
 
 ## Building and publishing
 
@@ -529,7 +616,8 @@ The three flags are the native update settings: the app id (the `tansy build` ru
 `--dev`, whose reloads are not updates; each misuse is its own usage error (exit status 2).
 `--update-source` names a local update source directory and needs the three; it is
 refused when empty or when it starts like a URL (`file://`, `https://`, any
-`<scheme>://`), since only a directory is supported.
+`<scheme>://`), since the runner supports only a directory so far. Unit h2 adds an
+`https://` source (`Store::install_latest_https`).
 The window flags, `--timings` and `--development` work as without them. Without the three
 flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
 
