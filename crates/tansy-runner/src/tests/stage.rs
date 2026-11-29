@@ -478,16 +478,28 @@ impl Watch {
 
     /// Waits for a report whose text is `what`, giving `native` the main thread's turns.
     pub(super) fn wait(&self, native: &mut headless::Sessions, what: &str) {
+        self.wait_any(native, &[what]);
+    }
+
+    /// Waits for a report whose text is one of `whats`, giving `native` the main thread's
+    /// turns, and returns the first such text reported.
+    pub(super) fn wait_any(&self, native: &mut headless::Sessions, whats: &[&str]) -> String {
         loop {
             // Taken first, so a report after the check is still signalled.
             let _ = self.nudged.try_recv();
             native.settle();
-            if self.recorder.seen().iter().any(|seen| seen.what == what) {
-                return;
+            let found = self
+                .recorder
+                .seen()
+                .iter()
+                .find(|seen| whats.contains(&seen.what.as_str()))
+                .map(|seen| seen.what.clone());
+            if let Some(found) = found {
+                return found;
             }
             assert!(
                 self.nudged.recv_timeout(WATCHDOG).is_ok(),
-                "never reported {what:?}: {:?}",
+                "never reported any of {whats:?}: {:?}",
                 self.texts()
             );
         }

@@ -5,9 +5,9 @@ use crate::store::crash_tests::{names, record, recorded};
 use crate::store::tests::{packages, store_with};
 use crate::store::{InstallError, PACKAGES_DIR, STATE_FILE};
 use crate::test_support::{
-    NOTHING_EMBEDDED, PROTOCOL, TestDirectory, package_with_sequence, trust,
+    BUNDLE, LOGO, NOTHING_EMBEDDED, PROTOCOL, TestDirectory, package_with_sequence, trust,
 };
-use crate::{OpenError, PackageError};
+use crate::{ContentError, OpenError, PackageError, PackageFile};
 
 /// A store with `current` current, `previous` previous and no trial.
 fn healthy(root: &TestDirectory, previous: u64, current: u64) -> Store {
@@ -453,4 +453,159 @@ fn a_corrupt_state_is_replaced_without_lowering_highest() {
         let newer = package_with_sequence(highest + 1);
         store.install(newer.path(), &trust(), embedded).unwrap();
     }
+}
+
+/// Changes a file of the installed package 6, given its directory.
+type Change = fn(&Path);
+
+/// Whether a drop's error is the one a [`Change`] should cause.
+type Expected = fn(&PackageError) -> bool;
+
+#[test]
+fn a_launch_checks_each_asset_s_presence_and_size_but_not_its_bytes() {
+    let root = TestDirectory::new();
+    let mut store = healthy(&root, 5, 6);
+    let asset = root
+        .path()
+        .join(PACKAGES_DIR)
+        .join("6")
+        .join("assets/logo.png");
+    std::fs::write(&asset, vec![b'x'; LOGO.len()]).unwrap();
+    let choice = store.choose_launch(NOTHING_EMBEDDED, &trust());
+    assert_eq!(
+        running(&choice),
+        Some((Role::Current, 6)),
+        "{:?}",
+        choice.events
+    );
+    assert!(choice.events.is_empty(), "{:?}", choice.events);
+    // Every byte is still hashed where the full check is asked for.
+    assert!(matches!(
+        store.package(6, &trust()),
+        Err(InstalledError::Package {
+            sequence: 6,
+            error: PackageError::Content {
+                file: PackageFile::Asset(0),
+                error: ContentError::Digest,
+            },
+        })
+    ));
+}
+
+#[test]
+fn a_launch_drops_a_package_whose_bundle_bytes_or_asset_shape_do_not_match() {
+    let cases: [(&str, Change, Expected); 5] = [
+        (
+            "bundle bytes",
+            |package| std::fs::write(package.join("bundle.js"), vec![b'x'; BUNDLE.len()]).unwrap(),
+            |error| {
+                matches!(
+                    error,
+                    PackageError::Content {
+                        file: PackageFile::Bundle,
+                        error: ContentError::Digest,
+                    }
+                )
+            },
+        ),
+        (
+            "a longer asset",
+            |package| {
+                let mut longer = LOGO.to_vec();
+                longer.push(0);
+                std::fs::write(package.join("assets/logo.png"), longer).unwrap();
+            },
+            |error| {
+                matches!(
+                    error,
+                    PackageError::Content {
+                        file: PackageFile::Asset(0),
+                        error: ContentError::Longer,
+                    }
+                )
+            },
+        ),
+        (
+            "a shorter asset",
+            |package| std::fs::write(package.join("assets/icons/x.jpg"), b"x").unwrap(),
+            |error| {
+                matches!(
+                    error,
+                    PackageError::Content {
+                        file: PackageFile::Asset(1),
+                        error: ContentError::Shorter,
+                    }
+                )
+            },
+        ),
+        (
+            "a missing asset",
+            |package| std::fs::remove_file(package.join("assets/icons/x.jpg")).unwrap(),
+            |error| {
+                matches!(
+                    error,
+                    PackageError::Open {
+                        file: PackageFile::Asset(1),
+                        error: OpenError::Missing,
+                    }
+                )
+            },
+        ),
+        (
+            "a symlinked asset",
+            |package| {
+                let asset = package.join("assets/logo.png");
+                let moved = package.join("assets/moved.png");
+                std::fs::rename(&asset, &moved).unwrap();
+                std::os::unix::fs::symlink(moved, asset).unwrap();
+            },
+            |error| {
+                matches!(
+                    error,
+                    PackageError::Open {
+                        file: PackageFile::Asset(0),
+                        error: OpenError::Symlink,
+                    }
+                )
+            },
+        ),
+    ];
+    for (name, change, expected) in cases {
+        let root = TestDirectory::new();
+        let mut store = healthy(&root, 5, 6);
+        change(&root.path().join(PACKAGES_DIR).join("6"));
+        let choice = store.choose_launch(NOTHING_EMBEDDED, &trust());
+        assert_eq!(running(&choice), Some((Role::Previous, 5)), "{name}");
+        assert!(
+            matches!(
+                &choice.events[..],
+                [LaunchEvent::Dropped {
+                    role: Role::Current,
+                    sequence: 6,
+                    reason: DropReason::Invalid(InstalledError::Package { sequence: 6, error }),
+                }] if expected(error)
+            ),
+            "{name}: {:?}",
+            choice.events
+        );
+    }
+}
+
+#[test]
+fn the_package_a_launch_runs_is_kept_until_the_store_closes() {
+    let root = TestDirectory::new();
+    drop(store_with(&root, &[6, 7]));
+    let mut store = Store::open(root.path()).unwrap();
+    let choice = store.choose_launch(NOTHING_EMBEDDED, &trust());
+    assert_eq!(running(&choice), Some((Role::Trial, 7)));
+    // Rejected while it runs, as a trial that misses its startup deadline is.
+    store.reject_trial(7).unwrap().collected.unwrap();
+    assert_eq!(state_on_disk(&root).trial, None);
+    assert_eq!(packages(&root), ["6", "7"]);
+    store.gc().unwrap();
+    assert_eq!(packages(&root), ["6", "7"]);
+    drop(store);
+    // The next launch's store no longer runs it.
+    drop(Store::open(root.path()).unwrap());
+    assert_eq!(packages(&root), ["6"]);
 }

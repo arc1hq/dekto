@@ -1,8 +1,9 @@
 //! Choosing which package a launch runs: the trial, `current`, `previous` or the embedded
-//! bundle, re-verifying each candidate and counting trial launches before they run.
+//! bundle, re-checking each candidate for launch and counting trial launches before they
+//! run.
 
 use super::{InstalledError, LoadedState, Operation, Store, StoreError, failed, remove};
-use crate::package::VerifiedPackage;
+use crate::package::LaunchPackage;
 use crate::state::{State, StateError, Trial};
 use crate::trust::Trust;
 
@@ -22,16 +23,17 @@ pub enum Role {
     Previous,
 }
 
-/// What a launch runs.
+/// What a launch runs. A stored package comes checked for launch
+/// ([`Store::package_for_launch`]), with its bundle's verified bytes in memory.
 #[derive(Debug)]
 pub enum Launch {
-    /// The package on trial, verified, with this launch already counted on storage. Run
+    /// The package on trial, checked, with this launch already counted on storage. Run
     /// it under a [`crate::TrialMonitor`] and record the verdict.
-    Trial(VerifiedPackage),
-    /// The package that last proved healthy, verified.
-    Current(VerifiedPackage),
-    /// The healthy package before it, verified; `current` was not usable.
-    Previous(VerifiedPackage),
+    Trial(LaunchPackage),
+    /// The package that last proved healthy, checked.
+    Current(LaunchPackage),
+    /// The healthy package before it, checked; `current` was not usable.
+    Previous(LaunchPackage),
     /// The bundle shipped in the runner binary: nothing stored is usable.
     Embedded,
 }
@@ -45,8 +47,9 @@ pub enum DropReason {
         /// The embedded bundle's sequence.
         embedded: u64,
     },
-    /// It is missing, a symlink, tampered, or not for this runner's trust (another app,
-    /// key, protocol or host interface).
+    /// It is missing, a symlink, fails the launch check (a changed bundle, a missing or
+    /// resized asset), or is not for this runner's trust (another app, key, protocol or
+    /// host interface).
     Invalid(InstalledError),
 }
 
@@ -136,11 +139,23 @@ impl Role {
         }
     }
 
-    fn launch(self, package: VerifiedPackage) -> Launch {
+    fn launch(self, package: LaunchPackage) -> Launch {
         match self {
             Self::Trial => Launch::Trial(package),
             Self::Current => Launch::Current(package),
             Self::Previous => Launch::Previous(package),
+        }
+    }
+}
+
+impl Launch {
+    /// The stored package's sequence; `None` for the embedded bundle.
+    fn sequence(&self) -> Option<u64> {
+        match self {
+            Self::Trial(package) | Self::Current(package) | Self::Previous(package) => {
+                Some(package.sequence())
+            }
+            Self::Embedded => None,
         }
     }
 }
@@ -153,11 +168,12 @@ impl Store {
     /// 1. A corrupt state is replaced by a fresh one ([`LaunchEvent::Recovered`]) and the
     ///    launch runs the embedded bundle.
     /// 2. A trial launched [`MAX_TRIAL_LAUNCHES`] times is rejected. Otherwise it runs if it
-    ///    is above `embedded_sequence` and verifies, after its launch count is raised by one
-    ///    on storage, so a crash during the run is counted.
+    ///    is above `embedded_sequence` and passes the launch check
+    ///    ([`Store::package_for_launch`]), after its launch count is raised by one on
+    ///    storage, so a crash during the run is counted.
     /// 3. Otherwise `current`, then `previous`, runs if it is above `embedded_sequence` and
-    ///    verifies. Packages after the chosen one are checked to be above the embedded
-    ///    sequence and present (not verified: they are not run).
+    ///    passes the launch check. Packages after the chosen one are checked to be above the
+    ///    embedded sequence and present (not opened: they are not run).
     /// 4. Otherwise the embedded bundle runs.
     ///
     /// Every package that fails is dropped from the state; a dropped `current` is replaced
@@ -165,24 +181,26 @@ impl Store {
     /// the state is written once and garbage is collected. A launch of `current` or
     /// `previous` with nothing dropped writes and removes nothing.
     ///
+    /// The chosen package is then kept by every collection for this store's life (see
+    /// [`Store`]), whatever verdict is recorded.
+    ///
     /// Never fails: every failure is an event and the embedded bundle is the floor.
     pub fn choose_launch(&mut self, embedded_sequence: u64, trust: &Trust) -> LaunchChoice {
         let mut events = Vec::new();
-        let state = match std::mem::replace(&mut self.loaded, LoadedState::Absent) {
+        let launch = match std::mem::replace(&mut self.loaded, LoadedState::Absent) {
             LoadedState::Corrupt(error) => {
                 self.recover(error, embedded_sequence, &mut events);
-                return LaunchChoice {
-                    launch: Launch::Embedded,
-                    events,
-                };
+                Launch::Embedded
             }
-            LoadedState::Absent => State::EMPTY,
+            LoadedState::Absent => {
+                self.choose_from(State::EMPTY, embedded_sequence, trust, &mut events)
+            }
             LoadedState::Read(state) => {
                 self.loaded = LoadedState::Read(state);
-                state
+                self.choose_from(state, embedded_sequence, trust, &mut events)
             }
         };
-        let launch = self.choose_from(state, embedded_sequence, trust, &mut events);
+        self.running = launch.sequence();
         LaunchChoice { launch, events }
     }
 
@@ -263,7 +281,7 @@ impl Store {
     }
 
     /// `current`, then `previous`, of `state`: the first that is above `embedded` and
-    /// verifies. Failures are reported, not written.
+    /// passes the launch check. Failures are reported, not written.
     fn first_verified(
         &self,
         state: &State,
@@ -287,17 +305,19 @@ impl Store {
         None
     }
 
-    /// The package `sequence`, verified, if it may run with this embedded sequence.
+    /// The package `sequence`, checked for launch, if it may run with this embedded
+    /// sequence.
     fn candidate(
         &self,
         sequence: u64,
         embedded: u64,
         trust: &Trust,
-    ) -> Result<VerifiedPackage, DropReason> {
+    ) -> Result<LaunchPackage, DropReason> {
         if sequence <= embedded {
             return Err(DropReason::NotAboveEmbedded { embedded });
         }
-        self.package(sequence, trust).map_err(DropReason::Invalid)
+        self.package_for_launch(sequence, trust)
+            .map_err(DropReason::Invalid)
     }
 
     /// Whether the package `sequence` could be a fallback: above `embedded`, and a

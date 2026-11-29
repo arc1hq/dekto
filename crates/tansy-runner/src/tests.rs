@@ -744,6 +744,16 @@ const RED_PNG: [u8; 70] = [
     5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
+/// Logs the kind of every event the bundle hears, such as `image_load`.
+const LOGS_EVENTS: &str = "__tansy.listen({event(e){console.log(e.kind);},fatal(){}});";
+
+/// Commits one image of the bundle image `red.png` that reports its load and its error.
+/// Its id is not [`uncaught::MOUNT`]'s, so it can follow it.
+const SHOWS_RED_PNG: &str = "__tansy.commit({version:__tansy.startup.version,ops:[
+    {op:'create',id:65537,kind:{image:{source:{request:1,value:{bundle:'red.png'}},
+        load:true,error:true,style:{width:{points:10},height:{points:10}}}}},
+    {op:'append',parent:0,child:65537}]});";
+
 static NEXT_IMAGE_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) struct ImageTestDirectory(pub(crate) std::path::PathBuf);

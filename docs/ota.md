@@ -129,6 +129,15 @@ The first failure is returned. A public key is refused when it is not a curve po
 small order. The same `VerifyingReader` hashes while copying, so copying a package into a
 store verifies it in the same pass.
 
+`LaunchPackage::open_for_launch(directory, trust)` is the cheaper check a launch makes
+(see "Opening a package for launch"). Steps 1 to 5 are the same. Then:
+
+6. The bundle is read once, through a `VerifyingReader`, into memory, and its size and
+   sha256 are compared. Those bytes are what the launch runs (`LaunchPackage::bundle`); the
+   file is not read again.
+7. Each file in manifest order is opened as in step 6 above (confined, no symlink, a
+   regular file), and its size must equal the manifest's. Its bytes are not read or hashed.
+
 ## What this does not check
 
 - **The sequence floor.** The manifest's `sequence` is exposed; refusing an old or replayed
@@ -139,7 +148,8 @@ store verifies it in the same pass.
   it, as for any bundle.
 - **Later changes on disk.** A package verified in place can change afterwards; reads
   through `VerifiedPackage::directory` with a `VerifyingReader` re-check the bytes they
-  return, a path-based read does not.
+  return, a path-based read does not. A launch's bundle is immune: it runs from the bytes
+  the check hashed. Its assets are read by path when an image loads.
 
 ## Update source
 
@@ -350,7 +360,11 @@ of the root at that moment.
 `Store::gc` removes every entry of `packages/` whose name is not the canonical decimal
 name of a sequence the state names (`current`, `previous`, `trial`), including entries
 that are not sequence names at all (`007`, `+7`, files, symlinks), and every leftover
-`staging-*` directory. It never touches an entry the state names. Removal unlinks a
+`staging-*` directory. It never touches an entry the state names, nor the package this
+store's `choose_launch` chose to run: the store remembers that sequence for as long as it
+is open, so a verdict recorded while the app runs (a trial rejected at its startup
+deadline goes on running) never removes the files the app is still loading images from.
+The next store to open collects it if its state does not name it. Removal unlinks a
 symlink instead of following it and empties a directory with an explicit stack, so a deep
 tree costs open descriptors, never the call stack. `Store::open` does the same after
 taking the lock when the state is readable, and always removes leftover staging
@@ -361,7 +375,23 @@ directories and the state temp file.
 `Store::package(sequence, trust)` opens `packages/<sequence>` without following a
 symlink, verifies it in place exactly like `VerifiedPackage::verify`, and checks that its
 signed sequence equals `sequence`, so a renamed directory cannot run an older package
-under a newer name. Whether the state names it is the caller's decision.
+under a newer name. `Store::package_for_launch(sequence, trust)` does the same with the
+launch check, `LaunchPackage::open_for_launch`, and is what `choose_launch` uses. Whether
+the state names it is the caller's decision.
+
+A launch hashes the bundle and checks each asset's presence, kind and size, but does not
+hash the assets. The reason is the threat model:
+
+- **A bad source** is what hashing defends against, and every byte of a package is hashed
+  when it is installed, before it can run.
+- **At rest**, the store belongs to the user the app runs as. A process running as that
+  user can rewrite anything there, `state.json` and the runner binary included, so hashing
+  assets at every launch would buy no security. It would only catch disk corruption.
+- **The bundle is still hashed**: corruption there would run the wrong code. A corrupt
+  image only fails to decode.
+- **The cost**: sha2 hashes about 580 MB/s on an M4 Pro, so hashing assets at every
+  launch would add about 1.8 ms per MiB of images. A launch would then scale with an
+  app's images rather than with its bundle.
 
 ## Launching and rollback
 
@@ -392,10 +422,11 @@ every failure is an event.
    without running (`TrialRejected`): the process died during each of those launches.
    One power loss or force quit therefore does not reject a good update.
 3. Otherwise the trial, then `current`, then `previous`, runs if its sequence is above
-   `embedded_sequence` and `Store::package` verifies it (signature, every file, the app,
-   protocol and host interface). A package that fails is dropped (`Dropped`, with the role,
-   sequence and reason) and the next is tried. So a new runner binary with a different
-   protocol, or a newer embedded bundle, runs its own bundle instead of a stale store.
+   `embedded_sequence` and `Store::package_for_launch` checks it (signature, the app,
+   protocol and host interface, the bundle's bytes, and every asset's presence and size).
+   A package that fails is dropped (`Dropped`, with the role, sequence and reason) and the
+   next is tried. So a new runner binary with a different protocol, or a newer embedded
+   bundle, runs its own bundle instead of a stale store.
    Packages behind the chosen one are checked for presence and the embedded floor but
    not verified, since they do not run. A dropped `current` is replaced by `previous`, so
    the next commit keeps it as the fallback.
@@ -482,13 +513,16 @@ is the floor no stored package may be at or below. A launch:
 2. Opens the store. When another instance holds its lock (`Busy`) or it cannot be opened,
    the embedded package runs and nothing is recorded this launch: there is no read-only
    view of a locked store, and the embedded package needs none.
-3. Calls `choose_launch` and runs what it returns: its bundle is read the way any bundle is,
-   with the package's `assets/` as the image root. The embedded package's files are
-   hashed only when it runs; if one does not match, that is the startup error of step 1.
-   A chosen stored package whose bundle cannot be read as a script (not UTF-8) is reported,
-   rejected if it is the trial, and the embedded package runs.
+3. Calls `choose_launch` and runs what it returns. The script is the bundle bytes the launch
+   check hashed, never a second read of the file, and the size and UTF-8 rules of any
+   bundle apply. The package's `assets/` is the image root. The embedded package gets the
+   same launch check, `LaunchPackage::open_for_launch`, only when it runs. A failure there
+   is the startup error of step 1. A chosen stored package whose bundle cannot be used as a
+   script (not UTF-8) is reported, rejected if it is the trial, and the embedded package
+   runs.
 4. Holds the store, and so its lock, until the process exits, so another instance never
-   collects a package this one runs from.
+   collects a package this one runs from. The store keeps the running package even after
+   its verdict, so a trial rejected while it runs still loads its images.
 
 A trial is judged while it runs. A thread of the runner owns the store and a
 `TrialMonitor`; the session's start, its first applied batch and its first stop (an uncaught

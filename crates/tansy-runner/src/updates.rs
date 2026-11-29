@@ -7,9 +7,8 @@
 //! `recv_timeout` for the monitor's next deadline. No GPUI or JS thread ever waits for it,
 //! except the quit path, which waits for the verdict a clean quit gives to be written.
 use crate::{
-    Error, Observation, Observer, Outcome, Report, SessionNumber,
-    args::UpdateSettings,
-    sessions::{Bundle, Load},
+    Error, Observation, Observer, Outcome, Report, SessionNumber, args::UpdateSettings,
+    sessions::Bundle,
 };
 use std::{
     fmt,
@@ -23,8 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tansy_updates::{
-    DropReason, Launch, LaunchEvent, PackageDir, RejectReason, Role, Store, StoreError, TrialError,
-    TrialMonitor, Trust, Verdict, VerifiedPackage,
+    DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role, Store,
+    StoreError, TrialError, TrialMonitor, Trust, Verdict,
 };
 
 // A package that verifies is never one `read_bundle` refuses for its size.
@@ -238,7 +237,7 @@ pub(crate) fn launch(
         host_interface: tansy_js::HOST_INTERFACE_VERSION,
     };
     let report = |update| observer.observe(Observation::Update(update));
-    // The signature and manifest only: the files are hashed when it runs.
+    // The signature and manifest only: the rest is checked when it runs.
     let embedded = PackageDir::open(package)
         .and_then(|directory| directory.read_manifest(&trust))
         .map_err(Error::Embedded)?
@@ -280,7 +279,7 @@ pub(crate) fn launch(
     };
     report(Update::Running(running));
     let on_trial = matches!(running, Running::Trial { .. });
-    let (bundle, trial) = match stored.map(|package| (package.sequence(), read(&package))) {
+    let (bundle, trial) = match stored.map(|package| (package.sequence(), read(package))) {
         Some((sequence, Ok(bundle))) => (bundle, on_trial.then_some(sequence)),
         Some((sequence, Err(error))) => {
             report(Update::Unreadable { sequence, error });
@@ -303,18 +302,17 @@ pub(crate) fn launch(
     })
 }
 
-/// The bundle of a verified stored package, by the same path every bundle is read by.
-fn read(package: &VerifiedPackage) -> Result<Bundle, Error> {
-    Bundle::read(Load {
-        session: SessionNumber::FIRST,
-        bundle: package.bundle_path(),
-        assets: Some(package.assets_dir()),
-    })
+/// The bundle of a package checked for launch, from the bytes the check hashed: the file
+/// is not read again, so what runs is what was checked.
+fn read(package: LaunchPackage) -> Result<Bundle, Error> {
+    let name = package.bundle_path();
+    let assets = package.assets_dir();
+    Bundle::from_bytes(&name, package.into_bundle(), assets)
 }
 
-/// Verifies the embedded package's every file, then reads its bundle.
+/// Checks the embedded package for launch, then makes its bundle.
 fn read_embedded(package: &Path, trust: &Trust) -> Result<Bundle, Error> {
-    read(&VerifiedPackage::verify(package, trust).map_err(Error::Embedded)?)
+    read(LaunchPackage::open_for_launch(package, trust).map_err(Error::Embedded)?)
 }
 
 /// A trial launch whose judge runs on a thread of its own, or, when none can be started,

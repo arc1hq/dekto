@@ -884,11 +884,7 @@ fn each_session_draws_images_from_its_own_assets() -> TestResult {
     std::fs::write(assets.join("red.png"), super::RED_PNG)?;
     let other = stage.path("other");
     std::fs::create_dir(&other)?;
-    let source = "__tansy.listen({event(e){console.log(e.kind);},fatal(){}});
-        __tansy.commit({version:__tansy.startup.version,ops:[
-            {op:'create',id:65536,kind:{image:{source:{request:1,value:{bundle:'red.png'}},
-                load:true,error:true,style:{width:{points:10},height:{points:10}}}}},
-            {op:'append',parent:0,child:65536}]});";
+    let source = format!("{}{}", super::LOGS_EVENTS, super::SHOWS_RED_PNG);
     for (assets, event) in [
         (Some(assets.clone()), "log: image_load"),
         (Some(other), "log: image_error"),
@@ -896,7 +892,7 @@ fn each_session_draws_images_from_its_own_assets() -> TestResult {
         (Some(stage.path("missing")), "log: image_error"),
         (Some(assets), "log: image_load"),
     ] {
-        let session = stage.request_with_assets(source, assets)?;
+        let session = stage.request_with_assets(&source, assets)?;
         stage.native.settle();
         stage.wait(session, event);
     }

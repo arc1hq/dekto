@@ -39,7 +39,7 @@ pub use install::{InstallError, Installed};
 pub use launch::{DropReason, Launch, LaunchChoice, LaunchEvent, MAX_TRIAL_LAUNCHES, Role};
 pub use trial::{Concluded, TrialError};
 
-use crate::package::{OpenError, PackageDir, PackageError, VerifiedPackage};
+use crate::package::{LaunchPackage, OpenError, PackageDir, PackageError, VerifiedPackage};
 use crate::state::{MAX_STATE_BYTES, State, StateError};
 use crate::trust::Trust;
 
@@ -191,7 +191,8 @@ pub enum InstalledError {
         /// Why.
         error: OpenError,
     },
-    /// The package no longer verifies in place.
+    /// The package no longer verifies in place (or, for a launch, no longer passes the
+    /// launch check).
     #[error("packages/{sequence}: {error}")]
     Package {
         /// The sequence asked for.
@@ -224,6 +225,10 @@ pub enum LoadedState {
 /// An open update store. At most one exists per root at a time, across processes: the
 /// exclusive advisory lock on `<root>/lock` is taken when it opens and released when it
 /// drops, so two app instances never change one store at once.
+///
+/// The package [`Store::choose_launch`] chose to run is never collected while this store
+/// is open, even after a verdict leaves the state without it: the running app may still
+/// read its assets. The next store to open collects it if its state does not name it.
 #[derive(Debug)]
 pub struct Store {
     root: PackageDir,
@@ -231,6 +236,9 @@ pub struct Store {
     /// Held, never read: closing it releases the lock.
     _lock: File,
     loaded: LoadedState,
+    /// The sequence the last [`Store::choose_launch`] chose to run, kept by every
+    /// collection; `None` before a launch is chosen and when the embedded bundle runs.
+    running: Option<u64>,
 }
 
 impl Store {
@@ -262,6 +270,7 @@ impl Store {
             packages,
             _lock: lock,
             loaded,
+            running: None,
         };
         if let Ok(state) = store.state() {
             store.collect_packages(&state)?;
@@ -312,7 +321,8 @@ impl Store {
 
     /// Removes every `packages/` entry the state does not name (including entries that are
     /// not a sequence's canonical decimal name, such as `007`, files and symlinks) and every
-    /// leftover staging directory. An entry the state names is never touched.
+    /// leftover staging directory. An entry the state names is never touched, and neither
+    /// is the package this store's launch runs.
     ///
     /// # Errors
     /// Returns [`StoreError::StateUnreadable`] when the state is corrupt (nothing is
@@ -330,19 +340,34 @@ impl Store {
     /// # Errors
     /// Returns why the directory is not a verified package of that sequence.
     pub fn package(&self, sequence: u64, trust: &Trust) -> Result<VerifiedPackage, InstalledError> {
-        let directory = self
-            .packages
-            .open_directory(&sequence.to_string())
-            .map_err(|error| InstalledError::Open { sequence, error })?;
-        let package = VerifiedPackage::verify_opened(directory, trust)
+        let package = VerifiedPackage::verify_opened(self.open_installed(sequence)?, trust)
             .map_err(|error| InstalledError::Package { sequence, error })?;
-        if package.sequence() != sequence {
-            return Err(InstalledError::Sequence {
-                sequence,
-                found: package.sequence(),
-            });
-        }
+        signed_as(sequence, package.sequence())?;
         Ok(package)
+    }
+
+    /// [`Self::package`] with the launch check ([`LaunchPackage::open_for_launch`]) instead
+    /// of the full one: the bundle is hashed and kept in memory, each asset's presence and
+    /// size are checked, and asset bytes are not hashed.
+    ///
+    /// # Errors
+    /// Returns why the directory is not a package of that sequence that passes the check.
+    pub fn package_for_launch(
+        &self,
+        sequence: u64,
+        trust: &Trust,
+    ) -> Result<LaunchPackage, InstalledError> {
+        let package = LaunchPackage::open_opened(self.open_installed(sequence)?, trust)
+            .map_err(|error| InstalledError::Package { sequence, error })?;
+        signed_as(sequence, package.sequence())?;
+        Ok(package)
+    }
+
+    /// Opens `packages/<sequence>` without following a symlink.
+    fn open_installed(&self, sequence: u64) -> Result<PackageDir, InstalledError> {
+        self.packages
+            .open_directory(&sequence.to_string())
+            .map_err(|error| InstalledError::Open { sequence, error })
     }
 
     /// [`Self::write_state`], saying whether the rename happened before a failure.
@@ -402,9 +427,14 @@ impl Store {
         }
     }
 
-    /// Removes every `packages/` entry whose name is not a sequence `state` names.
+    /// Removes every `packages/` entry whose name is not a sequence `state` names or the
+    /// sequence this store's launch runs.
     fn collect_packages(&self, state: &State) -> Result<(), StoreError> {
-        let kept: Vec<String> = state.named().map(|sequence| sequence.to_string()).collect();
+        let kept: Vec<String> = state
+            .named()
+            .chain(self.running)
+            .map(|sequence| sequence.to_string())
+            .collect();
         let directory = self.packages.handle();
         for entry in remove::list(directory).map_err(failed(Operation::List))? {
             if kept
@@ -416,6 +446,16 @@ impl Store {
             step(Operation::Remove, remove::remove_entry(directory, &entry))?;
         }
         Ok(())
+    }
+}
+
+/// Fails unless a package opened as `packages/<sequence>` is signed with that sequence, so a
+/// renamed directory cannot run an older package under a newer name.
+fn signed_as(sequence: u64, found: u64) -> Result<(), InstalledError> {
+    if found == sequence {
+        Ok(())
+    } else {
+        Err(InstalledError::Sequence { sequence, found })
     }
 }
 

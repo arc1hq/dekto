@@ -5,6 +5,8 @@
 //! a typed error, never a panic or a hang, and nothing in the manifest is acted on before
 //! its signature verifies. Which app, key and versions a package must match comes only
 //! from [`Trust`], which the native launch settings build; a bundle cannot supply it.
+//! [`VerifiedPackage`] hashes every file; a launch makes the cheaper [`LaunchPackage`]
+//! check, which hashes the bundle it keeps in memory and only sizes the assets.
 //!
 //! [`Store`] keeps verified copies of installed packages and the state that says which one
 //! to run, with crash-safe installs, garbage collection and a lock against a second app
@@ -32,7 +34,9 @@ mod trust;
 pub use app::{AppId, AppIdError, MAX_APP_ID_LENGTH, MAX_APP_LABEL_LENGTH};
 pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
 pub use monitor::{RejectReason, SETTLE, STARTUP_DEADLINE, TrialMonitor, Verdict};
-pub use package::{OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage};
+pub use package::{
+    LaunchPackage, OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage,
+};
 pub use path::{PackagePath, PathError, validate_relative_path};
 pub use reader::{ContentError, VerifyingReader};
 pub use state::{MAX_STATE_BYTES, STATE_FORMAT, State, StateError, StateField, Trial};

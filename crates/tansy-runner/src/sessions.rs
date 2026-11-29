@@ -107,6 +107,21 @@ impl Bundle {
         ))
     }
 
+    /// The bundle of session 1 from bytes already read (and checked) elsewhere, named
+    /// `name` in stacks, with its images in `assets`. The bytes obey [`read_bundle`]'s
+    /// rules.
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    pub(crate) fn from_bytes(name: &Path, bytes: Vec<u8>, assets: PathBuf) -> Result<Self, Error> {
+        Ok(Self::new(
+            SessionNumber::FIRST,
+            Script {
+                source: crate::bundle_source(bytes)?,
+                name: name.to_string_lossy().into_owned(),
+            },
+            image_roots(Some(assets))?,
+        ))
+    }
+
     /// Reads the one bundle of a process, whose images are in `assets` beside it.
     pub(crate) fn beside_assets(bundle: &Path) -> Result<Self, Error> {
         Ok(Self::new(

@@ -306,3 +306,114 @@ fn errors_name_the_file_without_echoing_untrusted_text() {
     assert_eq!(PackageFile::Bundle.to_string(), "the bundle");
     assert_eq!(PackageFile::Asset(4).to_string(), "files[4]");
 }
+
+fn open_for_launch(directory: &TestDirectory) -> Result<LaunchPackage, PackageError> {
+    LaunchPackage::open_for_launch(directory.path(), &trust())
+}
+
+#[test]
+fn a_launch_check_keeps_the_bundle_bytes_that_verified() {
+    let directory = package();
+    let checked = open_for_launch(&directory).unwrap();
+    // Rewritten after the check: what the launch runs is still what verified.
+    directory.write("bundle.js", b"globalThis.ok = false;\n");
+    assert_eq!(checked.sequence(), 7);
+    assert_eq!(checked.manifest().files().len(), 2);
+    assert_eq!(checked.directory().path(), directory.path());
+    assert_eq!(checked.bundle_path(), directory.path().join("bundle.js"));
+    assert_eq!(checked.assets_dir(), directory.path().join("assets"));
+    assert_eq!(checked.bundle(), BUNDLE);
+    assert_eq!(checked.into_bundle(), BUNDLE);
+}
+
+#[test]
+fn a_launch_package_debug_prints_the_bundle_length_not_its_bytes() {
+    let checked = open_for_launch(&package()).unwrap();
+    let printed = format!("{checked:?}");
+    assert!(
+        printed.contains(&format!("bundle_bytes: {}", BUNDLE.len())),
+        "{printed}"
+    );
+    let first_bytes = format!("{}, {}", BUNDLE[0], BUNDLE[1]);
+    assert!(!printed.contains(&first_bytes), "{printed}");
+}
+
+#[test]
+fn a_launch_check_hashes_the_bundle_and_not_the_assets() {
+    let directory = package();
+    let flipped = |bytes: &[u8]| bytes.iter().map(|byte| byte ^ 1).collect::<Vec<_>>();
+    directory.write("assets/logo.png", &flipped(LOGO));
+    open_for_launch(&directory).unwrap();
+    assert!(matches!(
+        content_error(verify(&directory)),
+        (PackageFile::Asset(0), ContentError::Digest)
+    ));
+    directory.write("bundle.js", &flipped(BUNDLE));
+    assert!(matches!(
+        open_for_launch(&directory),
+        Err(PackageError::Content {
+            file: PackageFile::Bundle,
+            error: ContentError::Digest,
+        })
+    ));
+}
+
+#[test]
+fn a_launch_check_refuses_an_asset_of_another_size_or_shape() {
+    let launch_error = |directory: &TestDirectory| match open_for_launch(directory) {
+        Err(error) => error,
+        Ok(package) => panic!("expected a launch check failure, got {package:?}"),
+    };
+    let directory = package();
+    directory.write("assets/logo.png", &LOGO[1..]);
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Content {
+            file: PackageFile::Asset(0),
+            error: ContentError::Shorter,
+        }
+    ));
+    directory.write("assets/logo.png", &[LOGO, b"x"].concat());
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Content {
+            file: PackageFile::Asset(0),
+            error: ContentError::Longer,
+        }
+    ));
+    directory.remove("assets/logo.png");
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Open {
+            file: PackageFile::Asset(0),
+            error: OpenError::Missing,
+        }
+    ));
+    directory.write("assets/copy.png", LOGO);
+    directory.symlink(Path::new("copy.png"), "assets/logo.png");
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Open {
+            file: PackageFile::Asset(0),
+            error: OpenError::Symlink,
+        }
+    ));
+    directory.remove("assets/logo.png");
+    directory.fifo("assets/logo.png");
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Open {
+            file: PackageFile::Asset(0),
+            error: OpenError::NotRegularFile,
+        }
+    ));
+    directory.remove("assets/logo.png");
+    std::fs::create_dir(directory.path().join("assets/logo.png")).unwrap();
+    assert!(matches!(
+        launch_error(&directory),
+        PackageError::Open {
+            file: PackageFile::Asset(0),
+            error: OpenError::NotRegularFile,
+        }
+    ));
+}

@@ -1,4 +1,7 @@
-//! Verifying a package directory in place: confined, symlink-free reads of every listed file.
+//! Verifying a package directory in place: confined, symlink-free reads of every listed file,
+//! either hashing every file ([`VerifiedPackage::verify`]) or, at launch, hashing the bundle
+//! read once into memory and checking each asset's presence and size
+//! ([`LaunchPackage::open_for_launch`]).
 
 use std::fmt;
 use std::fs::File;
@@ -199,6 +202,53 @@ impl PackageDir {
             .map_err(|error| PackageError::Content { file, error })
     }
 
+    /// Reads one listed file through a [`VerifyingReader`] and returns exactly the bytes
+    /// that matched its entry, so nothing re-reads the file after the check.
+    fn read_verified(&self, file: PackageFile, entry: &Entry) -> Result<Vec<u8>, PackageError> {
+        let content = |error| PackageError::Content { file, error };
+        let opened = self
+            .open_file(&entry.path)
+            .map_err(|error| PackageError::Open { file, error })?;
+        let mut reader = VerifyingReader::new(opened, entry);
+        // The manifest caps every declared size, so this is bounded; a size that does not
+        // fit only loses the preallocation.
+        let mut bytes = Vec::with_capacity(usize::try_from(entry.bytes).unwrap_or(0));
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(|error| content(ContentError::Io(error)))?;
+        reader.finish().map_err(content)?;
+        Ok(bytes)
+    }
+
+    /// Opens one listed file as [`Self::open_file`] does and compares its size with the
+    /// entry's, without reading or hashing it.
+    fn check_size(&self, file: PackageFile, entry: &Entry) -> Result<(), PackageError> {
+        let opened = self
+            .open_confined(entry.path.segments())
+            .map_err(|error| PackageError::Open { file, error })?;
+        let metadata = opened.metadata().map_err(|error| PackageError::Open {
+            file,
+            error: OpenError::Io(error),
+        })?;
+        if !metadata.is_file() {
+            return Err(PackageError::Open {
+                file,
+                error: OpenError::NotRegularFile,
+            });
+        }
+        match metadata.len().cmp(&entry.bytes) {
+            std::cmp::Ordering::Equal => Ok(()),
+            std::cmp::Ordering::Less => Err(PackageError::Content {
+                file,
+                error: ContentError::Shorter,
+            }),
+            std::cmp::Ordering::Greater => Err(PackageError::Content {
+                file,
+                error: ContentError::Longer,
+            }),
+        }
+    }
+
     fn read_bounded(
         &self,
         file: PackageFile,
@@ -311,7 +361,9 @@ pub(crate) struct SignedManifest {
     pub(crate) signature_bytes: Vec<u8>,
 }
 
-/// A package whose signature, manifest, trust and every listed file verified in place.
+/// A package whose signature, manifest, trust and every listed file verified in place: the
+/// full check, run at install and on request. A launch checks less
+/// ([`LaunchPackage::open_for_launch`]).
 #[derive(Debug)]
 pub struct VerifiedPackage {
     directory: PackageDir,
@@ -365,6 +417,108 @@ impl VerifiedPackage {
 
     /// The bundle's path. A path-based reader re-resolves it; verified bytes are guaranteed
     /// only for reads through [`Self::directory`].
+    #[must_use]
+    pub fn bundle_path(&self) -> PathBuf {
+        self.directory
+            .path
+            .join(self.manifest.bundle().path.as_str())
+    }
+
+    /// The assets directory's path (absent on disk when the manifest lists no files).
+    #[must_use]
+    pub fn assets_dir(&self) -> PathBuf {
+        self.directory.path.join(ASSETS_DIR)
+    }
+}
+
+/// A package checked for launch, which is cheaper than [`VerifiedPackage::verify`] and
+/// guarantees less: the signature, manifest and trust verified; the bundle read once,
+/// through a [`VerifyingReader`], into memory, and its size and sha256 matched (so
+/// [`Self::bundle`] is exactly the signed bytes, whatever happens on disk afterwards); and
+/// every listed asset opened inside the package without following a symlink, a regular
+/// file whose size is the manifest's. Asset bytes are not hashed.
+///
+/// Every byte of a package is hashed when it is installed. Hashing assets again at each
+/// launch would protect only against a change at rest, and a process that can change the
+/// store as the same user can as well change `state.json` or the runner. A corrupt bundle
+/// would run the wrong code, so it is hashed; a corrupt image fails to decode.
+pub struct LaunchPackage {
+    directory: PackageDir,
+    manifest: Manifest,
+    bundle: Vec<u8>,
+}
+
+// The bundle can be 32 MiB: a debug print of a launch shows its length, not its bytes.
+impl fmt::Debug for LaunchPackage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LaunchPackage")
+            .field("directory", &self.directory)
+            .field("manifest", &self.manifest)
+            .field("bundle_bytes", &self.bundle.len())
+            .finish()
+    }
+}
+
+impl LaunchPackage {
+    /// Checks the package at `path` for launch, as the type describes, and keeps the
+    /// bundle's verified bytes. Files the manifest does not list are ignored.
+    ///
+    /// # Errors
+    /// Returns the first failure: an open, size or read error, the [`verify_manifest`]
+    /// failure, the bundle's [`ContentError`], or an asset that is missing, a symlink, not a
+    /// regular file, or [`ContentError::Shorter`] or [`ContentError::Longer`] than its entry.
+    pub fn open_for_launch(path: &Path, trust: &Trust) -> Result<Self, PackageError> {
+        Self::open_opened(PackageDir::open(path)?, trust)
+    }
+
+    /// [`Self::open_for_launch`] for a directory already opened, so the caller decides how
+    /// it was reached (the store opens its packages without following a symlink).
+    pub(crate) fn open_opened(directory: PackageDir, trust: &Trust) -> Result<Self, PackageError> {
+        let manifest = directory.read_manifest(trust)?;
+        let bundle = directory.read_verified(PackageFile::Bundle, manifest.bundle())?;
+        for (index, entry) in manifest.files().iter().enumerate() {
+            directory.check_size(PackageFile::Asset(index), entry)?;
+        }
+        Ok(Self {
+            directory,
+            manifest,
+            bundle,
+        })
+    }
+
+    /// The verified manifest.
+    #[must_use]
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// The signed sequence number.
+    #[must_use]
+    pub fn sequence(&self) -> u64 {
+        self.manifest.sequence()
+    }
+
+    /// The open package directory.
+    #[must_use]
+    pub fn directory(&self) -> &PackageDir {
+        &self.directory
+    }
+
+    /// The bundle's bytes, exactly those that matched its size and sha256.
+    #[must_use]
+    pub fn bundle(&self) -> &[u8] {
+        &self.bundle
+    }
+
+    /// The bundle's verified bytes, without a copy.
+    #[must_use]
+    pub fn into_bundle(self) -> Vec<u8> {
+        self.bundle
+    }
+
+    /// The bundle's path, to name the script by. Its bytes are [`Self::bundle`]; reading
+    /// the path again would return whatever is there now.
     #[must_use]
     pub fn bundle_path(&self) -> PathBuf {
         self.directory

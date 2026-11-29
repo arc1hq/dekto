@@ -2,12 +2,12 @@
 //! chooses what runs, a trial is judged by the session and the test's clock, and its
 //! verdict is in the store when the process has ended.
 use super::{
-    ImageTestDirectory, TestResult,
-    stage::{HELLO, Single, Watch},
+    ImageTestDirectory, LOGS_EVENTS, RED_PNG, SHOWS_RED_PNG, TestResult,
+    stage::{HELLO, Recorder, Single, Watch},
     uncaught::MOUNT,
 };
 use crate::{
-    Error, Observation, Outcome, Running, Update, UpdateSettings,
+    Error, Observation, Observer, Outcome, Running, Update, UpdateSettings,
     observer::Line,
     updates::{Clock, Launched, launch},
 };
@@ -23,6 +23,9 @@ use tansy_updates::{
 
 /// The embedded package's sequence.
 const EMBEDDED: u64 = 1;
+
+/// A package's files under `assets/`, by path.
+type Assets<'contents> = &'contents [(&'contents str, &'contents [u8])];
 
 /// A directory with an embedded package, an update store, and the clock launches read.
 struct Launcher {
@@ -47,6 +50,7 @@ impl Launcher {
             "embedded",
             EMBEDDED,
             mounting("embedded").as_bytes(),
+            &[],
             tansy_core::PROTOCOL_VERSION,
         );
         launcher
@@ -78,8 +82,15 @@ impl Launcher {
         }
     }
 
-    /// Writes a package of `bundle` at `name`, signed for `protocol`.
-    fn write(&self, name: &str, sequence: u64, bundle: &[u8], protocol: u32) -> PathBuf {
+    /// Writes a package of `bundle` and `assets` at `name`, signed for `protocol`.
+    fn write(
+        &self,
+        name: &str,
+        sequence: u64,
+        bundle: &[u8],
+        assets: Assets<'_>,
+        protocol: u32,
+    ) -> PathBuf {
         let directory = self.path(name);
         TestPackage {
             app: TEST_APP,
@@ -87,16 +98,23 @@ impl Launcher {
             protocol,
             host_interface: tansy_js::HOST_INTERFACE_VERSION,
             bundle,
-            assets: &[],
+            assets,
         }
         .write(&directory)
         .unwrap();
         directory
     }
 
-    /// Installs a package of `bundle` on trial, signed for `protocol`, as an update would.
-    fn install_for(&self, sequence: u64, bundle: &[u8], protocol: u32) {
-        let source = self.write(&format!("source-{sequence}"), sequence, bundle, protocol);
+    /// Installs a package of `bundle` and `assets` on trial, signed for `protocol`, as an
+    /// update would.
+    fn install_for(&self, sequence: u64, bundle: &[u8], assets: Assets<'_>, protocol: u32) {
+        let source = self.write(
+            &format!("source-{sequence}"),
+            sequence,
+            bundle,
+            assets,
+            protocol,
+        );
         let trust = Trust {
             protocol,
             ..Self::trust()
@@ -106,7 +124,12 @@ impl Launcher {
     }
 
     fn install(&self, sequence: u64, source: &str) {
-        self.install_for(sequence, source.as_bytes(), tansy_core::PROTOCOL_VERSION);
+        self.install_for(
+            sequence,
+            source.as_bytes(),
+            &[],
+            tansy_core::PROTOCOL_VERSION,
+        );
     }
 
     /// Installs a package that logs `package <sequence>` and makes it `current`.
@@ -130,10 +153,15 @@ impl Launcher {
 
     /// Launches as `run` does, with every report going to `watch`.
     fn launch(&self, watch: &Watch) -> Result<Launched, Error> {
+        self.launch_to(watch.recorder.clone())
+    }
+
+    /// Launches as `run` does, with every report going to `observer`.
+    fn launch_to(&self, observer: Arc<dyn Observer>) -> Result<Launched, Error> {
         launch(
             &self.path("embedded"),
             &self.settings(),
-            watch.recorder.clone(),
+            observer,
             self.clock(),
         )
     }
@@ -322,7 +350,7 @@ fn a_clean_quit_before_the_first_commit_does_not_count_the_launch() {
 fn a_package_for_another_protocol_is_dropped_and_the_embedded_package_runs() {
     let launcher = Launcher::new();
     let other = tansy_core::PROTOCOL_VERSION + 1;
-    launcher.install_for(5, mounting("package 5").as_bytes(), other);
+    launcher.install_for(5, mounting("package 5").as_bytes(), &[], other);
     let watch = Watch::new();
     let mut single = launcher.open(&watch);
     watch.wait(&mut single.native, "log: embedded");
@@ -420,7 +448,7 @@ fn a_launch_that_never_exits_stays_counted_until_the_trial_is_rejected() {
 #[test]
 fn a_trial_whose_bundle_is_not_utf_8_is_rejected_and_the_embedded_package_runs() {
     let launcher = Launcher::new();
-    launcher.install_for(5, &[0xff], tansy_core::PROTOCOL_VERSION);
+    launcher.install_for(5, &[0xff], &[], tansy_core::PROTOCOL_VERSION);
     let watch = Watch::new();
     let mut single = launcher.open(&watch);
     assert!(single.ticker().is_none(), "nothing is left to judge");
@@ -474,6 +502,7 @@ fn a_stored_package_not_above_a_newer_embedded_one_is_dropped() {
         "embedded",
         7,
         mounting("embedded").as_bytes(),
+        &[],
         tansy_core::PROTOCOL_VERSION,
     );
     let watch = Watch::new();
@@ -533,4 +562,80 @@ fn updates_are_printed_on_standard_error() {
             "[update] running the embedded package 3".into()
         ))
     );
+}
+
+/// Passes every report to `inner`, and runs `then` when the launch reports what it runs:
+/// after a stored package was checked, before its bundle reaches a session. (The embedded
+/// package is checked after that report, in the same step that keeps its bytes.)
+struct OnRunning {
+    inner: Arc<Recorder>,
+    then: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Observer for OnRunning {
+    fn observe(&self, observation: Observation) {
+        if matches!(observation, Observation::Update(Update::Running(_))) {
+            (self.then)();
+        }
+        self.inner.observe(observation);
+    }
+}
+
+#[test]
+fn a_bundle_rewritten_after_its_launch_check_is_not_what_runs() {
+    let launcher = Launcher::new();
+    launcher.commit(5);
+    let bundle = launcher.store().join("packages/5/bundle.js");
+    let watch = Watch::new();
+    let observer = Arc::new(OnRunning {
+        inner: watch.recorder.clone(),
+        then: Box::new(move || std::fs::write(&bundle, mounting("rewritten")).unwrap()),
+    });
+    let mut single = Single::launched(launcher.launch_to(observer).unwrap()).unwrap();
+    watch.wait(&mut single.native, "applied");
+    assert_eq!(single.close(), Outcome::Success);
+    let texts = watch.texts();
+    assert_eq!(texts[0], update("running package 5"));
+    assert_eq!(count(&watch, "log: package 5"), 1, "{texts:?}");
+    assert_eq!(count(&watch, "log: rewritten"), 0, "{texts:?}");
+}
+
+#[test]
+fn an_image_of_a_trial_rejected_while_it_runs_still_loads() {
+    let launcher = Launcher::new();
+    // Mounts at once, and shows its image only once the window is 700 points wide. The
+    // log after the commit wakes the test once the batch is on its way to the window.
+    let source = format!(
+        "{HELLO}{LOGS_EVENTS}let shown=false;
+         __tansy.listenEnvironment((now)=>{{
+             if(!shown&&now.window.width===700){{shown=true;{SHOWS_RED_PNG}console.log('shown');}}
+         }});{MOUNT}"
+    );
+    launcher.install_for(
+        5,
+        source.as_bytes(),
+        &[("assets/red.png", &RED_PNG)],
+        tansy_core::PROTOCOL_VERSION,
+    );
+    // Its first commit is at or past the deadline whatever thread is first, so it is
+    // rejected while it runs.
+    launcher.set_clock(STARTUP_DEADLINE);
+    let watch = Watch::new();
+    let mut single = launcher.open(&watch);
+    watch.wait(&mut single.native, "applied");
+    watch.wait(
+        &mut single.native,
+        &update("package 5 rejected: no first commit in time"),
+    );
+    assert_eq!(launcher.state()["trial"], serde_json::Value::Null);
+    single.native.resize(700.0, 500.0);
+    // Environment changes are published on the window's timer.
+    single.native.advance_clock(1_000);
+    let shown = watch.wait_any(&mut single.native, &["log: image_load", "log: image_error"]);
+    assert_eq!(shown, "log: image_load", "{:?}", watch.texts());
+    assert!(launcher.store().join("packages/5").is_dir());
+    assert_eq!(single.close(), Outcome::Success);
+    // The next launch's store collects it.
+    drop(Store::open(&launcher.store()).unwrap());
+    assert!(!launcher.store().join("packages/5").exists());
 }

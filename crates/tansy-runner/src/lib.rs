@@ -69,6 +69,12 @@ pub fn read_bundle(path: &std::path::Path) -> Result<String, Error> {
     }
     let mut bytes = Vec::new();
     file.take(MAX_BUNDLE_BYTES + 1).read_to_end(&mut bytes)?;
+    bundle_source(bytes)
+}
+
+/// The rules [`read_bundle`] applies to what it read, for bytes read elsewhere: at most
+/// [`MAX_BUNDLE_BYTES`], and UTF-8.
+fn bundle_source(bytes: Vec<u8>) -> Result<String, Error> {
     if bytes.len() as u64 > MAX_BUNDLE_BYTES {
         return Err(Error::Size);
     }
