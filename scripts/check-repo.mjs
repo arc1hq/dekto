@@ -6,7 +6,8 @@ import ts from "typescript";
 
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
-// invariants 4 and 5) and tansy-gpui's list math names neither, large files may
+// invariants 4 and 5) and tansy-gpui's list math names neither, tansy-updates
+// stays the only crate naming an HTTP or TLS crate (AGENTS.md Layout), large files may
 // only shrink, tansy-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -739,28 +740,49 @@ export function checkAgentsLayout(repo, allow) {
 }
 
 // ---------------------------------------------------------------------------
-// E4: only tansy-gpui names GPUI and only tansy-js names rquickjs.
+// E4: only tansy-gpui names GPUI, only tansy-js names rquickjs and only
+// tansy-updates names an HTTP or TLS crate.
+
+// The HTTP and TLS crates tansy-updates' HTTPS stack added to Cargo.lock (unit h1),
+// each with its family (`rustls-…`): ureq, ureq-proto, rustls, rustls-pki-types,
+// rustls-webpki, webpki-roots, httparse and ring. Its other entries are left out:
+// base64, untrusted, utf8-zero and windows-sys are general-purpose, and GPUI locks
+// base64 and windows-sys too.
+const HTTP_FAMILIES = "(?:ureq|rustls|webpki|httparse)";
 
 // Manifests match the bare crate name, so a rename (`package = "gpui"`) or a feature
 // forward (`gpui/test-support`) is caught too; `tansy-gpui` is not a match.
-const ENGINES = [
+const BOUNDARIES = [
   {
     crate: "tansy-gpui",
     what: "GPUI",
     name: "gpui(?:_[a-z0-9_]+)?",
-    invariant: 4,
+    rule: "AGENTS.md invariant 4",
   },
   {
     crate: "tansy-js",
     what: "the JS engine",
     name: "rquickjs(?:_[a-z0-9_]+)?",
-    invariant: 5,
+    rule: "AGENTS.md invariant 5",
   },
-].map((engine) => ({
-  ...engine,
-  inManifest: new RegExp(`(?<![\\w-])${engine.name}(?![\\w-])`, "g"),
+  {
+    crate: "tansy-updates",
+    what: "an HTTP or TLS crate",
+    name: `${HTTP_FAMILIES}(?:_[a-z0-9]+)*`,
+    // Manifests take either spelling. ring, rustls' crypto provider, is matched in
+    // manifests only: Rust code reaches it only through a dependency or a rustls
+    // path, both caught, while a local `ring` module (a focus ring) is not a crate.
+    manifestName: `${HTTP_FAMILIES}(?:[-_][a-z0-9]+)*|ring`,
+    rule: "AGENTS.md Layout",
+  },
+].map((boundary) => ({
+  ...boundary,
+  inManifest: new RegExp(
+    `(?<![\\w-])(?:${boundary.manifestName ?? boundary.name})(?![\\w-])`,
+    "g",
+  ),
   inSource: new RegExp(
-    `(?<!\\w)${engine.name}::|\\b(?:use|extern\\s+crate)\\s+${engine.name}\\b`,
+    `(?<!\\w)(?:${boundary.name})::|\\b(?:use|extern\\s+crate)\\s+(?:${boundary.name})\\b`,
     "g",
   ),
 }));
@@ -783,13 +805,13 @@ export function checkCrateBoundaries(repo) {
     else sources++;
     const text = repo.read(path);
     const searched = isManifest ? stripTomlComments(text) : text;
-    for (const engine of ENGINES) {
-      if (engine.crate === crate) continue;
+    for (const boundary of BOUNDARIES) {
+      if (boundary.crate === crate) continue;
       for (const match of searched.matchAll(
-        isManifest ? engine.inManifest : engine.inSource,
+        isManifest ? boundary.inManifest : boundary.inSource,
       )) {
         result.errors.push(
-          `${path}:${lineAt(searched, match.index)}: ${match[0].trim()} names ${engine.what} outside crates/${engine.crate} (AGENTS.md invariant ${engine.invariant}); route it through crates/${engine.crate}`,
+          `${path}:${lineAt(searched, match.index)}: ${match[0].trim()} names ${boundary.what} outside crates/${boundary.crate} (${boundary.rule}); route it through crates/${boundary.crate}`,
         );
       }
     }
@@ -815,7 +837,7 @@ export const GPUI_FREE_MODULES = [
 ].map((name) => `crates/tansy-gpui/src/retained/${name}`);
 
 // E4's own matcher, so both checks agree on what naming GPUI means.
-const GPUI_IN_SOURCE = ENGINES[0].inSource;
+const GPUI_IN_SOURCE = BOUNDARIES[0].inSource;
 
 /** The GPUI-free list modules and their test files name no GPUI item outside comments and strings. */
 export function checkGpuiFreeModules(repo) {

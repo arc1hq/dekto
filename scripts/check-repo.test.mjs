@@ -410,6 +410,114 @@ describe("crate boundaries", () => {
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([]);
   });
+
+  it("keeps the rquickjs message", () => {
+    const repo = withFiles({
+      "crates/tansy-core/src/lib.rs": "use rquickjs::Value;\n",
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([
+      "crates/tansy-core/src/lib.rs:1: use rquickjs names the JS engine outside crates/tansy-js (AGENTS.md invariant 5); route it through crates/tansy-js",
+    ]);
+  });
+
+  it("fails when another manifest names an HTTP or TLS crate, even renamed or as a feature", () => {
+    const repo = withFiles({
+      "crates/tansy-core/Cargo.toml": [
+        "[dependencies]",
+        'rustls = "0.23"',
+        'tls = { package = "rustls" }',
+        'pki = { package = "rustls_pki_types" }',
+        'ring = "0.17"',
+        "",
+        "[features]",
+        'x = ["ureq/json", "dep:webpki-roots"]',
+        "",
+      ].join("\n"),
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([
+      "crates/tansy-core/Cargo.toml:2: rustls names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/tansy-core/Cargo.toml:3: rustls names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/tansy-core/Cargo.toml:4: rustls_pki_types names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/tansy-core/Cargo.toml:5: ring names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/tansy-core/Cargo.toml:8: ureq names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/tansy-core/Cargo.toml:8: webpki-roots names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+    ]);
+  });
+
+  it("fails on each HTTP or TLS crate of the HTTPS stack in another manifest", () => {
+    const names = [
+      "ureq",
+      "ureq-proto",
+      "rustls",
+      "rustls-pki-types",
+      "rustls-webpki",
+      "webpki-roots",
+      "httparse",
+      "ring",
+    ];
+    const repo = withFiles({
+      "crates/tansy-runner/Cargo.toml": `[dependencies]\n${names.map((name) => `${name} = "1"`).join("\n")}\n`,
+    });
+    expect(
+      checkCrateBoundaries(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" names ")),
+      ),
+    ).toEqual(
+      names.map(
+        (name, index) => `crates/tansy-runner/Cargo.toml:${index + 2}: ${name}`,
+      ),
+    );
+  });
+
+  it("fails on HTTP or TLS crate paths outside tansy-updates", () => {
+    const repo = withFiles({
+      "crates/tansy-runner/src/main.rs": [
+        "use webpki_roots::TLS_SERVER_ROOTS;",
+        "fn main() { let _ = rustls::ClientConfig::builder(); }",
+        "fn get() { ureq_proto::Request::new(); }",
+        "extern crate httparse;",
+        "fn roots() { tansy_updates::rustls_pki_types::Der::new(); }",
+        "",
+      ].join("\n"),
+    });
+    expect(
+      checkCrateBoundaries(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" names ")),
+      ),
+    ).toEqual([
+      "crates/tansy-runner/src/main.rs:1: use webpki_roots",
+      "crates/tansy-runner/src/main.rs:2: rustls::",
+      "crates/tansy-runner/src/main.rs:3: ureq_proto::",
+      "crates/tansy-runner/src/main.rs:4: extern crate httparse",
+      "crates/tansy-runner/src/main.rs:5: rustls_pki_types::",
+    ]);
+  });
+
+  it("allows HTTP and TLS crates inside tansy-updates and feature forwards to it", () => {
+    const repo = withFiles({
+      "crates/tansy-updates/Cargo.toml":
+        '[dependencies]\nureq = "3"\nrustls = { version = "0.23", features = ["ring"] }\nwebpki-roots = "1"\n',
+      "crates/tansy-updates/src/https.rs":
+        'use webpki_roots::TLS_SERVER_ROOTS;\nfn f() { rustls::crypto::ring::default_provider(); ureq::get(""); }\n',
+      "crates/tansy-runner/Cargo.toml":
+        '[dependencies]\ntansy-updates = { path = "../tansy-updates" } # wraps ureq\n\n[features]\nx = ["tansy-updates/test-support"]\n',
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([]);
+  });
+
+  it("allows names that only contain an HTTP or TLS crate and the word ring in Rust", () => {
+    const repo = withFiles({
+      "crates/tansy-runner/Cargo.toml":
+        '[dependencies]\nnot-rustls-x = "1"\nmyureq = "1"\nfocus_ring = "1"\nringbuf = "1"\n',
+      "crates/tansy-gpui/src/focus.rs": [
+        "mod ring;",
+        "use my_rustls::Config;",
+        "fn f(ring: Hsla) { ring::paint(ring); notureq::get(); String::new(); }",
+        "",
+      ].join("\n"),
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([]);
+  });
 });
 
 describe("GPUI-free list modules", () => {

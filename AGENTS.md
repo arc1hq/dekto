@@ -69,9 +69,11 @@ The bar is strict. Work that does not meet it is sent back.
   report. Never report a check you did not run.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
   docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
-  `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), a 2,000-line
-  file-size ratchet, a ratchet on tansy-gpui's production test hooks (`#[cfg(test)]`
-  attributes and `test_count!` call sites, each under its own ceiling), `#![cfg(test)]` on
+  `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only
+  tansy-updates names an HTTP or TLS crate (the ureq, rustls, webpki and httparse
+  families, and ring in manifests), a 2,000-line file-size ratchet, a ratchet on
+  tansy-gpui's production test hooks (`#[cfg(test)]` attributes and `test_count!` call
+  sites, each under its own ceiling), `#![cfg(test)]` on
   every `tests/*.rs` crate root, and that fixtures state no protocol version except the
   counted version-test files (`FIXTURE_VERSIONS`). Its allowlist,
   `scripts/check-repo.allow.json`, may only shrink; only the manager raises an entry. It
