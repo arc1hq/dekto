@@ -23,7 +23,10 @@ export interface SegmentedControlChangeEvent {
   nativeEvent: { selectedSegmentIndex: number; value: string };
 }
 
-/** A controlled row of choices sized from their labels; undefined or -1 selects nothing. */
+/**
+ * A controlled row of choices sized from their labels and no wider than its parent;
+ * undefined or -1 selects nothing.
+ */
 export interface SegmentedControlProps
   extends Pick<
     AccessibilityProps,
@@ -44,6 +47,7 @@ export interface SegmentedControlProps
   /** Unselected label style, over #222222 ink in Light and white at 216/255 in Dark. */
   fontStyle?: StyleInput<TextStyle>;
   activeFontStyle?: StyleInput<TextStyle>;
+  /** Track style, over `maxWidth: "100%"` and `minWidth: 0`. */
   style?: StyleInput<ViewStyle>;
 }
 
@@ -68,11 +72,31 @@ const SEPARATOR = "#00000019";
 // whole face, and a separator is 14 pt long, 5 pt from the top and bottom. So the track
 // has no padding, and a segment keeps its 2 pt ring border and pads a 17 pt default
 // line by 1.5 pt; an app font still sizes it, as no height is fixed.
+//
+// Every segment sizes from its label (an auto basis that grows), as NSTabView sizes its
+// tabs and NSSegmentedControl's sizeToFit does: a track with room to spare gives each
+// segment its label plus an equal share of the rest, and one with no width of its own is
+// as wide as its labels. A zero basis would give equal segments, but Taffy 0.15 sizes a
+// track with no width from those zero bases in a centring or start-aligned column, a
+// 60 pt track for three segments that overflow it (tz-1). A Text's min-content width is
+// its unwrapped width, so with no bound a track is as wide as its labels even in a
+// narrower parent, past its edge. The track's maximum fits it to such a parent and its
+// zero minimum lets a row shrink it for margins and siblings, as Tabs' box does; the
+// segments then shrink in proportion to their labels (no minimum), each one-line label
+// cut with a tail ellipsis, as NSSegmentedControl cuts a label longer than its segment
+// (look-6's headless probe, tz-3). The app's style comes after the bound.
 const styles = StyleSheet.create({
-  track: { flexDirection: "row", borderRadius: 6 },
+  track: {
+    flexDirection: "row",
+    borderRadius: 6,
+    maxWidth: "100%",
+    minWidth: 0,
+  },
   segment: {
     flexGrow: 1,
+    flexShrink: 1,
     flexBasis: "auto",
+    minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 8,
@@ -84,18 +108,6 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  // Every segment sizes from its label (an auto basis that grows), as NSTabView sizes its
-  // tabs and NSSegmentedControl's sizeToFit does: a bar with room to spare gives each
-  // segment its label plus an equal share of the rest, and one with no width of its own
-  // is as wide as its labels. A zero basis would give equal segments, but Taffy 0.15
-  // sizes a track with no width from those zero bases in a centring or start-aligned
-  // column, a 60 pt track for three segments that overflow it (tz-1). A Text's
-  // min-content width is its unwrapped width, so a standalone segment's automatic
-  // minimum is its whole label and the control overflows a parent narrower than its
-  // labels. Tabs' bar lets its segments shrink in proportion to their labels instead
-  // (no minimum), each one-line label cut with a tail ellipsis, as NSSegmentedControl
-  // cuts a label longer than its segment (look-6's headless probe).
-  fittedSegment: { flexShrink: 1, minWidth: 0 },
   // A disabled segment keeps its separator, as NSSegmentedControl does (look-4's
   // headless probe), and fades only its label: the selected one is white at 128/255
   // over the dimmed fill in both appearances, as desk-2 read AppKit's; an unselected one
@@ -124,23 +136,7 @@ const styles = StyleSheet.create({
 
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
-  return renderSegmentedControl(props, useColorScheme() === "dark", false);
-}
-
-/**
- * Tabs' bar, which the package entry does not export: a SegmentedControl whose segments
- * size from their labels and may shrink below them, each label one line cut with a tail
- * ellipsis.
- */
-export function TabBar(props: SegmentedControlProps): ReactNode {
-  return renderSegmentedControl(props, useColorScheme() === "dark", true);
-}
-
-function renderSegmentedControl(
-  props: SegmentedControlProps,
-  dark: boolean,
-  fitted: boolean,
-): ReactNode {
+  const dark = useColorScheme() === "dark";
   if (!Array.isArray(props.values) || props.values.length === 0)
     throw new TypeError("SegmentedControl values must be a nonempty array");
   const segments: SegmentedControlSegment[] = [];
@@ -243,7 +239,6 @@ function renderSegmentedControl(
                       "tintColor",
                     ),
           },
-          fitted && styles.fittedSegment,
           !enabled && styles.disabled,
         ],
       };
@@ -264,7 +259,7 @@ function renderSegmentedControl(
           Text,
           {
             accessibilityElementsHidden: true,
-            ...(fitted ? { numberOfLines: 1 } : {}),
+            numberOfLines: 1,
             style: [
               dark ? styles.darkText : styles.text,
               props.fontStyle,

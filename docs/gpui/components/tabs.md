@@ -25,9 +25,9 @@ names the bar. No `controls` relation is published.
 
 ## Long titles
 
-The bar is a SegmentedControl whose segments declare `flexBasis: "auto"`, `flexGrow: 1`,
+The bar is a SegmentedControl, whose segments declare `flexBasis: "auto"`, `flexGrow: 1`,
 `flexShrink: 1` and `minWidth: 0` and whose labels declare `numberOfLines: 1` (look-7,
-look-7c), through a package-internal `TabBar` that the entry does not export. A Text's
+look-7c; a standalone control declares the same since tz-3). A Text's
 min-content width is its unwrapped width, so with an automatic minimum a segment never
 shrinks below its label: in desk-6's 220 pt Tabs box, "A much longer tab title" drew
 about 7 pt past the track. NSSegmentedControl keeps every label inside its segment and
@@ -47,7 +47,8 @@ Each segment is as wide as its label and chrome (the 2 pt ring border and 8 pt p
 on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
 tabs to their labels (look-7c). So segments in a wide bar are not exactly equal. The
 outer View declares `maxWidth: "100%"` and `minWidth: 0` (tz-2), so the whole Tabs box,
-panels included, is never wider than its parent. `segmented_layout` measures each case
+panels included, is never wider than its parent; the bar's track declares the same bound,
+as every SegmentedControl does, which moves none of these cases. `segmented_layout` measures each case
 with "Draft", "Preview" and "Settings" (42, 59 and 68 pt whole, 229 pt of bar), or
 "General" and "A much longer tab title" (59 and 194 pt, 293 pt of bar):
 
@@ -91,21 +92,29 @@ SegmentedControl (`packages/tansy/src/segmented-control.ts`) takes its inks from
 `backgroundColor` and a `style` background set the track, and `fontStyle` and
 `activeFontStyle` colours the labels, in both appearances.
 
-A standalone SegmentedControl sizes its segments from their labels too (`flexBasis:
-"auto"`, `flexGrow: 1`, tz-2), as NSSegmentedControl's `sizeToFit` does, and declares no
-width. Wherever its parent does not stretch it (a row, a column whose `alignItems` is
-`center` or `flex-start`, or a parent as wide as its content) it is as wide as its
-labels: 62, 79 and 88 pt segments, 229 pt in all, every label whole. In a stretching
-column wider than its labels each segment is its label plus an equal share of the rest
-(185.5, 203 and 211.5 pt in 600 pt), not an equal third: no Tansy style keeps equal
-segments and sizes an unstretched track from its labels under Taffy 0.15, whose
+A standalone SegmentedControl is Tabs' bar on its own: its segments size from their
+labels (`flexBasis: "auto"`, `flexGrow: 1`, tz-2), as NSSegmentedControl's `sizeToFit`
+does, and may shrink below them (`flexShrink: 1`, `minWidth: 0`, one-line labels), and its
+track declares `maxWidth: "100%"` and `minWidth: 0` under the app's `style` (tz-3).
+Wherever its parent does not stretch it (a row, a column whose `alignItems` is `center`
+or `flex-start`, or a parent as wide as its content) and is wider than its labels, it is
+as wide as its labels: 62, 79 and 88 pt segments, 229 pt in all, every label whole. In a
+stretching column wider than its labels each segment is its label plus an equal share of
+the rest (185.5, 203 and 211.5 pt in 600 pt), not an equal third: no Tansy style keeps
+equal segments and sizes an unstretched track from its labels under Taffy 0.15, whose
 definite-space sizing sums zero flex bases (a 60 pt track for three segments before
-tz-2). Each segment's minimum is its label's one-line width, so in a parent narrower
-than its labels the control overflows it instead of cutting them (229 pt in a 220 pt
-row or column; a centring column centres it 4.5 pt past each side). Give it a `width`
-or `maxWidth` that its labels fit, or use Tabs, whose bar shrinks its segments below
-their labels ([sizing](#sizing)). `tintColor` (default `controlAccentColor`, `#007AFF`)
-fills the selected segment and draws the focus ring in both.
+tz-2). A parent narrower than its labels, of any kind, holds it: the track takes the
+parent's width (220 pt in a 220 pt row, stretching, centring or start column, segments
+of 60, 75.5 and 84.5 pt) and each label is cut with a tail ellipsis inside its segment
+(34, 51 and 59 of their 42, 59 and 68 pt), as NSSegmentedControl cuts a label longer than
+its segment. Before tz-3 its segments kept their labels' width and ran past the track
+and the parent (desk-9). Margins and a row sibling behave as in [sizing](#sizing):
+10 pt margins give 200 pt from 10 pt in inside a 220 pt stretching column or row and fall
+outside a centring or start column, and beside a 200 pt sibling in a 220 pt row the
+track is 117.5 pt and the sibling 102.5 pt. `maxWidth` and `minWidth` both `"auto"` lift
+the bound, and the control overflows a narrower parent at its labels again (229 pt).
+`tintColor` (default `controlAccentColor`, `#007AFF`) fills the selected segment and
+draws the focus ring in both.
 
 | Part                                        | Light           | Dark             |
 | ------------------------------------------- | --------------- | ---------------- |

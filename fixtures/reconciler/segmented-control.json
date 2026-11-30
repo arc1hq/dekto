@@ -17,6 +17,12 @@
               "style": {
                 "direction": "row",
                 "border_radius": 6,
+                "max_width": {
+                  "percent": 100
+                },
+                "min_width": {
+                  "points": 0
+                },
                 "background": [0, 0, 0, 20]
               },
               "accessibility": {
@@ -33,7 +39,11 @@
             "view": {
               "style": {
                 "grow": 1,
+                "shrink": 1,
                 "basis": "auto",
+                "min_width": {
+                  "points": 0
+                },
                 "align": "center",
                 "justify": "center",
                 "border_width": 2,
@@ -70,7 +80,8 @@
               },
               "accessibility": {
                 "hidden": true
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -140,7 +151,11 @@
             "view": {
               "style": {
                 "grow": 1,
+                "shrink": 1,
                 "basis": "auto",
+                "min_width": {
+                  "points": 0
+                },
                 "align": "center",
                 "justify": "center",
                 "border_width": 2,
@@ -177,7 +192,8 @@
               },
               "accessibility": {
                 "hidden": true
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -247,7 +263,11 @@
             "view": {
               "style": {
                 "grow": 1,
+                "shrink": 1,
                 "basis": "auto",
+                "min_width": {
+                  "points": 0
+                },
                 "align": "center",
                 "justify": "center",
                 "border_width": 2,
@@ -284,7 +304,8 @@
               },
               "accessibility": {
                 "hidden": true
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -337,7 +358,11 @@
             "style": {
               "set": {
                 "grow": 1,
+                "shrink": 1,
                 "basis": "auto",
+                "min_width": {
+                  "points": 0
+                },
                 "align": "center",
                 "justify": "center",
                 "border_width": 2,
@@ -408,7 +433,11 @@
             "style": {
               "set": {
                 "grow": 1,
+                "shrink": 1,
                 "basis": "auto",
+                "min_width": {
+                  "points": 0
+                },
                 "align": "center",
                 "justify": "center",
                 "border_width": 2,

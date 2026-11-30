@@ -323,6 +323,8 @@ mod input_caret;
 
 mod font_family;
 
+mod kerned_truncation;
+
 mod session;
 mod session_held;
 mod session_states;

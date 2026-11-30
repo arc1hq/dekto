@@ -378,6 +378,66 @@ test("segment styling sizes segments from their labels, with native transitions 
   );
 });
 
+// A one-line label's min-content width is its whole width, so a track whose segments
+// keep their labels is as wide as its labels even in a narrower parent, past its edge
+// (desk-9). The track declares `maxWidth: "100%"`, which fits it to a narrower parent,
+// and `minWidth: 0`, which lets a row shrink it for margins and siblings, as Tabs'
+// box does; its segments may then shrink below their one-line labels, which are cut
+// with a tail ellipsis as NSSegmentedControl cuts them. The app's style comes after the
+// bound, so its keys replace it. tansy-gpui's segmented_layout lays these trees out.
+test("a SegmentedControl's track is no wider than its parent unless the app's style replaces the bound", () => {
+  const bound = { max_width: { percent: 100 }, min_width: { points: 0 } };
+  for (const [style, expected] of [
+    [undefined, bound],
+    [{ width: 300 }, { ...bound, width: { points: 300 } }],
+    [{ marginHorizontal: 10 }, { ...bound, margin: [0, 10, 0, 10] }],
+    [{ maxWidth: "auto" }, { max_width: "auto", min_width: { points: 0 } }],
+    [
+      { minWidth: 50 },
+      { max_width: { percent: 100 }, min_width: { points: 50 } },
+    ],
+    [
+      { maxWidth: "auto", minWidth: "auto" },
+      { max_width: "auto", min_width: "auto" },
+    ],
+  ] as const) {
+    const runtime = realm();
+    runtime.segments({
+      values: ["Draft", "Preview", "Settings"],
+      ...(style === undefined ? {} : { style }),
+    });
+    expect(runtime.errors).toEqual([]);
+    const track = withRole(runtime.batches, "radiogroup")[0];
+    const { max_width, min_width, width, margin } = track?.props.style ?? {};
+    expect(
+      Object.fromEntries(
+        Object.entries({ max_width, min_width, width, margin }).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ),
+    ).toEqual(expected);
+    const segments = withRole(runtime.batches, "radio");
+    expect(segments).toHaveLength(3);
+    for (const segment of segments)
+      expect(segment.props.style).toMatchObject({
+        grow: 1,
+        shrink: 1,
+        basis: "auto",
+        min_width: { points: 0 },
+      });
+    const labels = runtime.batches.flatMap((batch) =>
+      batch.ops.flatMap((op) =>
+        op.op === "create" && "text" in op.kind ? [op.kind.text] : [],
+      ),
+    );
+    expect(labels).toHaveLength(3);
+    for (const label of labels) {
+      expect(label.number_of_lines).toBe(1);
+      expect(label.ellipsize_mode).toBeUndefined();
+    }
+  }
+});
+
 test("segments declare horizontal wrapping focus and patch activation only", () => {
   const runtime = realm();
   runtime.segments({ values: ["A", "B"] });

@@ -627,6 +627,35 @@ impl Shaped {
             .iter()
             .all(|line| line.unwrapped_layout.width <= width)
     }
+
+    /// Whether this wrapped shaping is what `width` paints. A paragraph capped at
+    /// `limit` lines, cut to fit a wider width, also answers every narrower width its
+    /// rows still fit in: layout sizes the leaf to the cut's shaped width rounded up,
+    /// which kerning across the cut can make narrower than the advance estimate that
+    /// chose it, so cutting again at the leaf's own width would paint one grapheme
+    /// fewer than layout measured (tz-3; desk-9's bare "…" tab). An exact search
+    /// returns the same cut there: it fits, and the next longer one did not fit wider.
+    ///
+    /// The memo keeps its wider key, so a label drawn narrower than it was cut for asks
+    /// this on every frame: a shaping without wrap boundaries, which every one-line cut
+    /// is, answers from its lines' widths without walking their glyphs.
+    fn answers(&self, width: Pixels, limit: Option<usize>) -> bool {
+        self.wrap_width().is_some_and(|own| {
+            own == width
+                || limit.is_some_and(|limit| {
+                    width < own
+                        && if self
+                            .lines
+                            .iter()
+                            .all(|line| line.wrap_boundaries().is_empty())
+                        {
+                            self.lines.len() <= limit && self.fits(width)
+                        } else {
+                            fits_lines(&self.lines, width, limit)
+                        }
+                })
+        })
+    }
 }
 
 pub(super) struct ParagraphState {
@@ -997,9 +1026,13 @@ impl ParagraphState {
                 {
                     Some(Memo::Unwrapped)
                 } else {
+                    let limit = self
+                        .truncation
+                        .as_ref()
+                        .map(|truncation| usize::from(truncation.cap.limit.get()));
                     self.wrapped
                         .as_ref()
-                        .is_some_and(|shaped| shaped.wrap_width() == Some(width))
+                        .is_some_and(|shaped| shaped.answers(width, limit))
                         .then_some(Memo::Wrapped)
                 }
             }

@@ -22,9 +22,19 @@ Selection over a Text is in [selectable text](selectable-text.md). The wire rule
 
 ### Shaping and caching
 
-- Capped shapes are cached by exact available width, separately from the full
-  max-content shape. The max-content source is shaped once per content, font or metric
-  change, never per width.
+- Capped shapes are cached by available width, separately from the full max-content
+  shape. The max-content source is shaped once per content, font or metric change, never
+  per width.
+- A capped shape also answers every narrower width its rows still fit in (tz-3). Layout
+  sizes a cut paragraph to the cut's shaped width rounded up to a whole point, and
+  kerning across the cut can make that narrower than the advance estimate that chose the
+  cut, so cutting again at the leaf's own width painted one grapheme fewer than layout
+  measured: desk-9's 21.5 pt "Draft" tab drew a bare "…" where CoreText sets "D…" in
+  20.5 pt. An exact search gives the same cut at those widths (it fits, and the next
+  longer cut did not fit the wider width). The memo keeps its wider key, so such a label
+  asks again on every frame; a shaping without wrap boundaries answers from its lines'
+  widths, without walking glyphs. `kerned_truncation` pins it with a kerning test
+  shaper.
 - Single-row modes cut from the retained max-content shape: candidate prefix and suffix
   advances come from `x_for_index` at source grapheme boundaries. Ellipsis advances are
   shaped once per adjacent font and cached in the `Truncation` box.
@@ -32,7 +42,8 @@ Selection over a Text is in [selectable text](selectable-text.md). The wire rule
   a font's first use). An unchanged frame shapes nothing. Width changes recompute on the
   GPUI thread; quiet frames reuse the retained shape.
 - A cut that fits after reshaping is kept even when kerning across the cut changes the
-  joined advance, so it may keep one grapheme fewer than an exact search would. Only an
+  joined advance, so at the width it is cut for it may keep one grapheme fewer than an
+  exact search would; the narrower widths above reuse it. Only an
   overshoot uses the backstop: at most three shorter grapheme cuts, then a binary search
   that shapes each candidate. Multi-row caps use that search directly.
 - The pinned APIs are `WindowTextSystem::shape_text`, which takes a wrap width and line

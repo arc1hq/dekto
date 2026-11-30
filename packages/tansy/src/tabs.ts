@@ -1,6 +1,6 @@
 import { createElement, type ReactNode, useState } from "react";
 import { View } from "./renderer.js";
-import { TabBar } from "./segmented-control.js";
+import { SegmentedControl } from "./segmented-control.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 
 /** A stable tab identity, visible title and panel content. */
@@ -26,7 +26,7 @@ export interface TabsProps {
   accessibilityLabel?: string;
   /** Outer container style, over `maxWidth: "100%"` and `minWidth: 0`. */
   style?: StyleInput<ViewStyle>;
-  /** Segmented tab bar style. */
+  /** Segmented tab bar style, over the track's `maxWidth: "100%"` and `minWidth: 0`. */
   tabListStyle?: StyleInput<ViewStyle>;
   /** Style shared by panel wrappers. */
   panelStyle?: StyleInput<ViewStyle>;
@@ -91,7 +91,7 @@ export function Tabs(props: TabsProps): ReactNode {
     { style: [bounded, props.style] },
     // The bar's segments size from their labels, so a long title is cut inside its
     // segment only where the Tabs box is narrower than its titles.
-    createElement(TabBar, {
+    createElement(SegmentedControl, {
       values: items.map((item) => item.title),
       selectedIndex,
       accessibilityRole: "tablist",

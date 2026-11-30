@@ -1,9 +1,10 @@
 //! The package's `SegmentedControl` tree (`segmented-control.ts`) laid out at the 2x
 //! scale of a Retina display: a row track, segments sized from their labels with the 2 pt
 //! ring border, one label Text each, and an absolute 1 pt separator inside every segment
-//! but the last, inset from the segment's padding box. `Tabs` (`tabs.ts`) wraps the same
-//! track in a View bounded by its parent's width and lets its segments shrink below
-//! their labels. The trees are written out here, so these tests pin what the layout
+//! but the last, inset from the segment's padding box. The track is bounded by its
+//! parent's width and its segments may shrink below their one-line labels. `Tabs`
+//! (`tabs.ts`) wraps the same track in a View bounded the same way. The trees are written
+//! out here, so these tests pin what the layout
 //! makes of the declared geometry, not the package's values; `segmented-control.test.ts`
 //! and `tabs.test.ts` pin those.
 use super::{
@@ -37,25 +38,32 @@ struct Chrome {
     one_line: bool,
     /// Every segment's flex basis is its content's width (`auto`) instead of zero.
     content_basis: bool,
+    track_bound: TrackBound,
 }
 
-/// The chrome `segmented-control.ts` ships for a standalone control.
+/// How wide a track may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackBound {
+    /// As wide as its segments, whatever its parent's width.
+    Content,
+    /// No wider than its parent: `maxWidth: "100%"` and `minWidth: 0` under the app's
+    /// style.
+    Parent,
+}
+
+/// The chrome `segmented-control.ts` ships, for a standalone control and Tabs' bar alike.
 const SHIPPED: Chrome = Chrome {
     track_padding: 0.0,
     segment_padding: 1.5,
     font_size: None,
-    shrinks: false,
-    one_line: false,
-    content_basis: true,
-};
-
-/// The chrome `tabs.ts` asks `segmented-control.ts` for.
-const TAB_BAR: Chrome = Chrome {
     shrinks: true,
     one_line: true,
     content_basis: true,
-    ..SHIPPED
+    track_bound: TrackBound::Parent,
 };
+
+/// The chrome of Tabs' bar, which is the shipped control's.
+const TAB_BAR: Chrome = SHIPPED;
 
 /// What the tree laid out to, in points.
 #[derive(Debug, PartialEq)]
@@ -78,17 +86,29 @@ fn segment(index: u64) -> u64 {
     TRACK + 1 + index * SEGMENT_NODES
 }
 
-/// The track of `labels` and its segments, not yet appended to a parent.
-fn track(chrome: Chrome, labels: &[&str]) -> Vec<Op> {
-    let mut ops = vec![view(
-        TRACK,
-        styled(Style {
-            direction: Some(Direction::Row),
-            border_radius: Some(number(6.0)),
-            padding: Some([number(chrome.track_padding); 4].into()),
-            ..Style::default()
-        }),
-    )];
+/// The track's style: `chrome`'s, with each key `app` declares in its place, as the
+/// package puts the app's `style` after its own.
+fn track_style(chrome: Chrome, app: &Style) -> Style {
+    let bound = |length| (chrome.track_bound == TrackBound::Parent).then_some(length);
+    let app = app.clone();
+    Style {
+        direction: app.direction.or(Some(Direction::Row)),
+        border_radius: app.border_radius.or(Some(number(6.0))),
+        padding: app
+            .padding
+            .or(Some([number(chrome.track_padding); 4].into())),
+        max_width: app
+            .max_width
+            .or(bound(tansy_core::Length::Percent(number(100.0)))),
+        min_width: app.min_width.or(bound(points(0.0))),
+        ..app
+    }
+}
+
+/// The track of `labels` and its segments, not yet appended to a parent, the track
+/// declaring `app` over its chrome.
+fn track(chrome: Chrome, app: &Style, labels: &[&str]) -> Vec<Op> {
+    let mut ops = vec![view(TRACK, styled(track_style(chrome, app)))];
     let count: u64 = labels.len().try_into().unwrap();
     for (index, label) in (0..).zip(labels) {
         let node = segment(index);
@@ -154,7 +174,7 @@ fn track(chrome: Chrome, labels: &[&str]) -> Vec<Op> {
 }
 
 fn tree(chrome: Chrome) -> Vec<Op> {
-    let mut ops = track(chrome, &["Medium"; 3]);
+    let mut ops = track(chrome, &Style::default(), &["Medium"; 3]);
     ops.push(append(0, TRACK));
     ops
 }
@@ -317,21 +337,35 @@ fn tabs_laid_out(
     sibling: Option<Style>,
     labels: &[&str],
 ) -> Bar {
-    laid_out_in(chrome, parent, Some(outer), sibling, labels)
+    laid_out_in(
+        chrome,
+        parent,
+        Some(outer),
+        &Style::default(),
+        sibling,
+        labels,
+    )
 }
 
 /// A standalone control's tree: the shipped track of `labels` directly in `parent`,
 /// followed there by a View that declares `sibling` when one is given.
 fn standalone_laid_out(parent: Parent, sibling: Option<Style>, labels: &[&str]) -> Bar {
-    laid_out_in(SHIPPED, parent, None, sibling, labels)
+    standalone_styled(parent, &Style::default(), sibling, labels)
 }
 
-/// The track of `labels` in `parent`, inside an outer View that declares `outer` when
-/// one is given, followed there by a View that declares `sibling` when one is given.
+/// [`standalone_laid_out`] with the app's `style` declaring `app`.
+fn standalone_styled(parent: Parent, app: &Style, sibling: Option<Style>, labels: &[&str]) -> Bar {
+    laid_out_in(SHIPPED, parent, None, app, sibling, labels)
+}
+
+/// The track of `labels`, declaring `app` over its chrome, in `parent`, inside an outer
+/// View that declares `outer` when one is given, followed there by a View that declares
+/// `sibling` when one is given.
 fn laid_out_in(
     chrome: Chrome,
     parent: Parent,
     outer: Option<Style>,
+    app: &Style,
     sibling: Option<Style>,
     labels: &[&str],
 ) -> Bar {
@@ -374,7 +408,7 @@ fn laid_out_in(
             ..Style::default()
         },
     };
-    let mut ops = track(chrome, labels);
+    let mut ops = track(chrome, app, labels);
     ops.push(view(BOX, styled(parent_style)));
     if let Some(outer) = outer {
         ops.extend([
@@ -484,27 +518,48 @@ fn assert_label_sized(bar: &Bar, width: f32, whole: &[f32]) {
 /// cuts it with a tail ellipsis (look-6's headless probe: "A much long…" in a 100 pt
 /// segment). A Text's min-content width is its unwrapped width (`retained::text`
 /// measures `MinContent` without a wrap width), so a segment's automatic minimum is its
-/// whole label: in a 220 pt column the standalone control's segments end at 293 pt
-/// here (desk-6 read the long title's ink about 7 pt past the track on screen). A zero
-/// minimum alone over zero bases (look-7's first bar) keeps equal 110 pt shares but wraps
-/// the long label onto three lines and grows the bar to 58 pt. Tabs' bar sizes its
-/// segments from their labels (79 and 214 pt) with no minimum and one-line labels, so
-/// the 73 pt the box lacks comes off both segments in proportion to their labels:
-/// "General" shows 34 of its 59 pt and the long title 135 of its 194, each on one 17 pt
-/// line inside its segment, in a 24 pt bar. Three short titles only 9 pt too wide
-/// together are each cut a little.
+/// whole label: in a 220 pt column segments that keep it end at 293 pt here (desk-6
+/// read the long title's ink about 7 pt past the track on screen). A zero minimum alone
+/// over zero bases (look-7's first bar) keeps equal 110 pt shares but wraps the long
+/// label onto three lines and grows the bar to 58 pt. The shipped bar sizes its segments
+/// from their labels (79 and 214 pt) with no minimum and one-line labels, so the 73 pt
+/// the column lacks comes off both segments in proportion to their labels: "General"
+/// shows 34 of its 59 pt and the long title 135 of its 194, each on one 17 pt line inside
+/// its segment, in a 24 pt bar, standalone or in Tabs. Three short titles only 9 pt too
+/// wide together are each cut a little.
 #[test]
 fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
-    let standalone = standalone_laid_out(Parent::Narrow, None, &LONG);
+    // The standalone control before tz-3.
+    let kept = Chrome {
+        shrinks: false,
+        one_line: false,
+        track_bound: TrackBound::Content,
+        ..SHIPPED
+    };
+    let overflowing = laid_out_in(kept, Parent::Narrow, None, &Style::default(), None, &LONG);
     assert_eq!(
-        standalone.segments,
+        overflowing.segments,
         [span(0.0, 79.0), span(79.0, 293.0)],
+        "{overflowing:?}"
+    );
+    assert!(overflowing.labels[1].right > 220.0, "{overflowing:?}");
+
+    let standalone = standalone_laid_out(Parent::Narrow, None, &LONG);
+    assert!(
+        (standalone.track_width - 220.0).abs() < f32::EPSILON,
         "{standalone:?}"
     );
-    assert!(standalone.labels[1].right > 220.0, "{standalone:?}");
+    assert_eq!(
+        standalone.segments,
+        [span(0.0, 62.0), span(62.0, 220.0)],
+        "{standalone:?}"
+    );
+    assert_inside(&standalone);
+    assert_eq!(standalone.label_widths(), [34.0, 135.0], "{standalone:?}");
 
     let shrink_only = Chrome {
         shrinks: true,
+        one_line: false,
         content_basis: false,
         ..SHIPPED
     };
@@ -907,19 +962,14 @@ fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
 /// row, and a parent as wide as its content, which a 200 pt sibling does not narrow.
 /// Over zero bases Taffy 0.15 sized the track in those columns from the bases floored by
 /// padding and borders (`determine_container_main_size`, the definite-space arm), a
-/// 60 pt track that its segments overflowed at their labels' widths (tz-1). Each
-/// segment's minimum is still its label's one-line width, so a 220 pt parent that does
-/// not stretch it cannot hold it: the track overflows at 229 pt, centred 4.5 pt past
-/// each side of a centring column (look-7's decision).
+/// 60 pt track that its segments overflowed at their labels' widths (tz-1). The
+/// track's 100 % bound does not narrow it in a parent wider than its labels.
 #[test]
 fn a_standalone_segmented_control_is_as_wide_as_its_labels_where_its_parent_does_not_stretch_it() {
     for (parent, offset) in [
         (Parent::Centred, 845.5),
         (Parent::Start, 0.0),
         (Parent::Row, 0.0),
-        (Parent::NarrowRow, 0.0),
-        (Parent::NarrowCentred, -4.5),
-        (Parent::NarrowStart, 0.0),
     ] {
         let control = standalone_laid_out(parent, None, &TITLES);
         assert!(
@@ -974,4 +1024,153 @@ fn a_standalone_segmented_control_in_a_wide_stretching_column_gives_each_label_a
         "{control:?}"
     );
     assert_label_sized(&control, 600.0, &WHOLE);
+}
+
+/// A standalone control in a parent narrower than its labels fits it as Tabs' bar does
+/// (tz-3; desk-9 saw the segments and labels spill past a column-wide track and the
+/// card). Its segments shrink below their one-line labels with no minimum, each label
+/// cut with a tail ellipsis inside its segment as `NSSegmentedControl` cuts it, and the
+/// track's `maxWidth: "100%"` holds it to a 220 pt row, centring or start column, as
+/// does stretching: 0–60–135.5–220 pt, labels 34, 51 and 59 of their 42, 59 and 68 pt.
+/// Before, its segments kept their labels and the track overflowed at 229 pt (centred
+/// 4.5 pt past each side), or in the stretching column stayed 220 pt while its segments
+/// ran 9 pt past it.
+#[test]
+fn a_standalone_segmented_control_fits_a_narrow_parent_and_cuts_its_labels_inside_it() {
+    for parent in [
+        Parent::Narrow,
+        Parent::NarrowRow,
+        Parent::NarrowCentred,
+        Parent::NarrowStart,
+    ] {
+        let control = standalone_laid_out(parent, None, &TITLES);
+        assert!(
+            (control.parent_width - 220.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert!(
+            control.track_offset.abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert!(
+            (control.track_width - 220.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert!(
+            (control.track_height - 24.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert_eq!(
+            control.segments,
+            [span(0.0, 60.0), span(60.0, 135.5), span(135.5, 220.0)],
+            "{parent:?} {control:?}"
+        );
+        assert_inside(&control);
+        assert_eq!(
+            control.label_widths(),
+            [34.0, 51.0, 59.0],
+            "{parent:?} {control:?}"
+        );
+        assert_eq!(control.label_heights, [17.0; 3], "{parent:?} {control:?}");
+
+        let long = standalone_laid_out(parent, None, &LONG);
+        assert_eq!(
+            long.segments,
+            [span(0.0, 62.0), span(62.0, 220.0)],
+            "{parent:?} {long:?}"
+        );
+        assert_inside(&long);
+        assert_eq!(long.label_widths(), [34.0, 135.0], "{parent:?} {long:?}");
+    }
+}
+
+/// The track's bound sits under the app's `style`, as Tabs' does: 10 pt horizontal
+/// margins keep it inside a 220 pt stretching column or row (200 pt from 10 pt in,
+/// labels 34, 42 and 51 pt), and fall outside a start column (220 pt from 10 pt in) or
+/// around a centring one (220 pt from 0), since a 100 % maximum excludes margins. Beside
+/// a 200 pt sibling in a 220 pt row it shares the shortfall by flex-shrink (117.5 and
+/// 102.5 pt, labels 9, 17 and 17), where before it held its 229 pt and squeezed the
+/// sibling to nothing. `"auto"` for both `maxWidth` and `minWidth` lifts the bound: the
+/// track is its labels' 229 pt again, 9 pt past a 220 pt row or start column, and the
+/// labels stay whole.
+#[test]
+fn a_standalone_segmented_control_s_bound_yields_to_the_app_s_style() {
+    let margins = Style {
+        margin: Some(Edges::from([
+            Finite::new(0.0).unwrap(),
+            Finite::new(10.0).unwrap(),
+            Finite::new(0.0).unwrap(),
+            Finite::new(10.0).unwrap(),
+        ])),
+        ..Style::default()
+    };
+    for parent in [Parent::Narrow, Parent::NarrowRow] {
+        let control = standalone_styled(parent, &margins, None, &TITLES);
+        assert!(
+            (control.track_width - 200.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert!(
+            (control.track_offset - 10.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert_eq!(
+            control.segments,
+            [span(0.0, 55.0), span(55.0, 123.5), span(123.5, 200.0)],
+            "{parent:?} {control:?}"
+        );
+        assert_inside(&control);
+        assert_eq!(
+            control.label_widths(),
+            [34.0, 42.0, 51.0],
+            "{parent:?} {control:?}"
+        );
+    }
+    for (parent, offset) in [(Parent::NarrowStart, 10.0), (Parent::NarrowCentred, 0.0)] {
+        let control = standalone_styled(parent, &margins, None, &TITLES);
+        assert!(
+            (control.track_width - 220.0).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert!(
+            (control.track_offset - offset).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert_eq!(
+            control.label_widths(),
+            [34.0, 51.0, 59.0],
+            "{parent:?} {control:?}"
+        );
+    }
+
+    let sibling = Style {
+        width: Some(points(200.0)),
+        height: Some(points(10.0)),
+        ..Style::default()
+    };
+    let beside = standalone_laid_out(Parent::NarrowRow, Some(sibling), &TITLES);
+    assert_eq!(beside.sibling_width, Some(102.5), "{beside:?}");
+    assert!(
+        (beside.track_width - 117.5).abs() < f32::EPSILON,
+        "{beside:?}"
+    );
+    assert_eq!(beside.label_widths(), [9.0, 17.0, 17.0], "{beside:?}");
+
+    let lifted = Style {
+        max_width: Some(tansy_core::Length::Auto),
+        min_width: Some(tansy_core::Length::Auto),
+        ..Style::default()
+    };
+    for (parent, offset) in [
+        (Parent::NarrowRow, 0.0),
+        (Parent::NarrowCentred, -4.5),
+        (Parent::NarrowStart, 0.0),
+    ] {
+        let control = standalone_styled(parent, &lifted, None, &TITLES);
+        assert!(
+            (control.track_offset - offset).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert_label_sized(&control, 229.0, &WHOLE);
+    }
 }

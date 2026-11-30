@@ -287,11 +287,11 @@ test("all three style overrides reach their wrappers", () => {
 // automatic never shrinks below its label: in desk-6's 220 pt Tabs box a long title ran
 // about 7 pt past the bar. Both bars size their segments from their labels (an auto
 // basis that may grow), so a standalone control in a centring column is as wide as its
-// labels rather than Taffy's sum of zero bases (tz-1). Tabs' segments also shrink with a
-// zero minimum, and its labels keep one line, cut with the default tail ellipsis (none is
-// declared); tansy-gpui's segmented_layout lays the bars out. A standalone control keeps
-// its labels' width as each segment's minimum, so it declares neither.
-test("Tabs' segments size from one-line labels and may shrink below them; a standalone control's may not", () => {
+// labels rather than Taffy's sum of zero bases (tz-1). Both bars' segments also shrink
+// with a zero minimum, and their labels keep one line, cut with the default tail ellipsis
+// (none is declared), so a standalone control fits a parent narrower than its labels as
+// Tabs does (tz-3); tansy-gpui's segmented_layout lays the bars out.
+test("Tabs' segments and a standalone control's size from one-line labels and may shrink below them", () => {
   const titles = ["General", "A much longer tab title"];
   const tabs = realm();
   tabs.page({
@@ -299,10 +299,7 @@ test("Tabs' segments size from one-line labels and may shrink below them; a stan
   });
   const standalone = realm();
   standalone.control(titles);
-  for (const [runtime, fitted] of [
-    [tabs, true],
-    [standalone, false],
-  ] as const) {
+  for (const runtime of [tabs, standalone]) {
     expect(runtime.errors).toEqual([]);
     const segments = createdViews(runtime.batches).filter((node) =>
       ["tab", "radio"].includes(node.props.accessibility?.role ?? ""),
@@ -310,16 +307,12 @@ test("Tabs' segments size from one-line labels and may shrink below them; a stan
     expect(segments).toHaveLength(2);
     for (const segment of segments) {
       const { grow, shrink, basis, min_width } = segment.props.style ?? {};
-      expect({ grow, shrink, basis, min_width }).toEqual(
-        fitted
-          ? { grow: 1, shrink: 1, basis: "auto", min_width: { points: 0 } }
-          : {
-              grow: 1,
-              shrink: undefined,
-              basis: "auto",
-              min_width: undefined,
-            },
-      );
+      expect({ grow, shrink, basis, min_width }).toEqual({
+        grow: 1,
+        shrink: 1,
+        basis: "auto",
+        min_width: { points: 0 },
+      });
     }
     // The panels hold nothing, so the only Texts are the two labels.
     const labels = runtime.batches.flatMap((batch) =>
@@ -329,7 +322,7 @@ test("Tabs' segments size from one-line labels and may shrink below them; a stan
     );
     expect(labels).toHaveLength(2);
     for (const label of labels) {
-      expect(label.number_of_lines).toBe(fitted ? 1 : undefined);
+      expect(label.number_of_lines).toBe(1);
       expect(label.ellipsize_mode).toBeUndefined();
     }
   }
