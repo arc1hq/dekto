@@ -380,6 +380,107 @@ fn titlebar_options_validate_and_build_before_open() -> TestResult {
 }
 
 #[test]
+fn a_minimum_size_reaches_the_window_and_an_unset_axis_asks_for_none() {
+    use crate::application::window_options;
+    let bounds = gpui::Bounds::default();
+    let mut options = Options::default();
+    assert_eq!(window_options(&options, bounds).window_min_size, None);
+    for (min_width, min_height, expected) in [
+        (Some(300.0), None, gpui::size(px(300.0), px(0.0))),
+        (None, Some(240.5), gpui::size(px(0.0), px(240.5))),
+        (Some(300.0), Some(240.5), gpui::size(px(300.0), px(240.5))),
+    ] {
+        options.min_width = min_width;
+        options.min_height = min_height;
+        assert_eq!(
+            window_options(&options, bounds).window_min_size,
+            Some(expected),
+            "{min_width:?} {min_height:?}"
+        );
+    }
+}
+
+#[test]
+fn a_minimum_size_must_be_positive_points_within_the_initial_size() -> TestResult {
+    use crate::{MinimumSizeError, WindowAxis};
+    let defaults = Options::default();
+    assert_eq!(
+        defaults.width.to_bits(),
+        crate::DEFAULT_WINDOW_WIDTH.to_bits()
+    );
+    assert_eq!(
+        defaults.height.to_bits(),
+        crate::DEFAULT_WINDOW_HEIGHT.to_bits()
+    );
+    assert_eq!((defaults.min_width, defaults.min_height), (None, None));
+    let at_size = Options {
+        min_width: Some(640.0),
+        min_height: Some(480.0),
+        ..Options::default()
+    };
+    at_size.validate_size()?;
+    for (options, error) in [
+        (
+            Options {
+                min_width: Some(640.5),
+                ..Options::default()
+            },
+            MinimumSizeError::AboveInitial {
+                axis: WindowAxis::Width,
+                minimum: 640.5,
+                initial: 640.0,
+            },
+        ),
+        (
+            Options {
+                height: 200.0,
+                min_width: Some(1.0),
+                min_height: Some(201.0),
+                ..Options::default()
+            },
+            MinimumSizeError::AboveInitial {
+                axis: WindowAxis::Height,
+                minimum: 201.0,
+                initial: 200.0,
+            },
+        ),
+        (
+            Options {
+                min_width: Some(0.0),
+                ..Options::default()
+            },
+            MinimumSizeError::Invalid(WindowAxis::Width),
+        ),
+    ] {
+        assert_eq!(options.validate_minimum(), Err(error));
+        assert!(
+            matches!(options.validate_size(), Err(RunError::MinimumSize(found)) if found == error),
+            "{error}"
+        );
+    }
+    for minimum in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0] {
+        let options = Options {
+            min_height: Some(minimum),
+            ..Options::default()
+        };
+        assert_eq!(
+            options.validate_minimum(),
+            Err(MinimumSizeError::Invalid(WindowAxis::Height))
+        );
+    }
+    assert_eq!(
+        MinimumSizeError::AboveInitial {
+            axis: WindowAxis::Width,
+            minimum: 640.5,
+            initial: 640.0,
+        }
+        .to_string(),
+        "the minimum width (640.5 points) is larger than the initial width (640 points); the window would open smaller than its own minimum"
+    );
+    Ok(())
+}
+
+#[test]
 fn titlebar_live_frames_rounding_fullscreen_missing_and_y() {
     use crate::application::environment::{ButtonFrame, titlebar_metrics, traffic_light_y};
     let frames = Some([

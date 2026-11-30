@@ -23,7 +23,7 @@ pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
 pnpm check        # formatting, lints, type checks and all tests
 ```
 
-The runner takes `--title`, `--width`, `--height` and `--timings` after the bundle path.
+The runner takes `--title`, `--width`, `--height`, `--min-width`, `--min-height`, `--titlebar` and `--timings` after the bundle path.
 
 ## Layout
 

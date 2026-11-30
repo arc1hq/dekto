@@ -27,6 +27,30 @@ export interface LaunchWindow {
   readonly width?: number;
   readonly height?: number;
   readonly titlebar?: string;
+  readonly minWidth?: number;
+  readonly minHeight?: number;
+}
+
+/**
+ * The window keys `launch.json` format 1 has, in the order they are written. Every runner
+ * that reads format 1 reads the first four; a runner states the ones it reads in
+ * `--version --json` (`launch.window`).
+ */
+const WINDOW_KEYS = [
+  "title",
+  "width",
+  "height",
+  "titlebar",
+  "minWidth",
+  "minHeight",
+] as const satisfies readonly (keyof LaunchWindow)[];
+
+/** The window keys every runner that reads format 1 reads. */
+export const ORIGINAL_WINDOW_KEYS: readonly string[] = WINDOW_KEYS.slice(0, 4);
+
+/** The keys of `window`'s members that are set, in the order they are written. */
+export function launchWindowKeys(window: LaunchWindow): (keyof LaunchWindow)[] {
+  return WINDOW_KEYS.filter((key) => window[key] !== undefined);
 }
 
 /**
@@ -46,17 +70,14 @@ export function launchSettingsBytes(
   window: LaunchWindow,
   updates?: UpdateSettings,
 ): Buffer {
-  const { title, width, height, titlebar } = window;
+  const { title } = window;
   if (title !== undefined && !title.isWellFormed())
     throw new PackageError(
       'package.json "tansy".title is not well-formed Unicode, so the runner cannot read it; fix the title',
     );
-  const members = {
-    ...(title === undefined ? {} : { title }),
-    ...(width === undefined ? {} : { width }),
-    ...(height === undefined ? {} : { height }),
-    ...(titlebar === undefined ? {} : { titlebar }),
-  };
+  const members = Object.fromEntries(
+    launchWindowKeys(window).map((key) => [key, window[key]]),
+  );
   const settings = {
     format: LAUNCH_SETTINGS_FORMAT,
     app: launch.app,

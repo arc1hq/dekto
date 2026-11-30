@@ -393,6 +393,23 @@ const APP_NAME_PINS: readonly Pin[] = [
   },
 ];
 
+const CLI_CONFIG = "packages/tansy-cli/src/config.ts";
+
+const GPUI_TRANSPORT = "crates/tansy-gpui/src/transport.rs";
+
+/**
+ * The window size the runner opens with when the app states none, which `tansy dev` and
+ * `tansy package` check a minimum size against, read as text.
+ */
+const WINDOW_PINS: readonly Pin[] = [
+  "DEFAULT_WINDOW_WIDTH",
+  "DEFAULT_WINDOW_HEIGHT",
+].map((name) => ({
+  typescript: `${CLI_CONFIG} ${name}`,
+  value: () => typescriptConstant(readRepoFile(CLI_CONFIG), name, CLI_CONFIG),
+  rust: { file: GPUI_TRANSPORT, name },
+}));
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -447,6 +464,7 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...SOURCE_PINS,
     ...LAUNCH_PINS,
     ...APP_NAME_PINS,
+    ...WINDOW_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));

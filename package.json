@@ -16,7 +16,7 @@
     "dev:native": "pnpm --filter tansy-cli build && pnpm --dir examples/native dev",
     "counter": "pnpm build && cargo run --release -p tansy-runner -- examples/counter/dist/counter.js",
     "stall": "pnpm build && cargo run --release -p tansy-runner -- examples/stall/dist/stall.js",
-    "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860",
+    "gallery": "pnpm build && cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.js --title \"Tansy gallery\" --width 1280 --height 860 --min-width 300 --min-height 240",
     "updates": "pnpm build && node examples/updates/demo.mjs run"
   },
   "devDependencies": {

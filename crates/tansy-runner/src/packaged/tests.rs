@@ -71,6 +71,82 @@ fn the_launch_settings_tansy_package_writes_decode_to_its_config() {
     );
 }
 
+#[test]
+fn a_minimum_size_is_read_on_either_axis_alone() {
+    let window = |members: &str| {
+        decode(&format!(
+            r#"{{"format":1,"app":"com.example.notes","window":{{{members}}}}}"#
+        ))
+        .unwrap()
+        .window
+    };
+    let bits = |minimum: Option<f32>| minimum.map(f32::to_bits);
+    let defaults = window("");
+    assert_eq!((defaults.min_width, defaults.min_height), (None, None));
+    let wide = window(r#""minWidth":300"#);
+    assert_eq!(bits(wide.min_width), Some(300.0_f32.to_bits()));
+    assert_eq!(wide.min_height, None);
+    let tall = window(r#""minHeight":2.4e2"#);
+    assert_eq!(tall.min_width, None);
+    assert_eq!(bits(tall.min_height), Some(240.0_f32.to_bits()));
+    // Equal to the default size, and to a size stated after it.
+    let both = window(r#""minHeight":480,"minWidth":900,"width":900"#);
+    assert_eq!(bits(both.min_width), Some(900.0_f32.to_bits()));
+    assert_eq!(bits(both.min_height), Some(480.0_f32.to_bits()));
+}
+
+#[test]
+fn a_minimum_larger_than_the_initial_size_is_refused_naming_the_member_and_both_values() {
+    for (members, message) in [
+        (
+            r#""minWidth":301,"width":300"#,
+            "launch.json: window.minWidth: the minimum width (301 points) is larger than the initial width (300 points); the window would open smaller than its own minimum",
+        ),
+        (
+            r#""minHeight":480.5"#,
+            "launch.json: window.minHeight: the minimum height (480.5 points) is larger than the initial height (480 points); the window would open smaller than its own minimum",
+        ),
+        (
+            r#""minWidth":"300""#,
+            "launch.json: window.minWidth must be a number",
+        ),
+        (
+            r#""minHeight":0"#,
+            "launch.json: window.minHeight: minimum height must be finite positive points",
+        ),
+    ] {
+        let text = format!(r#"{{"format":1,"app":"a.b","window":{{{members}}}}}"#);
+        assert_eq!(decode(&text).unwrap_err().to_string(), message, "{text}");
+    }
+}
+
+/// What `tansy package` writes for a fixed config with a minimum size; the CLI's suite
+/// asserts it writes these exact bytes (`packages/tansy-cli/src/launch-settings.test.ts`).
+const CLI_LAUNCH_MINIMUM: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/packaging/launch-minimum.json"
+));
+
+#[test]
+fn the_launch_settings_tansy_package_writes_with_a_minimum_size_decode_to_its_config() {
+    let settings = LaunchSettings::decode(CLI_LAUNCH_MINIMUM).unwrap();
+    assert_eq!(settings.app.as_str(), "com.example.notes");
+    assert_eq!(settings.name.as_deref(), Some("Notes"));
+    assert_eq!(settings.window.width.to_bits(), 900.0_f32.to_bits());
+    assert_eq!(
+        settings.window.height.to_bits(),
+        tansy_gpui::DEFAULT_WINDOW_HEIGHT.to_bits()
+    );
+    assert_eq!(
+        settings.window.min_width.map(f32::to_bits),
+        Some(300.0_f32.to_bits())
+    );
+    assert_eq!(
+        settings.window.min_height.map(f32::to_bits),
+        Some(240.5_f32.to_bits())
+    );
+}
+
 /// `tansy package` refuses a title that is not well-formed Unicode because the escape
 /// `JSON.stringify` writes for a lone surrogate is refused here.
 #[test]
@@ -316,7 +392,7 @@ fn the_messages_name_the_field_and_never_echo_the_file() {
         ),
         (
             r#"{"format":1,"app":"com.example.notes","window":{"secret":1}}"#,
-            "launch.json: window has an unknown key; format 1 defines title, width, height and titlebar",
+            "launch.json: window has an unknown key; format 1 defines title, width, height, titlebar, minWidth and minHeight",
         ),
         (
             r#"{"format":1,"app":"secret"}"#,
@@ -389,6 +465,11 @@ fn each_window_member_follows_the_rule_of_its_flag() {
         ("width", "1e39", "--width", "1e39"),
         ("height", "0", "--height", "0"),
         ("height", "-0.5", "--height", "-0.5"),
+        ("minWidth", "0", "--min-width", "0"),
+        ("minWidth", "1e39", "--min-width", "1e39"),
+        ("minWidth", "640.5", "--min-width", "640.5"),
+        ("minHeight", "-1", "--min-height", "-1"),
+        ("minHeight", "481", "--min-height", "481"),
         ("titlebar", "\"glass\"", "--titlebar", "glass"),
         (
             "titlebar",

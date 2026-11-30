@@ -58,16 +58,38 @@ pub(crate) fn dev(
 }
 
 /// The runner's versions, with the native modules it registers, for a person or as JSON.
+/// The JSON also states, as `launch`, what this runner reads in a packaged app's
+/// `launch.json`; `hello` does not, since `tansy dev` starts the runner with flags.
 ///
 /// # Errors
 /// Returns a JSON serialization failure.
 pub(crate) fn version(json: bool, modules: &ModuleVersions) -> Result<String, Error> {
     let versions = Versions::of(modules.clone());
     if json {
-        Ok(serde_json::to_string(&versions)?)
+        Ok(serde_json::to_string(&VersionReport {
+            versions,
+            launch: LaunchKeys {
+                window: &crate::args::LAUNCH_WINDOW_KEYS,
+            },
+        })?)
     } else {
         Ok(versions.to_string())
     }
+}
+
+/// `--version --json`: the versions, then `launch`.
+#[derive(serde::Serialize)]
+struct VersionReport {
+    #[serde(flatten)]
+    versions: Versions,
+    launch: LaunchKeys,
+}
+
+/// The `launch.json` keys this runner reads, by object, so `tansy package` never writes
+/// one the runner would refuse at start.
+#[derive(serde::Serialize)]
+struct LaunchKeys {
+    window: &'static [&'static str],
 }
 
 /// The process's stdout, which nothing else in the process writes to from here on: what

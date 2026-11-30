@@ -27,12 +27,14 @@ Options
   --title <text>        window title
   --width <points>      window width
   --height <points>     window height
+  --min-width <points>  narrowest the window can be made
+  --min-height <points> shortest the window can be made
   --titlebar <style>    standard, transparent or transparent:<points>
   --runner <path>       runner binary (also TANSY_RUNNER)
   --help                print this text
 
-Defaults for entry, title, width, height and titlebar come from the "tansy"
-object in the app's package.json.
+Defaults for entry, title, width, height, minWidth, minHeight and titlebar
+come from the "tansy" object in the app's package.json.
 
 Keys while it runs: r reloads, q quits (Ctrl-C too).`;
 
@@ -175,6 +177,8 @@ export interface DevFlags {
   readonly title?: string;
   readonly width?: string;
   readonly height?: string;
+  readonly "min-width"?: string;
+  readonly "min-height"?: string;
   readonly titlebar?: string;
   readonly runner?: string;
 }
@@ -243,6 +247,8 @@ const COMMANDS = {
       title: { type: "string" },
       width: { type: "string" },
       height: { type: "string" },
+      "min-width": { type: "string" },
+      "min-height": { type: "string" },
       titlebar: { type: "string" },
       runner: { type: "string" },
     },

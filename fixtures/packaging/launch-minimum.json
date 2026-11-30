@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "app": "com.example.notes",
+  "name": "Notes",
+  "window": {
+    "width": 900,
+    "minWidth": 300,
+    "minHeight": 240.5
+  }
+}

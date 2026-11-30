@@ -5,7 +5,9 @@
   "tansy": {
     "title": "Tansy gallery",
     "width": 1280,
-    "height": 860
+    "height": 860,
+    "minWidth": 300,
+    "minHeight": 240
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

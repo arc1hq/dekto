@@ -22,6 +22,12 @@ import {
 /** Reserved heights the runner accepts for a transparent titlebar, in points. */
 export const TITLEBAR_HEIGHT = { min: 28, max: 96 } as const;
 
+/** The window width the runner opens with when the app states none, in points. */
+export const DEFAULT_WINDOW_WIDTH = 640;
+
+/** The window height the runner opens with when the app states none, in points. */
+export const DEFAULT_WINDOW_HEIGHT = 480;
+
 const DEFAULT_ENTRY = "src/index.tsx";
 
 /** A packaged app's update settings, as the runner reads them from launch.json. */
@@ -68,6 +74,10 @@ export interface AppConfig {
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
+  /** The narrowest the user may make the window (key `minWidth`), in points. */
+  readonly minWidth?: number;
+  /** The shortest the user may make the window (key `minHeight`), in points. */
+  readonly minHeight?: number;
   readonly titlebar?: string;
 }
 
@@ -92,6 +102,10 @@ export interface DevSettings {
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
+  /** See {@link AppConfig.minWidth}. */
+  readonly minWidth?: number;
+  /** See {@link AppConfig.minHeight}. */
+  readonly minHeight?: number;
   readonly titlebar?: string;
 }
 
@@ -163,6 +177,8 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       case "width":
       case "height":
+      case "minWidth":
+      case "minHeight":
         config = { ...config, [key]: points(member, name) };
         break;
       case "titlebar":
@@ -170,14 +186,18 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)`,
         );
     }
   }
   return config;
 }
 
-/** Combines the app's configuration with the command line, which wins. */
+/**
+ * Combines the app's configuration with the command line, which wins, and refuses a
+ * minimum size larger than the window's size on its axis, stated or the runner's default:
+ * the runner refuses it too, so `tansy package` would make an app that never starts.
+ */
 export function resolveSettings(
   app: string,
   cwd: string,
@@ -198,21 +218,69 @@ export function resolveSettings(
     ...(flags.height === undefined
       ? {}
       : { height: pointsFlag(flags.height, "--height") }),
+    ...(flags["min-width"] === undefined
+      ? {}
+      : { minWidth: pointsFlag(flags["min-width"], "--min-width") }),
+    ...(flags["min-height"] === undefined
+      ? {}
+      : { minHeight: pointsFlag(flags["min-height"], "--min-height") }),
     ...(flags.titlebar === undefined
       ? {}
       : { titlebar: titlebar(flags.titlebar, "--titlebar") }),
   };
-  return { ...config, ...overrides, app, entry };
+  const settings = { ...config, ...overrides, app, entry };
+  refuseMinimumAboveSize(settings, flags);
+  return settings;
+}
+
+/**
+ * Refuses a minimum larger than the size on its axis, the stated one or else the runner's
+ * default, naming where each value came from.
+ */
+function refuseMinimumAboveSize(settings: DevSettings, flags: DevFlags): void {
+  const named = (key: keyof AppConfig, flag: keyof DevFlags) =>
+    flags[flag] === undefined ? `package.json "tansy".${key}` : `--${flag}`;
+  for (const axis of [
+    {
+      name: "width",
+      size: settings.width,
+      sizeName: named("width", "width"),
+      fallback: DEFAULT_WINDOW_WIDTH,
+      minimum: settings.minWidth,
+      minimumName: named("minWidth", "min-width"),
+    },
+    {
+      name: "height",
+      size: settings.height,
+      sizeName: named("height", "height"),
+      fallback: DEFAULT_WINDOW_HEIGHT,
+      minimum: settings.minHeight,
+      minimumName: named("minHeight", "min-height"),
+    },
+  ]) {
+    const size = axis.size ?? axis.fallback;
+    // The runner compares single-precision points, so a minimum that rounds to the size
+    // is not larger than it.
+    if (
+      axis.minimum !== undefined &&
+      Math.fround(axis.minimum) > Math.fround(size)
+    )
+      throw new ConfigError(
+        `${axis.minimumName} (${axis.minimum} points) is larger than the window's ${axis.name} (${size} points, ${axis.size === undefined ? "the runner's default" : axis.sizeName}); the window would open smaller than its own minimum`,
+      );
+  }
 }
 
 /** The arguments the runner is started with. */
 export function runnerArguments(settings: DevSettings): string[] {
-  const { title, width, height, titlebar } = settings;
+  const { title, width, height, minWidth, minHeight, titlebar } = settings;
   return [
     "--dev",
     ...(title === undefined ? [] : ["--title", title]),
     ...(width === undefined ? [] : ["--width", `${width}`]),
     ...(height === undefined ? [] : ["--height", `${height}`]),
+    ...(minWidth === undefined ? [] : ["--min-width", `${minWidth}`]),
+    ...(minHeight === undefined ? [] : ["--min-height", `${minHeight}`]),
     ...(titlebar === undefined ? [] : ["--titlebar", titlebar]),
   ];
 }

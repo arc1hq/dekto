@@ -426,6 +426,8 @@ runs.
   inside a call is left to end with the process, and its module is not dropped.
 - `--version --json` and the dev `hello` line state the registry as `modules`, an object
   `{ "<name>": <version> }` in registration order, `{}` for the stock runner.
+  `--version --json` alone then states `launch`, the `launch.json` keys the runner reads
+  ([packaging.md](packaging.md#what-it-reads)); `hello` does not.
 - The runner's update trust holds the registry's versions (`Trust::modules`), so an update
   package whose signed manifest needs a module this runner lacks, or has at an older
   version, never runs ([ota.md](ota.md#the-manifest), format 2): the embedded package is a

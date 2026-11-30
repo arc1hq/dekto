@@ -30,17 +30,17 @@ bundled: it embeds the package `--embed` names instead
 
 ### What it reads
 
-| Where                  | Key                                    | Becomes                                                                                   |
-| ---------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
-| package.json `"tansy"` | `name`                                 | the `.app`, executable (NFD), `CFBundleName` and launch.json `name`. Defaults to `title`  |
-| package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
-| package.json `"tansy"` | `updates`                              | launch.json `updates`; optional, and then `--embed` is required                           |
-| package.json `"tansy"` | `signing`                              | the identity the app is signed with, unless `--sign` is given; optional                   |
-| package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
-| package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
-| the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
-| the runner binary      | `--version --json`                     | nothing; its protocol, host interface and native modules are checked (below)              |
+| Where                  | Key                                                             | Becomes                                                                                        |
+| ---------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| package.json `"tansy"` | `app`                                                           | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md)      |
+| package.json `"tansy"` | `name`                                                          | the `.app`, executable (NFD), `CFBundleName` and launch.json `name`. Defaults to `title`       |
+| package.json `"tansy"` | `icon`                                                          | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                             |
+| package.json `"tansy"` | `updates`                                                       | launch.json `updates`; optional, and then `--embed` is required                                |
+| package.json `"tansy"` | `signing`                                                       | the identity the app is signed with, unless `--sign` is given; optional                        |
+| package.json `"tansy"` | `title`, `width`, `height`, `minWidth`, `minHeight`, `titlebar` | launch.json `window`, each only when it is set; a minimum at most the size (below)             |
+| package.json           | `version`                                                       | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given                  |
+| the runner binary      | LC_BUILD_VERSION `minos`                                        | `LSMinimumSystemVersion` (11.0 today)                                                          |
+| the runner binary      | `--version --json`                                              | nothing; its protocol, host interface, native modules and launch.json keys are checked (below) |
 
 Rules:
 
@@ -97,6 +97,20 @@ Rules:
   also have every module its `modules` names, at that version or newer, because the bundle
   calls them; a module it lacks or has older is refused by name (`the runner … has
   greeting 1, but package.json "tansy".native needs greeting 2 or newer; …`).
+  The `launch` member of `--version --json` lists the `launch.json` keys the runner reads,
+  by object (`"launch": {"window": ["title", "width", "height", "titlebar", "minWidth",
+  "minHeight"]}`); a runner that states no `launch` reads the original four window keys,
+  `title`, `width`, `height` and `titlebar`. A window key the app sets that the runner
+  does not list is refused by name (`package.json "tansy".minWidth is written to launch.json
+  as window.minWidth, which the runner … does not read, so the app would not start; …`),
+  and so is any key beyond the original four when the runner states `launch` in a shape
+  this CLI does not read.
+- **Window:** `minWidth` and `minHeight` follow the rule of `width` and `height` (finite
+  positive points), each on its own axis, and must be at most the window's size on that
+  axis: the `width` or `height` the app sets, else the runner's default, 640 × 480 points
+  (`DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` in tansy-gpui). A larger one is a
+  config error for every command, naming both values, since the runner would refuse it at
+  launch.
 - **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
   other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
   base64 with padding, canonical, as the runner's `--update-key` takes it. `source` is
@@ -480,6 +494,7 @@ edit the binary too, which is the threat the store already accepts.
     "title": "Notes",
     "width": 1280,
     "height": 860,
+    "minWidth": 480,
     "titlebar": "standard"
   },
   "updates": {
@@ -489,19 +504,21 @@ edit the binary too, which is the threat the store already accepts.
 }
 ```
 
-| Key               | Type             | Required | Rule                                                                             |
-| ----------------- | ---------------- | -------- | -------------------------------------------------------------------------------- |
-| `format`          | unsigned integer | yes      | `1`                                                                              |
-| `app`             | string           | yes      | the app id rule of `--update-app` (reverse-DNS, lowercase; see [ota.md](ota.md)) |
-| `name`            | string           | no       | the app's name as `CFBundleName` holds it, by the name rule (below)              |
-| `window`          | object           | no       | each member optional; an absent one keeps the runner's default                   |
-| `window.title`    | string           | no       | as `--title`                                                                     |
-| `window.width`    | number           | no       | as `--width`: finite, positive points                                            |
-| `window.height`   | number           | no       | as `--height`                                                                    |
-| `window.titlebar` | string           | no       | as `--titlebar`: `standard`, `transparent` or `transparent:<points>` (28 to 96)  |
-| `updates`         | object           | no       | the app has update settings; its members below                                   |
-| `updates.key`     | string           | yes      | as `--update-key`: the public key `tansy keygen` printed                         |
-| `updates.source`  | string           | no       | as `--update-source`, and a directory must be absolute; absent installs nothing  |
+| Key                | Type             | Required | Rule                                                                             |
+| ------------------ | ---------------- | -------- | -------------------------------------------------------------------------------- |
+| `format`           | unsigned integer | yes      | `1`                                                                              |
+| `app`              | string           | yes      | the app id rule of `--update-app` (reverse-DNS, lowercase; see [ota.md](ota.md)) |
+| `name`             | string           | no       | the app's name as `CFBundleName` holds it, by the name rule (below)              |
+| `window`           | object           | no       | each member optional; an absent one keeps the runner's default                   |
+| `window.title`     | string           | no       | as `--title`                                                                     |
+| `window.width`     | number           | no       | as `--width`: finite, positive points                                            |
+| `window.height`    | number           | no       | as `--height`                                                                    |
+| `window.titlebar`  | string           | no       | as `--titlebar`: `standard`, `transparent` or `transparent:<points>` (28 to 96)  |
+| `window.minWidth`  | number           | no       | as `--min-width`: finite, positive points, at most the window's width            |
+| `window.minHeight` | number           | no       | as `--min-height`: finite, positive points, at most the window's height          |
+| `updates`          | object           | no       | the app has update settings; its members below                                   |
+| `updates.key`      | string           | yes      | as `--update-key`: the public key `tansy keygen` printed                         |
+| `updates.source`   | string           | no       | as `--update-source`, and a directory must be absolute; absent installs nothing  |
 
 The file is decoded as strictly as an update source's `latest.json`:
 
@@ -529,13 +546,23 @@ The file is decoded as strictly as an update source's `latest.json`:
 - `name` is an optional member of format 1, added as `updates` was: a runner from before
   it refuses a file with `name` as having an unknown key, so it never runs without it, and
   the format stayed 1. `tansy package` writes `name` for every app but checks only the
-  runner's protocol, host interface and native modules (`--version --json`), not which
-  launch.json members it reads. An app packaged with a runner built before `name` (an old
+  runner's protocol, host interface, native modules and window keys (`--version --json`),
+  not whether it reads `name`. An app packaged with a runner built before `name` (an old
   `--runner`, `TANSY_RUNNER` or own runner crate) therefore packages, and then quits at
   launch with `[fatal] launch.json: the object has an unknown key; …`.
 - A width or height is checked by the same function as the `--width` and `--height`
   flags, on the number's JSON text. A value too large for the window's 32-bit points
   becomes infinite and is refused.
+- `window.minWidth` and `window.minHeight` are checked as `--min-width` and `--min-height`
+  are: by the width rule, then each against the window's size on its axis, the stated one
+  or the default 640 × 480. A minimum larger than it is refused, naming both values,
+  because the window would open smaller than its own minimum. The window's content cannot
+  be made smaller than a minimum; an axis without one keeps the system's own.
+- `window.minWidth` and `window.minHeight` are optional members of format 1, added as
+  `updates` and `name` were: a runner from before them refuses a file with either as having
+  an unknown key, so the format stayed 1. Unlike `name`, `tansy package` checks for them:
+  it writes them only for a runner whose `--version --json` lists them under
+  `launch.window`, and refuses otherwise (see [What it reads](#what-it-reads)).
 
 ### Limits
 
@@ -557,7 +584,8 @@ text:
 [fatal] launch.json: name holds "/" or ":"
 [fatal] launch.json: name is 132 UTF-8 bytes, more than 128
 [fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates
-[fatal] launch.json: window has an unknown key; format 1 defines title, width, height and titlebar
+[fatal] launch.json: window has an unknown key; format 1 defines title, width, height, titlebar, minWidth and minHeight
+[fatal] launch.json: window.minWidth: the minimum width (700 points) is larger than the initial width (640 points); the window would open smaller than its own minimum
 [fatal] launch.json: updates has an unknown key; format 1 defines key and source
 [fatal] launch.json: updates.key is missing
 [fatal] launch.json: updates.key: the update key is not the base64 of 32 bytes

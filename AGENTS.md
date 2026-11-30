@@ -60,7 +60,7 @@ fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
 fixtures/updates/     update packages tansy build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them
-fixtures/packaging/   the launch.json files tansy package writes for fixed configs, without and with updates; both suites check them
+fixtures/packaging/   the launch.json files tansy package writes for fixed configs: without and with updates, and with a minimum window size; both suites check them
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
 packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
 ```

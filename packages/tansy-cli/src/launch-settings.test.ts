@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   launchSettingsBytes,
+  launchWindowKeys,
   MAX_LAUNCH_SETTINGS_BYTES,
 } from "./launch-settings.js";
 import { PackageError } from "./macos-bundle.js";
@@ -47,6 +48,30 @@ test("the fixed config with updates writes the shared fixture byte for byte", ()
       { key: KEY, source: "https://updates.example.com/notes" },
     ),
   ).toEqual(SHARED_UPDATES);
+});
+
+/** The file with a minimum size both suites read, as the shared fixture above. */
+const SHARED_MINIMUM = readFileSync(
+  new URL("../../../fixtures/packaging/launch-minimum.json", import.meta.url),
+);
+
+test("the fixed config with a minimum size writes the shared fixture byte for byte", () => {
+  expect(
+    launchSettingsBytes(
+      { app: "com.example.notes", name: "Notes" },
+      { width: 900, minWidth: 300, minHeight: 240.5 },
+    ),
+  ).toEqual(SHARED_MINIMUM);
+});
+
+test("a minimum is written on its own axis only, after the original members", () => {
+  expect(launchSettingsBytes(NOTES, { minHeight: 200 }).toString()).toBe(
+    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Caf\u00e9 Notes",\n  "window": {\n    "minHeight": 200\n  }\n}\n',
+  );
+  expect(
+    launchWindowKeys({ minHeight: 1, title: "", titlebar: "standard" }),
+  ).toEqual(["title", "titlebar", "minHeight"]);
+  expect(launchWindowKeys({})).toEqual([]);
 });
 
 test("updates hold the key, and the source only when it is set", () => {

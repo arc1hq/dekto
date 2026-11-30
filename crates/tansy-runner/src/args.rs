@@ -129,12 +129,16 @@ pub(crate) fn limits(development: bool) -> tansy_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above]\n       tansy-runner --dev [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       tansy-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
     #[error("{0} must be finite positive points")]
     Dimension(Dimension),
+    /// A minimum size is larger than the initial size on its axis, whichever order the
+    /// flags came in.
+    #[error("{0}")]
+    Minimum(tansy_gpui::MinimumSizeError),
     /// Invalid native titlebar style or height.
     #[error(
         "titlebar must be standard, transparent, or transparent:<points> (28..=96; default 52)"
@@ -304,11 +308,12 @@ impl Flags {
                     result.window.titlebar =
                         parse_titlebar(value.to_str().ok_or(UsageError::Titlebar)?)?;
                 }
-                "--width" | "--height" => {
-                    let dimension = if flag == "--width" {
-                        Dimension::Width
-                    } else {
-                        Dimension::Height
+                "--width" | "--height" | "--min-width" | "--min-height" => {
+                    let dimension = match flag {
+                        "--width" => Dimension::Width,
+                        "--height" => Dimension::Height,
+                        "--min-width" => Dimension::MinWidth,
+                        _ => Dimension::MinHeight,
                     };
                     let value = arguments
                         .next()
@@ -318,11 +323,18 @@ impl Flags {
                     match dimension {
                         Dimension::Width => result.window.width = value,
                         Dimension::Height => result.window.height = value,
+                        Dimension::MinWidth => result.window.min_width = Some(value),
+                        Dimension::MinHeight => result.window.min_height = Some(value),
                     }
                 }
                 _ => return Err(UsageError::Syntax),
             }
         }
+        // After every flag: a minimum is checked against the size whichever comes first.
+        result
+            .window
+            .validate_minimum()
+            .map_err(UsageError::Minimum)?;
         Ok(result)
     }
 }
@@ -334,6 +346,10 @@ pub enum Dimension {
     Width,
     /// Vertical extent.
     Height,
+    /// The narrowest the window's content may be made.
+    MinWidth,
+    /// The shortest the window's content may be made.
+    MinHeight,
 }
 
 impl std::fmt::Display for Dimension {
@@ -341,6 +357,8 @@ impl std::fmt::Display for Dimension {
         formatter.write_str(match self {
             Self::Width => "width",
             Self::Height => "height",
+            Self::MinWidth => "minimum width",
+            Self::MinHeight => "minimum height",
         })
     }
 }
@@ -404,8 +422,21 @@ fn is_url(value: &std::ffi::OsStr) -> bool {
             .is_some_and(|rest| rest.starts_with(b"://"))
 }
 
-/// A window dimension as `--width` and `--height` take it, and a packaged app's launch
-/// settings too: text that parses as finite positive points.
+/// The keys `launch.json` format 1 defines in `window`, in the order `tansy package` writes
+/// them: the members a packaged app states in place of the window flags. `--version --json`
+/// states them as `launch.window`, so `tansy package` writes none this runner would refuse;
+/// the last two came after the first runners that read format 1.
+pub(crate) const LAUNCH_WINDOW_KEYS: [&str; 6] = [
+    "title",
+    "width",
+    "height",
+    "titlebar",
+    "minWidth",
+    "minHeight",
+];
+
+/// A window dimension as `--width`, `--height`, `--min-width` and `--min-height` take it,
+/// and a packaged app's launch settings too: text that parses as finite positive points.
 pub(crate) fn parse_dimension(text: &str, dimension: Dimension) -> Result<f32, UsageError> {
     text.parse::<f32>()
         .ok()

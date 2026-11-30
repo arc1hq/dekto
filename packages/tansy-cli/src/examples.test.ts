@@ -20,7 +20,18 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const WINDOWS = {
   counter: ["--title", "Counter"],
   stall: ["--title", "Stall"],
-  gallery: ["--title", "Tansy gallery", "--width", "1280", "--height", "860"],
+  gallery: [
+    "--title",
+    "Tansy gallery",
+    "--width",
+    "1280",
+    "--height",
+    "860",
+    "--min-width",
+    "300",
+    "--min-height",
+    "240",
+  ],
 };
 
 const scriptsOf = (directory: string) =>
@@ -47,7 +58,7 @@ test.each(Object.entries(WINDOWS))("%s", (name, window) => {
 test("the gallery has the same window in production", () => {
   expect(scriptsOf(ROOT)).toMatchObject({
     gallery: expect.stringContaining(
-      ' --title "Tansy gallery" --width 1280 --height 860',
+      ' --title "Tansy gallery" --width 1280 --height 860 --min-width 300 --min-height 240',
     ),
   });
 });

@@ -249,6 +249,8 @@ test("the options and the configuration are the CLI's", () => {
     title: "",
     width: 1,
     height: 1,
+    minWidth: 1,
+    minHeight: 1,
     titlebar: "standard",
     updates: { key: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=" },
     signing: { identity: "Developer ID Application: Jane Doe (ABCDE12345)" },

@@ -1995,20 +1995,20 @@ const TRAFFIC_LIGHT_X: f32 = 19.0;
 /// live frame corrects it before the first paint.
 const TRAFFIC_LIGHT_HEIGHT: f32 = 14.0;
 
-/// Builds launch geometry without opening a platform window.
+/// Builds launch geometry and minimum content size without opening a platform window.
 pub(crate) fn window_options(options: &Options, bounds: Bounds<Pixels>) -> WindowOptions {
     let transparent = matches!(options.titlebar, crate::Titlebar::Transparent { .. });
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: options.min_content_size(),
         titlebar: Some(TitlebarOptions {
             title: Some(options.title.clone().into()),
             appears_transparent: transparent,
             traffic_light_position: match options.titlebar {
                 crate::Titlebar::Standard => None,
-                crate::Titlebar::Transparent { height } => Some(gpui::point(
-                    px(TRAFFIC_LIGHT_X),
-                    px(environment::traffic_light_y(height, TRAFFIC_LIGHT_HEIGHT)),
-                )),
+                crate::Titlebar::Transparent { height } => {
+                    Some(traffic_lights(height, TRAFFIC_LIGHT_HEIGHT))
+                }
             },
         }),
         app_owns_titlebar_drag: transparent,
@@ -2016,24 +2016,24 @@ pub(crate) fn window_options(options: &Options, bounds: Bounds<Pixels>) -> Windo
     }
 }
 
+/// The close button's origin in a `bar_height` titlebar, for a button `button_height` tall.
+fn traffic_lights(bar_height: f32, button_height: f32) -> Point<Pixels> {
+    let y = environment::traffic_light_y(bar_height, button_height);
+    gpui::point(px(TRAFFIC_LIGHT_X), px(y))
+}
+
 pub(crate) fn correct_traffic_lights(window: &Window, titlebar: crate::Titlebar) {
     #[cfg(target_os = "macos")]
     if let crate::Titlebar::Transparent { height } = titlebar {
         // Bootstrap from TL-0's painted NSView frame, before querying live geometry.
-        window.set_traffic_light_position(gpui::point(
-            px(TRAFFIC_LIGHT_X),
-            px(environment::traffic_light_y(height, TRAFFIC_LIGHT_HEIGHT)),
-        ));
+        window.set_traffic_light_position(traffic_lights(height, TRAFFIC_LIGHT_HEIGHT));
         if let Some(button_height) = crate::appkit::close_button_height(window)
             && button_height.is_finite()
             && button_height > 0.0
             && button_height <= height
         {
             // The open_window callback runs before the run loop can paint a frame.
-            window.set_traffic_light_position(gpui::point(
-                px(TRAFFIC_LIGHT_X),
-                px(environment::traffic_light_y(height, button_height)),
-            ));
+            window.set_traffic_light_position(traffic_lights(height, button_height));
         }
     }
     #[cfg(not(target_os = "macos"))]

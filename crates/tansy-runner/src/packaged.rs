@@ -12,8 +12,9 @@
 //! first, and errors name the field without echoing the file's text.
 
 use crate::args::{
-    Dimension, HomeError, SourceError, StoreLocation, UpdateSettings, UpdateSource, UsageError,
-    parse_dimension, parse_titlebar, parse_update_key, parse_update_source,
+    Dimension, HomeError, LAUNCH_WINDOW_KEYS, SourceError, StoreLocation, UpdateSettings,
+    UpdateSource, UsageError, parse_dimension, parse_titlebar, parse_update_key,
+    parse_update_source,
 };
 use crate::{Arguments, app_bundle};
 use json::{Json, Keys};
@@ -69,9 +70,9 @@ impl Packaged {
         Some(Self { resources })
     }
 
-    /// The run `launch.json` describes: its window has the settings' title, size and
-    /// titlebar, the app's name in the menu bar is the settings' `name` when they state
-    /// one, and everything else is as a run with no flags. Without `updates` the bundle
+    /// The run `launch.json` describes: its window has the settings' title, size, minimum
+    /// size and titlebar, the app's name in the menu bar is the settings' `name` when they
+    /// state one, and everything else is as a run with no flags. Without `updates` the bundle
     /// is `package/bundle.js` beside it. With `updates`, `package` is the embedded update
     /// package, trusted for the settings' app and key, and the store is
     /// [`store_location`]'s under `home`, the process's `HOME`.
@@ -145,7 +146,8 @@ pub struct LaunchSettings {
     /// `None` when the file states none.
     pub name: Option<String>,
     /// The window: the defaults, with each member `window` states, validated as the
-    /// `--title`, `--width`, `--height` and `--titlebar` flags are.
+    /// `--title`, `--width`, `--height`, `--titlebar`, `--min-width` and `--min-height` flags
+    /// are, a minimum no larger than the initial size on its axis.
     pub window: tansy_gpui::Options,
     /// What `updates` says, if it is present.
     pub updates: Option<LaunchUpdates>,
@@ -178,7 +180,7 @@ impl LaunchObject {
     fn keys(self) -> &'static str {
         match self {
             Self::Root => "format, app, name, window and updates",
-            Self::Window => "title, width, height and titlebar",
+            Self::Window => "title, width, height, titlebar, minWidth and minHeight",
             Self::Updates => "key and source",
         }
     }
@@ -215,6 +217,10 @@ pub enum LaunchField {
     Height,
     /// `window.titlebar`.
     Titlebar,
+    /// `window.minWidth`.
+    MinWidth,
+    /// `window.minHeight`.
+    MinHeight,
     /// `updates`.
     Updates,
     /// `updates.key`.
@@ -235,6 +241,8 @@ impl fmt::Display for LaunchField {
             Self::Width => "window.width",
             Self::Height => "window.height",
             Self::Titlebar => "window.titlebar",
+            Self::MinWidth => "window.minWidth",
+            Self::MinHeight => "window.minHeight",
             Self::Updates => "updates",
             Self::UpdatesKey => "updates.key",
             Self::UpdatesSource => "updates.source",
@@ -584,13 +592,9 @@ fn decode_window(window: Json) -> Result<tansy_gpui::Options, LaunchError> {
         });
     };
     let Keys {
-        values: [title, width, height, titlebar],
+        values: [title, width, height, titlebar, min_width, min_height],
         unknown,
-    } = json::keys(
-        entries,
-        ["title", "width", "height", "titlebar"],
-        LaunchObject::Window,
-    )?;
+    } = json::keys(entries, LAUNCH_WINDOW_KEYS, LaunchObject::Window)?;
     if unknown {
         return Err(LaunchError::UnknownKey {
             object: LaunchObject::Window,
@@ -613,6 +617,29 @@ fn decode_window(window: Json) -> Result<tansy_gpui::Options, LaunchError> {
             error,
         })?;
     }
+    if let Some(min_width) = min_width {
+        options.min_width = Some(dimension(
+            min_width,
+            LaunchField::MinWidth,
+            Dimension::MinWidth,
+        )?);
+    }
+    if let Some(min_height) = min_height {
+        options.min_height = Some(dimension(
+            min_height,
+            LaunchField::MinHeight,
+            Dimension::MinHeight,
+        )?);
+    }
+    options
+        .validate_minimum()
+        .map_err(|error| LaunchError::Window {
+            field: match error.axis() {
+                tansy_gpui::WindowAxis::Width => LaunchField::MinWidth,
+                tansy_gpui::WindowAxis::Height => LaunchField::MinHeight,
+            },
+            error: UsageError::Minimum(error),
+        })?;
     Ok(options)
 }
 
@@ -637,7 +664,8 @@ fn string(value: Json, field: LaunchField) -> Result<String, LaunchError> {
     }
 }
 
-/// A number, given to the `--width` / `--height` rule as the text the flag would take.
+/// A number, given to the `--width` / `--height` rule as the text the flag would take; the
+/// minimums share the rule.
 fn dimension(value: Json, field: LaunchField, dimension: Dimension) -> Result<f32, LaunchError> {
     let Json::Number(number) = value else {
         return Err(LaunchError::WrongType {

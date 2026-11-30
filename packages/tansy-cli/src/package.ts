@@ -44,7 +44,10 @@ import {
 import { infoPlist } from "./info-plist.js";
 import {
   LAUNCH_SETTINGS_FILE,
+  type LaunchWindow,
   launchSettingsBytes,
+  launchWindowKeys,
+  ORIGINAL_WINDOW_KEYS,
 } from "./launch-settings.js";
 import { type RunnerVersions, runnerVersions } from "./lines.js";
 import { minimumMacos } from "./macho.js";
@@ -232,8 +235,9 @@ interface Bundle {
  * embedded package as the runner checks it, and that a Developer ID identity is the one
  * valid Developer ID Application identity in the keychain it names. Only then is the
  * runner found, read and asked its versions, which must be those of the embedded package
- * or, without one, of the app's `tansy`, and its native modules, which must serve those
- * package.json `"tansy".native` needs.
+ * or, without one, of the app's `tansy`, its native modules, which must serve those
+ * package.json `"tansy".native` needs, and the `launch.json` window keys it reads, which
+ * must include every one the app sets.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -289,6 +293,7 @@ export async function packageApp(
     `the runner ${versions.runner} at ${runnerPath}`,
   );
   if (unmet !== null) throw new PackageError(unmet);
+  checkWindowKeys(settings, versions, runnerPath);
   const resources = join("Contents", "Resources", "tansy");
   const packageDirectory = join(target, resources, "package");
   const files = await packageContents(
@@ -423,6 +428,12 @@ function embedSettings({
 interface RunnerReport extends RunnerVersions {
   /** Its native modules; `null` when it states them in a shape this CLI does not read. */
   readonly modules: ModuleVersions | null;
+  /**
+   * The `launch.json` window keys it reads (`launch.window`): the original four when it
+   * states none, as a runner older than the list does, and `null` when it states them in a
+   * shape this CLI does not read.
+   */
+  readonly windowKeys: readonly string[] | null;
 }
 
 /**
@@ -449,7 +460,48 @@ function askVersions(run: Run, path: string): RunnerReport {
     throw new PackageError(
       `the runner ${path} does not say which protocol it speaks (--version --json); pass a tansy-runner of this release`,
     );
-  return { ...versions, modules: runnerModules(value.modules) };
+  return {
+    ...versions,
+    modules: runnerModules(value.modules),
+    windowKeys: runnerWindowKeys(value.launch),
+  };
+}
+
+/** The window keys a runner's `launch` member lists; see {@link RunnerReport.windowKeys}. */
+function runnerWindowKeys(launch: unknown): readonly string[] | null {
+  if (launch === undefined) return ORIGINAL_WINDOW_KEYS;
+  if (!isObject(launch)) return null;
+  const { window } = launch;
+  if (window === undefined) return ORIGINAL_WINDOW_KEYS;
+  return Array.isArray(window) &&
+    window.every((key): key is string => typeof key === "string")
+    ? window
+    : null;
+}
+
+/**
+ * Refuses a runner that would refuse the `launch.json` window keys the app sets: a runner
+ * refuses a key it does not know at start, after the app has shipped. The original four
+ * are read by every runner that reads format 1.
+ */
+function checkWindowKeys(
+  window: LaunchWindow,
+  versions: RunnerReport,
+  path: string,
+): void {
+  for (const key of launchWindowKeys(window)) {
+    if (ORIGINAL_WINDOW_KEYS.includes(key)) continue;
+    const written = `package.json "tansy".${key} is written to launch.json as window.${key}`;
+    const runner = `the runner ${versions.runner} at ${path}`;
+    if (versions.windowKeys === null)
+      throw new PackageError(
+        `${written}, but ${runner} does not say which launch.json keys it reads (--version --json); pass a tansy-runner of this release with --runner <path>`,
+      );
+    if (!versions.windowKeys.includes(key))
+      throw new PackageError(
+        `${written}, which ${runner} does not read, so the app would not start; pass a tansy-runner of this release with --runner <path>`,
+      );
+  }
 }
 
 /** How a runner is named in a message. */

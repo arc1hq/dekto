@@ -472,3 +472,111 @@ fn an_update_source_that_is_not_utf_8_is_kept_as_given() {
         Some(UpdateSource::Directory(directory.into()))
     );
 }
+
+fn window(arguments: &[&str]) -> Result<tansy_gpui::Options, UsageError> {
+    match command(arguments)? {
+        Command::Run(run) => Ok(run.window),
+        Command::Dev(window) => Ok(window),
+        Command::Version { .. } => panic!("a window was asked for"),
+    }
+}
+
+/// A minimum's bits, so a conversion that changes the value fails.
+fn bits(minimum: Option<f32>) -> Option<u32> {
+    minimum.map(f32::to_bits)
+}
+
+#[test]
+fn a_minimum_size_is_taken_on_either_axis_alone_in_either_flag_order() -> Result<(), UsageError> {
+    let defaults = window(&["app.js"])?;
+    assert_eq!((defaults.min_width, defaults.min_height), (None, None));
+    let wide = window(&["app.js", "--min-width", "300"])?;
+    assert_eq!(bits(wide.min_width), Some(300.0_f32.to_bits()));
+    assert_eq!(wide.min_height, None);
+    let tall = window(&["--dev", "--min-height", "2.4e2"])?;
+    assert_eq!(tall.min_width, None);
+    assert_eq!(bits(tall.min_height), Some(240.0_f32.to_bits()));
+    // A minimum equal to the default size is accepted.
+    let both = window(&["app.js", "--min-height", "480", "--min-width", "640"])?;
+    assert_eq!(bits(both.min_width), Some(640.0_f32.to_bits()));
+    assert_eq!(bits(both.min_height), Some(480.0_f32.to_bits()));
+    // The size a minimum is checked against may come after it.
+    for arguments in [
+        ["app.js", "--min-width", "900", "--width", "1000"],
+        ["--dev", "--width", "1000", "--min-width", "900"],
+    ] {
+        let window = window(&arguments)?;
+        assert_eq!(bits(window.min_width), Some(900.0_f32.to_bits()));
+        assert_eq!(window.width.to_bits(), 1000.0_f32.to_bits());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_minimum_larger_than_the_initial_size_is_refused_naming_both() {
+    use tansy_gpui::{MinimumSizeError, WindowAxis};
+    let above = |axis, minimum, initial| {
+        UsageError::Minimum(MinimumSizeError::AboveInitial {
+            axis,
+            minimum,
+            initial,
+        })
+    };
+    for (arguments, error) in [
+        (
+            vec!["app.js", "--min-width", "640.5"],
+            above(WindowAxis::Width, 640.5, 640.0),
+        ),
+        (
+            vec!["app.js", "--min-width", "301", "--width", "300"],
+            above(WindowAxis::Width, 301.0, 300.0),
+        ),
+        (
+            vec!["--dev", "--min-height", "481"],
+            above(WindowAxis::Height, 481.0, 480.0),
+        ),
+        (
+            vec!["--dev", "--height", "200", "--min-height", "200.5"],
+            above(WindowAxis::Height, 200.5, 200.0),
+        ),
+    ] {
+        assert_eq!(command(&arguments).err(), Some(error), "{arguments:?}");
+    }
+    assert_eq!(
+        command(&["app.js", "--width", "300", "--min-width", "320"])
+            .err()
+            .map(|error| error.to_string()),
+        Some(
+            "the minimum width (320 points) is larger than the initial width (300 points); the window would open smaller than its own minimum"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn a_minimum_that_is_not_finite_positive_points_is_refused_by_its_flag() {
+    for (flag, dimension) in [
+        ("--min-width", Dimension::MinWidth),
+        ("--min-height", Dimension::MinHeight),
+    ] {
+        for value in ["0", "-1", "NaN", "inf", "", "x"] {
+            assert_eq!(
+                command(&["app.js", flag, value]).err(),
+                Some(UsageError::Dimension(dimension)),
+                "{flag} {value}"
+            );
+        }
+        assert_eq!(
+            command(&["--dev", flag]).err(),
+            Some(UsageError::Dimension(dimension))
+        );
+        assert_eq!(
+            command(&["app.js", flag, "1", flag, "1"]).err(),
+            Some(UsageError::Syntax)
+        );
+    }
+    assert_eq!(
+        UsageError::Dimension(Dimension::MinWidth).to_string(),
+        "minimum width must be finite positive points"
+    );
+}

@@ -6,6 +6,7 @@ import type { DevFlags } from "./arguments.js";
 import {
   type AppConfig,
   ConfigError,
+  DEFAULT_WINDOW_WIDTH,
   findApp,
   parseConfig,
   readConfig,
@@ -38,6 +39,8 @@ describe("parseConfig", () => {
       title: "",
       width: 640,
       height: 480.5,
+      minWidth: 300,
+      minHeight: 240.5,
       titlebar: "transparent:40.5",
     };
     expect(parseConfig(config)).toEqual(config);
@@ -69,12 +72,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -98,6 +101,10 @@ describe("parseConfig", () => {
     ["width", -1, points],
     ["width", 1e39, points],
     ["height", 1e-60, points],
+    ["minWidth", "300", points],
+    ["minWidth", 0, points],
+    ["minHeight", -1, points],
+    ["minHeight", Number.NaN, points],
     ["height", true, points],
     ["titlebar", 40, text],
     ["titlebar", "hidden", titlebar],
@@ -337,8 +344,71 @@ describe("resolveSettings", () => {
     expect(settings({ width: 1 }, { width: "2" }).width).toBe(2);
   });
 
+  test("a minimum is taken from the configuration or a flag, on either axis alone", () => {
+    expect(settings({ minWidth: 300 }, {})).toMatchObject({ minWidth: 300 });
+    expect(settings({}, { "min-height": "240.5" })).toMatchObject({
+      minHeight: 240.5,
+    });
+    expect(
+      settings({ minWidth: 300, minHeight: 200 }, { "min-width": "400" }),
+    ).toMatchObject({ minWidth: 400, minHeight: 200 });
+    // Equal to the size, stated or the runner's default, is accepted.
+    expect(
+      settings({ minWidth: DEFAULT_WINDOW_WIDTH, minHeight: 480 }, {}),
+    ).toMatchObject({ minWidth: 640, minHeight: 480 });
+    expect(
+      settings({ width: 1000, minWidth: 1000 }, { width: "1000" }).minWidth,
+    ).toBe(1000);
+  });
+
+  test.each<[AppConfig, DevFlags, string]>([
+    [
+      { minWidth: 641 },
+      {},
+      "package.json \"tansy\".minWidth (641 points) is larger than the window's width (640 points, the runner's default); the window would open smaller than its own minimum",
+    ],
+    [
+      { width: 300, minWidth: 301 },
+      {},
+      'package.json "tansy".minWidth (301 points) is larger than the window\'s width (300 points, package.json "tansy".width); the window would open smaller than its own minimum',
+    ],
+    [
+      { width: 800, minWidth: 700 },
+      { width: "600" },
+      'package.json "tansy".minWidth (700 points) is larger than the window\'s width (600 points, --width); the window would open smaller than its own minimum',
+    ],
+    [
+      {},
+      { "min-height": "480.5" },
+      "--min-height (480.5 points) is larger than the window's height (480 points, the runner's default); the window would open smaller than its own minimum",
+    ],
+    [
+      { height: 200 },
+      { "min-height": "201" },
+      '--min-height (201 points) is larger than the window\'s height (200 points, package.json "tansy".height); the window would open smaller than its own minimum',
+    ],
+  ])(
+    "a minimum larger than the window's size is refused naming both: %j %j",
+    (config, flags, message) => {
+      expect(() => settings(config, flags)).toThrow(new ConfigError(message));
+    },
+  );
+
+  test("a minimum is compared as the runner stores it, in single precision", () => {
+    // 640.00001 rounds to 640 in an f32, so the runner accepts it.
+    expect(settings({ minWidth: 640.00001 }, {}).minWidth).toBe(640.00001);
+  });
+
   test.each([
     [{ width: "wide" }, "--width must be a finite positive number of points"],
+    [
+      { "min-width": "0" },
+      "--min-width must be a finite positive number of points",
+    ],
+    [
+      { "min-height": "" },
+      "--min-height must be a finite positive number of points",
+    ],
     [{ width: "" }, "--width must be a finite positive number of points"],
     [{ height: "-3" }, "--height must be a finite positive number of points"],
     [
@@ -356,7 +426,14 @@ test("only what is configured becomes a runner argument", () => {
   expect(
     runnerArguments(
       settings(
-        { title: "A b", width: 640, height: 480.5, titlebar: "transparent" },
+        {
+          title: "A b",
+          width: 640,
+          height: 480.5,
+          minWidth: 300,
+          minHeight: 240.5,
+          titlebar: "transparent",
+        },
         {},
       ),
     ),
@@ -368,8 +445,17 @@ test("only what is configured becomes a runner argument", () => {
     "640",
     "--height",
     "480.5",
+    "--min-width",
+    "300",
+    "--min-height",
+    "240.5",
     "--titlebar",
     "transparent",
+  ]);
+  expect(runnerArguments(settings({ minHeight: 100 }, {}))).toEqual([
+    "--dev",
+    "--min-height",
+    "100",
   ]);
 });
 

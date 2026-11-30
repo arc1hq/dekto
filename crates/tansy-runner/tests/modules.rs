@@ -47,7 +47,8 @@ fn the_versions_name_the_modules_in_registration_order() -> TestResult {
         String::from_utf8(output.stdout)?,
         format!(
             "{{\"runner\":\"{runner_version}\",\"protocol\":{protocol},\"host_interface\":{host},\
-             \"modules\":{{\"files\":1,\"clock\":7}}}}\n"
+             \"modules\":{{\"files\":1,\"clock\":7}},\"launch\":{{\"window\":[\"title\",\
+             \"width\",\"height\",\"titlebar\",\"minWidth\",\"minHeight\"]}}}}\n"
         )
     );
     let output = runner("listed", &["--version"])?;
@@ -56,7 +57,7 @@ fn the_versions_name_the_modules_in_registration_order() -> TestResult {
         format!("tansy-runner {runner_version} (protocol {protocol}, host interface {host})\n")
     );
     let output = runner("none", &["--version", "--json"])?;
-    assert!(String::from_utf8(output.stdout)?.ends_with(",\"modules\":{}}\n"));
+    assert!(String::from_utf8(output.stdout)?.contains(",\"modules\":{},\"launch\":"));
     Ok(())
 }
 

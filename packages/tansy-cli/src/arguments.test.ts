@@ -75,6 +75,9 @@ test.each([
       "--width=640",
       "--height",
       "480",
+      "--min-width",
+      "300",
+      "--min-height=200",
       "--titlebar",
       "transparent:40",
       "--runner",
@@ -88,6 +91,8 @@ test.each([
         title: "My app",
         width: "640",
         height: "480",
+        "min-width": "300",
+        "min-height": "200",
         titlebar: "transparent:40",
         runner: "./runner",
       },
@@ -307,7 +312,15 @@ test("notarize's help names --keychain-profile and --zip, which parse", () => {
 });
 
 test("the help names every flag that parses", () => {
-  for (const flag of ["title", "width", "height", "titlebar", "runner"]) {
+  for (const flag of [
+    "title",
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "titlebar",
+    "runner",
+  ]) {
     expect(DEV_HELP).toContain(`--${flag} <`);
     expect(parseCommand(["dev", `--${flag}`, "1"])).toEqual({
       type: "dev",

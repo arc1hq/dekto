@@ -75,6 +75,22 @@ with each window before opening the next; GPUI's raw openers remain only for an
 inactive or throwaway second window. A test must not depend on how many frames the
 surface drew before its first commit: activation adds one (two with a set scale).
 
+## Minimum size
+
+`Options::min_width` and `min_height` (`None` by default) bound how small the user can
+make the window's content. `window_options` passes them as GPUI's
+`WindowOptions::window_min_size` (`crates/gpui/src/platform.rs:2673`), which macOS applies
+with `setContentMinSize:` (`crates/gpui_macos/src/window.rs:1194`). That is a content
+size, as the initial `width` and `height` are: the window is created with
+`initWithContentRect:` (`window.rs:1084`). With neither set, GPUI gets `None` and
+the window keeps the system's own minimum; with one set, the other axis is passed as 0,
+which asks for no minimum on it. `Options::validate_minimum` refuses a minimum that is not
+finite positive points or is larger than the initial size on its axis
+(`MinimumSizeError`), and `validate_size` runs it before startup (`RunError::MinimumSize`).
+The runner applies the same rule to `--min-width`, `--min-height` and a packaged app's
+`launch.json` ([packaging.md](../../packaging.md#launchjson-format-1)). No JS runs for
+it: the limit is AppKit's.
+
 ## Titlebar
 
 The runner accepts `--titlebar standard` (the default), `--titlebar transparent` (a 52

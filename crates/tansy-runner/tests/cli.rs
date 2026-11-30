@@ -17,6 +17,16 @@ fn usage_and_io_exit_codes() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(output.status.code(), Some(2));
         assert!(!output.stderr.is_empty());
     }
+    // Refused before the bundle is read, by the minimum rule rather than as a usage line.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tansy-runner"))
+        .args(["/nonexistent/tansy-test-bundle.js", "--min-width", "641"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "the minimum width (641 points) is larger than the initial width (640 points); the \
+         window would open smaller than its own minimum\n"
+    );
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_tansy-runner"))
         .arg("/nonexistent/tansy-test-bundle.js")
         .output()?;
@@ -67,7 +77,9 @@ fn the_version_names_the_protocol_and_the_host_interface() -> Result<(), Box<dyn
     assert_eq!(
         version(&["--version", "--json"])?,
         format!(
-            "{{\"runner\":\"{runner}\",\"protocol\":{protocol},\"host_interface\":{host},\"modules\":{{}}}}\n"
+            "{{\"runner\":\"{runner}\",\"protocol\":{protocol},\"host_interface\":{host},\
+             \"modules\":{{}},\"launch\":{{\"window\":[\"title\",\"width\",\"height\",\
+             \"titlebar\",\"minWidth\",\"minHeight\"]}}}}\n"
         )
     );
     Ok(())

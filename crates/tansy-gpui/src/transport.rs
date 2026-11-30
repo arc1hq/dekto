@@ -36,6 +36,61 @@ impl Titlebar {
     }
 }
 
+/// The initial window width, in logical points, when the app states none.
+pub const DEFAULT_WINDOW_WIDTH: f32 = 640.0;
+
+/// The initial window height, in logical points, when the app states none.
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 480.0;
+
+/// A window axis, as a size error names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAxis {
+    /// Horizontal.
+    Width,
+    /// Vertical.
+    Height,
+}
+
+impl std::fmt::Display for WindowAxis {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Width => "width",
+            Self::Height => "height",
+        })
+    }
+}
+
+/// Why a window's minimum size cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+pub enum MinimumSizeError {
+    /// The minimum on this axis is not finite positive points.
+    #[error("the minimum {0} must be finite positive points")]
+    Invalid(WindowAxis),
+    /// The minimum on this axis is larger than the initial size on it, so the window
+    /// would open smaller than its own minimum.
+    #[error(
+        "the minimum {axis} ({minimum} points) is larger than the initial {axis} ({initial} points); the window would open smaller than its own minimum"
+    )]
+    AboveInitial {
+        /// The axis.
+        axis: WindowAxis,
+        /// The minimum on it.
+        minimum: f32,
+        /// The initial size on it.
+        initial: f32,
+    },
+}
+
+impl MinimumSizeError {
+    /// The axis whose minimum cannot be used.
+    #[must_use]
+    pub fn axis(self) -> WindowAxis {
+        match self {
+            Self::Invalid(axis) | Self::AboveInitial { axis, .. } => axis,
+        }
+    }
+}
+
 /// Initial logical-point window geometry and title.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -54,6 +109,12 @@ pub struct Options {
     pub width: f32,
     /// Initial logical-point height; must be finite and positive.
     pub height: f32,
+    /// The narrowest the user may make the window's content, in logical points; `None`,
+    /// the default, sets no minimum width. Finite, positive and at most `width`.
+    pub min_width: Option<f32>,
+    /// The shortest the user may make the window's content, in logical points; `None`,
+    /// the default, sets no minimum height. Finite, positive and at most `height`.
+    pub min_height: Option<f32>,
     /// Root fill, including unoccupied window space. `None`, the default, fills with the
     /// system window background (`NSColor.windowBackgroundColor` under the window's
     /// effective appearance: white in Light, 30 grey in Dark) and repaints it natively,
@@ -71,7 +132,47 @@ impl Options {
         {
             return Err(RunError::Size);
         }
+        self.validate_minimum()?;
         self.titlebar.validate()
+    }
+
+    /// Checks each axis's minimum on its own: an unset one passes; a set one must be
+    /// finite positive points no larger than the initial size on its axis. Width is
+    /// checked first.
+    ///
+    /// # Errors
+    /// Returns the first axis whose minimum cannot be used, and why.
+    pub fn validate_minimum(&self) -> Result<(), MinimumSizeError> {
+        for (axis, minimum, initial) in [
+            (WindowAxis::Width, self.min_width, self.width),
+            (WindowAxis::Height, self.min_height, self.height),
+        ] {
+            let Some(minimum) = minimum else { continue };
+            if !minimum.is_finite() || minimum <= 0.0 {
+                return Err(MinimumSizeError::Invalid(axis));
+            }
+            if minimum > initial {
+                return Err(MinimumSizeError::AboveInitial {
+                    axis,
+                    minimum,
+                    initial,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The minimum content size GPUI is given: `None` when neither axis has a minimum, so
+    /// the window keeps the system's own; otherwise both axes, an unset one as 0, which
+    /// asks for no minimum on it.
+    pub(crate) fn min_content_size(&self) -> Option<gpui::Size<gpui::Pixels>> {
+        if self.min_width.is_none() && self.min_height.is_none() {
+            return None;
+        }
+        Some(gpui::size(
+            gpui::px(self.min_width.unwrap_or(0.0)),
+            gpui::px(self.min_height.unwrap_or(0.0)),
+        ))
     }
 }
 
@@ -83,8 +184,10 @@ impl Default for Options {
             title: "Tansy".into(),
             titlebar: Titlebar::default(),
             app_name: "Tansy".into(),
-            width: 640.0,
-            height: 480.0,
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            min_width: None,
+            min_height: None,
             background: None,
         }
     }
@@ -218,6 +321,9 @@ pub enum RunError {
     /// Window geometry must be finite and positive.
     #[error("invalid initial window size")]
     Size,
+    /// A minimum window size is not finite positive points or exceeds the initial size.
+    #[error(transparent)]
+    MinimumSize(#[from] MinimumSizeError),
     /// Transparent titlebar height must be finite and in 28..=96 points.
     #[error("transparent titlebar height must be finite points in 28..=96")]
     Titlebar,

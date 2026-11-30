@@ -1035,6 +1035,103 @@ test.each<[string, Run, string]>([
   },
 );
 
+/** What `--version --json` prints for a runner of this release stating `launch`. */
+function versionsWithLaunch(launch: unknown): string {
+  return `${JSON.stringify({ runner: "0.0.0", protocol: TANSY_RUNNER.protocol, host_interface: TANSY_RUNNER.hostInterface, modules: {}, launch })}\n`;
+}
+
+/** The window keys a runner of this release reads, as `--version --json` lists them. */
+const WINDOW_KEYS = [
+  "title",
+  "width",
+  "height",
+  "titlebar",
+  "minWidth",
+  "minHeight",
+];
+
+const MINIMUM = { ...CONFIG, minWidth: 300, minHeight: 240 };
+
+test("a minimum size is packaged with a runner that reads it", async () => {
+  const paths = app();
+  const { run } = fakeRun(
+    undefined,
+    undefined,
+    versionsWithLaunch({ window: WINDOW_KEYS }),
+  );
+  const result = await packageAt(paths, { tansy: MINIMUM, run });
+  expect(result.type).toBe("packaged");
+  const launch: unknown = JSON.parse(
+    readFileSync(
+      join(paths.root, "dist/Notes.app/Contents/Resources/tansy/launch.json"),
+      "utf8",
+    ),
+  );
+  expect(launch).toMatchObject({ window: { minWidth: 300, minHeight: 240 } });
+});
+
+test("an app with only the original window keys is packaged with a runner that lists none", async () => {
+  for (const versions of [versionsJson(), versionsWithLaunch(7)]) {
+    const result = await packageAt(app(), {
+      run: fakeRun(undefined, undefined, versions).run,
+    });
+    expect(result.type).toBe("packaged");
+  }
+});
+
+test.each<[string, unknown, string]>([
+  ["states no launch keys", undefined, "minWidth"],
+  [
+    "lists the original four window keys",
+    { window: WINDOW_KEYS.slice(0, 4) },
+    "minWidth",
+  ],
+  [
+    "lists minWidth but not minHeight",
+    { window: WINDOW_KEYS.slice(0, 5) },
+    "minHeight",
+  ],
+])(
+  "a minimum size on a runner that %s is refused by name before anything is written",
+  async (_, launch, key) => {
+    const paths = app();
+    const { run, calls } = fakeRun(
+      undefined,
+      undefined,
+      launch === undefined ? versionsJson() : versionsWithLaunch(launch),
+    );
+    await expect(packageAt(paths, { tansy: MINIMUM, run })).rejects.toThrow(
+      new PackageError(
+        `package.json "tansy".${key} is written to launch.json as window.${key}, which the runner 0.0.0 at ${paths.runner} does not read, so the app would not start; pass a tansy-runner of this release with --runner <path>`,
+      ),
+    );
+    expect(calls).toEqual([]);
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  },
+);
+
+test.each<[string, unknown]>([
+  ["a number", 7],
+  ["window as a string", { window: "minWidth" }],
+  ["a window key that is not a string", { window: ["title", 1] }],
+])(
+  "a minimum size on a runner that states its launch keys as %s is refused before anything is written",
+  async (_, launch) => {
+    const paths = app();
+    const { run, calls } = fakeRun(
+      undefined,
+      undefined,
+      versionsWithLaunch(launch),
+    );
+    await expect(packageAt(paths, { tansy: MINIMUM, run })).rejects.toThrow(
+      new PackageError(
+        `package.json "tansy".minWidth is written to launch.json as window.minWidth, but the runner 0.0.0 at ${paths.runner} does not say which launch.json keys it reads (--version --json); pass a tansy-runner of this release with --runner <path>`,
+      ),
+    );
+    expect(calls).toEqual([]);
+  },
+);
+
 const HELLO_MODULES = realpathSync(
   new URL("../../../fixtures/updates/hello-modules", import.meta.url),
 );
