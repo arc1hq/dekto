@@ -2,6 +2,7 @@
 
 use crate::arguments::Arguments;
 use crate::error::ModuleError;
+use crate::event::Context;
 use crate::value::Value;
 
 /// A native module: a named set of functions that JavaScript calls asynchronously.
@@ -26,12 +27,19 @@ pub trait Module: Send + 'static {
     /// [`validate_name`](crate::validate_name) and listed once.
     fn functions(&self) -> &'static [&'static str];
 
-    /// Runs `function` with `arguments`.
+    /// Runs `function` with `arguments`. `context` gives the module its
+    /// [`Emitter`](crate::Emitter), which it may use during the call or keep and use later
+    /// from any thread.
     ///
     /// # Errors
     ///
     /// The module's own [`ModuleError`]: [`ModuleError::invalid_argument`] for arguments it
     /// cannot use, [`ModuleError::unknown_function`] for a name it does not handle, or any
     /// other code it chooses.
-    fn call(&mut self, function: &str, arguments: Arguments) -> Result<Value, ModuleError>;
+    fn call(
+        &mut self,
+        function: &str,
+        arguments: Arguments,
+        context: &Context,
+    ) -> Result<Value, ModuleError>;
 }

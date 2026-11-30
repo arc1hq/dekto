@@ -40,7 +40,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
-- The protocol requires host interface 5 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 adds native module calls (modules, module). Neither changes a wire type.
+- The protocol requires host interface 5 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 adds native module calls and events (modules, module, listenModules). Neither changes a wire type.
 - Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
 
 ### Environment

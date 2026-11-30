@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::limits::{MAX_MODULES, MAX_NAME_BYTES};
+use crate::limits::{MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES};
 use crate::module::Module;
 
 /// Checks that `name` is a valid module, function or event name: an ASCII letter, then
@@ -58,7 +58,8 @@ pub enum NameError {
 }
 
 /// Checks the modules one runner registers: at most [`MAX_MODULES`] of them, each with a
-/// valid, distinct name, and each with valid function names that are distinct within it.
+/// valid, distinct name, and each with at most [`MAX_FUNCTIONS`] valid function names that
+/// are distinct within it.
 /// Names compare byte for byte, so `files` and `Files` are distinct. It runs in time linear
 /// in the number of modules and functions.
 ///
@@ -81,6 +82,12 @@ pub fn check_registry<'module>(
         })?;
         if !module_names.insert(name) {
             return Err(RegistryError::DuplicateModule { module: name });
+        }
+        if module.functions().len() > MAX_FUNCTIONS {
+            return Err(RegistryError::TooManyFunctions {
+                module: name,
+                limit: MAX_FUNCTIONS,
+            });
         }
         function_names.clear();
         for &function in module.functions() {
@@ -122,6 +129,14 @@ pub enum RegistryError {
     DuplicateModule {
         /// The repeated name.
         module: &'static str,
+    },
+    /// A module lists more than [`MAX_FUNCTIONS`] functions.
+    #[error("native module {module:?} lists more than {limit} functions")]
+    TooManyFunctions {
+        /// The module's name.
+        module: &'static str,
+        /// [`MAX_FUNCTIONS`].
+        limit: usize,
     },
     /// A function's name breaks the name rule.
     #[error("function name {function:?} of native module {module:?} is invalid: {error}")]

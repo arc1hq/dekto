@@ -132,7 +132,7 @@ can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, environment, update status, native
-module replies and ordinary events,
+module replies and events (one queue, in the order they were posted) and ordinary events,
 skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
@@ -259,11 +259,12 @@ while it is asked. What the runner then does is in
 
 ### Native modules (host interface 5)
 
-Host interface 5 is host interface 4 plus two immutable members:
+Host interface 5 is host interface 4 plus three immutable members:
 
 ```ts
 modules: readonly { name: string; version: number; functions: readonly string[] }[];
 module(request: { module: string; function: string; arguments: NativeValue[] }): Promise<NativeValue>;
+listenModules(listener: (event: { module: string; event: string; value: NativeValue }) => void): void;
 ```
 
 `NativeValue` is `null | boolean | number | string | Uint8Array | NativeValue[] |
@@ -273,8 +274,9 @@ module(request: { module: string; function: string; arguments: NativeValue[] }):
 **Registry.** `Options::modules` is a `tansy_js::NativeModules`: empty by default, or built
 by `NativeModules::new` from the runner's modules (anything implementing
 `tansy_module::Module`) and the `ModuleHost` their calls go to. `new` runs
-`tansy_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a name
-that breaks the name rule, a module or function listed twice) is the embedder's typed
+`tansy_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a module
+listing more than `MAX_FUNCTIONS` (64) functions, a name that breaks the name rule, a
+module or function listed twice) is the embedder's typed
 `RegistryError` before any session exists. `modules` lists them in registration order as
 frozen own data: the array, each entry and each `functions` array are frozen. With the
 default registry it is an empty frozen array and every call is `no_module`.
@@ -351,6 +353,36 @@ enumerable `reason`, the module's own error code, and the module's message, whic
 `module_crashed`, and the shared `invalid_argument`, `too_large`, `busy`, `not_ready`,
 `reentrant`, `stopped` and `token_exhausted`.
 
+**Events.** A module's `call` gets a `tansy_module::Context`, and `Context::emitter()` its
+`Emitter`: `Clone + Send + Sync`, bound to the module's name, usable during the call or
+kept and used later from any thread. `Emitter::emit(event, value)` never blocks: it holds
+a lock only to queue the event and never waits for the JS or the main thread. It checks,
+in this order and on the emitting thread, before anything is queued: the event name by
+the name rule (`EmitError::InvalidName`), and the value against `Budget::event()`, whose
+byte cap is `MAX_EVENT_BYTES` (1 MiB), with depth and entries as for a call
+(`EmitError::TooLarge`). Then the receiving session's queue may refuse it:
+`EmitError::Full` while it holds `MAX_QUEUED_EVENTS` (256) events JS has not taken, or
+when the event would take their total past `MAX_QUEUED_EVENT_BYTES` (8 MiB), each event
+costing `Event::bytes`: its value's string, byte and key bytes plus its name's bytes (the
+module's name is not counted); and `EmitError::NoSession` when no session receives events
+(see the runner below) or the receiving session's runtime has stopped. A fatal or a
+shutdown refuses later events at once, before its JS has ended. A refused event is
+dropped; what to do then is the module's choice. The `tansy_module::EventSink` behind an
+emitter is the host's (`tansy_js::Handle::module_events` gives a runtime's,
+`tansy_js::ModuleEvents`); `Context::new` and `Emitter::new` let a module's own unit tests
+supply one.
+
+Events share the session's module queue with call completions, in the order they were
+posted, and each native turn that picks module replies takes one entry, oldest first. So
+a module that emits and then returns has its event delivered before its Promise settles.
+The event caps never refuse a completion. JS receives `{ module, event, value }` as own
+data, with `value` encoded exactly as a call's result is, and calls the one listener
+`listenModules` set; listenModules replaces one callback, owned by the facade module, and
+a non-function throws `TypeError` and keeps the previous one. An event taken while no
+listener is set is dropped, so an app that never listens cannot fill the queue. A
+throwing listener follows the ordinary task exception policy. A fatal, a shutdown or the
+end of the runtime drops the events still queued, with the completions.
+
 **In the runner.** `tansy_runner::main(modules)` is the runner's whole command line: the
 stock binary is `tansy_runner::main(Modules::new())`, and an app's own runner registers its
 modules with `Modules::new().with(module)`. The registry is checked first, before the
@@ -375,6 +407,16 @@ runs.
 - Modules live for the whole process. Every session, across `tansy dev` reloads and
   update replacements, calls the same workers, and a reply for a session that has ended
   is dropped.
+- Every module's emitter sends to one target: the session that has the window while its
+  JS runs. The target changes in one place, once a session has taken over the window and
+  started, and once the running session has ended at quit. So an emitter a module keeps
+  follows each replacement: an emit that starts after a replacement reaches the new
+  session, and the events still queued for the replaced one are dropped with its queue. A
+  session the window refuses never takes the window over, so the running one keeps the
+  events; a rejected trial's rollback is an ordinary replacement. Before the first
+  session, between a replacement's closing of the old session and the start of the new
+  one, after an engine that could not start, after the running session's JS has stopped,
+  and after quit, emits are `NoSession`.
 - On quit, once the running session's JS thread has been joined, the queues close. Calls
   not yet taken reject `module_crashed` (for a session that has ended they are dropped),
   later calls are `busy`, and idle workers drop their module and end. The quit waits for
@@ -611,7 +653,7 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 - Node events retain EventLog ordering. Service replies, environment snapshots and update
   statuses have no ordering fence with node input or commits and may overtake queued events.
 - Native turns rotate among ready service replies, environment, update status, native
-  module replies and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

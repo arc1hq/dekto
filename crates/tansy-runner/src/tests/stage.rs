@@ -620,6 +620,22 @@ impl Single {
         )
     }
 
+    /// [`Self::launched`], whose sessions call `modules`.
+    pub(super) fn launched_with_modules(
+        launched: Launched,
+        modules: Rc<Running>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut settings = Settings::of(launched.observer, false, Scope::Single);
+        settings.modules = modules;
+        Self::wired(
+            settings,
+            launched.bundle,
+            None,
+            Some(launched.ending),
+            launched.replaceable,
+        )
+    }
+
     /// [`Self::launched`], with every session's engine started by `spawn`.
     pub(super) fn launched_spawning(
         launched: Launched,

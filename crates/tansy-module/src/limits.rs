@@ -6,6 +6,10 @@
 /// Most modules one runner registers; [`check_registry`](crate::check_registry) refuses one more.
 pub const MAX_MODULES: usize = 64;
 
+/// Most functions one module lists; [`check_registry`](crate::check_registry) refuses a
+/// module that lists more.
+pub const MAX_FUNCTIONS: usize = 64;
+
 /// Longest module, function or event name in bytes; [`validate_name`](crate::validate_name)
 /// refuses a longer one.
 pub const MAX_NAME_BYTES: usize = 64;
@@ -43,8 +47,9 @@ pub const MAX_EVENT_BYTES: usize = 1024 * 1024;
 /// Most events emitted but not yet delivered to one session; emitting one more fails.
 pub const MAX_QUEUED_EVENTS: usize = 256;
 
-/// Most string, byte and key bytes of the events waiting for one session together;
-/// emitting an event that would exceed it fails.
+/// Most bytes of the events waiting for one session together, each event costing
+/// [`Event::bytes`](crate::Event::bytes) (its value's string, byte and key bytes plus its
+/// name's bytes); emitting an event that would exceed it fails.
 pub const MAX_QUEUED_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Longest [`ModuleError`](crate::ModuleError) message in bytes; a longer one is cut on a

@@ -464,11 +464,13 @@ impl Inbox {
         Ok(self.log.lock().map_err(|_| Error::Thread)?.pop())
     }
 
-    /// Ends delivery of the environment and the update status, which no fatal, shutdown
-    /// or ended runtime takes any more.
-    pub(super) fn close_status(&self) {
+    /// Ends delivery of the environment, the update status and module replies and events,
+    /// which no fatal, shutdown or ended runtime takes any more: an emit after it is
+    /// refused as no session at once, before JS has stopped.
+    pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
+        self.modules.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -635,7 +637,7 @@ impl Handle {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
-            self.shared.inbox.close_status();
+            self.shared.inbox.close_deliveries();
             self.shared
                 .fatal
                 .sender
@@ -646,9 +648,17 @@ impl Handle {
         Ok(())
     }
 
+    /// Where native modules' events for this runtime's session go. Posting to it never
+    /// waits for JS; once the runtime has stopped (a fatal, a shutdown or the end of its
+    /// run) every post is refused as no session.
+    #[must_use]
+    pub fn module_events(&self) -> crate::ModuleEvents {
+        crate::ModuleEvents(self.shared.inbox.modules.clone())
+    }
+
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
-        self.shared.inbox.close_status();
+        self.shared.inbox.close_deliveries();
         self.shared.shutdown.store(true, Ordering::Release);
         let _ = self.shared.sender.try_send(Message::Wake);
     }

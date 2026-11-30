@@ -3,13 +3,15 @@
 //! A native module is Rust code compiled into an app's own runner and called from
 //! JavaScript. This crate holds the types both sides agree on: [`Value`] (with [`Finite`]
 //! numbers and insertion-ordered [`Map`] objects), a call's [`Arguments`], the [`Module`]
-//! trait and its [`ModuleError`], the name rule ([`validate_name`], [`check_registry`]),
+//! trait and its [`ModuleError`], the [`Context`] a call gets and the [`Emitter`] in it
+//! that sends events to JavaScript, the name rule ([`validate_name`], [`check_registry`]),
 //! and the `MAX_*` limits that every value crossing between JavaScript and a module
 //! is held to through a [`Budget`].
 
 mod arguments;
 mod budget;
 mod error;
+mod event;
 mod limits;
 mod module;
 mod names;
@@ -18,10 +20,12 @@ mod value;
 pub use arguments::Arguments;
 pub use budget::{Budget, BudgetKind, LimitError};
 pub use error::{INVALID_ERROR_CODE, ModuleError};
+pub use event::{Context, EmitError, Emitter, Event, EventSink, PostError};
 pub use limits::{
-    MAX_CALL_BYTES, MAX_ERROR_CODE_BYTES, MAX_ERROR_MESSAGE_BYTES, MAX_EVENT_BYTES, MAX_KEY_BYTES,
-    MAX_MODULES, MAX_NAME_BYTES, MAX_PENDING_CALLS, MAX_QUEUED_CALLS, MAX_QUEUED_EVENT_BYTES,
-    MAX_QUEUED_EVENTS, MAX_RESULT_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_ENTRIES,
+    MAX_CALL_BYTES, MAX_ERROR_CODE_BYTES, MAX_ERROR_MESSAGE_BYTES, MAX_EVENT_BYTES, MAX_FUNCTIONS,
+    MAX_KEY_BYTES, MAX_MODULES, MAX_NAME_BYTES, MAX_PENDING_CALLS, MAX_QUEUED_CALLS,
+    MAX_QUEUED_EVENT_BYTES, MAX_QUEUED_EVENTS, MAX_RESULT_BYTES, MAX_VALUE_DEPTH,
+    MAX_VALUE_ENTRIES,
 };
 pub use module::Module;
 pub use names::{NameError, RegistryError, check_registry, validate_name};

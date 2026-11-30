@@ -1,7 +1,7 @@
-//! The registry, the reply endpoint and the lane, without an engine.
+//! The registry, the reply endpoint, the event endpoint and the lane, without an engine.
 use super::*;
 use std::sync::mpsc;
-use tansy_module::{MAX_RESULT_BYTES, NameError};
+use tansy_module::{Context, EmitError, Emitter, MAX_EVENT_BYTES, MAX_RESULT_BYTES, NameError};
 
 /// A module that is only a listing: its calls are never run here.
 pub(crate) struct Listing {
@@ -23,7 +23,7 @@ impl Module for Listing {
         self.functions
     }
 
-    fn call(&mut self, _: &str, _: Arguments) -> Result<Value, ModuleError> {
+    fn call(&mut self, _: &str, _: Arguments, _: &Context) -> Result<Value, ModuleError> {
         Err(ModuleError::unknown_function())
     }
 }
@@ -51,6 +51,11 @@ fn connected() -> (Arc<Lane>, mpsc::Receiver<Message>) {
     let lane = Arc::new(Lane::default());
     lane.connect(&sender);
     (lane, receiver)
+}
+
+/// The emitter of module `probe`, whose events go to `lane`.
+fn emitter(lane: &Arc<Lane>) -> Emitter {
+    Emitter::new("probe", Arc::new(ModuleEvents(lane.clone())))
 }
 
 fn text(bytes: usize) -> Value {
@@ -151,11 +156,11 @@ fn replies_reach_the_lane_in_completion_order_and_each_wakes() {
     assert_eq!(wakes.try_iter().count(), 2);
     assert!(matches!(
         lane.take(),
-        Some((id, Outcome::Value(Value::Bool(true)))) if id == second
+        Some(Delivery::Completion(id, Outcome::Value(Value::Bool(true)))) if id == second
     ));
     assert!(matches!(
         lane.take(),
-        Some((id, Outcome::Failed(error))) if id == first && error.code() == "io"
+        Some(Delivery::Completion(id, Outcome::Failed(error))) if id == first && error.code() == "io"
     ));
     assert!(lane.take().is_none());
 }
@@ -166,12 +171,12 @@ fn a_reply_dropped_uncompleted_completes_as_crashed_and_a_disarmed_one_posts_not
     drop(ModuleReply::new(lane.clone(), CallId::FIRST));
     assert!(matches!(
         lane.take(),
-        Some((CallId::FIRST, Outcome::Crashed))
+        Some(Delivery::Completion(CallId::FIRST, Outcome::Crashed))
     ));
     ModuleReply::new(lane.clone(), CallId::FIRST).crashed();
     assert!(matches!(
         lane.take(),
-        Some((CallId::FIRST, Outcome::Crashed))
+        Some(Delivery::Completion(CallId::FIRST, Outcome::Crashed))
     ));
     ModuleReply::new(lane.clone(), CallId::FIRST).disarm();
     assert!(!lane.ready());
@@ -181,9 +186,15 @@ fn a_reply_dropped_uncompleted_completes_as_crashed_and_a_disarmed_one_posts_not
 fn a_result_over_the_result_budget_becomes_too_large_on_the_completing_thread() {
     let (lane, _wakes) = connected();
     ModuleReply::new(lane.clone(), CallId::FIRST).complete(Ok(text(MAX_RESULT_BYTES)));
-    assert!(matches!(lane.take(), Some((_, Outcome::Value(_)))));
+    assert!(matches!(
+        lane.take(),
+        Some(Delivery::Completion(_, Outcome::Value(_)))
+    ));
     ModuleReply::new(lane.clone(), CallId::FIRST).complete(Ok(text(MAX_RESULT_BYTES + 1)));
-    assert!(matches!(lane.take(), Some((_, Outcome::TooLarge))));
+    assert!(matches!(
+        lane.take(),
+        Some(Delivery::Completion(_, Outcome::TooLarge))
+    ));
 }
 
 #[test]
@@ -197,6 +208,89 @@ fn a_closed_lane_drops_what_waits_and_every_later_completion() {
     assert!(!lane.ready());
     // Only the completion before the close woke JS.
     assert_eq!(wakes.try_iter().count(), 1);
+}
+
+/// What JS would take from `lane` next: an event's name, or a completion's token.
+fn next(lane: &Lane) -> Option<String> {
+    match lane.take()? {
+        Delivery::Event(event) => Some(event.name().to_owned()),
+        Delivery::Completion(id, _) => Some(format!("call {}", id.0)),
+    }
+}
+
+#[test]
+fn completions_and_events_leave_in_the_order_they_were_posted_and_each_wakes() {
+    let (lane, wakes) = connected();
+    let emitter = emitter(&lane);
+    emitter.emit("first", Value::Null).unwrap();
+    ModuleReply::new(lane.clone(), CallId::FIRST).complete(Ok(Value::Null));
+    emitter.emit("second", Value::Null).unwrap();
+    ModuleReply::new(lane.clone(), CallId(2)).complete(Ok(Value::Null));
+    assert_eq!(wakes.try_iter().count(), 4);
+    let taken: Vec<_> = std::iter::from_fn(|| next(&lane)).collect();
+    assert_eq!(taken, ["first", "call 1", "second", "call 2"]);
+}
+
+#[test]
+fn at_most_max_queued_events_wait_and_a_full_queue_still_takes_a_completion() {
+    let (lane, _wakes) = connected();
+    let emitter = emitter(&lane);
+    for _ in 0..MAX_QUEUED_EVENTS {
+        emitter.emit("tick", Value::Null).unwrap();
+    }
+    assert_eq!(emitter.emit("tick", Value::Null), Err(EmitError::Full));
+    ModuleReply::new(lane.clone(), CallId::FIRST).complete(Ok(Value::Null));
+    // Taking one event makes room for exactly one more.
+    assert_eq!(next(&lane).as_deref(), Some("tick"));
+    emitter.emit("last", Value::Null).unwrap();
+    assert_eq!(emitter.emit("tick", Value::Null), Err(EmitError::Full));
+    let taken: Vec<_> = std::iter::from_fn(|| next(&lane)).collect();
+    assert_eq!(taken.len(), MAX_QUEUED_EVENTS + 1);
+    assert_eq!(taken[MAX_QUEUED_EVENTS - 1..], ["call 1", "last"]);
+}
+
+#[test]
+fn the_queued_event_bytes_may_reach_their_cap_and_not_pass_it() {
+    let (lane, _wakes) = connected();
+    let emitter = emitter(&lane);
+    // Each event costs its value's bytes plus its name's: these cost MAX_EVENT_BYTES.
+    let full = || text(MAX_EVENT_BYTES - 1);
+    let fitting = MAX_QUEUED_EVENT_BYTES / MAX_EVENT_BYTES;
+    assert_eq!(fitting * MAX_EVENT_BYTES, MAX_QUEUED_EVENT_BYTES);
+    assert!(fitting < MAX_QUEUED_EVENTS);
+    for _ in 1..fitting {
+        emitter.emit("e", full()).unwrap();
+    }
+    // One byte more than what is left.
+    assert_eq!(
+        emitter.emit("e", text(MAX_EVENT_BYTES)),
+        Err(EmitError::Full)
+    );
+    emitter.emit("e", full()).unwrap();
+    assert_eq!(emitter.emit("e", Value::Null), Err(EmitError::Full));
+    // Taking one frees its bytes, and the refused ones were never counted.
+    assert_eq!(next(&lane).as_deref(), Some("e"));
+    emitter.emit("e", full()).unwrap();
+    assert_eq!(emitter.emit("e", Value::Null), Err(EmitError::Full));
+    // A completion is never held to the event caps.
+    ModuleReply::new(lane.clone(), CallId::FIRST).complete(Ok(text(MAX_RESULT_BYTES)));
+    let taken: Vec<_> = std::iter::from_fn(|| next(&lane)).collect();
+    assert_eq!(taken.len(), fitting + 1);
+}
+
+#[test]
+fn a_closed_lane_refuses_events_as_no_session_and_drops_those_waiting() {
+    let (lane, wakes) = connected();
+    let emitter = emitter(&lane);
+    for _ in 0..MAX_QUEUED_EVENTS {
+        emitter.emit("tick", Value::Null).unwrap();
+    }
+    lane.close();
+    assert!(!lane.ready());
+    assert_eq!(wakes.try_iter().count(), 4);
+    assert_eq!(emitter.emit("tick", Value::Null), Err(EmitError::NoSession));
+    assert!(lane.take().is_none());
+    assert_eq!(wakes.try_iter().count(), 0);
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! The native modules an app's runner registers, and the worker threads that run their
-//! calls: one per module, off the main and JS threads, for the whole process.
+//! The native modules an app's runner registers, the worker threads that run their
+//! calls (one per module, off the main and JS threads, for the whole process) and the one
+//! target their events go to: the running session.
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -9,8 +10,10 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-use tansy_js::{Busy, CallParts, ModuleCall, ModuleHost, NativeModules};
-use tansy_module::{MAX_QUEUED_CALLS, Module, RegistryError};
+use tansy_js::{Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, NativeModules};
+use tansy_module::{
+    Context, Emitter, Event, EventSink, MAX_QUEUED_CALLS, Module, PostError, RegistryError,
+};
 
 /// Stack of each module's worker thread, the size of a macOS main thread's. A module's
 /// calls run on it, so it is what an ordinary Rust function gets, and a result at
@@ -124,6 +127,7 @@ impl Registered {
     /// The error of a thread that could not start; the workers started before it are
     /// stopped.
     pub(crate) fn start(self, wait: Duration) -> std::io::Result<Running> {
+        let target = Arc::new(EventTarget::default());
         let (ending, ended) = mpsc::channel();
         let mut workers = Workers {
             queues: Vec::with_capacity(self.modules.len()),
@@ -134,10 +138,11 @@ impl Registered {
             let name = format!("tansy-module-{}", module.name());
             workers.queues.push(queue.clone());
             let ending = ending.clone();
+            let context = Context::new(Emitter::new(module.name(), target.clone()));
             let started = std::thread::Builder::new()
                 .name(name)
                 .stack_size(WORKER_STACK_BYTES)
-                .spawn(move || work(module, &queue, ending));
+                .spawn(move || work(module, &queue, &context, ending));
             match started {
                 Ok(thread) => workers.threads.push(thread),
                 Err(error) => {
@@ -150,6 +155,7 @@ impl Registered {
             native: self.native,
             workers: RefCell::new(Some(workers)),
             wait,
+            target,
         })
     }
 }
@@ -162,6 +168,8 @@ pub(crate) struct Running {
     workers: RefCell<Option<Workers>>,
     /// What [`Running::stop`] gives the workers.
     wait: Duration,
+    /// Where every module's emitter sends its events.
+    target: Arc<EventTarget>,
 }
 
 impl Running {
@@ -171,7 +179,21 @@ impl Running {
             native: NativeModules::default(),
             workers: RefCell::new(None),
             wait: Duration::ZERO,
+            target: Arc::default(),
         }
+    }
+
+    /// Sends every module's later events to `events`, a session's whose JS runs, or with
+    /// `None` refuses them as no session. An emit that returned before this call went to
+    /// the previous target; one that starts after it goes to the new one.
+    pub(crate) fn route(&self, events: Option<ModuleEvents>) {
+        self.target.route(events);
+    }
+
+    /// An emitter of `module` into the same target as the modules' own.
+    #[cfg(test)]
+    pub(crate) fn emitter(&self, module: &'static str) -> Emitter {
+        Emitter::new(module, self.target.clone())
     }
 
     /// The registry and host one session's JS calls through; every session shares them.
@@ -232,8 +254,14 @@ impl Workers {
     }
 }
 
-/// Runs `module`'s calls from `queue`, one at a time, until the queue is closed.
-fn work(mut module: Box<dyn Module>, queue: &Queue, ending: mpsc::Sender<Infallible>) {
+/// Runs `module`'s calls from `queue`, one at a time and each with `context`, until the
+/// queue is closed.
+fn work(
+    mut module: Box<dyn Module>,
+    queue: &Queue,
+    context: &Context,
+    ending: mpsc::Sender<Infallible>,
+) {
     // After a panic the module's state is unknown, so it takes no more calls.
     let mut crashed = false;
     while let Some(call) = queue.next() {
@@ -247,7 +275,9 @@ fn work(mut module: Box<dyn Module>, queue: &Queue, ending: mpsc::Sender<Infalli
             reply.crashed();
             continue;
         }
-        match catch_unwind(AssertUnwindSafe(|| module.call(function, arguments))) {
+        match catch_unwind(AssertUnwindSafe(|| {
+            module.call(function, arguments, context)
+        })) {
             Ok(result) => reply.complete(result),
             Err(payload) => {
                 crashed = true;
@@ -262,6 +292,35 @@ fn work(mut module: Box<dyn Module>, queue: &Queue, ending: mpsc::Sender<Infalli
         std::mem::forget(payload);
     }
     drop(ending);
+}
+
+/// The session every module's events go to: the one whose JS runs, if any. Every emitter
+/// of the process shares it, so an emitter a module keeps follows each replacement.
+#[derive(Default)]
+struct EventTarget(Mutex<Option<ModuleEvents>>);
+
+impl EventTarget {
+    fn route(&self, events: Option<ModuleEvents>) {
+        let replaced = std::mem::replace(&mut *self.lock(), events);
+        drop(replaced);
+    }
+
+    /// The only critical sections replace the target or post one event through it, so a
+    /// panic elsewhere while the lock was held cannot leave it half written.
+    fn lock(&self) -> MutexGuard<'_, Option<ModuleEvents>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl EventSink for EventTarget {
+    /// Never waits for JS or the main thread: the target's lock is held while the session's
+    /// queue takes the event, which holds its own lock only to push it.
+    fn post(&self, event: Event) -> Result<(), PostError> {
+        match &*self.lock() {
+            Some(events) => events.post(event),
+            None => Err(PostError::NoSession),
+        }
+    }
 }
 
 /// Where each module's calls go: its own queue.

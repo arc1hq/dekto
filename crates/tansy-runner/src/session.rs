@@ -279,6 +279,19 @@ impl Session {
         }
     }
 
+    /// Where native modules' events reach this session's JS while it runs; `None` once it
+    /// has failed or ended, or when its engine never started.
+    pub(crate) fn module_events(&self) -> Option<tansy_js::ModuleEvents> {
+        match &self.phase {
+            Phase::Running(live) => Some(live.runtime.module_events()),
+            Phase::Starting
+            | Phase::Failed(_)
+            | Phase::NotStarted(_)
+            | Phase::ShuttingDown
+            | Phase::Finished(_) => None,
+        }
+    }
+
     /// Makes the JS thread's reports wait while another session is tried in the window:
     /// the replacement closes this one's transport before it retires it, and what that
     /// makes JS report is noise. `resume` ends it if the other session was refused.

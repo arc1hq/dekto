@@ -280,6 +280,7 @@ mod log;
 mod log_fuzz;
 mod memory;
 mod menu_limits;
+mod module_events;
 mod modules;
 mod outline_heap;
 mod regression;

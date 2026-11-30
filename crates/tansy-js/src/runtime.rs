@@ -4,6 +4,7 @@ use super::{
     Session, Source, StopReason, Watchdog, checked, decode, deliver, drain, encode, heap_probe,
     install,
 };
+use crate::module::Delivery;
 use std::num::NonZeroUsize;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,12 +23,12 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment and update status lanes however the run ends.
-struct StatusGuard<'run>(&'run super::transport::Inbox);
+/// Closes the environment, update status and module lanes however the run ends.
+struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
-impl Drop for StatusGuard<'_> {
+impl Drop for DeliveryGuard<'_> {
     fn drop(&mut self) {
-        self.0.close_status();
+        self.0.close_deliveries();
     }
 }
 
@@ -109,9 +110,19 @@ impl NativeSource {
                     }
                 }
                 NativeSource::Module => {
-                    if let Some((id, outcome)) = inbox.modules.take() {
+                    if let Some(delivery) = inbox.modules.take() {
                         worked = true;
-                        entries.turn(|ctx| entries.state.complete_module(ctx, id, outcome));
+                        match delivery {
+                            Delivery::Completion(id, outcome) => {
+                                entries.turn(|ctx| entries.state.complete_module(ctx, id, outcome));
+                            }
+                            Delivery::Event(event) => {
+                                entries.turn(|ctx| {
+                                    let data = super::session::module_event(ctx, &event);
+                                    deliver(ctx, control, "module", data)
+                                });
+                            }
+                        }
                     }
                 }
                 NativeSource::Event => {
@@ -139,7 +150,7 @@ pub(super) fn run(
     fatal_receiver: &Receiver<ApplyError>,
     inbox: &super::transport::Inbox,
 ) -> Result<StopReason, RunError> {
-    let _status_guard = StatusGuard(inbox);
+    let _delivery_guard = DeliveryGuard(inbox);
     inbox.environment.initialize(&options.startup.environment)?;
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(options.limits.memory_bytes);
@@ -192,7 +203,7 @@ pub(super) fn run(
         }
         let fatal = state.take_fatal();
         if let Some(fatal) = fatal {
-            inbox.close_status();
+            inbox.close_deliveries();
             entries.turn(|ctx| deliver(ctx, &control, "fatal", encode::fatal(ctx, &fatal)));
             entries.drain();
         }

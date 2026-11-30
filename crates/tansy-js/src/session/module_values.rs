@@ -1,4 +1,5 @@
-//! A module call's request and arguments decoded from JS, and its result encoded back.
+//! A module call's request and arguments decoded from JS, and its result and a module's
+//! events encoded back.
 //!
 //! Decoding builds tansy-module values under [`Budget::call`], charging every part before
 //! it is allocated: a string by its UTF-16 length before it is converted, an array by its
@@ -11,7 +12,9 @@ use std::sync::Arc;
 
 use rquickjs::{Atom, Ctx, Filter, Object, Value};
 use tansy_core::HostApiError;
-use tansy_module::{Arguments, Budget, Finite, LimitError, MAX_KEY_BYTES, MAX_NAME_BYTES, Map};
+use tansy_module::{
+    Arguments, Budget, Event, Finite, LimitError, MAX_KEY_BYTES, MAX_NAME_BYTES, Map,
+};
 
 use super::module_calls::CallError;
 use super::{ServiceKeys, out_of_memory, service_string};
@@ -342,4 +345,14 @@ pub(super) fn encode<'js>(
             object.into_value()
         }
     })
+}
+
+/// A module's event as JS receives it, `{ module, event, value }`, as own data; the value
+/// is encoded as a call's result is.
+pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
+    let object = Object::new(ctx.clone())?;
+    define_own(&object, "module", event.module())?;
+    define_own(&object, "event", event.name())?;
+    define_own(&object, "value", encode(ctx, event.value())?)?;
+    Ok(object.into_value())
 }

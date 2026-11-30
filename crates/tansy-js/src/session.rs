@@ -895,6 +895,7 @@ impl Session {
 mod module_calls;
 
 mod module_values;
+pub(crate) use module_values::event as module_event;
 
 #[cfg(test)]
 mod service_tests;

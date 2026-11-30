@@ -4,7 +4,7 @@
 //! `TANSY_TEST_MODULES=listed` registers `files` 1 and `clock` 7, `invalid` registers
 //! `files` and a module whose name breaks the name rule, and anything else none.
 use std::process::ExitCode;
-use tansy_module::{Arguments, Module, ModuleError, Value};
+use tansy_module::{Arguments, Context, Module, ModuleError, Value};
 use tansy_runner::Modules;
 
 /// A module whose one function, `echo`, returns its arguments.
@@ -26,7 +26,12 @@ impl Module for Listed {
         &["echo"]
     }
 
-    fn call(&mut self, _function: &str, arguments: Arguments) -> Result<Value, ModuleError> {
+    fn call(
+        &mut self,
+        _function: &str,
+        arguments: Arguments,
+        _context: &Context,
+    ) -> Result<Value, ModuleError> {
         Ok(Value::Array(arguments.into_values()))
     }
 }

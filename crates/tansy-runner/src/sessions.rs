@@ -418,7 +418,8 @@ impl Sessions {
     }
 
     /// Makes `session` the one that has the window. The session it replaces reports and
-    /// delivers nothing more; its JS thread is interrupted and joined elsewhere.
+    /// delivers nothing more; its JS thread is interrupted and joined elsewhere, and its
+    /// module queue is closed, so the module events still waiting in it are dropped.
     fn take_over(&mut self, session: &Rc<RefCell<Session>>) {
         let replaced = self.current.replace(session.clone());
         if let Some(replaced) = replaced
@@ -427,6 +428,21 @@ impl Sessions {
         {
             self.retiring.join(retired);
         }
+    }
+
+    /// Sends the native modules' events to the session that has the window while its JS
+    /// runs, and refuses them as no session otherwise: before the first session, after
+    /// its engine failed to start, and once the app has quit. The one place the target
+    /// changes, called once a session has taken over the window and started, and once the
+    /// running one has ended. A session the window refused never took it over, so the
+    /// session that kept the window keeps the events; a session that stopped keeps the
+    /// target until it is replaced, and its closed queue refuses them as no session.
+    fn route_events(&self) {
+        let events = self
+            .current
+            .as_ref()
+            .and_then(|session| session.borrow().module_events());
+        self.settings.modules.route(events);
     }
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
@@ -449,6 +465,7 @@ impl Sessions {
             }
             ran
         };
+        self.route_events();
         // After the session's JS thread, so the calls a stop drops reply into its closed
         // queue.
         self.settings.modules.stop();
@@ -561,6 +578,7 @@ fn native(
             session
                 .borrow_mut()
                 .launch(script, updates, root, environment, renderer);
+            sessions.borrow().route_events();
         }),
     }
 }

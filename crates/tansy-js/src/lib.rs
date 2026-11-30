@@ -22,7 +22,9 @@ pub use log::{
     ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
     SEALED_STATE_BYTES,
 };
-pub use module::{Busy, CallParts, ModuleCall, ModuleHost, ModuleReply, NativeModules};
+pub use module::{
+    Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, ModuleReply, NativeModules,
+};
 use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;

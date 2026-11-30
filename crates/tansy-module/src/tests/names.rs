@@ -1,6 +1,7 @@
+use super::context;
 use crate::{
-    Arguments, MAX_MODULES, MAX_NAME_BYTES, Module, ModuleError, NameError, RegistryError, Value,
-    check_registry, validate_name,
+    Arguments, Context, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, Module, ModuleError, NameError,
+    RegistryError, Value, check_registry, validate_name,
 };
 
 #[test]
@@ -53,7 +54,12 @@ impl Module for TestModule {
         self.functions
     }
 
-    fn call(&mut self, function: &str, arguments: Arguments) -> Result<Value, ModuleError> {
+    fn call(
+        &mut self,
+        function: &str,
+        arguments: Arguments,
+        _: &Context,
+    ) -> Result<Value, ModuleError> {
         match function {
             "echo" => Ok(arguments
                 .into_values()
@@ -147,6 +153,22 @@ fn modules_at_the_limit_and_one_past() {
 }
 
 #[test]
+fn functions_at_the_limit_and_one_past() {
+    let names: Vec<&'static str> = (0..=MAX_FUNCTIONS)
+        .map(|index| &*String::leak(format!("function{index}")))
+        .collect();
+    let names: &'static [&'static str] = Vec::leak(names);
+    check(&[module("full", &names[..MAX_FUNCTIONS])]).unwrap();
+    assert_eq!(
+        check(&[module("over", names)]),
+        Err(RegistryError::TooManyFunctions {
+            module: "over",
+            limit: MAX_FUNCTIONS
+        })
+    );
+}
+
+#[test]
 fn registry_errors_name_the_module_and_function() {
     assert_eq!(
         RegistryError::FunctionName {
@@ -166,11 +188,14 @@ fn a_boxed_module_is_send_and_checks_and_calls_through_the_trait_object() {
     let mut modules: Vec<Box<dyn Module>> = vec![Box::new(module("echo", &["echo"]))];
     assert_send(&modules);
     check_registry(modules.iter().map(AsRef::as_ref)).unwrap();
+    let (context, _) = context();
     let echoed = modules[0]
-        .call("echo", Arguments::new(vec![Value::Bool(true)]))
+        .call("echo", Arguments::new(vec![Value::Bool(true)]), &context)
         .unwrap();
     assert_eq!(echoed, Value::Bool(true));
-    let unknown = modules[0].call("other", Arguments::default()).unwrap_err();
+    let unknown = modules[0]
+        .call("other", Arguments::default(), &context)
+        .unwrap_err();
     assert_eq!(unknown.code(), "unknown_function");
     assert_eq!(modules[0].version(), 1);
 }
