@@ -1,8 +1,104 @@
 # Packaged apps
 
 A packaged app is a macOS `<Name>.app` bundle that holds the runner, the app's JS bundle and
-its launch settings. Finder, the Dock and `open` start it like any other app. The command that
-writes such a bundle is not built yet; this page describes what the runner reads.
+its launch settings. Finder, the Dock and `open` start it like any other app. `tansy package`
+writes it ([Packaging an app](#packaging-an-app)); [How a packaged app starts](#how-a-packaged-app-starts)
+describes what the runner reads.
+
+## Packaging an app
+
+Run this in the app's directory:
+
+```sh
+tansy package                         # dist/<Name>.app
+tansy package --out dist/release      # dist/release/<Name>.app
+tansy package --runner <path>         # a runner binary of your own (also TANSY_RUNNER)
+tansy package --build 42              # CFBundleVersion 42 instead of the version
+```
+
+The command bundles the app for production, the same build `tansy build` makes. It writes
+`<Name>.app`, signs it ad hoc, and has `codesign` verify the signature. It runs on macOS
+only, because it signs with macOS's `codesign`.
+
+### What it reads
+
+| Where                  | Key                                    | Becomes                                                                                   |
+| ---------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
+| package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name and `CFBundleName`. Defaults to `title`            |
+| package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
+| package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
+| the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
+
+Rules:
+
+- **Name:** 1 to 128 UTF-8 bytes. It may not hold `/`, `:` or control characters, start
+  with `.`, or start or end with whitespace. It must also be well-formed Unicode without
+  U+FFFE or U+FFFF, because Info.plist is XML. A title that breaks this rule cannot name the
+  app; set `"tansy".name` as well.
+- **Version:** one to three dot-separated whole numbers without leading zeros, such as
+  `1.2.0`. `1.0.0-beta.1` is refused. `--build` follows the same rule; breaking it is a
+  usage error with exit status 2.
+- **Runner:** found as `tansy dev` finds it: `--runner`, `TANSY_RUNNER`, the
+  `tansy-runner-darwin-arm64` package (its hash checked), or in this repository
+  `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
+  macOS in one LC_BUILD_VERSION. A universal binary, another CPU type, or a file that is not
+  a Mach-O is refused by name.
+
+### What it writes
+
+```
+<out>/<Name>.app/
+  Contents/
+    Info.plist
+    MacOS/<Name>                 the runner binary, written as new bytes, mode 0755
+    Resources/tansy/
+      launch.json                format 1: format, app, window
+      package/
+        bundle.js                the production bundle
+        assets/...               the files of the app's assets/ directory
+```
+
+The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
+asset's size, the file count, the total size and the path rule. An asset that breaks a cap
+is refused by name. No source map is written. launch.json is at most 16 KiB, which is
+`MAX_LAUNCH_SETTINGS_BYTES`; a title that would make it larger is refused.
+
+Info.plist has these keys: `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`,
+`CFBundleExecutable` (the last three are the name), `CFBundlePackageType` `APPL`,
+`CFBundleInfoDictionaryVersion` `6.0`, `CFBundleShortVersionString`, `CFBundleVersion`,
+`LSMinimumSystemVersion`, and `NSHighResolutionCapable` `true`.
+
+### Where it writes, and what it replaces
+
+- `--out` defaults to `dist` in the app. It must resolve inside the app directory. The
+  check resolves symlinks in the nearest existing ancestor, so a symlinked `dist` or
+  `--out` that leads out of the app is refused before any work. Missing directories are
+  made.
+- The app is made in `<out>/.package-<random>/`, then signed and verified there. Only after
+  that is it moved to `<out>/<Name>.app`.
+- If `<out>/<Name>.app` already exists, it must hold
+  `Contents/Resources/tansy/launch.json`, the file that marks an app `tansy package` wrote.
+  Otherwise the command refuses with "remove it yourself or pass another --out". A marked
+  app is replaced as a whole: the old one is moved into the staging directory, the new one
+  into place, and then the staging directory is deleted.
+- If any step fails, the old app stays as it was and the staging directory is removed. In
+  one case the staging directory is kept: the new app could not be moved into place, and
+  the old app could not be moved back. The message then says where the old app is.
+
+### Signing
+
+The app is signed ad hoc with `codesign --force --sign - <app>`, then checked with
+`codesign --verify --strict <app>`. An ad-hoc signed app runs on this Mac. A copy
+downloaded onto another Mac gets a quarantine attribute, and Gatekeeper then blocks it
+until the user allows it in System Settings. Ad hoc means "runs on your Mac", not "ready to
+hand out"; Developer ID signing and notarization are separate, later steps.
+
+### Not yet
+
+The `icon` and `updates` keys and the `--embed`, `--sign` and `--zip` flags do not exist
+yet. Each is refused as unknown: `"tansy".icon` is not a known key, and `--sign` is an
+unknown option.
 
 ## How a packaged app starts
 

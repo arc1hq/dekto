@@ -39,7 +39,8 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 | `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
-[host APIs](docs/host-apis.md), [updates](docs/ota.md).
+[host APIs](docs/host-apis.md), [updates](docs/ota.md),
+[packaged apps](docs/packaging.md) (`tansy package` makes `dist/<Name>.app`, signed ad hoc).
 
 ## License
 

@@ -1,0 +1,79 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { infoPlist } from "./info-plist.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+
+const NOTES = {
+  identifier: "com.example.notes",
+  name: "Notes",
+  version: "1.2.0",
+  build: "42",
+  minimumSystemVersion: "11.0",
+};
+
+test("Info.plist states the app in a fixed order", () => {
+  expect(infoPlist(NOTES)).toBe(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>CFBundleIdentifier</key>
+\t<string>com.example.notes</string>
+\t<key>CFBundleName</key>
+\t<string>Notes</string>
+\t<key>CFBundleDisplayName</key>
+\t<string>Notes</string>
+\t<key>CFBundleExecutable</key>
+\t<string>Notes</string>
+\t<key>CFBundlePackageType</key>
+\t<string>APPL</string>
+\t<key>CFBundleInfoDictionaryVersion</key>
+\t<string>6.0</string>
+\t<key>CFBundleShortVersionString</key>
+\t<string>1.2.0</string>
+\t<key>CFBundleVersion</key>
+\t<string>42</string>
+\t<key>LSMinimumSystemVersion</key>
+\t<string>11.0</string>
+\t<key>NSHighResolutionCapable</key>
+\t<true/>
+</dict>
+</plist>
+`);
+});
+
+test("&, < and > in the name are escaped", () => {
+  const text = infoPlist({ ...NOTES, name: 'Notes & <Co> > "it\'s"' });
+  expect(text).toContain(
+    '\t<string>Notes &amp; &lt;Co&gt; &gt; "it\'s"</string>',
+  );
+  expect(text).not.toContain("<Co>");
+});
+
+test("plutil accepts it, and reads back every value", ({ skip }) => {
+  skip(process.platform !== "darwin", "plutil is part of macOS only");
+  const path = join(temporaryDirectory(), "Info.plist");
+  const name = "Notes & <Co> ✎";
+  writeFileSync(path, infoPlist({ ...NOTES, name }));
+  expect(execFileSync("plutil", ["-lint", path], { encoding: "utf8" })).toBe(
+    `${path}: OK\n`,
+  );
+  const json = JSON.parse(
+    execFileSync("plutil", ["-convert", "json", "-o", "-", path], {
+      encoding: "utf8",
+    }),
+  );
+  expect(json).toEqual({
+    CFBundleIdentifier: "com.example.notes",
+    CFBundleName: name,
+    CFBundleDisplayName: name,
+    CFBundleExecutable: name,
+    CFBundlePackageType: "APPL",
+    CFBundleInfoDictionaryVersion: "6.0",
+    CFBundleShortVersionString: "1.2.0",
+    CFBundleVersion: "42",
+    LSMinimumSystemVersion: "11.0",
+    NSHighResolutionCapable: true,
+  });
+});

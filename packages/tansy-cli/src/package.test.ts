@@ -1,0 +1,583 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { ConfigError, type DevSettings, parseConfig } from "./config.js";
+import { tansyFiles } from "./dev-run.test-helper.js";
+import { infoPlist } from "./info-plist.js";
+import { launchSettingsBytes } from "./launch-settings.js";
+import { PackageError } from "./macos-bundle.js";
+import {
+  type PackageRequest,
+  type PackageResult,
+  packageApp,
+  type Rename,
+  type Run,
+} from "./package.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+import { writeFiles } from "./update.test-helper.js";
+
+// `tansy package` with a fake `Run` in place of codesign, so it runs on any platform; the
+// darwin-only test with the real codesign is in package-real.test.ts.
+
+/** A release runner's header and load commands: a runner for the Mach-O reader. */
+const RUNNER = readFileSync(
+  new URL("../fixtures/macho/tansy-runner-head.bin", import.meta.url),
+);
+
+const ENTRY = `import "tansy";
+if (process.env.NODE_ENV !== "production") globalThis.developmentOnly = true;
+globalThis.greeting = "hello from the app";
+`;
+
+const CONFIG = {
+  app: "com.example.notes",
+  title: "Notes",
+  width: 640,
+  titlebar: "transparent:40",
+};
+
+/** An app with a runner file beside it, in a fresh directory. */
+function app(files: Readonly<Record<string, string | Uint8Array>> = {}): {
+  root: string;
+  runner: string;
+} {
+  const root = realpathSync(temporaryDirectory());
+  writeFiles(root, {
+    "src/index.tsx": ENTRY,
+    "assets/logo.png": "logo",
+    "assets/icons/a.png": "a",
+    ...tansyFiles(),
+    ...files,
+  });
+  const runner = join(realpathSync(temporaryDirectory()), "tansy-runner");
+  writeFileSync(runner, RUNNER);
+  return { root, runner };
+}
+
+/** What `tansy` runs, recorded; `fails` throws for the matching call. */
+function fakeRun(fails?: (args: readonly string[]) => boolean): {
+  run: Run;
+  calls: (readonly [string, readonly string[]])[];
+} {
+  const calls: (readonly [string, readonly string[]])[] = [];
+  const run: Run = (program, args) => {
+    calls.push([program, [...args]]);
+    if (fails?.(args) === true)
+      throw Object.assign(new Error("Command failed"), {
+        stderr: "\nNotes.app: a sealed resource is missing or invalid\nmore\n",
+      });
+    return "";
+  };
+  return { run, calls };
+}
+
+interface Options {
+  readonly tansy?: object;
+  readonly version?: unknown;
+  readonly build?: string;
+  readonly out?: string;
+  readonly platform?: string;
+  readonly run?: Run;
+  readonly rename?: Rename;
+  readonly runner?: () => Promise<string>;
+}
+
+/** Packages the app at `root` with the runner at `runner`, as main does. */
+function packageAt(
+  { root, runner }: { root: string; runner: string },
+  options: Options = {},
+): Promise<PackageResult> {
+  const config = parseConfig(options.tansy ?? CONFIG);
+  const settings: DevSettings = {
+    ...config,
+    app: root,
+    entry: join(root, "src/index.tsx"),
+  };
+  const request: PackageRequest = {
+    settings,
+    version: "version" in options ? options.version : "1.2.0",
+    ...(options.build === undefined ? {} : { build: options.build }),
+    out: options.out ?? join(root, "dist"),
+    outName: options.out === undefined ? "dist" : `--out ${options.out}`,
+    platform: options.platform ?? "darwin",
+    runner: options.runner ?? (async () => runner),
+    run: options.run ?? fakeRun().run,
+    ...(options.rename === undefined ? {} : { rename: options.rename }),
+  };
+  return packageApp(request);
+}
+
+/** Every path below `directory`, sorted, directories with a final slash. */
+function tree(directory: string): string[] {
+  return readdirSync(directory, { recursive: true, encoding: "utf8" })
+    .map((path) =>
+      lstatSync(join(directory, path)).isDirectory() ? `${path}/` : path,
+    )
+    .sort();
+}
+
+const LAYOUT = [
+  "Notes.app/",
+  "Notes.app/Contents/",
+  "Notes.app/Contents/Info.plist",
+  "Notes.app/Contents/MacOS/",
+  "Notes.app/Contents/MacOS/Notes",
+  "Notes.app/Contents/Resources/",
+  "Notes.app/Contents/Resources/tansy/",
+  "Notes.app/Contents/Resources/tansy/launch.json",
+  "Notes.app/Contents/Resources/tansy/package/",
+  "Notes.app/Contents/Resources/tansy/package/assets/",
+  "Notes.app/Contents/Resources/tansy/package/assets/icons/",
+  "Notes.app/Contents/Resources/tansy/package/assets/icons/a.png",
+  "Notes.app/Contents/Resources/tansy/package/assets/logo.png",
+  "Notes.app/Contents/Resources/tansy/package/bundle.js",
+];
+
+// As in update-build.test.ts: pnpm's shims put this repository's packages in NODE_PATH.
+beforeAll(() => void vi.stubEnv("NODE_PATH", ""));
+
+afterAll(() => void vi.unstubAllEnvs());
+
+test("makes <Name>.app in dist, signs it ad hoc and verifies it, and leaves nothing else", async () => {
+  const paths = app();
+  const { run, calls } = fakeRun();
+  const result = await packageAt(paths, { run });
+  const target = join(paths.root, "dist/Notes.app");
+  expect(result).toEqual({
+    type: "packaged",
+    app: target,
+    name: "Notes",
+    version: "1.2.0",
+    build: "1.2.0",
+    warnings: [],
+  });
+  expect(tree(join(paths.root, "dist"))).toEqual(LAYOUT);
+  // Signed where it was made, before it was moved into place.
+  expect(calls).toHaveLength(2);
+  const [sign, verify] = calls;
+  const staged = sign?.[1][3] ?? "";
+  expect(staged).toMatch(
+    new RegExp(`^${paths.root}/dist/\\.package-[^/]+/Notes\\.app$`),
+  );
+  expect(calls).toEqual([
+    ["codesign", ["--force", "--sign", "-", staged]],
+    ["codesign", ["--verify", "--strict", staged]],
+  ]);
+  expect(verify).toBeDefined();
+  const contents = join(target, "Contents");
+  expect(readFileSync(join(contents, "Info.plist"), "utf8")).toBe(
+    infoPlist({
+      identifier: "com.example.notes",
+      name: "Notes",
+      version: "1.2.0",
+      build: "1.2.0",
+      minimumSystemVersion: "11.0",
+    }),
+  );
+  const executable = join(contents, "MacOS/Notes");
+  expect(readFileSync(executable)).toEqual(RUNNER);
+  expect(lstatSync(executable).mode & 0o777).toBe(0o755);
+  expect(
+    readFileSync(join(contents, "Resources/tansy/launch.json"), "utf8"),
+  ).toBe(
+    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "window": {\n    "title": "Notes",\n    "width": 640,\n    "titlebar": "transparent:40"\n  }\n}\n',
+  );
+  const tansy = join(contents, "Resources/tansy/package");
+  const bundle = readFileSync(join(tansy, "bundle.js"), "utf8");
+  expect(bundle).toContain('"hello from the app"');
+  expect(bundle).not.toContain("developmentOnly");
+  expect(bundle).not.toContain("sourceMappingURL");
+  expect(readFileSync(join(tansy, "assets/logo.png"), "utf8")).toBe("logo");
+  expect(readFileSync(join(tansy, "assets/icons/a.png"), "utf8")).toBe("a");
+});
+
+test("the name is tansy.name, else the title; --build is CFBundleVersion", async () => {
+  const paths = app();
+  const result = await packageAt(paths, {
+    tansy: { ...CONFIG, name: "Field Notes" },
+    build: "42",
+  });
+  expect(result).toMatchObject({
+    type: "packaged",
+    app: join(paths.root, "dist/Field Notes.app"),
+    build: "42",
+  });
+  const contents = join(paths.root, "dist/Field Notes.app/Contents");
+  expect(existsSync(join(contents, "MacOS/Field Notes"))).toBe(true);
+  const plist = readFileSync(join(contents, "Info.plist"), "utf8");
+  expect(plist).toContain(
+    "<key>CFBundleName</key>\n\t<string>Field Notes</string>",
+  );
+  expect(plist).toContain(
+    "<key>CFBundleShortVersionString</key>\n\t<string>1.2.0</string>",
+  );
+  expect(plist).toContain("<key>CFBundleVersion</key>\n\t<string>42</string>");
+  // The window title is still the title.
+  expect(
+    readFileSync(join(contents, "Resources/tansy/launch.json"), "utf8"),
+  ).toContain('"title": "Notes"');
+});
+
+test("launch.json holds only the window members the config sets", async () => {
+  const paths = app();
+  await packageAt(paths, { tansy: { app: "com.example.notes", name: "N" } });
+  expect(
+    readFileSync(
+      join(paths.root, "dist/N.app/Contents/Resources/tansy/launch.json"),
+    ),
+  ).toEqual(launchSettingsBytes("com.example.notes", {}));
+});
+
+/** Packages and expects `error` before any work: no runner asked for, nothing written. */
+async function refusedBeforeWork(
+  paths: { root: string; runner: string },
+  options: Options,
+  error: Error,
+) {
+  let asked = false;
+  await expect(
+    packageAt(paths, {
+      ...options,
+      runner: async () => {
+        asked = true;
+        return paths.runner;
+      },
+    }),
+  ).rejects.toThrow(error);
+  expect(asked).toBe(false);
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+}
+
+test.each<[string, Options, Error]>([
+  [
+    "another platform",
+    { platform: "linux" },
+    new PackageError(
+      "tansy package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not linux",
+    ),
+  ],
+  [
+    "no app id",
+    { tansy: { title: "Notes" } },
+    new ConfigError(
+      'a packaged app needs an id: set package.json "tansy".app, for example "com.example.notes"',
+    ),
+  ],
+  [
+    "no name and no title",
+    { tansy: { app: "com.example.notes" } },
+    new ConfigError(
+      'a packaged app needs a name: set package.json "tansy".name (or "tansy".title) to 1 to 128 UTF-8 bytes without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
+    ),
+  ],
+  [
+    "a title that cannot name the app",
+    { tansy: { app: "com.example.notes", title: "Notes: 2026" } },
+    new ConfigError(
+      'package.json "tansy".title holds "/" or ":", so it cannot name the app; set package.json "tansy".name to 1 to 128 UTF-8 bytes without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
+    ),
+  ],
+  [
+    "no version",
+    { version: undefined },
+    new ConfigError(
+      `package.json "version" must be one to three dot-separated whole numbers without leading zeros, such as 1.2.0: it is the app's version`,
+    ),
+  ],
+  [
+    "a version that is a number",
+    { version: 1 },
+    new ConfigError(
+      `package.json "version" must be one to three dot-separated whole numbers without leading zeros, such as 1.2.0: it is the app's version`,
+    ),
+  ],
+  [
+    "a prerelease version",
+    { version: "1.0.0-beta.1" },
+    new ConfigError(
+      `package.json "version" is 1.0.0-beta.1; it must be one to three dot-separated whole numbers without leading zeros, such as 1.2.0: it is the app's version`,
+    ),
+  ],
+  [
+    "a title too long for launch.json",
+    { tansy: { ...CONFIG, name: "Notes", title: "x".repeat(16 * 1024) } },
+    new PackageError(
+      `launch.json would be ${16 * 1024 + 135} bytes, more than the runner reads (16384); shorten package.json "tansy".title`,
+    ),
+  ],
+])("%s is refused before any work", async (_, options, error) => {
+  await refusedBeforeWork(app(), options, error);
+});
+
+test("--out outside the app is refused before any work", async () => {
+  const paths = app();
+  const elsewhere = realpathSync(temporaryDirectory());
+  for (const out of [join(elsewhere, "dist"), join(paths.root, "../x/y")])
+    await refusedBeforeWork(
+      paths,
+      { out },
+      new PackageError(
+        `--out ${out} resolves to ${out}, outside the app ${paths.root}; tansy package writes only inside the app`,
+      ),
+    );
+  expect(readdirSync(elsewhere)).toEqual([]);
+});
+
+test("a symlink that leaves the app is refused, whether dist or an ancestor of --out", async () => {
+  const paths = app();
+  const elsewhere = realpathSync(temporaryDirectory());
+  symlinkSync(elsewhere, join(paths.root, "dist"));
+  const refusal = (name: string, resolved: string) =>
+    new PackageError(
+      `${name} resolves to ${resolved}, outside the app ${paths.root}; tansy package writes only inside the app`,
+    );
+  let asked = false;
+  const runner = async () => {
+    asked = true;
+    return paths.runner;
+  };
+  await expect(packageAt(paths, { runner })).rejects.toThrow(
+    refusal("dist", elsewhere),
+  );
+  const out = join(paths.root, "dist/release/new");
+  await expect(packageAt(paths, { out, runner })).rejects.toThrow(
+    refusal(`--out ${out}`, join(elsewhere, "release/new")),
+  );
+  expect(asked).toBe(false);
+  expect(readdirSync(elsewhere)).toEqual([]);
+});
+
+test("--out may be any directory inside the app, made if missing, through symlinks that stay inside", async () => {
+  const paths = app();
+  mkdirSync(join(paths.root, "build"));
+  symlinkSync(join(paths.root, "build"), join(paths.root, "release"));
+  const result = await packageAt(paths, {
+    out: join(paths.root, "release/mac/arm64"),
+  });
+  expect(result).toMatchObject({
+    type: "packaged",
+    app: join(paths.root, "build/mac/arm64/Notes.app"),
+  });
+  expect(tree(join(paths.root, "build/mac/arm64"))).toEqual(LAYOUT);
+  expect(await packageAt(paths, { out: paths.root })).toMatchObject({
+    type: "packaged",
+    app: join(paths.root, "Notes.app"),
+  });
+});
+
+test("an existing <Name>.app that tansy package did not write is refused and left alone", async () => {
+  const paths = app();
+  const target = join(paths.root, "dist/Notes.app");
+  const refusal = new PackageError(
+    `${target} exists, but tansy package did not write it (it has no Contents/Resources/tansy/launch.json); remove it yourself or pass another --out`,
+  );
+  writeFiles(target, { "Contents/Info.plist": "mine" });
+  await expect(packageAt(paths)).rejects.toThrow(refusal);
+  expect(tree(join(paths.root, "dist"))).toEqual([
+    "Notes.app/",
+    "Notes.app/Contents/",
+    "Notes.app/Contents/Info.plist",
+  ]);
+  // A directory in the marker's place is not the marker.
+  mkdirSync(join(target, "Contents/Resources/tansy/launch.json"), {
+    recursive: true,
+  });
+  await expect(packageAt(paths)).rejects.toThrow(refusal);
+  // Nor is a symlink to an app that has one.
+  const other = app();
+  await packageAt(other);
+  renameSync(target, join(paths.root, "mine"));
+  symlinkSync(join(other.root, "dist/Notes.app"), target);
+  await expect(packageAt(paths)).rejects.toThrow(refusal);
+  expect(lstatSync(target).isSymbolicLink()).toBe(true);
+  // Nor a plain file.
+  unlinkSync(target);
+  writeFileSync(target, "mine");
+  await expect(packageAt(paths)).rejects.toThrow(refusal);
+  expect(readFileSync(target, "utf8")).toBe("mine");
+});
+
+test("an app may be named as the staging directory's own entries are", async () => {
+  const paths = app();
+  for (const name of ["previous", "Notes"]) {
+    const tansy = { ...CONFIG, name };
+    await packageAt(paths, { tansy });
+    expect(await packageAt(paths, { tansy, version: "2.0" })).toMatchObject({
+      type: "packaged",
+      app: join(paths.root, `dist/${name}.app`),
+    });
+  }
+  expect(readdirSync(join(paths.root, "dist")).sort()).toEqual([
+    "Notes.app",
+    "previous.app",
+  ]);
+});
+
+test("--out that is, or is below, a file is refused before any work", async () => {
+  const paths = app();
+  writeFileSync(join(paths.root, "notes.txt"), "x");
+  const file = join(paths.root, "notes.txt");
+  await refusedBeforeWork(
+    paths,
+    { out: file },
+    new PackageError(`--out ${file} names ${file}, which is not a directory`),
+  );
+  await refusedBeforeWork(
+    paths,
+    { out: join(file, "x/y") },
+    new PackageError(
+      `--out ${join(file, "x/y")} names ${file} as a directory, which is not a directory`,
+    ),
+  );
+});
+
+test("an app tansy package wrote is replaced as a whole", async () => {
+  const paths = app();
+  await packageAt(paths);
+  const target = join(paths.root, "dist/Notes.app");
+  writeFiles(target, { "Contents/Resources/stale.txt": "old" });
+  writeFiles(paths.root, {
+    "src/index.tsx": 'import "tansy";\nglobalThis.two = "second";\n',
+  });
+  expect(await packageAt(paths, { version: "1.3" })).toMatchObject({
+    type: "packaged",
+    version: "1.3",
+  });
+  expect(tree(join(paths.root, "dist"))).toEqual(LAYOUT);
+  expect(
+    readFileSync(
+      join(target, "Contents/Resources/tansy/package/bundle.js"),
+      "utf8",
+    ),
+  ).toContain('"second"');
+  expect(readFileSync(join(target, "Contents/Info.plist"), "utf8")).toContain(
+    "<string>1.3</string>",
+  );
+});
+
+/** Every path below `directory` with the bytes of each file. */
+function snapshot(directory: string): string[] {
+  return tree(directory).map((path) =>
+    path.endsWith("/")
+      ? path
+      : `${path}=${readFileSync(join(directory, path))}`,
+  );
+}
+
+/** A packaged app, then a snapshot of it and a way to take another. */
+async function packagedOnce(paths: { root: string; runner: string }) {
+  await packageAt(paths);
+  const target = join(paths.root, "dist/Notes.app");
+  return { target, before: snapshot(target), files: () => snapshot(target) };
+}
+
+test.each([
+  ["signing", ["--force", "--sign", "-"], "codesign --force --sign - failed"],
+  ["verifying", ["--verify", "--strict"], "codesign --verify --strict failed"],
+])(
+  "a failure %s leaves the old app untouched and no staging behind",
+  async (_, flags, message) => {
+    const paths = app();
+    const { target, before, files } = await packagedOnce(paths);
+    writeFiles(paths.root, {
+      "src/index.tsx": 'import "tansy";\nglobalThis.two = 2;\n',
+    });
+    const { run, calls } = fakeRun((args) => args[0] === flags[0]);
+    await expect(packageAt(paths, { run })).rejects.toThrow(
+      new PackageError(
+        `${message} for Notes.app: Notes.app: a sealed resource is missing or invalid`,
+      ),
+    );
+    // Nothing runs after the step that failed.
+    expect(calls.at(-1)?.[1].slice(0, -1)).toEqual(flags);
+    expect(files()).toEqual(before);
+    expect(readdirSync(join(paths.root, "dist"))).toEqual(["Notes.app"]);
+    expect(existsSync(target)).toBe(true);
+  },
+);
+
+test("a failure moving the new app into place puts the old one back", async () => {
+  const paths = app();
+  const { target, before, files } = await packagedOnce(paths);
+  let renames = 0;
+  const rename: Rename = (from, to) => {
+    renames += 1;
+    if (renames === 2)
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    renameSync(from, to);
+  };
+  await expect(packageAt(paths, { rename })).rejects.toThrow(
+    new PackageError(`moving the new app to ${target} failed (EBUSY)`),
+  );
+  expect(renames).toBe(3);
+  expect(files()).toEqual(before);
+  expect(readdirSync(join(paths.root, "dist"))).toEqual(["Notes.app"]);
+});
+
+test("if the old app cannot be put back either, the staging directory that holds it is kept", async () => {
+  const paths = app();
+  const { target, before } = await packagedOnce(paths);
+  let renames = 0;
+  const rename: Rename = (from, to) => {
+    renames += 1;
+    if (renames >= 2) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    renameSync(from, to);
+  };
+  const failure = packageAt(paths, { rename });
+  await expect(failure).rejects.toThrow(PackageError);
+  const message = await failure.catch((error: Error) => error.message);
+  const kept = /it is at (\S+\.previous\.app)$/.exec(`${message}`)?.[1] ?? "";
+  expect(message).toBe(
+    `the new app could not be moved to ${target}, and the app that was there could not be moved back; it is at ${kept}`,
+  );
+  expect(existsSync(target)).toBe(false);
+  expect(snapshot(kept)).toEqual(before);
+});
+
+test("a runner that is not an arm64 Mach-O is refused before anything is written", async () => {
+  const paths = app();
+  writeFileSync(paths.runner, "#!/bin/sh\n");
+  await expect(packageAt(paths)).rejects.toThrow(
+    new PackageError(
+      `the runner ${paths.runner} is not a Mach-O executable; pass an arm64 tansy-runner`,
+    ),
+  );
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+});
+
+test("a build error writes nothing and says where", async () => {
+  const paths = app({ "src/index.tsx": 'import "tansy";\nconst = 1;\n' });
+  const { run, calls } = fakeRun();
+  const result = await packageAt(paths, { run });
+  expect(result.type).toBe("failed");
+  if (result.type !== "failed") return;
+  expect(result.errors[0]).toMatchObject({
+    kind: "build",
+    frames: [
+      expect.objectContaining({
+        location: expect.objectContaining({ line: 2 }),
+      }),
+    ],
+  });
+  expect(calls).toEqual([]);
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+});
+
+test("an asset an app cannot carry is refused by name before anything is written", async () => {
+  const paths = app({ "assets/my logo.png": "x" });
+  await expect(packageAt(paths)).rejects.toThrow(
+    "assets/my logo.png cannot ship in an update",
+  );
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+});

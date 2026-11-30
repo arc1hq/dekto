@@ -43,7 +43,7 @@ crates/tansy-runner   the binary that wires the crates together, and launches up
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 packages/tansy        npm package: components, React reconciler host config
-packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, and `tansy build`/`keygen`/`publish` for updates; `pnpm build` writes its dist/
+packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, and `tansy package` for macOS apps; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
@@ -58,7 +58,9 @@ fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
 fixtures/updates/     an update package tansy build + publish wrote, signed with a test-only key; both suites check it
+fixtures/packaging/   the launch.json tansy package writes for a fixed config; both suites check it
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
+packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
 ```
 
 ## Quality bar

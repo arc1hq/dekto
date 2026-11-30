@@ -139,32 +139,11 @@ function write(out: string, contents: PackageContents): Manifest {
     throw new UpdateError(
       `${out} already exists and is not an empty directory; remove it or pass another --out`,
     );
-  if (contents.bundle.byteLength > MAX_BUNDLE_BYTES)
-    throw new UpdateError(
-      `the bundle is ${contents.bundle.byteLength} bytes, more than an update may (${MAX_BUNDLE_BYTES})`,
-    );
-  const found = findAssets(contents.assets);
-  // As found; checked again from the bytes read, which are what the manifest states.
-  checkTotal([contents.bundle.byteLength, ...found.map(({ size }) => size)]);
+  const found = checkContents(contents.bundle, contents.assets);
   mkdirSync(dirname(out), { recursive: true });
   const staging = mkdtempSync(join(dirname(out), `.${basename(out)}-`));
   try {
-    writeFileSync(join(staging, BUNDLE_PATH), contents.bundle);
-    const bundle = entryFor(BUNDLE_PATH, contents.bundle);
-    const files = found.map(({ path, source }) => {
-      // The bytes hashed are the bytes written: a file that changes now cannot slip past.
-      const bytes = readRegularFile(
-        source,
-        path,
-        MAX_ASSET_BYTES,
-        "more than an asset may be",
-      );
-      const target = join(staging, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      return entryFor(path, bytes);
-    });
-    checkTotal([bundle, ...files].map(({ bytes }) => bytes));
+    const { bundle, files } = writeContents(staging, contents.bundle, found);
     const manifest: Manifest = {
       app: contents.app,
       sequence: contents.sequence,
@@ -184,6 +163,52 @@ function write(out: string, contents: PackageContents): Manifest {
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * The assets below `assets` that a package with `bundle` would carry, once the bundle, each
+ * asset and their total are within an update's caps; see {@link findAssets}. Nothing is
+ * written, so a refusal leaves no trace.
+ */
+export function checkContents(bundle: Uint8Array, assets: string): FoundFile[] {
+  if (bundle.byteLength > MAX_BUNDLE_BYTES)
+    throw new UpdateError(
+      `the bundle is ${bundle.byteLength} bytes, more than an update may (${MAX_BUNDLE_BYTES})`,
+    );
+  const found = findAssets(assets);
+  // As found; checked again from the bytes read, which are what a manifest states.
+  checkTotal([bundle.byteLength, ...found.map(({ size }) => size)]);
+  return found;
+}
+
+/**
+ * Writes `bundle` as `bundle.js` and every file {@link checkContents} found under
+ * `assets/` into the existing `directory`, and returns their entries. Each asset is written
+ * from the bytes read, which are the bytes its entry hashes, so a file that changes now
+ * cannot slip past. A filesystem error is thrown as it is: the caller says what it was
+ * writing, through {@link onDisk}.
+ */
+export function writeContents(
+  directory: string,
+  bundle: Uint8Array,
+  found: readonly FoundFile[],
+): { readonly bundle: Entry; readonly files: Entry[] } {
+  writeFileSync(join(directory, BUNDLE_PATH), bundle);
+  const files = found.map(({ path, source }) => {
+    const bytes = readRegularFile(
+      source,
+      path,
+      MAX_ASSET_BYTES,
+      "more than an asset may be",
+    );
+    const target = join(directory, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    return entryFor(path, bytes);
+  });
+  const entry = entryFor(BUNDLE_PATH, bundle);
+  checkTotal([entry, ...files].map(({ bytes }) => bytes));
+  return { bundle: entry, files };
 }
 
 /** An unsigned package whose manifest and file list have been checked. */

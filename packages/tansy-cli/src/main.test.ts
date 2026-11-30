@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { BUILD_HELP, HELP } from "./arguments.js";
+import { BUILD_HELP, HELP, PACKAGE_HELP } from "./arguments.js";
 import {
   type InstalledCli,
   installCli,
@@ -163,6 +163,30 @@ test("a command's --help prints its own usage", () => {
   });
 });
 
+test("package's --help prints its own usage", () => {
+  expect(tansy(["package", "--help"])).toEqual({
+    status: 0,
+    stdout: `${PACKAGE_HELP}\n`,
+    stderr: "",
+  });
+});
+
+test("package refuses an app it cannot name with one line, and exit 1", () => {
+  const cwd = temporaryDirectory();
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({
+      version: "1.0.0",
+      tansy: { app: "com.example.notes", title: "a/b" },
+    }),
+    "src/index.tsx": "",
+  });
+  const { status, stdout, stderr } = tansy(["package"], { cwd });
+  expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+  expect(stderr).toMatch(
+    /^tansy: package\.json "tansy"\.title holds "\/" or ":", so it cannot name the app; set package\.json "tansy"\.name to [^\n]+\n$/,
+  );
+});
+
 test.each([
   [["build"], "--sequence is required"],
   [["build", "--sequence", "0"], "--sequence must be a whole number from 1"],
@@ -171,6 +195,9 @@ test.each([
   [["keygen"], "--out is required"],
   [["publish", "--key", "k", "--to", "s"], "name the package directory"],
   [["publish", "p", "--to", "s"], "--key is required"],
+  [["package", "--build", "1.0.0-beta.1"], "--build must be one to three"],
+  [["package", "--sign", "-"], "'--sign'"],
+  [["package", "--zip"], "'--zip'"],
 ])("%j is a usage error", (args, message) => {
   const { status, stderr } = tansy(args);
   expect(status).toBe(2);

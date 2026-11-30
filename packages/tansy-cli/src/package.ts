@@ -1,0 +1,330 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  type Stats,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { ConfigError, type DevSettings } from "./config.js";
+import { infoPlist } from "./info-plist.js";
+import {
+  LAUNCH_SETTINGS_FILE,
+  launchSettingsBytes,
+} from "./launch-settings.js";
+import { minimumMacos } from "./macho.js";
+import {
+  APP_NAME_RULE,
+  appNameProblem,
+  isBundleVersion,
+  PackageError,
+  VERSION_RULE,
+} from "./macos-bundle.js";
+import type { MappedError } from "./mapped-error.js";
+import { bundleForProduction } from "./update-build.js";
+import {
+  ASSETS_DIR,
+  BUNDLE_PATH,
+  errorCode,
+  UpdateError,
+} from "./update-manifest.js";
+import { checkContents, writeContents } from "./update-package.js";
+
+// `tansy package`: the app as `<out>/<Name>.app`, ad-hoc signed. The app is made and
+// signed in a staging directory beside its final place and only then moved there, so a
+// failure at any step leaves an earlier app as it was.
+
+/** Where `tansy package` writes `<Name>.app`, relative to the app, without `--out`. */
+export const DEFAULT_PACKAGE_OUT = "dist";
+
+/**
+ * Runs one program to its end and returns its stdout; throws if it cannot start or exits
+ * with another status than 0. Every external tool `tansy package` uses runs through one.
+ */
+export type Run = (program: string, args: readonly string[]) => string;
+
+/** Runs the program with its output captured. */
+export const runProgram: Run = (program, args) =>
+  execFileSync(program, [...args], { encoding: "utf8", stdio: "pipe" });
+
+/** Renames a file or directory, as `rename(2)` does. */
+export type Rename = (from: string, to: string) => void;
+
+/** What `tansy package` needs to know and to do. */
+export interface PackageRequest {
+  readonly settings: DevSettings;
+  /** package.json's top-level `version`, as read. */
+  readonly version: unknown;
+  /** `--build`, already checked by the version rule; else the version. */
+  readonly build?: string;
+  /** The directory `<Name>.app` goes in, absolute. */
+  readonly out: string;
+  /** Says what `out` is in messages: `--out <dir>` or the default. */
+  readonly outName: string;
+  /** `process.platform`. */
+  readonly platform: string;
+  /** Finds the runner binary; called once the app's settings and `out` are checked. */
+  readonly runner: () => Promise<string>;
+  readonly run: Run;
+  readonly rename?: Rename;
+}
+
+/** What `tansy package` made, or why it made nothing. */
+export type PackageResult =
+  | {
+      readonly type: "packaged";
+      /** `<out>/<Name>.app`, with `out` resolved. */
+      readonly app: string;
+      readonly name: string;
+      readonly version: string;
+      readonly build: string;
+      readonly warnings: readonly MappedError[];
+    }
+  | { readonly type: "failed"; readonly errors: readonly MappedError[] };
+
+/** The settings of the app's bundle, as `tansy package` writes them. */
+interface Bundle {
+  readonly app: string;
+  readonly name: string;
+  readonly version: string;
+  readonly build: string;
+}
+
+/**
+ * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`,
+ * `Resources/tansy/launch.json` and the production bundle with its assets in
+ * `Resources/tansy/package/`, signed ad hoc and verified. Everything that can be checked
+ * before work is: the app's id, name and version, its launch.json, the platform, that `out` resolves inside
+ * the app, and that an existing `<Name>.app` is one `tansy package` wrote (it holds
+ * `Contents/Resources/tansy/launch.json`). Only then is the runner found and read.
+ */
+export async function packageApp(
+  request: PackageRequest,
+): Promise<PackageResult> {
+  const { settings, run, rename = renameSync } = request;
+  const bundle = bundleSettings(request);
+  const launch = launchSettingsBytes(bundle.app, settings);
+  if (request.platform !== "darwin")
+    throw new PackageError(
+      `tansy package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not ${request.platform}`,
+    );
+  const out = onDisk(`resolving ${request.outName}`, () =>
+    confined(settings.app, request.out, request.outName),
+  );
+  const target = join(out, `${bundle.name}.app`);
+  const replaces = onDisk(`reading ${target}`, () => existingApp(target));
+  const runnerPath = await request.runner();
+  const runner = onDisk(`reading the runner ${runnerPath}`, () =>
+    readFileSync(runnerPath),
+  );
+  const minimumSystemVersion = minimumMacos(runner, runnerPath);
+  const resources = join("Contents", "Resources", "tansy");
+  const packageDirectory = join(target, resources, "package");
+  const bundled = await bundleForProduction(
+    settings,
+    join(packageDirectory, BUNDLE_PATH),
+  );
+  if (bundled.type === "failed") return bundled;
+  const found = checkContents(bundled.script, join(settings.app, ASSETS_DIR));
+  const plist = infoPlist({
+    identifier: bundle.app,
+    name: bundle.name,
+    version: bundle.version,
+    build: bundle.build,
+    minimumSystemVersion,
+  });
+  onDisk(`making ${out}`, () => mkdirSync(out, { recursive: true }));
+  const staging = onDisk(`making a staging directory in ${out}`, () =>
+    mkdtempSync(join(out, ".package-")),
+  );
+  let keepStaging = false;
+  try {
+    const staged = join(staging, `${bundle.name}.app`);
+    onDisk(`writing ${staged}`, () => {
+      const contents = join(staged, "Contents");
+      mkdirSync(join(contents, "MacOS"), { recursive: true });
+      mkdirSync(join(staged, resources, "package"), { recursive: true });
+      writeFileSync(join(contents, "Info.plist"), plist);
+      // New bytes in a new file: macOS kills a process whose signed file is rewritten in
+      // place, and a copy call could carry extended attributes codesign refuses.
+      const executable = join(contents, "MacOS", bundle.name);
+      writeFileSync(executable, runner);
+      chmodSync(executable, 0o755);
+      writeFileSync(join(staged, resources, LAUNCH_SETTINGS_FILE), launch);
+      writeContents(join(staged, resources, "package"), bundled.script, found);
+    });
+    sign(run, staged);
+    // A leading "." keeps it apart from `staged`: the name rule refuses one.
+    const previous = join(staging, ".previous.app");
+    if (replaces)
+      onDisk(`moving ${target} aside`, () => rename(target, previous));
+    try {
+      onDisk(`moving the new app to ${target}`, () => rename(staged, target));
+    } catch (error) {
+      if (replaces)
+        try {
+          rename(previous, target);
+        } catch {
+          keepStaging = true;
+          throw new PackageError(
+            `the new app could not be moved to ${target}, and the app that was there could not be moved back; it is at ${previous}`,
+          );
+        }
+      throw error;
+    }
+  } finally {
+    if (!keepStaging) rmSync(staging, { recursive: true, force: true });
+  }
+  return {
+    type: "packaged",
+    ...bundle,
+    app: target,
+    warnings: bundled.warnings,
+  };
+}
+
+/** The app id, name, version and build, each refused by its rule before any work. */
+function bundleSettings({ settings, version, build }: PackageRequest): Bundle {
+  const { appId, name, title } = settings;
+  if (appId === undefined)
+    throw new ConfigError(
+      'a packaged app needs an id: set package.json "tansy".app, for example "com.example.notes"',
+    );
+  if (typeof version !== "string" || !isBundleVersion(version)) {
+    const found = typeof version === "string" ? `is ${version}; it ` : "";
+    throw new ConfigError(
+      `package.json "version" ${found}must be ${VERSION_RULE}: it is the app's version`,
+    );
+  }
+  return {
+    app: appId,
+    name: name ?? nameFromTitle(title),
+    version,
+    build: build ?? version,
+  };
+}
+
+function nameFromTitle(title: string | undefined): string {
+  if (title === undefined)
+    throw new ConfigError(
+      `a packaged app needs a name: set package.json "tansy".name (or "tansy".title) to ${APP_NAME_RULE}`,
+    );
+  const problem = appNameProblem(title);
+  if (problem !== null)
+    throw new ConfigError(
+      `package.json "tansy".title ${problem}, so it cannot name the app; set package.json "tansy".name to ${APP_NAME_RULE}`,
+    );
+  return title;
+}
+
+/**
+ * `out` with every symlink resolved, refused unless it is the app directory or below it:
+ * its nearest existing ancestor is resolved by `realpath` and the missing rest appended,
+ * so a symlink anywhere on the way that leaves the app is refused before any work.
+ */
+function confined(app: string, out: string, outName: string): string {
+  const missing: string[] = [];
+  let existing = out;
+  while (lstatOrNull(existing) === null && dirname(existing) !== existing) {
+    missing.unshift(basename(existing));
+    existing = dirname(existing);
+  }
+  const resolve = (path: string, what: string) => {
+    try {
+      return realpathSync(path);
+    } catch (error) {
+      throw new PackageError(
+        `cannot resolve ${what} ${path} (${errorCode(error)})`,
+      );
+    }
+  };
+  const root = resolve(app, "the app directory");
+  const ancestor = resolve(existing, outName);
+  if (!statSync(ancestor).isDirectory())
+    throw new PackageError(
+      `${outName} names ${ancestor}${missing.length === 0 ? "" : " as a directory"}, which is not a directory`,
+    );
+  const resolved = join(ancestor, ...missing);
+  const inside = relative(root, resolved);
+  if (inside.split(sep)[0] === ".." || isAbsolute(inside))
+    throw new PackageError(
+      `${outName} resolves to ${resolved}, outside the app ${root}; tansy package writes only inside the app`,
+    );
+  return resolved;
+}
+
+/**
+ * Whether `target` exists, refused unless it is a directory that holds the marker
+ * `Contents/Resources/tansy/launch.json`: the CLI replaces only what it wrote.
+ */
+function existingApp(target: string): boolean {
+  const stats = lstatOrNull(target);
+  if (stats === null) return false;
+  const marker = lstatOrNull(
+    join(target, "Contents", "Resources", "tansy", LAUNCH_SETTINGS_FILE),
+  );
+  if (!stats.isDirectory() || marker === null || !marker.isFile())
+    throw new PackageError(
+      `${target} exists, but tansy package did not write it (it has no Contents/Resources/tansy/${LAUNCH_SETTINGS_FILE}); remove it yourself or pass another --out`,
+    );
+  return true;
+}
+
+/** Signs `app` ad hoc, which also seals its resources, then has codesign verify it. */
+function sign(run: Run, app: string): void {
+  for (const args of [
+    ["--force", "--sign", "-", app],
+    ["--verify", "--strict", app],
+  ])
+    try {
+      run("codesign", args);
+    } catch (error) {
+      throw new PackageError(
+        `codesign ${args.slice(0, -1).join(" ")} failed for ${basename(app)}: ${reason(error)}`,
+      );
+    }
+}
+
+/** The first line a failed program wrote to stderr, else the error's message. */
+function reason(error: unknown): string {
+  const stderr =
+    error instanceof Error && "stderr" in error ? `${error.stderr}` : "";
+  const line = stderr
+    .split("\n")
+    .map((text) => text.trim())
+    .find((text) => text !== "");
+  return line ?? (error instanceof Error ? error.message : `${error}`);
+}
+
+/** Runs `step`; a filesystem error becomes a {@link PackageError} saying what was done. */
+function onDisk<Result>(doing: string, step: () => Result): Result {
+  try {
+    return step();
+  } catch (error) {
+    if (
+      error instanceof PackageError ||
+      error instanceof ConfigError ||
+      error instanceof UpdateError
+    )
+      throw error;
+    throw new PackageError(`${doing} failed (${errorCode(error)})`);
+  }
+}
+
+/** `lstat`, or `null` when `path` or a directory on the way to it does not exist. */
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) ?? null;
+  } catch (error) {
+    // A file where a directory should be: nothing is at `path`.
+    if (errorCode(error) === "ENOTDIR") return null;
+    throw error;
+  }
+}

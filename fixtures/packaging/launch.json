@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "app": "com.example.notes",
+  "window": {
+    "title": "Notes ✎",
+    "width": 1280,
+    "height": 860.5,
+    "titlebar": "transparent:40"
+  }
+}

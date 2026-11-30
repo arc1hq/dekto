@@ -1,0 +1,54 @@
+// A packaged app's `Contents/Info.plist`, written as XML text. Every string comes from a
+// rule that excludes the characters XML 1.0 forbids (the app id rule, the name rule and
+// the version rule), so escaping `&`, `<` and `>` is all it needs.
+
+/** What Info.plist states about the app. */
+export interface InfoPlist {
+  /** `CFBundleIdentifier`: the app id. */
+  readonly identifier: string;
+  /** `CFBundleName`, `CFBundleDisplayName` and `CFBundleExecutable`. */
+  readonly name: string;
+  /** `CFBundleShortVersionString`. */
+  readonly version: string;
+  /** `CFBundleVersion`. */
+  readonly build: string;
+  /** `LSMinimumSystemVersion`: the runner's own minimum macOS. */
+  readonly minimumSystemVersion: string;
+}
+
+/** The text of the Info.plist that states `plist`, keys in a fixed order. */
+export function infoPlist(plist: InfoPlist): string {
+  const strings: readonly (readonly [string, string])[] = [
+    ["CFBundleIdentifier", plist.identifier],
+    ["CFBundleName", plist.name],
+    ["CFBundleDisplayName", plist.name],
+    ["CFBundleExecutable", plist.name],
+    ["CFBundlePackageType", "APPL"],
+    ["CFBundleInfoDictionaryVersion", "6.0"],
+    ["CFBundleShortVersionString", plist.version],
+    ["CFBundleVersion", plist.build],
+    ["LSMinimumSystemVersion", plist.minimumSystemVersion],
+  ];
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    "<dict>",
+    ...strings.flatMap(([key, value]) => [
+      `\t<key>${key}</key>`,
+      `\t<string>${escapeXml(value)}</string>`,
+    ]),
+    "\t<key>NSHighResolutionCapable</key>",
+    "\t<true/>",
+    "</dict>",
+    "</plist>",
+    "",
+  ].join("\n");
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}

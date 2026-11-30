@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { isBundleVersion, VERSION_RULE } from "./macos-bundle.js";
 
 /** What `tansy --help` prints. */
 export const HELP = `Usage: tansy <command> [options]
@@ -8,6 +9,7 @@ Commands
   build [entry]         write a production update package
   keygen                make a key pair for signing updates
   publish <package>     sign a package into an update source
+  package               make the app a macOS app, dist/<Name>.app
 
 Run tansy <command> --help for its options.`;
 
@@ -75,6 +77,26 @@ Options
   --to <dir>            the update source; made if it does not exist
   --help                print this text`;
 
+/** What `tansy package --help` prints. */
+export const PACKAGE_HELP = `Usage: tansy package [options]
+
+Bundles the app for production and makes it a macOS app, <Name>.app: the
+runner, the bundle with the files of its assets directory, Info.plist and
+launch.json, signed ad hoc. An ad-hoc signed app runs on this Mac; a copy
+downloaded onto another Mac is blocked by Gatekeeper.
+
+Options
+  --out <dir>           where to write <Name>.app (default: dist in the
+                        app); it must be inside the app
+  --runner <path>       runner binary (also TANSY_RUNNER)
+  --build <n>           the build number, CFBundleVersion (default: the
+                        version): one to three dot-separated numbers
+  --help                print this text
+
+The app's name comes from "tansy".name in the app's package.json, else
+"tansy".title; its id from "tansy".app and its version from "version".
+An existing <Name>.app is replaced only if tansy package wrote it.`;
+
 /** The flags of `tansy dev`, as typed. */
 export interface DevFlags {
   readonly entry?: string;
@@ -92,12 +114,21 @@ export interface BuildFlags {
   readonly out?: string;
 }
 
+/** The flags of `tansy package`. */
+export interface PackageFlags {
+  readonly out?: string;
+  readonly runner?: string;
+  /** `CFBundleVersion`, by the version rule. */
+  readonly build?: string;
+}
+
 /** One parsed command line. */
 export type Command =
   | { readonly type: "help"; readonly text: string }
   | { readonly type: "dev"; readonly flags: DevFlags }
   | { readonly type: "build"; readonly flags: BuildFlags }
   | { readonly type: "keygen"; readonly out: string }
+  | { readonly type: "package"; readonly flags: PackageFlags }
   | {
       readonly type: "publish";
       readonly package: string;
@@ -131,6 +162,14 @@ const COMMANDS = {
     options: { sequence: { type: "string" }, out: { type: "string" } },
   },
   keygen: { help: KEYGEN_HELP, options: { out: { type: "string" } } },
+  package: {
+    help: PACKAGE_HELP,
+    options: {
+      out: { type: "string" },
+      runner: { type: "string" },
+      build: { type: "string" },
+    },
+  },
   publish: {
     help: PUBLISH_HELP,
     options: { key: { type: "string" }, to: { type: "string" } },
@@ -186,6 +225,20 @@ export function parseCommand(argv: readonly string[]): Command {
     case "keygen":
       noPositionals(positionals);
       return { type: "keygen", out: required(flags, "out") };
+    case "package": {
+      noPositionals(positionals);
+      const { out, runner, build } = flags;
+      if (build !== undefined && !isBundleVersion(build))
+        throw new UsageError(`--build must be ${VERSION_RULE}`);
+      return {
+        type: "package",
+        flags: {
+          ...(out === undefined ? {} : { out }),
+          ...(runner === undefined ? {} : { runner }),
+          ...(build === undefined ? {} : { build }),
+        },
+      };
+    }
     case "publish": {
       const [directory, surplus] = positionals;
       if (directory === undefined)

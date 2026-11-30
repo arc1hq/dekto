@@ -13,6 +13,7 @@ import {
   runnerArguments,
   TITLEBAR_HEIGHT,
 } from "./config.js";
+import { APP_NAME_RULE } from "./macos-bundle.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 const APP = resolve("/app");
@@ -24,6 +25,7 @@ describe("parseConfig", () => {
   test("accepts every key, and an absent object as an empty one", () => {
     const config = {
       entry: "src/main.tsx",
+      name: "Notes",
       title: "",
       width: 640,
       height: 480.5,
@@ -58,12 +60,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, title, width, height, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -71,6 +73,9 @@ describe("parseConfig", () => {
     ["app", "com.Example.notes", appId],
     ["entry", 7, text],
     ["entry", "", "must not be empty"],
+    ["name", 7, `must be a string: ${APP_NAME_RULE}`],
+    ["name", "", `is empty; it must be ${APP_NAME_RULE}`],
+    ["name", "a/b", `holds "/" or ":"; it must be ${APP_NAME_RULE}`],
     ["title", null, text],
     ["title", "a\0b", text],
     ["width", "640", points],

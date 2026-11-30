@@ -1,0 +1,56 @@
+import { PackageError } from "./macos-bundle.js";
+
+// A packaged app's native launch settings, `Contents/Resources/tansy/launch.json`. The
+// constants equal the `pub const`s of the same names in crates/tansy-runner/src/packaged.rs
+// (pinned by packages/tansy/src/rust-constants.test.ts), so `tansy package` never writes a
+// file the runner refuses.
+
+/** The `launch.json` format `tansy package` writes, the only one the runner reads. */
+export const LAUNCH_SETTINGS_FORMAT = 1;
+
+/** Largest `launch.json` the runner reads, in bytes. */
+export const MAX_LAUNCH_SETTINGS_BYTES = 16 * 1024;
+
+/** The launch settings' file name in `Resources/tansy`. */
+export const LAUNCH_SETTINGS_FILE = "launch.json";
+
+/** The window members of `launch.json`; an absent one keeps the runner's default. */
+export interface LaunchWindow {
+  readonly title?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly titlebar?: string;
+}
+
+/**
+ * The bytes of a format 1 `launch.json` for the app `app`: `format`, `app` and, when any
+ * member is set, `window` with the set members only, as two-space indented JSON with a
+ * final newline. The values must already obey the config rules (`app` the app id rule,
+ * the window members those of `--width` and the others). Refuses a title that is not
+ * well-formed Unicode, whose escapes the runner's JSON decoder refuses, and a file over
+ * {@link MAX_LAUNCH_SETTINGS_BYTES}.
+ */
+export function launchSettingsBytes(app: string, window: LaunchWindow): Buffer {
+  const { title, width, height, titlebar } = window;
+  if (title !== undefined && !title.isWellFormed())
+    throw new PackageError(
+      'package.json "tansy".title is not well-formed Unicode, so the runner cannot read it; fix the title',
+    );
+  const members = {
+    ...(title === undefined ? {} : { title }),
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
+    ...(titlebar === undefined ? {} : { titlebar }),
+  };
+  const settings = {
+    format: LAUNCH_SETTINGS_FORMAT,
+    app,
+    ...(Object.keys(members).length === 0 ? {} : { window: members }),
+  };
+  const bytes = Buffer.from(`${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  if (bytes.byteLength > MAX_LAUNCH_SETTINGS_BYTES)
+    throw new PackageError(
+      `${LAUNCH_SETTINGS_FILE} would be ${bytes.byteLength} bytes, more than the runner reads (${MAX_LAUNCH_SETTINGS_BYTES}); shorten package.json "tansy".title`,
+    );
+  return bytes;
+}

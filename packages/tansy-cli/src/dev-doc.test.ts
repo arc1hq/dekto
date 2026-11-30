@@ -242,6 +242,7 @@ test("the options and the configuration are the CLI's", () => {
   const example = {
     app: "com.example.app",
     entry: "a.tsx",
+    name: "App",
     title: "",
     width: 1,
     height: 1,

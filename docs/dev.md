@@ -52,6 +52,7 @@ package.json holds it under `"tansy"`; every key is optional:
 | ----------------- | ---------------------------------------------------------------------------- |
 | `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it |
 | `entry`           | The module to start from, relative to the app                                |
+| `name`            | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))  |
 | `title`           | A string                                                                     |
 | `width`, `height` | Points, above 0                                                              |
 | `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points    |

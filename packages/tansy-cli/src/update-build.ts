@@ -32,34 +32,29 @@ export type BuildUpdateResult =
     }
   | { readonly type: "failed"; readonly errors: readonly MappedError[] };
 
-/** The source map's path for the package at `out`: beside it, never in it. */
-export function mapPath(out: string): string {
-  return join(`${out}.map`, `${BUNDLE_PATH}.map`);
-}
+/** The app's production bundle and its source map, or why there is none. */
+export type ProductionBundle =
+  | {
+      readonly type: "built";
+      readonly script: Uint8Array;
+      readonly map: Uint8Array;
+      readonly warnings: readonly MappedError[];
+    }
+  | { readonly type: "failed"; readonly errors: readonly MappedError[] };
 
 /**
- * Bundles the app for production (minified, NODE_ENV production, the same esbuild options
- * as every other bundle) and writes it with the app's assets as an unsigned update package
- * at `out`, and its source map at {@link mapPath}.
+ * Bundles the app for production, in memory: minified, NODE_ENV production, the same
+ * esbuild options as every other bundle. `outfile` is where the bundle is to go, which the
+ * source map's paths are relative to. Writes nothing.
  */
-export async function buildUpdate(
+export async function bundleForProduction(
   settings: DevSettings,
-  tansy: TansyPackage | null,
-  { sequence, out }: { readonly sequence: number; readonly out: string },
-): Promise<BuildUpdateResult> {
-  const { appId } = settings;
-  if (appId === undefined)
-    throw new ConfigError(
-      'an update names its app: set package.json "tansy".app, for example "com.example.notes"',
-    );
-  if (tansy === null)
-    throw new ConfigError(
-      "no tansy resolves from the app's entry, so the runner an update needs is unknown; install tansy",
-    );
+  outfile: string,
+): Promise<ProductionBundle> {
   const sources = new AppSources(settings.app);
   const options = bundleOptions({
     entry: settings.entry,
-    outfile: join(out, BUNDLE_PATH),
+    outfile,
     production: true,
     write: false,
   });
@@ -85,17 +80,51 @@ export async function buildUpdate(
   const map = outputs?.find(({ path }) => path.endsWith(".map"));
   if (errors.length > 0 || script === undefined || map === undefined)
     return { type: "failed", errors: [...errors, ...warnings] };
+  return {
+    type: "built",
+    script: script.contents,
+    map: map.contents,
+    warnings,
+  };
+}
+
+/** The source map's path for the package at `out`: beside it, never in it. */
+export function mapPath(out: string): string {
+  return join(`${out}.map`, `${BUNDLE_PATH}.map`);
+}
+
+/**
+ * Bundles the app for production ({@link bundleForProduction}) and writes it with the app's
+ * assets as an unsigned update package at `out`, and its source map at {@link mapPath}.
+ */
+export async function buildUpdate(
+  settings: DevSettings,
+  tansy: TansyPackage | null,
+  { sequence, out }: { readonly sequence: number; readonly out: string },
+): Promise<BuildUpdateResult> {
+  const { appId } = settings;
+  if (appId === undefined)
+    throw new ConfigError(
+      'an update names its app: set package.json "tansy".app, for example "com.example.notes"',
+    );
+  if (tansy === null)
+    throw new ConfigError(
+      "no tansy resolves from the app's entry, so the runner an update needs is unknown; install tansy",
+    );
+  const bundled = await bundleForProduction(settings, join(out, BUNDLE_PATH));
+  if (bundled.type === "failed") return bundled;
+  const { script, map, warnings } = bundled;
   const manifest = writePackage(out, {
     app: appId,
     sequence,
     runner: tansy,
-    bundle: script.contents,
+    bundle: script,
     assets: join(settings.app, ASSETS_DIR),
   });
   const mapFile = mapPath(out);
   try {
     mkdirSync(dirname(mapFile), { recursive: true });
-    writeFileSync(mapFile, map.contents);
+    writeFileSync(mapFile, map);
   } catch (error) {
     throw new UpdateError(
       `the package is at ${out}, but its source map cannot be written to ${mapFile} (${errorCode(error)})`,

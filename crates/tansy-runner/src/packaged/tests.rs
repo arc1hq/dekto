@@ -39,6 +39,34 @@ fn a_full_file_sets_the_app_and_every_window_member() {
     );
 }
 
+/// What `tansy package` writes for a fixed config; the CLI's suite asserts it writes
+/// these exact bytes (`packages/tansy-cli/src/launch-settings.test.ts`).
+const CLI_LAUNCH: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/packaging/launch.json"
+));
+
+#[test]
+fn the_launch_settings_tansy_package_writes_decode_to_its_config() {
+    let settings = LaunchSettings::decode(CLI_LAUNCH).unwrap();
+    assert_eq!(settings.app.as_str(), "com.example.notes");
+    assert_eq!(settings.window.title, "Notes \u{270e}");
+    assert_eq!(settings.window.width.to_bits(), 1280.0_f32.to_bits());
+    assert_eq!(settings.window.height.to_bits(), 860.5_f32.to_bits());
+    assert_eq!(
+        settings.window.titlebar,
+        tansy_gpui::Titlebar::Transparent { height: 40.0 }
+    );
+}
+
+/// `tansy package` refuses a title that is not well-formed Unicode because the escape
+/// `JSON.stringify` writes for a lone surrogate is refused here.
+#[test]
+fn a_title_with_a_lone_surrogate_escape_is_refused() {
+    let text = r#"{"format":1,"app":"com.example.notes","window":{"title":"Notes\ud800"}}"#;
+    assert!(matches!(decode(text), Err(LaunchError::Json(_))), "{text}");
+}
+
 #[test]
 fn the_window_and_each_of_its_members_are_optional() {
     let defaults = tansy_gpui::Options::default();

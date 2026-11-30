@@ -339,6 +339,25 @@ const SOURCE_PINS: readonly Pin[] = [
   },
 ];
 
+const CLI_LAUNCH_SETTINGS = "packages/tansy-cli/src/launch-settings.ts";
+
+const RUNNER_PACKAGED = "crates/tansy-runner/src/packaged.rs";
+
+/** What `tansy package` writes into a packaged app's `launch.json`, read as text. */
+const LAUNCH_PINS: readonly Pin[] = [
+  "LAUNCH_SETTINGS_FORMAT",
+  "MAX_LAUNCH_SETTINGS_BYTES",
+].map((name) => ({
+  typescript: `${CLI_LAUNCH_SETTINGS} ${name}`,
+  value: () =>
+    typescriptConstant(
+      readRepoFile(CLI_LAUNCH_SETTINGS),
+      name,
+      CLI_LAUNCH_SETTINGS,
+    ),
+  rust: { file: RUNNER_PACKAGED, name },
+}));
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -362,6 +381,17 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     );
   });
 
+  test("every numeric constant of the CLI's launch settings has a pin", () => {
+    const declared = [
+      ...readRepoFile(CLI_LAUNCH_SETTINGS).matchAll(
+        /^export const (\w+) = \d/gm,
+      ),
+    ].map(([, name]) => `${CLI_LAUNCH_SETTINGS} ${name}`);
+    expect(LAUNCH_PINS.map(({ typescript }) => typescript).sort()).toEqual(
+      declared.sort(),
+    );
+  });
+
   // A loop rather than test.each: `$label` interpolation truncates long names.
   for (const { typescript, value, rust } of [
     ...PROTOCOL_PINS,
@@ -370,10 +400,29 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...UPDATE_PINS,
     ...APP_ID_PINS,
     ...SOURCE_PINS,
+    ...LAUNCH_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));
     });
+
+  test(`${CLI_LAUNCH_SETTINGS} LAUNCH_SETTINGS_FILE = LAUNCH_SETTINGS_FILE (${RUNNER_PACKAGED})`, () => {
+    expect(
+      stringConstant(
+        readRepoFile(CLI_LAUNCH_SETTINGS),
+        "LAUNCH_SETTINGS_FILE",
+        CLI_LAUNCH_SETTINGS,
+        "typescript",
+      ),
+    ).toBe(
+      stringConstant(
+        readRepoFile(RUNNER_PACKAGED),
+        "LAUNCH_SETTINGS_FILE",
+        RUNNER_PACKAGED,
+        "rust",
+      ),
+    );
+  });
 
   test(`${CLI_UPDATE_SOURCE} LATEST_FILE = LATEST_FILE (${UPDATES_LIB})`, () => {
     expect(

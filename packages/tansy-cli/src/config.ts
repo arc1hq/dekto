@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
+import { APP_NAME_RULE, appNameProblem } from "./macos-bundle.js";
 
 /** Reserved heights the runner accepts for a transparent titlebar, in points. */
 export const TITLEBAR_HEIGHT = { min: 28, max: 96 } as const;
@@ -13,6 +14,8 @@ export interface AppConfig {
   /** The app id an update's manifest names (key `app`); `tansy build` needs it. */
   readonly appId?: string;
   readonly entry?: string;
+  /** The packaged app's name (key `name`); `tansy package` falls back to the title. */
+  readonly name?: string;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -27,6 +30,8 @@ export interface DevSettings {
   readonly entry: string;
   /** The app id; see {@link AppConfig.appId}. */
   readonly appId?: string;
+  /** See {@link AppConfig.name}. */
+  readonly name?: string;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -81,6 +86,9 @@ export function parseConfig(value: unknown): AppConfig {
       case "entry":
         config = { ...config, entry: nonEmpty(text(member, name), name) };
         break;
+      case "name":
+        config = { ...config, name: appName(member, name) };
+        break;
       case "title":
         config = { ...config, title: text(member, name) };
         break;
@@ -93,7 +101,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, title, width, height, titlebar)`,
         );
     }
   }
@@ -155,6 +163,15 @@ function text(value: unknown, name: string): string {
 function appId(value: unknown, name: string): string {
   if (typeof value !== "string" || !isAppId(value))
     throw new ConfigError(`${name} must be ${APP_ID_RULE}`);
+  return value;
+}
+
+function appName(value: unknown, name: string): string {
+  if (typeof value !== "string")
+    throw new ConfigError(`${name} must be a string: ${APP_NAME_RULE}`);
+  const problem = appNameProblem(value);
+  if (problem !== null)
+    throw new ConfigError(`${name} ${problem}; it must be ${APP_NAME_RULE}`);
   return value;
 }
 

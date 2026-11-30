@@ -1,8 +1,9 @@
 import { statSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import {
   type BuildFlags,
   type Command,
+  type PackageFlags,
   parseCommand,
   UsageError,
 } from "./arguments.js";
@@ -12,10 +13,13 @@ import {
   type DevSettings,
   findApp,
   readConfig,
+  readManifest,
   resolveSettings,
 } from "./config.js";
 import { dev } from "./dev.js";
 import { formatError } from "./error-text.js";
+import { PackageError } from "./macos-bundle.js";
+import { DEFAULT_PACKAGE_OUT, packageApp, runProgram } from "./package.js";
 import { RunnerError, resolveRunner, runCargo } from "./runner.js";
 import { findTansy } from "./tansy-package.js";
 import { printable, styleFor, usesColor } from "./terminal.js";
@@ -47,6 +51,7 @@ export async function main(
     if (
       error instanceof CacheError ||
       error instanceof ConfigError ||
+      error instanceof PackageError ||
       error instanceof RunnerError ||
       error instanceof UpdateError
     ) {
@@ -66,17 +71,11 @@ async function run(command: Command, packageRoot: string): Promise<number> {
     case "dev": {
       const settings = appSettings(cwd, command.flags);
       const tansy = await findTansy(settings);
-      const runner = await resolveRunner({
-        flag: command.flags.runner,
-        environment: process.env.TANSY_RUNNER,
-        cwd,
-        platform: `${process.platform}-${process.arch}`,
-        packageRoot,
-        runCargo,
-        report: (text) => console.log(text),
-      });
+      const runner = await findRunner(cwd, command.flags.runner, packageRoot);
       return await dev(settings, runner, tansy);
     }
+    case "package":
+      return await packageCommand(cwd, command.flags, packageRoot);
     case "build":
       return await build(cwd, command.flags);
     case "keygen": {
@@ -128,6 +127,55 @@ async function build(cwd: string, flags: BuildFlags): Promise<number> {
     `Built update ${manifest.sequence} of ${manifest.app} in ${shown(cwd, result.out)}: a bundle of ${manifest.bundle.bytes} bytes and ${manifest.files.length} asset${manifest.files.length === 1 ? "" : "s"}. Source map: ${shown(cwd, result.map)}.`,
   );
   return 0;
+}
+
+async function packageCommand(
+  cwd: string,
+  flags: PackageFlags,
+  packageRoot: string,
+): Promise<number> {
+  const settings = appSettings(cwd, {});
+  const { version } = readManifest(join(settings.app, "package.json"));
+  const result = await packageApp({
+    settings,
+    version,
+    ...(flags.build === undefined ? {} : { build: flags.build }),
+    out:
+      flags.out === undefined
+        ? resolve(settings.app, DEFAULT_PACKAGE_OUT)
+        : resolve(cwd, flags.out),
+    outName:
+      flags.out === undefined ? DEFAULT_PACKAGE_OUT : `--out ${flags.out}`,
+    platform: process.platform,
+    runner: () => findRunner(cwd, flags.runner, packageRoot),
+    run: runProgram,
+  });
+  const style = styleFor(
+    usesColor(process.stderr, process.stdout, process.env),
+  );
+  const problems = result.type === "packaged" ? result.warnings : result.errors;
+  for (const problem of problems) console.error(formatError(problem, style));
+  if (result.type === "failed") return 1;
+  console.log(
+    `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.`,
+  );
+  return 0;
+}
+
+function findRunner(
+  cwd: string,
+  flag: string | undefined,
+  packageRoot: string,
+): Promise<string> {
+  return resolveRunner({
+    flag,
+    environment: process.env.TANSY_RUNNER,
+    cwd,
+    platform: `${process.platform}-${process.arch}`,
+    packageRoot,
+    runCargo,
+    report: (text) => console.log(text),
+  });
 }
 
 /** `path` as the user would type it from `cwd`, safe to print. */
