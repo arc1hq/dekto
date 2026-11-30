@@ -9,12 +9,6 @@ use crate::app::AppId;
 use crate::manifest::{Manifest, ManifestError};
 use crate::{MAX_MANIFEST_BYTES, codec};
 
-/// Length of the base64 text of a 64-byte signature.
-const SIGNATURE_TEXT_BYTES: usize = 88;
-
-/// Largest accepted `manifest.sig`: the signature text and one trailing newline.
-pub(crate) const MAX_SIGNATURE_FILE_BYTES: u64 = SIGNATURE_TEXT_BYTES as u64 + 1;
-
 /// Why a public key is not usable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum KeyError {
@@ -198,3 +192,6 @@ mod tests;
 
 #[cfg(test)]
 mod modules_tests;
+
+#[cfg(test)]
+mod vector_tests;

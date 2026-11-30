@@ -113,13 +113,17 @@ Rules:
   launch.
 - **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
   other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
-  base64 with padding, canonical, as the runner's `--update-key` takes it. `source` is
+  base64 with padding, canonical, as the runner's `--update-key` takes it, and like the
+  runner the CLI refuses a key that is not a curve point or has small order (a weak key,
+  under which signatures verify for many messages). `source` is
   optional, and is where the app installs newer packages from: an absolute directory, or an
   `https://` URL by the rules of `--update-source` in [ota.md](ota.md#running-with-updates)
   (no user, query or fragment; a host name, IPv4 or bracketed IPv6 address; a port from 1
   to 65535; RFC 3986 path characters only). A relative directory is refused, because a
   packaged app's working directory is wherever it was started from (`/` from Finder).
   These are config errors for every command; only `tansy package` uses the key.
+  `fixtures/updates/ed25519.json` and `fixtures/updates/sources.json` hold keys and
+  sources with the runner's verdict on each, and both suites check theirs against them.
 - **Signing:** `"tansy".signing` is `{ "identity": <identity> }`, with no other member.
   `identity` is a non-empty string without NUL: a Developer ID Application identity's full
   name or its SHA-1, as for `--sign`. `"-"` is refused, because ad hoc is what an app without
@@ -405,8 +409,9 @@ Before it writes anything, the command checks the package as the runner will whe
 starts, and refuses it by name: the directory holds only `manifest.json`, `manifest.sig`,
 `bundle.js` and `assets/`; `manifest.sig` is there (the package `tansy build` wrote has
 none) and is one base64 line of 88 characters with at most one newline; the signature
-verifies the exact manifest bytes with `"tansy".updates.key` (Node's Ed25519), before the
-manifest is read; the manifest is exactly in the form `tansy build` writes (the check
+verifies the exact manifest bytes with `"tansy".updates.key` (Node's Ed25519, plus the
+checks the runner's `verify_strict` makes and Node does not: neither the key nor the
+signature's `R` may have small order), before the manifest is read; the manifest is exactly in the form `tansy build` writes (the check
 `tansy publish` makes); its `app` is `"tansy".app`; it lists exactly the files under
 `assets/`, and every listed file has the size and sha256 it states; and its `protocol` and
 `hostInterface` are those the runner states. launch.json then gets `updates` with the key

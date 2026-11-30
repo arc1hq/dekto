@@ -74,6 +74,10 @@ pub const MODULES_MANIFEST_FORMAT: u64 = 2;
 /// Largest `manifest.json` accepted, checked while reading even when metadata is stale.
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
+/// Largest `manifest.sig` accepted, checked while reading: the 88 characters of a 64-byte
+/// signature in padded standard base64 and one trailing newline.
+pub const MAX_SIGNATURE_FILE_BYTES: u64 = 88 + 1;
+
 /// Most entries the manifest's `files` array may list (the bundle is not counted).
 ///
 /// [`MAX_MANIFEST_BYTES`] leaves room for this many entries of ordinary path length, so the

@@ -245,56 +245,61 @@ describe("parseConfig", () => {
     );
   });
 
-  // The cases of HttpsSource::new's tests in crates/tansy-updates/src/https/tests.rs.
-  test.each<[string, string]>([
-    ["https://user@example.com/", "must not name a user"],
-    ["https://user:pass@example.com/", "must not name a user"],
-    ["https://example.com/?a=1", "must not have a query"],
-    ["https://example.com?x", "must not have a query"],
-    ["https://example.com/#top", "must not have a fragment"],
-    ["https://example.com/u/?a#b", "must not have a fragment"],
-    ["https://exa_mple.com/", "must name a host"],
-    ["https://exa%6dple.com/", "must name a host"],
-    ["https://[::1]:x/", "must have a port from 1 to 65535"],
-    ['https://example.com/a"b/', "has a path character that is not allowed"],
-    ["https://", "must name a host"],
-    ["https:///path", "must name a host"],
-    ["https://exa mple.com/", "must name a host"],
-    ["https://exämple.com/", "must name a host"],
-    ["https://[::1/", "must name a host"],
-    ["https://[]/", "must name a host"],
-    ["https://[::1]x/", "must name a host"],
-    ["https://[fe80::1%25en0]/", "must name a host"],
-    ["https://example.com:/", "must have a port from 1 to 65535"],
-    ["https://example.com:0/", "must have a port from 1 to 65535"],
-    ["https://example.com:65536/", "must have a port from 1 to 65535"],
-    ["https://example.com:+443/", "must have a port from 1 to 65535"],
-    ["https://example.com:44a/", "must have a port from 1 to 65535"],
-    ["https://example.com/a b", "has a path character that is not allowed"],
-    ["https://example.com/a%2", "has a path character that is not allowed"],
-    ["https://example.com/a%zz", "has a path character that is not allowed"],
-    ["https://example.com/ä", "has a path character that is not allowed"],
-    ["https://example.com/a\\b", "has a path character that is not allowed"],
-  ])("the source %s is refused as the runner refuses it", (source, problem) => {
-    expect(() => parseConfig({ updates: { key: KEY, source } })).toThrow(
-      new ConfigError(
-        `package.json "tansy".updates.source ${problem}; it must be ${UPDATE_SOURCE_RULE}`,
-      ),
+  // fixtures/updates/sources.json: each source with the runner's verdict on it, by the
+  // LaunchError it refuses one with (crates/tansy-runner/src/packaged/source_tests.rs
+  // holds the runner to it), so the CLI's copy of the rules cannot drift.
+  const SOURCES: {
+    readonly accepted: readonly string[];
+    readonly refused: readonly { source: string; runner: string }[];
+  } = JSON.parse(
+    readFileSync(
+      new URL("../../../fixtures/updates/sources.json", import.meta.url),
+      "utf8",
+    ),
+  );
+
+  /** The CLI's words for each of the runner's refusals. */
+  const SOURCE_PROBLEMS: Readonly<Record<string, string>> = {
+    EmptySource: "is empty",
+    RelativeSource:
+      "is a relative directory; a packaged app's working directory is wherever it was started from",
+    SourceScheme:
+      "is a URL that is not https://; no other URL scheme is supported",
+    "SourceUrl(Userinfo)": "must not name a user",
+    "SourceUrl(Query)": "must not have a query",
+    "SourceUrl(Fragment)": "must not have a fragment",
+    "SourceUrl(Host)": "must name a host",
+    "SourceUrl(Port)": "must have a port from 1 to 65535",
+    "SourceUrl(Path)": "has a path character that is not allowed",
+  };
+
+  test("the source fixture refuses a source for every reason the runner has", () => {
+    expect(new Set(SOURCES.refused.map(({ runner }) => runner))).toEqual(
+      new Set(Object.keys(SOURCE_PROBLEMS)),
     );
   });
 
-  test.each([
-    "https://example.com",
-    "https://example.com:1/",
-    "https://example.com:65535/a/b/",
-    "https://127.0.0.1/updates",
-    "https://[2001:db8::1]:443/",
-    "https://example.com/a-b_c.d~e!$&'()*+,;=:@%2F",
-  ])("the source %s is accepted as the runner accepts it", (source) => {
-    expect(parseConfig({ updates: { key: KEY, source } })).toEqual({
-      updates: { key: KEY, source },
-    });
-  });
+  test.each(
+    SOURCES.refused.map(({ source, runner }) => [source, runner] as const),
+  )(
+    "the source %j is refused as the runner refuses it: %s",
+    (source, runner) => {
+      expect(() => parseConfig({ updates: { key: KEY, source } })).toThrow(
+        new ConfigError(
+          `package.json "tansy".updates.source ${SOURCE_PROBLEMS[runner]}; it must be ${UPDATE_SOURCE_RULE}`,
+        ),
+      );
+    },
+  );
+
+  test.each(SOURCES.accepted)(
+    "the source %j is accepted as the runner accepts it",
+    (source) => {
+      expect(parseConfig({ updates: { key: KEY, source } })).toEqual({
+        updates: { key: KEY, source },
+      });
+    },
+  );
 
   test("the titlebar range is the runner's", () => {
     const source = readFileSync(

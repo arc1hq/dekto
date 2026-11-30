@@ -20,6 +20,7 @@ import {
   checkHeadingStageIds,
   checkLineCitations,
   checkLinks,
+  checkModuleDependencies,
   checkProtocolVersion,
   checkStageIdsResolve,
   checkTestCrateRoots,
@@ -52,6 +53,7 @@ const GOOD = {
     "crates/tansy-core     core",
     "crates/tansy-gpui     the only crate that names gpui",
     "crates/tansy-js       the only crate that names rquickjs",
+    "crates/tansy-module   no engine, GPUI or tansy-core dependency",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
@@ -74,6 +76,8 @@ const GOOD = {
   "crates/tansy-js/Cargo.toml":
     '[package]\nname = "tansy-js"\n\n[dependencies]\nrquickjs.workspace = true\n',
   "crates/tansy-js/src/lib.rs": "use rquickjs::Runtime;\n",
+  "crates/tansy-module/Cargo.toml":
+    '[package]\nname = "tansy-module"\n\n[dependencies]\nthiserror.workspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
     "# Tansy protocol version 3",
@@ -143,6 +147,7 @@ describe("the good tree", () => {
       "AGENTS.md layout",
       "crate boundaries",
       "GPUI-free list modules",
+      "tansy-module dependencies",
       "file sizes",
       "tansy-gpui test hooks",
       "test crate roots",
@@ -517,6 +522,68 @@ describe("crate boundaries", () => {
       ].join("\n"),
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([]);
+  });
+});
+
+describe("tansy-module dependencies", () => {
+  const manifest = "crates/tansy-module/Cargo.toml";
+  const head = '[package]\nname = "tansy-module"\n\n';
+
+  it("fails on tansy-core, tansy-gpui or tansy-js in any dependency table, however named", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "tansy-core.workspace = true",
+        'core = { package = "tansy-core", version = "0.1" }',
+        "[dev-dependencies]",
+        'tansy-gpui = { path = "../tansy-gpui", features = ["test-support"] }',
+        "[build-dependencies]",
+        'engine = { path = "../tansy-js" }',
+        "[features]",
+        'serde = ["tansy_core/serde"]',
+        "",
+      ].join("\n"),
+    });
+    expect(
+      checkModuleDependencies(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" is a ")),
+      ),
+    ).toEqual([
+      `${manifest}:6: tansy-core`,
+      `${manifest}:7: tansy-core`,
+      `${manifest}:9: tansy-gpui`,
+      `${manifest}:9: tansy-gpui`,
+      `${manifest}:11: tansy-js`,
+      `${manifest}:13: tansy_core`,
+    ]);
+  });
+
+  it("fails on gpui and rquickjs too, and says why", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dev-dependencies]\ngpui_platform.workspace = true\nrquickjs = "0.11"\n`,
+    });
+    expect(checkModuleDependencies(repo).errors).toEqual([
+      `${manifest}:5: gpui_platform is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
+      `${manifest}:6: rquickjs is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
+    ]);
+  });
+
+  it("allows other crates, comments and the crate's own name", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dependencies]\nthiserror.workspace = true # unlike tansy-core\ntansy-modules-extra = "1"\nmy-tansy-js = "1"\n`,
+      "crates/tansy-runner/Cargo.toml":
+        '[dependencies]\ntansy-core = { path = "../tansy-core" }\n',
+    });
+    expect(checkModuleDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails when the manifest is gone", () => {
+    const files = { ...GOOD };
+    delete files[manifest];
+    expect(checkModuleDependencies(repoOf(files)).errors).toEqual([
+      `${manifest}: missing; update MODULE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    ]);
   });
 });
 

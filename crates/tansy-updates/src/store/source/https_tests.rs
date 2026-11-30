@@ -15,9 +15,9 @@ use crate::store::{Launch, StoreError};
 use crate::test_support::{
     BUNDLE, NOTHING_EMBEDDED, OTHER_SEED, TestDirectory, base64, signature_bytes, trust,
 };
-use crate::trust::MAX_SIGNATURE_FILE_BYTES;
 use crate::{
-    ContentError, MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, PackageError, PackageFile, VerifyError,
+    ContentError, MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_SIGNATURE_FILE_BYTES, PackageError,
+    PackageFile, VerifyError,
 };
 
 /// The files a full install of package 7 at `7/` requests, in order.

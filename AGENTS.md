@@ -59,7 +59,7 @@ scripts/              example bundler, benchmark, and the repository checks `pnp
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
-fixtures/updates/     update packages tansy build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them
+fixtures/updates/     update packages tansy build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them; ed25519.json (keys and signatures with the runner's verdict on each) and sources.json (update sources the runner takes or refuses, by LaunchError), against which both suites check the CLI and the runner
 fixtures/packaging/   the launch.json files tansy package writes for fixed configs: without and with updates, and with a minimum window size; both suites check them
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
 packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
@@ -78,7 +78,9 @@ The bar is strict. Work that does not meet it is sent back.
   docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
   `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only
   tansy-updates names an HTTP or TLS crate (the ureq, rustls, webpki and httparse
-  families, and ring in manifests), a 2,000-line file-size ratchet, a ratchet on
+  families, and ring in manifests), that crates/tansy-module/Cargo.toml names no engine,
+  GPUI or tansy-core crate in any dependency table (gpui*, rquickjs*, tansy-core,
+  tansy-gpui, tansy-js), a 2,000-line file-size ratchet, a ratchet on
   tansy-gpui's production test hooks (`#[cfg(test)]` attributes and `test_count!` call
   sites, each under its own ceiling), `#![cfg(test)]` on
   every `tests/*.rs` crate root, and that fixtures state no protocol version except the

@@ -7,7 +7,8 @@ import ts from "typescript";
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
 // invariants 4 and 5) and tansy-gpui's list math names neither, tansy-updates
-// stays the only crate naming an HTTP or TLS crate (AGENTS.md Layout), large files may
+// stays the only crate naming an HTTP or TLS crate and tansy-module depends on no
+// engine, GPUI or tansy-core crate (AGENTS.md Layout), large files may
 // only shrink, tansy-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -871,6 +872,41 @@ export function checkGpuiFreeModules(repo) {
   return result;
 }
 
+// AGENTS.md Layout: tansy-module has no engine, GPUI or tansy-core dependency, so an
+// app's own runner crate builds its native modules against it alone. Its manifest is read
+// whole, as E4 reads manifests: a dev- or build-dependency counts too, since it would still
+// build that crate for tansy-module's tests and let them lean on its types, and nothing in
+// tansy-module needs one. A path, a `package =` rename and a feature forward are caught;
+// gpui and rquickjs are E4's as well, and are named here so this rule stands alone.
+const MODULE_MANIFEST = "crates/tansy-module/Cargo.toml";
+
+const MODULE_FORBIDDEN =
+  /(?<![\w-])(?:tansy[-_](?:core|gpui|js)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?)(?![\w-])/g;
+
+/** crates/tansy-module/Cargo.toml names no engine, GPUI or tansy-core crate outside comments. */
+export function checkModuleDependencies(repo) {
+  const result = {
+    name: "tansy-module dependencies",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  if (!repo.paths.includes(MODULE_MANIFEST)) {
+    result.errors.push(
+      `${MODULE_MANIFEST}: missing; update MODULE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    );
+    return result;
+  }
+  const manifest = stripTomlComments(repo.read(MODULE_MANIFEST));
+  for (const match of manifest.matchAll(MODULE_FORBIDDEN)) {
+    result.errors.push(
+      `${MODULE_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
+    );
+  }
+  result.summary = "1 manifest";
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // E5: file-size ratchet.
 
@@ -1465,6 +1501,7 @@ export const CHECKS = [
   checkAgentsLayout,
   checkCrateBoundaries,
   checkGpuiFreeModules,
+  checkModuleDependencies,
   checkFileSizes,
   checkTestHooks,
   checkTestCrateRoots,

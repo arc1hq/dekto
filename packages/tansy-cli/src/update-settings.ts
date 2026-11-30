@@ -1,9 +1,11 @@
 // The rules of a packaged app's update settings, `"tansy".updates`, as the runner reads
 // them from launch.json (crates/tansy-runner/src/packaged.rs): the key by
-// `PublicKey::from_base64`, the source by `--update-source`'s parser with a directory
-// that must be absolute. The URL rules mirror `HttpsSource::new` in
-// crates/tansy-updates/src/https.rs, so `tansy package` never writes settings the runner
-// refuses at launch.
+// `PublicKey::from_base64`, which also refuses a key off the curve or of small order, the
+// source by `--update-source`'s parser with a directory that must be absolute. The URL
+// rules mirror `HttpsSource::new` in crates/tansy-updates/src/https.rs, so `tansy package`
+// never writes settings the runner refuses at launch.
+
+import { pointClass } from "./ed25519-point.js";
 
 /** What `"tansy".updates.key` must be, for messages. */
 export const UPDATE_KEY_RULE =
@@ -22,6 +24,22 @@ export function isUpdateKey(text: string): boolean {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(text)) return false;
   const bytes = Buffer.from(text, "base64");
   return bytes.byteLength === 32 && bytes.toString("base64") === text;
+}
+
+/**
+ * Why the runner refuses `text`, which {@link isUpdateKey} accepts, as an Ed25519 public
+ * key (`KeyError::NotAPoint` or `KeyError::Weak`), worded as the runner words it, or `null`
+ * if it takes the key. tansy keygen never prints a key either refuses.
+ */
+export function updateKeyPointProblem(text: string): string | null {
+  switch (pointClass(Buffer.from(text, "base64"))) {
+    case "not a point":
+      return "is not an Ed25519 public key";
+    case "weak":
+      return "is a weak Ed25519 key";
+    case "point":
+      return null;
+  }
 }
 
 /** Why `source` cannot be a packaged app's update source, or `null` if it can. */

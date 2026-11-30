@@ -15,8 +15,10 @@ use crate::https::FetchError;
 use crate::manifest::{Entry, Manifest};
 use crate::path::PackagePath;
 use crate::reader::{ContentError, VerifyingReader};
-use crate::trust::{MAX_SIGNATURE_FILE_BYTES, Trust, VerifyError, verify_manifest};
-use crate::{ASSETS_DIR, MANIFEST_FILE, MAX_MANIFEST_BYTES, SIGNATURE_FILE};
+use crate::trust::{Trust, VerifyError, verify_manifest};
+use crate::{
+    ASSETS_DIR, MANIFEST_FILE, MAX_MANIFEST_BYTES, MAX_SIGNATURE_FILE_BYTES, SIGNATURE_FILE,
+};
 
 /// A file of a package, named without echoing untrusted text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

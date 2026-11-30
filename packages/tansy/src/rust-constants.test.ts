@@ -899,3 +899,16 @@ impl Default for Other {
     );
   });
 });
+
+const CLI_UPDATE_KEYS = "packages/tansy-cli/src/update-keys.ts";
+
+// The cap on `manifest.sig` that `tansy package --embed` reads a signature within.
+test(`${CLI_UPDATE_KEYS} MAX_SIGNATURE_BYTES = MAX_SIGNATURE_FILE_BYTES (${UPDATES_LIB})`, () => {
+  expect(
+    typescriptConstant(
+      readRepoFile(CLI_UPDATE_KEYS),
+      "MAX_SIGNATURE_BYTES",
+      CLI_UPDATE_KEYS,
+    ),
+  ).toEqual(readRustConstant(UPDATES_LIB, "MAX_SIGNATURE_FILE_BYTES"));
+});

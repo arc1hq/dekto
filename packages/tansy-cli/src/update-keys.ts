@@ -7,21 +7,31 @@ import {
   verify,
 } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { pointClass } from "./ed25519-point.js";
 import { errorCode, UpdateError } from "./update-manifest.js";
-import { isUpdateKey } from "./update-settings.js";
+import { isUpdateKey, updateKeyPointProblem } from "./update-settings.js";
 
 // Ed25519 keys and signatures with Node's own crypto. The private key lives only in its
-// file and in this process; nothing here prints it.
+// file and in this process; nothing here prints it. Node's verification is cofactorless and
+// lax about small-order points, so the checks the runner's `verify_strict` adds are made
+// here (ed25519-point.ts).
 
 /**
  * The text the runner takes as the update key (`tansy_updates::PublicKey::from_base64`):
  * standard base64 with padding of the 32-byte public key, 44 characters.
  */
 export function publicKeyText(key: KeyObject): string {
-  const { x } = createPublicKey(key).export({ format: "jwk" });
+  return publicKeyBytes(key).toString("base64");
+}
+
+/** The 32 bytes of an Ed25519 key's public point, from a private or a public key. */
+function publicKeyBytes(key: KeyObject): Buffer {
+  const { x } = (key.type === "public" ? key : createPublicKey(key)).export({
+    format: "jwk",
+  });
   if (typeof x !== "string")
     throw new UpdateError("the key is not an Ed25519 key");
-  return Buffer.from(x, "base64url").toString("base64");
+  return Buffer.from(x, "base64url");
 }
 
 /**
@@ -87,13 +97,16 @@ export const MAX_SIGNATURE_BYTES = 89;
 
 /**
  * The public key `text` names, in the form {@link publicKeyText} writes and the runner
- * takes; refused unless it is exactly that form.
+ * takes; refused unless it is exactly that form and a point the runner takes: on the curve
+ * and not of small order.
  */
 export function publicKeyFromText(text: string): KeyObject {
   if (!isUpdateKey(text))
     throw new UpdateError(
       "the update key is not the base64 of 32 bytes that tansy keygen prints",
     );
+  const problem = updateKeyPointProblem(text);
+  if (problem !== null) throw new UpdateError(`the update key ${problem}`);
   const x = Buffer.from(text, "base64").toString("base64url");
   try {
     return createPublicKey({
@@ -108,8 +121,10 @@ export function publicKeyFromText(text: string): KeyObject {
 /**
  * Whether `signature`, the bytes of a `manifest.sig`, is in the one form the runner reads
  * (the 64-byte signature as padded standard base64, 88 characters, and at most one `\n`)
- * and verifies `manifest`'s exact bytes under `key`. Node decodes base64 leniently, so the
- * text must also be what the decoded bytes encode to.
+ * and verifies `manifest`'s exact bytes under `key` as the runner's `verify_strict` does:
+ * neither the key nor R may have small order, which Node does not check (it refuses a
+ * non-canonical S and R itself). Node decodes base64 leniently, so the text must also be
+ * what the decoded bytes encode to.
  */
 export function signatureVerifies(
   manifest: Uint8Array,
@@ -125,5 +140,10 @@ export function signatureVerifies(
     bytes.toString("base64") !== line
   )
     return "malformed";
+  if (
+    pointClass(publicKeyBytes(key)) !== "point" ||
+    pointClass(bytes.subarray(0, 32)) !== "point"
+  )
+    return "does not verify";
   return verify(null, manifest, key, bytes) ? "verifies" : "does not verify";
 }

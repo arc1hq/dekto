@@ -16,6 +16,7 @@ import {
   isUpdateKey,
   UPDATE_KEY_RULE,
   UPDATE_SOURCE_RULE,
+  updateKeyPointProblem,
   updateSourceProblem,
 } from "./update-settings.js";
 
@@ -338,6 +339,11 @@ function updates(value: unknown, name: string): UpdateSettings {
   const { key, source } = value;
   if (typeof key !== "string" || !isUpdateKey(key))
     throw new ConfigError(`${name}.key must be ${UPDATE_KEY_RULE}`);
+  const keyProblem = updateKeyPointProblem(key);
+  if (keyProblem !== null)
+    throw new ConfigError(
+      `${name}.key ${keyProblem}; it must be ${UPDATE_KEY_RULE}`,
+    );
   if (source === undefined) return { key };
   if (typeof source !== "string")
     throw new ConfigError(`${name}.source must be ${UPDATE_SOURCE_RULE}`);

@@ -1,0 +1,97 @@
+{
+  "message": "tansy ed25519 vectors\n",
+  "keys": [
+    {
+      "about": "the test key, a point of large order",
+      "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+      "runner": "point"
+    },
+    {
+      "about": "the identity point (order 1)",
+      "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "runner": "weak"
+    },
+    {
+      "about": "the identity point with the sign bit set, which decodes as x = 0",
+      "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA=",
+      "runner": "weak"
+    },
+    {
+      "about": "the identity point with y = p + 1, a non-canonical encoding",
+      "key": "7v///////////////////////////////////////38=",
+      "runner": "weak"
+    },
+    {
+      "about": "the point y = -1 (order 2)",
+      "key": "7P///////////////////////////////////////38=",
+      "runner": "weak"
+    },
+    {
+      "about": "the point y = 0 (order 4)",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "runner": "weak"
+    },
+    {
+      "about": "the point y = 0 (order 4) with the sign bit set",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA=",
+      "runner": "weak"
+    },
+    {
+      "about": "the point y = p, a non-canonical encoding of y = 0 (order 4)",
+      "key": "7f///////////////////////////////////////38=",
+      "runner": "weak"
+    },
+    {
+      "about": "a point of order 8",
+      "key": "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=",
+      "runner": "weak"
+    },
+    {
+      "about": "a point of order 8 with the sign bit set",
+      "key": "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA/o=",
+      "runner": "weak"
+    },
+    {
+      "about": "y = 2, which is no point's y",
+      "key": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "runner": "not a point"
+    }
+  ],
+  "signatures": [
+    {
+      "about": "the test key's signature",
+      "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+      "signature": "uhP0cDvJqHQZTW0O2z47sHrzIviFhEK7ZUpRX38VqP/MDHPSOdJgpXXG6aKHxGCbZZqWn6EhG9Ovu3eoNM0IAA==",
+      "lax": true,
+      "runner": true
+    },
+    {
+      "about": "the test key's signature with S + L in place of S",
+      "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+      "signature": "uhP0cDvJqHQZTW0O2z47sHrzIviFhEK7ZUpRX38VqP+54GgvVDVz/Utj4UVmvj+wZZqWn6EhG9Ovu3eoNM0IEA==",
+      "lax": false,
+      "runner": false
+    },
+    {
+      "about": "R = the identity point and S = h·a, by the test key's private key",
+      "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+      "signature": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACPUzZtMlXWN/KDF6YnE0KYFKXWmDfhIWa8Y/FZnvG+Bg==",
+      "lax": true,
+      "runner": false
+    },
+    {
+      "about": "R = the identity point and S = 0 under the identity key, for any message",
+      "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "signature": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "lax": true,
+      "runner": false
+    },
+    {
+      "about": "R = the base point and S = 1 under the identity key, for any message",
+      "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "signature": "WGZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "lax": true,
+      "runner": false
+    }
+  ]
+}
