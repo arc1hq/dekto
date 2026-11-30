@@ -377,6 +377,22 @@ const LAUNCH_PINS: readonly Pin[] = [
   rust: { file: RUNNER_PACKAGED, name },
 }));
 
+const CLI_MACOS_BUNDLE = "packages/tansy-cli/src/macos-bundle.ts";
+
+/** The bound on an app's name `tansy package` applies and the runner checks `name` by. */
+const APP_NAME_PINS: readonly Pin[] = [
+  {
+    typescript: `${CLI_MACOS_BUNDLE} MAX_APP_NAME_BYTES`,
+    value: () =>
+      typescriptConstant(
+        readRepoFile(CLI_MACOS_BUNDLE),
+        "MAX_APP_NAME_BYTES",
+        CLI_MACOS_BUNDLE,
+      ),
+    rust: { file: RUNNER_PACKAGED, name: "MAX_APP_NAME_BYTES" },
+  },
+];
+
 function tansyRunner(): { protocol: number; hostInterface: number } {
   return JSON.parse(readRepoFile(PACKAGE_JSON)).tansyRunner;
 }
@@ -430,6 +446,7 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...APP_ID_PINS,
     ...SOURCE_PINS,
     ...LAUNCH_PINS,
+    ...APP_NAME_PINS,
   ])
     test(`${typescript} = ${rust.name} (${rust.file})`, () => {
       expect(value()).toEqual(readRustConstant(rust.file, rust.name));

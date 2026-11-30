@@ -33,7 +33,7 @@ bundled: it embeds the package `--embed` names instead
 | Where                  | Key                                    | Becomes                                                                                   |
 | ---------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
-| package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name (NFD) and `CFBundleName`. Defaults to `title`      |
+| package.json `"tansy"` | `name`                                 | the `.app`, executable (NFD), `CFBundleName` and launch.json `name`. Defaults to `title`  |
 | package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
 | package.json `"tansy"` | `updates`                              | launch.json `updates`; optional, and then `--embed` is required                           |
 | package.json `"tansy"` | `signing`                              | the identity the app is signed with, unless `--sign` is given; optional                   |
@@ -53,8 +53,8 @@ Rules:
   gives an executable named `He` + U+0301 + `llo`. `codesign --verify --strict` refuses an
   app whose executable's name holds a precomposed character such as `é` or a Hangul
   syllable, and verifies the same app with that name decomposed (seen on macOS 26). The
-  `.app` directory, the zip, its marker entry, `CFBundleName` and `CFBundleDisplayName`
-  keep the name as written. Both forms go to disk, so the decomposed name must be at most
+  `.app` directory, the zip, its marker entry, `CFBundleName`, `CFBundleDisplayName` and
+  launch.json `name` keep the name as written. Both forms go to disk, so the decomposed name must be at most
   128 UTF-8 bytes too: `é` is 2 bytes as one code point and 3 decomposed, so 64 of them
   (128 bytes) are refused as 192 bytes decomposed. An app packaged before this rule, whose
   executable is named as written, is replaced as a whole like any app `tansy package`
@@ -122,7 +122,7 @@ Rules:
                                  name decomposed (NFD), see the name rules
     Resources/AppIcon.icns       only with "tansy".icon
     Resources/tansy/
-      launch.json                format 1: format, app, window, updates
+      launch.json                format 1: format, app, name, window, updates
       package/
         bundle.js                the production bundle, or the embedded package's
         assets/...               the files of the app's assets/ directory, or the
@@ -215,7 +215,9 @@ The app is signed ad hoc with `codesign --force --sign - <app>`, then checked wi
 `codesign --verify --strict <app>`. Nothing else runs: the keychain is not read. An ad-hoc
 signed app runs on this Mac. A copy downloaded onto another Mac gets a quarantine
 attribute, and Gatekeeper then blocks it until the user allows it in System Settings. Ad
-hoc means "runs on your Mac", not "ready to hand out".
+hoc means "runs on your Mac", not "ready to hand out". `spctl --assess --type execute`
+rejects every ad-hoc signed app, quarantined or not (seen on macOS 26), so `rejected` for
+an app on the Mac that packaged it is expected and does not stop it from running there.
 
 #### Developer ID
 
@@ -411,7 +413,8 @@ All three must hold:
 
 1. The runner was given no arguments.
 2. Its executable is `<Name>.app/Contents/MacOS/<file>`. `<Name>` must be UTF-8 and not
-   blank. This is the same rule that names the app in the default menu bar.
+   blank. This is the same rule that names the app in the default menu bar when
+   launch.json states no `name`.
 3. `<Name>.app/Contents/Resources/tansy/launch.json` exists. The runner does not follow
    it if it is a symlink: a symlink, a directory or anything else that is not a regular
    file is refused with `launch.json is not a regular file`.
@@ -430,7 +433,8 @@ arguments, the runner prints its usage.
 
 Without `updates`, the runner runs `<Name>.app/Contents/Resources/tansy/package/bundle.js`.
 Its images come from `package/assets/`, as for any bundle. The window takes its title, size
-and titlebar from `launch.json`. Everything else is as a run with no flags: no
+and titlebar from `launch.json`, and the default menu bar's About, Hide and Quit items name
+the app by launch.json `name`. Everything else is as a run with no flags: no
 `--timings`, no `--development`, and no update settings.
 
 With `updates`, the run is the one the `--update-*` flags make
@@ -471,6 +475,7 @@ edit the binary too, which is the threat the store already accepts.
 {
   "format": 1,
   "app": "com.example.notes",
+  "name": "Notes",
   "window": {
     "title": "Notes",
     "width": 1280,
@@ -488,6 +493,7 @@ edit the binary too, which is the threat the store already accepts.
 | ----------------- | ---------------- | -------- | -------------------------------------------------------------------------------- |
 | `format`          | unsigned integer | yes      | `1`                                                                              |
 | `app`             | string           | yes      | the app id rule of `--update-app` (reverse-DNS, lowercase; see [ota.md](ota.md)) |
+| `name`            | string           | no       | the app's name as `CFBundleName` holds it, by the name rule (below)              |
 | `window`          | object           | no       | each member optional; an absent one keeps the runner's default                   |
 | `window.title`    | string           | no       | as `--title`                                                                     |
 | `window.width`    | number           | no       | as `--width`: finite, positive points                                            |
@@ -508,6 +514,25 @@ The file is decoded as strictly as an update source's `latest.json`:
   format 1. That runner refuses a file with `updates` as having an unknown key, so it never
   runs an app that updates as one that does not: a file it cannot read in full fails
   loudly, which is why the format stayed 1.
+- `name` names the app in the default menu bar's About, Hide and Quit items. Without it,
+  the `<Name>` of the `.app` directory in the executable's path does, as the system reports
+  the path. That path can spell the name in another Unicode form than the one written on
+  disk: started with `open`, `Café Counter.app` with `é` as one code point (U+00E9) is
+  reported with the directory decomposed, `e` + U+0301 (seen on macOS 26), while the menu
+  bar's bold title, `CFBundleName`, keeps `é`. The two look alike, but text matching, as
+  automation and accessibility searches do, finds only one of them. `tansy package` writes
+  `name` as `CFBundleName`, so every item matches the title.
+- `name` follows `tansy package`'s name rule: 1 to `MAX_APP_NAME_BYTES` (128) UTF-8 bytes,
+  without `/`, `:`, control characters, U+FFFE or U+FFFF, not starting with `.`, and not
+  starting or ending with whitespace. The rule's bound on the decomposed form is not
+  checked, since that needs Unicode normalisation and the runner only shows the name.
+- `name` is an optional member of format 1, added as `updates` was: a runner from before
+  it refuses a file with `name` as having an unknown key, so it never runs without it, and
+  the format stayed 1. `tansy package` writes `name` for every app but checks only the
+  runner's protocol, host interface and native modules (`--version --json`), not which
+  launch.json members it reads. An app packaged with a runner built before `name` (an old
+  `--runner`, `TANSY_RUNNER` or own runner crate) therefore packages, and then quits at
+  launch with `[fatal] launch.json: the object has an unknown key; …`.
 - A width or height is checked by the same function as the `--width` and `--height`
   flags, on the number's JSON text. A value too large for the window's 32-bit points
   becomes infinite and is refused.
@@ -518,6 +543,7 @@ The file is decoded as strictly as an update source's `latest.json`:
 | --------------------------- | ------ | ----------------------------------------------------------------- |
 | `LAUNCH_SETTINGS_FORMAT`    | 1      | the only format this runner reads                                 |
 | `MAX_LAUNCH_SETTINGS_BYTES` | 16 KiB | the largest `launch.json`; the runner reads at most one byte more |
+| `MAX_APP_NAME_BYTES`        | 128    | the longest `name`, in UTF-8 bytes, as `tansy package` bounds it  |
 
 ### Errors
 
@@ -528,7 +554,9 @@ text:
 ```text
 [fatal] launch.json: window.width: width must be finite positive points
 [fatal] launch.json: app: the app id needs two or more dot-separated labels, such as com.example.notes
-[fatal] launch.json: the object has an unknown key; format 1 defines format, app, window and updates
+[fatal] launch.json: name holds "/" or ":"
+[fatal] launch.json: name is 132 UTF-8 bytes, more than 128
+[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates
 [fatal] launch.json: window has an unknown key; format 1 defines title, width, height and titlebar
 [fatal] launch.json: updates has an unknown key; format 1 defines key and source
 [fatal] launch.json: updates.key is missing

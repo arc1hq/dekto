@@ -1,6 +1,7 @@
 {
   "format": 1,
   "app": "com.example.notes",
+  "name": "Notes",
   "window": {
     "title": "Notes"
   },

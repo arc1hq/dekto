@@ -14,9 +14,12 @@ const SHARED = readFileSync(
   new URL("../../../fixtures/packaging/launch.json", import.meta.url),
 );
 
+/** The app of the fixed configs; "\u00e9" keeps the name's form fixed (NFC). */
+const NOTES = { app: "com.example.notes", name: "Caf\u00e9 Notes" };
+
 test("the fixed config writes the shared fixture byte for byte", () => {
   expect(
-    launchSettingsBytes("com.example.notes", {
+    launchSettingsBytes(NOTES, {
       title: "Notes ✎",
       width: 1280,
       height: 860.5,
@@ -39,7 +42,7 @@ const KEY = readFileSync(
 test("the fixed config with updates writes the shared fixture byte for byte", () => {
   expect(
     launchSettingsBytes(
-      "com.example.notes",
+      { app: "com.example.notes", name: "Notes" },
       { title: "Notes" },
       { key: KEY, source: "https://updates.example.com/notes" },
     ),
@@ -47,28 +50,33 @@ test("the fixed config with updates writes the shared fixture byte for byte", ()
 });
 
 test("updates hold the key, and the source only when it is set", () => {
-  expect(
-    launchSettingsBytes("com.example.notes", {}, { key: KEY }).toString(),
-  ).toBe(
-    `{\n  "format": 1,\n  "app": "com.example.notes",\n  "updates": {\n    "key": "${KEY}"\n  }\n}\n`,
+  expect(launchSettingsBytes(NOTES, {}, { key: KEY }).toString()).toBe(
+    `{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Caf\u00e9 Notes",\n  "updates": {\n    "key": "${KEY}"\n  }\n}\n`,
   );
 });
 
 test("only the members that are set are written, and no window without one", () => {
-  expect(launchSettingsBytes("com.example.notes", {}).toString()).toBe(
-    '{\n  "format": 1,\n  "app": "com.example.notes"\n}\n',
+  expect(launchSettingsBytes(NOTES, {}).toString()).toBe(
+    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Caf\u00e9 Notes"\n}\n',
   );
-  expect(
-    launchSettingsBytes("com.example.notes", { height: 480 }).toString(),
-  ).toBe(
-    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "window": {\n    "height": 480\n  }\n}\n',
+  expect(launchSettingsBytes(NOTES, { height: 480 }).toString()).toBe(
+    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Caf\u00e9 Notes",\n  "window": {\n    "height": 480\n  }\n}\n',
   );
+});
+
+test("the name is written as given, in the Unicode form it is given in", () => {
+  // "\u00e9" is one code point (NFC), "e\u0301" the same letter decomposed (NFD).
+  for (const name of ["Caf\u00e9 Notes", "Cafe\u0301 Notes"]) {
+    const launch: unknown = JSON.parse(
+      launchSettingsBytes({ app: "com.example.notes", name }, {}).toString(),
+    );
+    expect(launch).toEqual({ format: 1, app: "com.example.notes", name });
+  }
 });
 
 /** The settings for a title of `bytes` ASCII bytes, and their size. */
 function sized(bytes: number): number {
-  return launchSettingsBytes("com.example.notes", { title: "x".repeat(bytes) })
-    .byteLength;
+  return launchSettingsBytes(NOTES, { title: "x".repeat(bytes) }).byteLength;
 }
 
 test("a file of the runner's cap is written, and one byte more is refused", () => {
@@ -83,9 +91,7 @@ test("a file of the runner's cap is written, and one byte more is refused", () =
 });
 
 test("a title that is not well-formed Unicode is refused, since the runner refuses its escape", () => {
-  expect(() =>
-    launchSettingsBytes("com.example.notes", { title: "Notes\ud800" }),
-  ).toThrow(
+  expect(() => launchSettingsBytes(NOTES, { title: "Notes\ud800" })).toThrow(
     new PackageError(
       'package.json "tansy".title is not well-formed Unicode, so the runner cannot read it; fix the title',
     ),

@@ -41,6 +41,9 @@ pub const MAX_LAUNCH_SETTINGS_BYTES: u64 = 16 * 1024;
 /// The launch settings' name in a packaged app's `Resources/tansy`.
 const LAUNCH_SETTINGS_FILE: &str = "launch.json";
 
+/// Most UTF-8 bytes `name` may have: the bound `tansy package` puts on an app's name.
+pub const MAX_APP_NAME_BYTES: usize = 128;
+
 /// A packaged app found from its executable: `<X>.app/Contents/Resources/tansy`, which holds
 /// `launch.json` and `package/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +70,8 @@ impl Packaged {
     }
 
     /// The run `launch.json` describes: its window has the settings' title, size and
-    /// titlebar, and everything else is as a run with no flags. Without `updates` the bundle
+    /// titlebar, the app's name in the menu bar is the settings' `name` when they state
+    /// one, and everything else is as a run with no flags. Without `updates` the bundle
     /// is `package/bundle.js` beside it. With `updates`, `package` is the embedded update
     /// package, trusted for the settings' app and key, and the store is
     /// [`store_location`]'s under `home`, the process's `HOME`.
@@ -78,6 +82,7 @@ impl Packaged {
     pub fn arguments(&self, home: Option<&OsStr>) -> Result<Arguments, LaunchError> {
         let LaunchSettings {
             app,
+            name,
             window,
             updates,
         } = LaunchSettings::read(&self.resources.join(LAUNCH_SETTINGS_FILE))?;
@@ -98,6 +103,7 @@ impl Packaged {
         Ok(Arguments {
             bundle,
             window,
+            app_name: name,
             timings: false,
             development: false,
             updates,
@@ -135,6 +141,9 @@ fn store_location(home: Option<&OsStr>, app: &tansy_updates::AppId) -> StoreLoca
 pub struct LaunchSettings {
     /// The app's id, by the rule of `--update-app`.
     pub app: tansy_updates::AppId,
+    /// The app's name as `tansy package` wrote it, its `CFBundleName`, by [`app_name_rule`];
+    /// `None` when the file states none.
+    pub name: Option<String>,
     /// The window: the defaults, with each member `window` states, validated as the
     /// `--title`, `--width`, `--height` and `--titlebar` flags are.
     pub window: tansy_gpui::Options,
@@ -168,7 +177,7 @@ impl LaunchObject {
     /// The keys format 1 defines in this object, for an error message.
     fn keys(self) -> &'static str {
         match self {
-            Self::Root => "format, app, window and updates",
+            Self::Root => "format, app, name, window and updates",
             Self::Window => "title, width, height and titlebar",
             Self::Updates => "key and source",
         }
@@ -194,6 +203,8 @@ pub enum LaunchField {
     Format,
     /// `app`.
     App,
+    /// `name`.
+    Name,
     /// `window`.
     Window,
     /// `window.title`.
@@ -218,6 +229,7 @@ impl fmt::Display for LaunchField {
             Self::Root => "the document",
             Self::Format => "format",
             Self::App => "app",
+            Self::Name => "name",
             Self::Window => "window",
             Self::Title => "window.title",
             Self::Width => "window.width",
@@ -323,6 +335,9 @@ pub enum LaunchError {
     /// `app` breaks the app id rule.
     #[error("{LAUNCH_SETTINGS_FILE}: app: {0}")]
     App(tansy_updates::AppIdError),
+    /// `name` breaks [`app_name_rule`].
+    #[error("{LAUNCH_SETTINGS_FILE}: name {0}")]
+    Name(AppNameError),
     /// A `window` member breaks the rule of its command-line flag.
     #[error("{LAUNCH_SETTINGS_FILE}: {field}: {error}")]
     Window {
@@ -396,11 +411,11 @@ impl LaunchSettings {
             });
         };
         let Keys {
-            values: [format, app, window, updates],
+            values: [format, app, name, window, updates],
             unknown,
         } = json::keys(
             root,
-            ["format", "app", "window", "updates"],
+            ["format", "app", "name", "window", "updates"],
             LaunchObject::Root,
         )?;
         // Format first, so a newer format with new keys reports itself rather than a key.
@@ -428,6 +443,13 @@ impl LaunchSettings {
             LaunchField::App,
         )?;
         let app = tansy_updates::AppId::new(&app).map_err(LaunchError::App)?;
+        let name = name
+            .map(|name| {
+                let name = string(name, LaunchField::Name)?;
+                app_name_rule(&name).map_err(LaunchError::Name)?;
+                Ok(name)
+            })
+            .transpose()?;
         let window = match window {
             None => tansy_gpui::Options::default(),
             Some(window) => decode_window(window)?,
@@ -435,10 +457,76 @@ impl LaunchSettings {
         let updates = updates.map(decode_updates).transpose()?;
         Ok(Self {
             app,
+            name,
             window,
             updates,
         })
     }
+}
+
+/// Why `name` breaks [`app_name_rule`], worded as `tansy package` words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AppNameError {
+    /// The name is empty.
+    #[error("is empty")]
+    Empty,
+    /// The name is longer than [`MAX_APP_NAME_BYTES`].
+    #[error("is {bytes} UTF-8 bytes, more than {MAX_APP_NAME_BYTES}")]
+    TooLong {
+        /// Its length in UTF-8 bytes.
+        bytes: usize,
+    },
+    /// The name holds `/` or `:`.
+    #[error("holds \"/\" or \":\"")]
+    Separator,
+    /// The name holds a control character (Unicode general category Cc).
+    #[error("holds a control character")]
+    Control,
+    /// The name holds U+FFFE or U+FFFF, which XML, and so Info.plist, forbids.
+    #[error("holds U+FFFE or U+FFFF")]
+    Noncharacter,
+    /// The name starts with `.`, which hides a file.
+    #[error("starts with \".\"")]
+    Dot,
+    /// The name starts or ends with whitespace.
+    #[error("starts or ends with a space")]
+    Space,
+}
+
+/// The app name rule `tansy package` applies (`appNameProblem` in the CLI's
+/// `macos-bundle.ts`), less one part: the CLI also bounds the name's length decomposed
+/// (NFD), as its executable is named, which needs Unicode normalisation; the runner only
+/// shows the name, so it does not. Every name the CLI writes is accepted, and every name it
+/// refuses is refused here too, except one refused only for its decomposed length.
+///
+/// # Errors
+/// Returns the first part of the rule `name` breaks, in the CLI's order.
+pub fn app_name_rule(name: &str) -> Result<(), AppNameError> {
+    if name.is_empty() {
+        return Err(AppNameError::Empty);
+    }
+    if name.len() > MAX_APP_NAME_BYTES {
+        return Err(AppNameError::TooLong { bytes: name.len() });
+    }
+    if name.contains(['/', ':']) {
+        return Err(AppNameError::Separator);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(AppNameError::Control);
+    }
+    if name.contains(['\u{fffe}', '\u{ffff}']) {
+        return Err(AppNameError::Noncharacter);
+    }
+    if name.starts_with('.') {
+        return Err(AppNameError::Dot);
+    }
+    // JavaScript's `\s`: Rust's White_Space and U+FEFF, less U+0085, a control character
+    // refused above.
+    let space = |character: char| character.is_whitespace() || character == '\u{feff}';
+    if name.starts_with(space) || name.ends_with(space) {
+        return Err(AppNameError::Space);
+    }
+    Ok(())
 }
 
 fn decode_updates(updates: Json) -> Result<LaunchUpdates, LaunchError> {

@@ -406,7 +406,10 @@ window shows the first release while the runner checks the source and installs p
 it then says package 2 is pending and enables the button. With a local source the check
 usually ends before the first frame, so "checking…" is rarely seen. Pressing the button shows
 the next release in the same window as a trial, which is kept 10 s after it first draws. A
-later launch runs package 2 and finds nothing newer.
+later launch runs package 2 and finds nothing newer. The runner checks the source once per
+launch, never while the app runs, so a release published while the window is open is found
+by the next launch that checks (one that is not a trial); until then "Apply update now"
+applies the pending package this launch already installed.
 `node examples/updates/demo.mjs publish src/next.tsx` publishes another release, which looks
 like package 2; `node examples/updates/demo.mjs publish src/broken.tsx` publishes one that
 throws at startup, so applying it rejects the trial and the window falls back to package 2

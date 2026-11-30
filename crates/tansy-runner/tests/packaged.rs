@@ -88,8 +88,12 @@ fn launch_settings_that_do_not_decode_are_fatal_and_name_the_field() {
             "[fatal] launch.json: app: the app id needs two or more dot-separated labels, such as com.example.notes\n",
         ),
         (
+            r#"{"format":1,"app":"com.example.notes","name":".Notes"}"#,
+            "[fatal] launch.json: name starts with \".\"\n",
+        ),
+        (
             r#"{"format":1,"app":"com.example.notes","icon":"x"}"#,
-            "[fatal] launch.json: the object has an unknown key; format 1 defines format, app, window and updates\n",
+            "[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates\n",
         ),
         (
             r#"{"format":1,"app":"com.example.notes","updates":{}}"#,

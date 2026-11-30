@@ -44,8 +44,13 @@ pub struct Arguments {
     /// Classic-script bundle path; with [`Arguments::updates`], the embedded update
     /// package's directory.
     pub bundle: PathBuf,
-    /// Native window configuration.
+    /// Native window configuration. Its `app_name` is not read: the run names the app as
+    /// [`Arguments::app_name`] says.
     pub window: tansy_gpui::Options,
+    /// The app's name in the default menu bar, as a packaged app's `launch.json` states it;
+    /// `None`, as on the command line, names it from the executable's `<Name>.app`
+    /// directory, else the window title, else `Tansy`.
+    pub app_name: Option<String>,
     /// Enable commit latency measurement.
     pub timings: bool,
     /// Use the larger development heap for React debug bundles.
@@ -207,6 +212,7 @@ impl Arguments {
         Ok(Self {
             bundle: bundle.into(),
             window: flags.window,
+            app_name: None,
             timings: flags.timings,
             development: flags.development,
             updates,

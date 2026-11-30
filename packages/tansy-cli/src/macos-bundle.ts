@@ -1,13 +1,17 @@
-// What a macOS `.app` asks of the names and numbers it is made from. These rules exist
-// only in the CLI: the runner reads its name back from its own path, and macOS reads the
-// versions from Info.plist.
+// What a macOS `.app` asks of the names and numbers it is made from. The runner checks the
+// name again when it reads it from launch.json (`app_name_rule` in
+// crates/tansy-runner/src/packaged.rs, all of the rule but the decomposed length), and
+// macOS reads the versions from Info.plist.
 
 /** `tansy package` cannot make the app; the message says why and what to do. */
 export class PackageError extends Error {
   override readonly name = "PackageError";
 }
 
-/** The most UTF-8 bytes an app's name may have. */
+/**
+ * The most UTF-8 bytes an app's name may have. Equals the runner's `MAX_APP_NAME_BYTES`
+ * (pinned by packages/tansy/src/rust-constants.test.ts).
+ */
 export const MAX_APP_NAME_BYTES = 128;
 
 /** What an app's name may be, for messages. */

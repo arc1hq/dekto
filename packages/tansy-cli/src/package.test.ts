@@ -96,7 +96,7 @@ test("makes <Name>.app in dist, signs it ad hoc and verifies it, and leaves noth
   expect(
     readFileSync(join(contents, "Resources/tansy/launch.json"), "utf8"),
   ).toBe(
-    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "window": {\n    "title": "Notes",\n    "width": 640,\n    "titlebar": "transparent:40"\n  }\n}\n',
+    '{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Notes",\n  "window": {\n    "title": "Notes",\n    "width": 640,\n    "titlebar": "transparent:40"\n  }\n}\n',
   );
   const tansy = join(contents, "Resources/tansy/package");
   const bundle = readFileSync(join(tansy, "bundle.js"), "utf8");
@@ -128,10 +128,13 @@ test("the name is tansy.name, else the title; --build is CFBundleVersion", async
     "<key>CFBundleShortVersionString</key>\n\t<string>1.2.0</string>",
   );
   expect(plist).toContain("<key>CFBundleVersion</key>\n\t<string>42</string>");
-  // The window title is still the title.
-  expect(
-    readFileSync(join(contents, "Resources/tansy/launch.json"), "utf8"),
-  ).toContain('"title": "Notes"');
+  // The window title is still the title, and launch.json names the app as Info.plist does.
+  const launch = readFileSync(
+    join(contents, "Resources/tansy/launch.json"),
+    "utf8",
+  );
+  expect(launch).toContain('"title": "Notes"');
+  expect(launch).toContain('"name": "Field Notes"');
 });
 
 test("launch.json holds only the window members the config sets", async () => {
@@ -141,7 +144,7 @@ test("launch.json holds only the window members the config sets", async () => {
     readFileSync(
       join(paths.root, "dist/N.app/Contents/Resources/tansy/launch.json"),
     ),
-  ).toEqual(launchSettingsBytes("com.example.notes", {}));
+  ).toEqual(launchSettingsBytes({ app: "com.example.notes", name: "N" }, {}));
 });
 
 test.each<[string, Options, Error]>([
@@ -198,7 +201,7 @@ test.each<[string, Options, Error]>([
     "a title too long for launch.json",
     { tansy: { ...CONFIG, name: "Notes", title: "x".repeat(16 * 1024) } },
     new PackageError(
-      `launch.json would be ${16 * 1024 + 135} bytes, more than the runner reads (16384); shorten package.json "tansy".title`,
+      `launch.json would be ${16 * 1024 + 154} bytes, more than the runner reads (16384); shorten package.json "tansy".title`,
     ),
   ],
 ])("%s is refused before any work", async (_, options, error) => {
@@ -370,6 +373,12 @@ test("an app named with a precomposed character has its executable named decompo
   expect(plist).toContain(
     `<key>CFBundleName</key>\n\t<string>${name}</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>${name}</string>\n\t<key>CFBundleExecutable</key>\n\t<string>${decomposed}</string>\n`,
   );
+  // The runner's menu names the app from launch.json's name, as CFBundleName has it: the
+  // path it is started from may spell the name decomposed.
+  const launch: unknown = JSON.parse(
+    readFileSync(join(target, "Contents/Resources/tansy/launch.json"), "utf8"),
+  );
+  expect(launch).toMatchObject({ app: CONFIG.app, name });
   expect(calls[0]?.[1][3]).toMatch(new RegExp(`/${name}\\.app$`));
 });
 
@@ -816,7 +825,7 @@ test("with updates, --embed puts the signed package in byte for byte, builds not
     );
   expect(
     readFileSync(join(target, "Contents/Resources/tansy/launch.json")),
-  ).toEqual(launchSettingsBytes("dev.tansy.test", {}, UPDATING.updates));
+  ).toEqual(launchSettingsBytes(UPDATING, {}, UPDATING.updates));
   expect(calls.map(([program]) => program)).toEqual(["codesign", "codesign"]);
   expect(asked).toEqual([[paths.runner, ["--version", "--json"]]]);
 });
@@ -832,7 +841,7 @@ test("a source is optional, and launch.json then has the key only", async () => 
     readFileSync(
       join(paths.root, "dist/Notes.app/Contents/Resources/tansy/launch.json"),
     ),
-  ).toEqual(launchSettingsBytes("dev.tansy.test", {}, updates));
+  ).toEqual(launchSettingsBytes(UPDATING, {}, updates));
 });
 
 /** The public key of a key pair made now, which signed nothing. */

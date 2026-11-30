@@ -15,6 +15,12 @@ export const MAX_LAUNCH_SETTINGS_BYTES = 16 * 1024;
 /** The launch settings' file name in `Resources/tansy`. */
 export const LAUNCH_SETTINGS_FILE = "launch.json";
 
+/** The app `launch.json` is for: its id and its name as `CFBundleName` holds it. */
+export interface LaunchApp {
+  readonly app: string;
+  readonly name: string;
+}
+
 /** The window members of `launch.json`; an absent one keeps the runner's default. */
 export interface LaunchWindow {
   readonly title?: string;
@@ -24,16 +30,19 @@ export interface LaunchWindow {
 }
 
 /**
- * The bytes of a format 1 `launch.json` for the app `app`: `format`, `app`, when any
+ * The bytes of a format 1 `launch.json` for `launch`: `format`, `app`, `name`, when any
  * member is set `window` with the set members only, and with `updates` its `key` and, if
- * set, its `source`, as two-space indented JSON with a final newline. The values must
- * already obey the config rules (`app` the app id rule, the window members those of
- * `--width` and the others, `updates` those of the runner's update key and source).
+ * set, its `source`, as two-space indented JSON with a final newline. `name` is written
+ * as given, the same string as `CFBundleName`: the runner names the app in its menu bar
+ * from it, because the path it is started from can spell the name in another Unicode
+ * form. The values must already obey the config rules (`app` the app id rule, `name` the
+ * app name rule, the window members those of `--width` and the others, `updates` those of
+ * the runner's update key and source).
  * Refuses a title that is not well-formed Unicode, whose escapes the runner's JSON decoder
  * refuses, and a file over {@link MAX_LAUNCH_SETTINGS_BYTES}.
  */
 export function launchSettingsBytes(
-  app: string,
+  launch: LaunchApp,
   window: LaunchWindow,
   updates?: UpdateSettings,
 ): Buffer {
@@ -50,7 +59,8 @@ export function launchSettingsBytes(
   };
   const settings = {
     format: LAUNCH_SETTINGS_FORMAT,
-    app,
+    app: launch.app,
+    name: launch.name,
     ...(Object.keys(members).length === 0 ? {} : { window: members }),
     ...(updates === undefined
       ? {}

@@ -1,6 +1,7 @@
 {
   "format": 1,
   "app": "com.example.notes",
+  "name": "Café Notes",
   "window": {
     "title": "Notes ✎",
     "width": 1280,

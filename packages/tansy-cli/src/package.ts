@@ -241,7 +241,7 @@ export async function packageApp(
   const { settings, run, rename = renameSync } = request;
   const bundle = bundleSettings(request);
   const embedding = embedSettings(request);
-  const launch = launchSettingsBytes(bundle.app, settings, embedding?.updates);
+  const launch = launchSettingsBytes(bundle, settings, embedding?.updates);
   if (request.platform !== "darwin")
     throw new PackageError(
       `tansy package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not ${request.platform}`,

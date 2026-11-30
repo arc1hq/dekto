@@ -18,10 +18,15 @@ validation are `tansy_core::menu_bar` (`MenuShortcut`), the JS API
 - Window menu: Minimize, Zoom, Close Window. AppKit makes the menu named exactly
   "Window" the window list.
 
-_Name_ is `Options::app_name`. The runner (`tansy_runner::app_name`) takes `<Name>`
-from an executable at `<Name>.app/Contents/MacOS/<file>`, else the window title, else
-"Tansy". The bold first title in the bar is AppKit's (the bundle or process name), not
-this name.
+_Name_ is `Options::app_name`. The runner sets it from a packaged app's launch.json
+`name`, which `tansy package` writes as `CFBundleName` (see
+[packaging.md](../../packaging.md#launchjson-format-1)); without one, from `<Name>` of an
+executable at `<Name>.app/Contents/MacOS/<file>`, as the path spells it, else the window
+title, else "Tansy". The bold first title in the bar is AppKit's (the bundle or process
+name), not this name. The path is not used when launch.json states a name because
+`open` can report it in another Unicode form: "Café Counter.app" with "é" as one code
+point is reported decomposed (seen on macOS 26), which made the items differ from the
+title in text matching.
 
 ## Label-only shortcuts
 

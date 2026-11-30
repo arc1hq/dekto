@@ -13,14 +13,19 @@ const TEST_KEY: &str = include_str!(concat!(
 /// `<directory>/Notes.app/Contents/MacOS/Notes`, the executable of a bundle whose
 /// `Resources/tansy` has `launch` as `launch.json` if given; the executable is not written.
 pub(crate) fn app(directory: &Path, launch: Option<&str>) -> PathBuf {
-    let contents = directory.join("Notes.app/Contents");
+    app_named(directory, "Notes", launch)
+}
+
+/// [`app`] with `<name>.app` and `MacOS/<name>`, each spelled exactly as `name` is.
+fn app_named(directory: &Path, name: &str, launch: Option<&str>) -> PathBuf {
+    let contents = directory.join(format!("{name}.app")).join("Contents");
     std::fs::create_dir_all(contents.join("MacOS")).unwrap();
     let resources = contents.join("Resources/tansy");
     std::fs::create_dir_all(resources.join("package")).unwrap();
     if let Some(launch) = launch {
         std::fs::write(resources.join("launch.json"), launch).unwrap();
     }
-    contents.join("MacOS/Notes")
+    contents.join("MacOS").join(name)
 }
 
 fn decode(text: &str) -> Result<LaunchSettings, LaunchError> {
@@ -56,6 +61,7 @@ const CLI_LAUNCH: &[u8] = include_bytes!(concat!(
 fn the_launch_settings_tansy_package_writes_decode_to_its_config() {
     let settings = LaunchSettings::decode(CLI_LAUNCH).unwrap();
     assert_eq!(settings.app.as_str(), "com.example.notes");
+    assert_eq!(settings.name.as_deref(), Some("Caf\u{e9} Notes"));
     assert_eq!(settings.window.title, "Notes \u{270e}");
     assert_eq!(settings.window.width.to_bits(), 1280.0_f32.to_bits());
     assert_eq!(settings.window.height.to_bits(), 860.5_f32.to_bits());
@@ -155,6 +161,10 @@ fn a_missing_unknown_or_duplicate_key_is_refused_by_name() {
             "DuplicateKey { object: Root }",
         ),
         (
+            r#"{"format":1,"app":"com.example.notes","name":"Notes","name":"Notes"}"#,
+            "DuplicateKey { object: Root }",
+        ),
+        (
             r#"{"format":1,"app":"com.example.notes","window":{"title":"a","title":"a"}}"#,
             "DuplicateKey { object: Window }",
         ),
@@ -206,6 +216,14 @@ fn a_value_of_the_wrong_type_is_refused_by_name() {
         ),
         (r#"{"format":1,"app":1}"#, wrong("App", "String")),
         (r#"{"format":1,"app":["a.b"]}"#, wrong("App", "String")),
+        (
+            r#"{"format":1,"app":"a.b","name":1}"#,
+            wrong("Name", "String"),
+        ),
+        (
+            r#"{"format":1,"app":"a.b","name":null}"#,
+            wrong("Name", "String"),
+        ),
         (
             r#"{"format":1,"app":"a.b","window":[]}"#,
             wrong("Window", "Object"),
@@ -266,7 +284,15 @@ fn the_messages_name_the_field_and_never_echo_the_file() {
     for (text, message) in [
         (
             r#"{"format":1,"app":"com.example.notes","secret":1}"#,
-            "launch.json: the object has an unknown key; format 1 defines format, app, window and updates",
+            "launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates",
+        ),
+        (
+            r#"{"format":1,"app":"a.b","name":"secret/"}"#,
+            r#"launch.json: name holds "/" or ":""#,
+        ),
+        (
+            r#"{"format":1,"app":"a.b","name":"secret secret secret secret secret secret secret secret secret secret secret secret secret secret secret secret secret secret secret"}"#,
+            "launch.json: name is 132 UTF-8 bytes, more than 128",
         ),
         (
             r#"{"format":1,"app":"com.example.notes","updates":{"key":"secret"}}"#,
@@ -502,6 +528,134 @@ fn an_executable_inside_a_bundle_with_launch_settings_and_no_arguments_is_packag
     assert_eq!(Packaged::find(&[], None), None);
 }
 
+// Escapes keep each name's Unicode form fixed: "\u{e9}" is "é" as one code point (NFC),
+// "e\u{301}" the same letter decomposed (NFD).
+
+/// Seen on macOS 26 (desk-10): an app packaged as "Café Counter" has a precomposed `.app`
+/// directory on disk, but started with `open` its executable's path names the directory
+/// decomposed, and a menu named from the path did not match its NFC menu bar title.
+#[test]
+fn a_packaged_app_s_menu_name_is_the_name_it_states_whatever_form_its_path_takes() {
+    let directory = ImageTestDirectory::new().unwrap();
+    let written = "Caf\u{e9} Counter";
+    let reported = "Cafe\u{301} Counter";
+    // The directory is spelled as the path reports it, so the test needs no file system
+    // that treats the two forms as one name.
+    let executable = app_named(
+        &directory.0,
+        reported,
+        Some(&format!(
+            r#"{{"format":1,"app":"com.example.counter","name":"{written}","window":{{"title":"Counter"}}}}"#
+        )),
+    );
+    let arguments = Packaged::find(&[], Some(&executable))
+        .unwrap()
+        .arguments(None)
+        .unwrap();
+    assert_eq!(arguments.app_name.as_deref(), Some(written));
+    assert_eq!(crate::menu_name(&arguments, Some(&executable)), written);
+    // A file that states no name keeps the rule from before: the directory's name as the
+    // path spells it.
+    let other = ImageTestDirectory::new().unwrap();
+    let executable = app_named(
+        &other.0,
+        reported,
+        Some(r#"{"format":1,"app":"com.example.counter","window":{"title":"Counter"}}"#),
+    );
+    let arguments = Packaged::find(&[], Some(&executable))
+        .unwrap()
+        .arguments(None)
+        .unwrap();
+    assert_eq!(arguments.app_name, None);
+    assert_eq!(crate::menu_name(&arguments, Some(&executable)), reported);
+    // A run from the command line states none either.
+    let Ok(Command::Run(arguments)) = Command::parse(["notes.js".into()]) else {
+        panic!("a bundle runs");
+    };
+    assert_eq!(arguments.app_name, None);
+    assert_eq!(crate::menu_name(&arguments, Some(&executable)), reported);
+    assert_eq!(crate::menu_name(&arguments, None), "Tansy");
+}
+
+#[test]
+fn the_name_follows_the_app_name_rule_of_tansy_package() {
+    // The cases of packages/tansy-cli/src/macos-bundle.test.ts the runner can tell apart
+    // without Unicode normalisation; the names refused there only for their decomposed
+    // length are accepted here.
+    let max = MAX_APP_NAME_BYTES;
+    for name in [
+        "Notes".to_owned(),
+        "Tansy gallery".to_owned(),
+        "a".to_owned(),
+        "Notes 2.0".to_owned(),
+        "Caf\u{e9} \u{270e}".to_owned(),
+        "Notes.".to_owned(),
+        "x".repeat(max),
+        format!("{}xx", "\u{e9}".repeat(42)),
+        format!("{}xx", "e\u{301}".repeat(42)),
+        format!("{}xx", "\u{2126}".repeat(42)),
+        "Notes & <Co>".to_owned(),
+        "\u{e9}".repeat(max / 2),
+        "\u{d55c}".repeat(15),
+        "a\u{fffd}b".to_owned(),
+    ] {
+        assert_eq!(app_name_rule(&name), Ok(()), "{name:?}");
+        let text = format!(
+            r#"{{"format":1,"app":"a.b","name":{}}}"#,
+            json_string(&name)
+        );
+        assert_eq!(decode(&text).unwrap().name.as_deref(), Some(name.as_str()));
+    }
+    for (name, error) in [
+        (String::new(), AppNameError::Empty),
+        ("x".repeat(max + 1), AppNameError::TooLong { bytes: 129 }),
+        (
+            format!("{}x", "\u{e9}".repeat(max / 2)),
+            AppNameError::TooLong { bytes: 129 },
+        ),
+        (
+            format!("{}xxx", "\u{2126}".repeat(42)),
+            AppNameError::TooLong { bytes: 129 },
+        ),
+        ("a/b".to_owned(), AppNameError::Separator),
+        ("a:b".to_owned(), AppNameError::Separator),
+        ("a\0b".to_owned(), AppNameError::Control),
+        ("a\nb".to_owned(), AppNameError::Control),
+        ("a\tb".to_owned(), AppNameError::Control),
+        ("a\u{7f}b".to_owned(), AppNameError::Control),
+        ("a\u{85}b".to_owned(), AppNameError::Control),
+        ("\u{85}a".to_owned(), AppNameError::Control),
+        ("a\u{fffe}".to_owned(), AppNameError::Noncharacter),
+        ("a\u{ffff}".to_owned(), AppNameError::Noncharacter),
+        (".Notes".to_owned(), AppNameError::Dot),
+        ("..".to_owned(), AppNameError::Dot),
+        (" Notes".to_owned(), AppNameError::Space),
+        ("Notes ".to_owned(), AppNameError::Space),
+        ("Notes\u{a0}".to_owned(), AppNameError::Space),
+        ("\u{3000}Notes".to_owned(), AppNameError::Space),
+        ("\u{feff}Notes".to_owned(), AppNameError::Space),
+        ("Notes\u{2028}".to_owned(), AppNameError::Space),
+    ] {
+        assert_eq!(app_name_rule(&name), Err(error), "{name:?}");
+        let text = format!(
+            r#"{{"format":1,"app":"a.b","name":{}}}"#,
+            json_string(&name)
+        );
+        assert_eq!(refused(&text), format!("Name({error:?})"), "{name:?}");
+    }
+    assert_eq!(
+        decode(r#"{"format":1,"app":"a.b","name":""}"#)
+            .unwrap_err()
+            .to_string(),
+        "launch.json: name is empty"
+    );
+}
+
+/// `text` as a JSON string, escaped as `JSON.stringify` escapes it.
+fn json_string(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
+}
+
 #[test]
 fn a_decode_failure_comes_from_the_packaged_app_s_arguments() {
     let directory = ImageTestDirectory::new().unwrap();
@@ -680,6 +834,7 @@ const CLI_LAUNCH_UPDATES: &[u8] = include_bytes!(concat!(
 fn the_launch_settings_tansy_package_writes_with_updates_decode_to_its_config() {
     let settings = LaunchSettings::decode(CLI_LAUNCH_UPDATES).unwrap();
     assert_eq!(settings.app.as_str(), "com.example.notes");
+    assert_eq!(settings.name.as_deref(), Some("Notes"));
     assert_eq!(settings.window.title, "Notes");
     let updates = settings.updates.unwrap();
     assert_eq!(updates.key, tansy_updates::testing::test_key().unwrap());

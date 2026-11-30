@@ -29,8 +29,8 @@ use modules::{Registered, STOP_WAIT};
 pub use observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop, Terminal};
 #[cfg(unix)]
 pub use packaged::{
-    JsonType, LAUNCH_SETTINGS_FORMAT, LaunchError, LaunchField, LaunchObject, LaunchSettings,
-    MAX_LAUNCH_SETTINGS_BYTES, Packaged,
+    AppNameError, JsonType, LAUNCH_SETTINGS_FORMAT, LaunchError, LaunchField, LaunchObject,
+    LaunchSettings, MAX_APP_NAME_BYTES, MAX_LAUNCH_SETTINGS_BYTES, Packaged, app_name_rule,
 };
 use session::{Scope, Settings};
 use sessions::{Bundle, Wiring, exit_process};
@@ -147,9 +147,23 @@ fn image_roots(
     }))
 }
 
-/// The app's name for the default menu bar: the `<Name>` of an executable inside
-/// `<Name>.app/Contents/MacOS/`, which is what Tansy's packager also writes as the
-/// bundle's `CFBundleName`; otherwise the window title; otherwise `"Tansy"`.
+/// The app's name for the default menu bar of a run of `arguments` whose executable is
+/// `executable`: the name `arguments` states, else [`app_name`]'s. A packaged app states the
+/// name `tansy package` wrote, because the path can spell it differently: started with
+/// `open`, an app whose `.app` directory is named with "é" as one code point (U+00E9) is
+/// reported with the directory decomposed, "e" and U+0301 (seen on macOS 26), while its menu
+/// bar title, `CFBundleName`, keeps the name as written.
+fn menu_name(arguments: &Arguments, executable: Option<&std::path::Path>) -> String {
+    match &arguments.app_name {
+        Some(name) => name.clone(),
+        None => app_name(executable, &arguments.window.title),
+    }
+}
+
+/// The app's name for the default menu bar when none is stated: the `<Name>` of an
+/// executable inside `<Name>.app/Contents/MacOS/`, spelled as the path spells it, which
+/// can be another Unicode form than the bundle's `CFBundleName` (see [`menu_name`]);
+/// otherwise the window title; otherwise `"Tansy"`.
 fn app_name(executable: Option<&std::path::Path>, title: &str) -> String {
     if let Some(name) = executable.and_then(bundle_name) {
         return name.to_owned();
@@ -221,10 +235,7 @@ fn run(
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         Some(_) => return Err(Error::UpdatesUnsupported),
     };
-    arguments.window.app_name = app_name(
-        std::env::current_exe().ok().as_deref(),
-        &arguments.window.title,
-    );
+    arguments.window.app_name = menu_name(&arguments, std::env::current_exe().ok().as_deref());
     stack::check()?;
     let measurement = arguments
         .timings
