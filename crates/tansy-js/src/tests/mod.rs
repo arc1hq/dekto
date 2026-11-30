@@ -169,9 +169,25 @@ struct Running {
 impl Running {
     /// Spawns `options` and waits until its bundle has run.
     fn start(options: Options) -> Self {
+        Self::holding(options, |_| false).0
+    }
+
+    /// Like [`Running::start`], but after passing on each output `hold` matches, the sink
+    /// holds the JS thread until the test sends `()` on the returned sender (or drops it),
+    /// so the test can act while JS cannot.
+    fn holding(
+        options: Options,
+        hold: impl Fn(&Output) -> bool + Send + 'static,
+    ) -> (Self, mpsc::Sender<()>) {
         let (sender, outputs) = mpsc::channel();
+        let (release, releases) = mpsc::channel::<()>();
+        let releases = Mutex::new(releases);
         let handle = spawn(options, move |output| {
+            let pause = hold(&output);
             let _ = sender.send(output);
+            if pause {
+                let _ = releases.lock().map(|receiver| receiver.recv());
+            }
         })
         .unwrap();
         let mut evaluated = Vec::new();
@@ -182,11 +198,12 @@ impl Running {
                 _ => {}
             }
         }
-        Self {
+        let running = Self {
             handle,
             outputs,
             evaluated,
-        }
+        };
+        (running, release)
     }
 
     /// The console lines JS wrote by the time it is quiescent again: a heap answer comes

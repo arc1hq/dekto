@@ -139,11 +139,23 @@ fn a_status_posted_before_the_runtime_starts_is_its_initial_status_not_a_change(
     assert_eq!(feed.status(), installed);
 }
 
+/// Logged by the press listener of the coalescing test; its sink holds the JS thread on it.
+const HOLD: &str = "hold";
+
 #[test]
 fn each_different_status_wakes_parked_js_once_and_an_equal_one_not_at_all() {
     let checking = status(stored(4, false), None, UpdateCheck::Checking);
     let feed = UpdateFeed::new(checking);
-    let mut running = Running::spawn(LOGS_UPDATES, feed.clone());
+    let source = format!(
+        "{LOGS_UPDATES} __tansy.listen({{event() {{ console.log({HOLD:?}); }}, fatal() {{}}}});"
+    );
+    let (mut running, release) = Running::holding(
+        Options {
+            updates: feed.clone(),
+            ..options(&source)
+        },
+        |output| matches!(output, Output::Console { text, .. } if text == HOLD),
+    );
     assert_eq!(running.settled().len(), 1, "the initial status only");
     let installed = status(stored(4, false), Some(5), UpdateCheck::Installed);
     feed.post(installed).unwrap();
@@ -151,10 +163,24 @@ fn each_different_status_wakes_parked_js_once_and_an_equal_one_not_at_all() {
     assert_eq!(running.settled(), [change]);
     feed.post(installed).unwrap();
     assert_eq!(running.settled(), Vec::<String>::new());
-    // Two posts before JS takes either are one change: the newest.
+    // Two posts while JS is held in a press, so it can take neither, are one change: the
+    // newest.
+    running
+        .handle
+        .event(Event {
+            node: tansy_core::NodeId::new(1).unwrap(),
+            kind: tansy_core::EventKind::Press,
+        })
+        .unwrap();
+    let held = running.outputs.iter().find_map(|output| match output {
+        Output::Console { text, .. } => Some(text),
+        _ => None,
+    });
+    assert_eq!(held.as_deref(), Some(HOLD));
     feed.post(checking).unwrap();
     let failed = status(stored(4, false), None, UpdateCheck::Failed);
     feed.post(failed).unwrap();
+    release.send(()).unwrap();
     assert_eq!(
         running.settled(),
         [
