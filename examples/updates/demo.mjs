@@ -214,7 +214,7 @@ Run the app with its update settings, from anywhere in the repository:
 The window runs package 1 while the runner installs package 2 from the source;
 once it says package 2 is pending, press "Apply update now" to try it. It is kept
 10 s after it first draws. Add a release with:
-  node examples/updates/demo.mjs publish src/next.tsx
+  node examples/updates/demo.mjs publish src/next.tsx     (it looks like package 2)
   node examples/updates/demo.mjs publish src/broken.tsx   (rejected, and the window falls back)`);
 }
 

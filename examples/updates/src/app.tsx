@@ -32,6 +32,25 @@ const CHECKS: Record<UpdateStatus["check"], string> = {
   failed: "the check failed; the runner's [update] lines say why",
 };
 
+// `beganOnTrial` is the session's first `running.trial`: a trial's session starts on trial,
+// and the session replacing a rejected one starts with `trial: false`.
+
+function checked({ check }: UpdateStatus, beganOnTrial: boolean): string {
+  // A trial launch checks no source; an applied trial keeps its launch's check.
+  return check === "none" && beganOnTrial
+    ? "not checked, because this launch tries a package or has no source"
+    : CHECKS[check];
+}
+
+/** An install sets `pending` and only an apply clears it, so this replaced its trial. */
+function rejection(
+  { check, pending }: UpdateStatus,
+  beganOnTrial: boolean,
+): string | null {
+  if (check !== "installed" || pending !== null || beganOnTrial) return null;
+  return "The installed package was tried and rejected; the runner's [update] lines say why.";
+}
+
 function running({ running }: UpdateStatus): string {
   if (running.kind === "embedded")
     return running.sequence === 0
@@ -60,8 +79,10 @@ function refusal({ running, pending, check }: UpdateStatus): string | null {
 /** The update status of this session and a button that applies the pending package. */
 export function App({ release }: { readonly release: Release }) {
   const status = useUpdateStatus();
+  const [beganOnTrial] = useState(status.running.trial);
   const [message, setMessage] = useState<string | null>(null);
   const refused = refusal(status);
+  const rejected = rejection(status, beganOnTrial);
   const apply = () => {
     try {
       Updates.applyPending();
@@ -83,8 +104,9 @@ export function App({ release }: { readonly release: Release }) {
       <Text style={styles.line}>{`Running: ${running(status)}`}</Text>
       <Text style={styles.line}>{`Pending: ${pending(status)}`}</Text>
       <Text style={styles.line}>
-        {`Update source: ${CHECKS[status.check]}`}
+        {`Update source: ${checked(status, beganOnTrial)}`}
       </Text>
+      {rejected === null ? null : <Text style={styles.note}>{rejected}</Text>}
       <Button
         title="Apply update now"
         color={release.accent}

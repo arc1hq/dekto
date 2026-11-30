@@ -217,3 +217,61 @@ test("the next release is different code: its own heading, accent and news line"
     before.button().props.style?.background,
   );
 });
+
+const TRIAL_CHECK =
+  "Update source: not checked, because this launch tries a package or has no source";
+
+const REJECTED =
+  "The installed package was tried and rejected; the runner's [update] lines say why.";
+
+test("a trial launch says why the source was not checked, and still does once it is kept", () => {
+  const trial = { kind: "stored", sequence: 2, trial: true } as const;
+  const runtime = app(status(trial, null, "none"));
+  expect(runtime.texts()).toContain(TRIAL_CHECK);
+  runtime.publish(status({ ...trial, trial: false }, null, "none"));
+  expect(runtime.texts()).toContain("Running: stored package 2");
+  expect(runtime.texts()).toContain(TRIAL_CHECK);
+  expect(runtime.texts()).not.toContain(
+    "Update source: not checked in this launch",
+  );
+});
+
+test("a launch that is not a trial and checks nothing claims no reason", () => {
+  const runtime = app(status(embedded(1), null, "none"));
+  expect(runtime.texts()).toContain(
+    "Update source: not checked in this launch",
+  );
+  expect(runtime.texts()).not.toContain(TRIAL_CHECK);
+});
+
+test.each([
+  ["the current package", { kind: "stored", sequence: 2, trial: false }],
+  ["the embedded package", embedded(1)],
+] as const)(
+  "%s replacing a rejected applied trial says it was rejected",
+  (_, running) => {
+    const runtime = app(status(running, null, "installed"));
+    expect(runtime.texts()).toEqual(
+      expect.arrayContaining([
+        "Pending: nothing",
+        "Update source: installed a newer package",
+        REJECTED,
+      ]),
+    );
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
+
+test("neither the session that installed a package nor a kept applied trial says it was rejected", () => {
+  const installing = app(status(embedded(1), 2, "installed"));
+  expect(installing.texts()).toContain(
+    "Update source: installed a newer package",
+  );
+  expect(installing.texts()).not.toContain(REJECTED);
+  const trial = { kind: "stored", sequence: 2, trial: true } as const;
+  const applied = app(status(trial, null, "installed"), [], next);
+  expect(applied.texts()).not.toContain(REJECTED);
+  applied.publish(status({ ...trial, trial: false }, null, "installed"));
+  expect(applied.texts()).toContain("Running: stored package 2");
+  expect(applied.texts()).not.toContain(REJECTED);
+});

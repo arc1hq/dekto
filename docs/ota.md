@@ -370,13 +370,18 @@ update source `examples/updates/dist/demo/source`, then starts
 `cargo run --release -p tansy-runner --` with package 1 embedded and the four update flags
 (`node examples/updates/demo.mjs setup` prints the same command without running it). The
 window shows the first release while the runner checks the source and installs package 2;
-it then says package 2 is pending and enables the button. Pressing it shows the next release
-in the same window as a trial, which is kept 10 s after it first draws. A later launch runs
-package 2 and finds nothing newer. `node examples/updates/demo.mjs publish src/next.tsx`
-publishes another release; `node examples/updates/demo.mjs publish src/broken.tsx` publishes
-one that throws at startup, so applying it rejects the trial and the window falls back to
-package 2 without a stop notice. `node examples/updates/demo.mjs setup --fresh` starts over;
-it removes only the demo's own directory. The private key stays in
+it then says package 2 is pending and enables the button. With a local source the check
+usually ends before the first frame, so "checking…" is rarely seen. Pressing the button shows
+the next release in the same window as a trial, which is kept 10 s after it first draws. A
+later launch runs package 2 and finds nothing newer.
+`node examples/updates/demo.mjs publish src/next.tsx` publishes another release, which looks
+like package 2; `node examples/updates/demo.mjs publish src/broken.tsx` publishes one that
+throws at startup, so applying it rejects the trial and the window falls back to package 2
+without a stop notice. When the pending package is gone after "Apply update now" and the
+window still shows the release it ran before, that package was tried and rejected: the window
+says so, and the runner's `[update]` lines on standard error say why.
+`node examples/updates/demo.mjs setup --fresh` starts over; it removes only the demo's own
+directory. The private key stays in
 `examples/updates/dist/demo/update.pem` (mode 0600) and is never printed.
 
 ## The store
