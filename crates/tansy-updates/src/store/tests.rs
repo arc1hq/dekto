@@ -275,6 +275,18 @@ fn a_second_store_on_one_root_is_busy_and_removes_nothing() {
     drop(second);
 }
 
+/// A child process spawned while a store is open shares its lock's open file until the
+/// child's exec closes it; a copy of the descriptor in this process stands in for one.
+#[test]
+fn a_dropped_lock_is_released_while_a_copy_of_its_descriptor_lives() {
+    let root = TestDirectory::new();
+    let lock = take_lock(&PackageDir::open(root.path()).unwrap()).unwrap();
+    let shared = lock.0.try_clone().unwrap();
+    drop(lock);
+    drop(Store::open(root.path()).expect("released when the lock drops"));
+    drop(shared);
+}
+
 #[test]
 fn a_corrupt_state_is_reported_and_blocks_install_and_gc_until_a_state_is_written() {
     let root = TestDirectory::new();

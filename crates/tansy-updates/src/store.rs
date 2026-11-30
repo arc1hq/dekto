@@ -228,7 +228,8 @@ pub enum LoadedState {
 
 /// An open update store. At most one exists per root at a time, across processes: the
 /// exclusive advisory lock on `<root>/lock` is taken when it opens and released when it
-/// drops, so two app instances never change one store at once.
+/// drops, so two app instances never change one store at once. The drop releases it even
+/// while another process shares its descriptor, as a child does until its exec closes it.
 ///
 /// The package [`Store::choose_launch`] chose to run, or [`Store::apply_trial`] tried
 /// after it, is never collected while this store is open, even after a verdict leaves the
@@ -237,8 +238,8 @@ pub enum LoadedState {
 pub struct Store {
     root: PackageDir,
     packages: PackageDir,
-    /// Held, never read: closing it releases the lock.
-    _lock: File,
+    /// Held, never read: dropping it releases the lock.
+    _lock: Lock,
     loaded: LoadedState,
     /// The sequence the last [`Store::choose_launch`] chose to run, or the trial
     /// [`Store::apply_trial`] tried since, kept by every collection; `None` before a
@@ -484,8 +485,24 @@ fn write_state_temp(root: &File, state: &State) -> Result<(), StoreError> {
     step(Operation::SyncState, temp.sync_all())
 }
 
+/// The store's lock: an exclusive `flock` on the open lock file, released when this drops.
+#[derive(Debug)]
+struct Lock(File);
+
+impl Drop for Lock {
+    /// Unlocks before the file closes. A close alone releases a `flock` only once every
+    /// descriptor of the open file has closed, and a child process spawned on another
+    /// thread holds a copy until its exec closes it, so a store opened right after this
+    /// drop would find the lock still held. An explicit unlock releases it through any copy.
+    fn drop(&mut self) {
+        // Were the unlock to fail, the close that follows still releases the lock once the
+        // last copy closes, as it would without the unlock.
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
 /// Opens or creates the lock file without following a symlink and locks it without waiting.
-fn take_lock(root: &PackageDir) -> Result<File, StoreError> {
+fn take_lock(root: &PackageDir) -> Result<Lock, StoreError> {
     let flags =
         OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let lock = rustix::fs::openat(root.handle(), LOCK_FILE, flags, FILE_MODE)
@@ -502,9 +519,9 @@ fn take_lock(root: &PackageDir) -> Result<File, StoreError> {
         return Err(StoreError::LockFile(OpenError::NotRegularFile));
     }
     // flock, not fcntl: its lock belongs to this open file, so a second store in the same
-    // process conflicts too, and it is released when the descriptor closes.
+    // process conflicts too, and `Lock`'s drop releases it through any copy of the descriptor.
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(Lock(lock)),
         Err(Errno::WOULDBLOCK) => Err(StoreError::Busy),
         Err(errno) => Err(failed(Operation::Lock)(errno.into())),
     }

@@ -404,7 +404,10 @@ and Linux only. Filesystem work has no deadline: use it from a background thread
 ### The lock
 
 `Store::open` takes an exclusive `flock` on `lock` without waiting and holds it until the
-store drops. A second store on the same root, in any process including the same one, gets
+store drops. The drop unlocks it explicitly before the file closes: a `flock` belongs to
+the open file, which a child process spawned while the store is open shares until its
+exec closes the copy, so a close alone could leave the lock held for a moment after the
+drop, and a store opened in that moment would be `Busy`. A second store on the same root, in any process including the same one, gets
 `StoreError::Busy` and removes nothing, so two app instances never change one store at once.
 The lock is advisory: it orders Tansy runners, not arbitrary processes.
 
