@@ -321,3 +321,64 @@ test("5 · Opacity stacking: the pill keeps its floor side by side and drops it 
   );
   expect(runtime.realm.errors).toEqual([]);
 });
+
+const BOX_CARD = "2 · Padding, margin, sizes, min/max";
+const WIDE_RATIO_CAPTION =
+  "aspectRatio: 16 / 9 at half the card's width: the height follows the width";
+const TALL_RATIO_CAPTION =
+  "aspectRatio: 1 and 3 / 4 in a 48 pt row: the width follows the height";
+
+test.each([1280, 300])(
+  "2 · Box: a 16:9 box half the card wide derives its height from its width at %i pt",
+  (width) => {
+    const runtime = realm(width);
+    const demo = captioned(runtime, BOX_CARD, WIDE_RATIO_CAPTION);
+    expect(demo.style?.aspect_ratio).toBe(16 / 9);
+    expect(demo.style?.width).toEqual({ percent: 50 });
+    expect(demo.style?.height ?? "auto").toBe("auto");
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
+
+test("2 · Box: a square and a 3:4 box derive their widths from a fixed-height row", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, BOX_CARD, TALL_RATIO_CAPTION);
+  expect(demo.style).toMatchObject({
+    direction: "row",
+    height: { points: 48 },
+  });
+  expect(demo.style).not.toHaveProperty("align");
+  expect(demo.children.map((box) => box?.aspect_ratio)).toEqual([1, 3 / 4]);
+  for (const box of demo.children) {
+    expect(box?.width ?? "auto").toBe("auto");
+    expect(box?.height ?? "auto").toBe("auto");
+  }
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("29 · File drop: the preview Image declares its width and a 16:10 ratio, no height", () => {
+  const runtime = realm(1280);
+  const zone = nodes(runtime).label.get("Outer file drop zone");
+  if (zone === undefined) throw new Error("Missing the outer file drop zone");
+  runtime.realm.event({
+    node: zone,
+    kind: "drop_files",
+    priority: "discrete",
+    x: 10,
+    y: 10,
+    total: 1,
+    files: [{ name: "photo.png", handle: 7, path: null }],
+  });
+  const images = runtime.realm.batches
+    .flatMap((batch) => batch.ops)
+    .flatMap((op) =>
+      op.op === "create" && op.kind.image ? [op.kind.image] : [],
+    );
+  expect(images).toHaveLength(1);
+  expect(images[0]?.source.value).toEqual({ dropped: 7 });
+  expect(images[0]?.style).toEqual({
+    width: { points: 160 },
+    aspect_ratio: 16 / 10,
+  });
+  expect(runtime.realm.errors).toEqual([]);
+});

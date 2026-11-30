@@ -1,8 +1,27 @@
 import type { ReactNode } from "react";
-import { View } from "tansy";
-import { accents, Card } from "../kit.js";
+import { Text, View, type ViewStyle } from "tansy";
+import { accents, Card, useStyles } from "../kit.js";
+
+/** A ratio box: no padding and a short label, so its content never widens it. */
+function ratioBox(style: ViewStyle, colour: string, label: string) {
+  return (
+    <View
+      style={[
+        {
+          justifyContent: "center",
+          alignItems: "center",
+          backgroundColor: colour,
+        },
+        style,
+      ]}
+    >
+      <Text style={{ fontSize: 10, color: "#ffffff" }}>{label}</Text>
+    </View>
+  );
+}
 
 export function BoxSection(): ReactNode {
+  const styles = useStyles();
   return (
     <Card
       number={2}
@@ -58,6 +77,18 @@ export function BoxSection(): ReactNode {
             backgroundColor: "#2b8a3e",
           }}
         />
+      </View>
+      <Text style={styles.caption}>
+        aspectRatio: 16 / 9 at half the card's width: the height follows the
+        width
+      </Text>
+      {ratioBox({ width: "50%", aspectRatio: 16 / 9 }, "#40c057", "16 : 9")}
+      <Text style={styles.caption}>
+        aspectRatio: 1 and 3 / 4 in a 48 pt row: the width follows the height
+      </Text>
+      <View style={{ flexDirection: "row", gap: 8, height: 48 }}>
+        {ratioBox({ aspectRatio: 1 }, "#37b24d", "1 : 1")}
+        {ratioBox({ aspectRatio: 3 / 4 }, accents.box, "3 : 4")}
       </View>
     </Card>
   );

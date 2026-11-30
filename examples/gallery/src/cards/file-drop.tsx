@@ -60,7 +60,8 @@ export function FileDropSection(): ReactNode {
           key={first.handle}
           source={{ dropped: first.handle }}
           resizeMode="contain"
-          style={{ width: 160, height: 100 }}
+          // A declared ratio replaces the image's own: every preview box is 160 × 100.
+          style={{ width: 160, aspectRatio: 16 / 10 }}
           onError={(event) => setError(`Preview error: ${event.code}`)}
         />
       ) : null}
