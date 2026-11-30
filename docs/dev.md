@@ -48,18 +48,18 @@ package.json holds it under `"tansy"`; every key is optional:
 }
 ```
 
-| Key               | Value                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it                                                                                                                            |
-| `entry`           | The module to start from, relative to the app                                                                                                                                                           |
-| `name`            | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                             |
-| `icon`            | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                            |
-| `updates`         | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                    |
-| `signing`         | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                        |
-| `native`          | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the native modules the bundle needs; `tansy build` states them in every update ([ota.md](ota.md#the-manifest)) |
-| `title`           | A string                                                                                                                                                                                                |
-| `width`, `height` | Points, above 0                                                                                                                                                                                         |
-| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                               |
+| Key               | Value                                                                                                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it                                                                                                                                                                                                    |
+| `entry`           | The module to start from, relative to the app                                                                                                                                                                                                                                   |
+| `name`            | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                                                                                                     |
+| `icon`            | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                                                                                                    |
+| `updates`         | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                                                                                            |
+| `signing`         | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                                                                                                |
+| `native`          | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the app's own runner ([The app's own runner](#the-apps-own-runner)) and the native modules the bundle needs; `tansy build` states them in every update ([ota.md](ota.md#the-manifest)) |
+| `title`           | A string                                                                                                                                                                                                                                                                        |
+| `width`, `height` | Points, above 0                                                                                                                                                                                                                                                                 |
+| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                       |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -217,9 +217,11 @@ The command takes the first of these:
 
 1. `--runner <path>`;
 2. `TANSY_RUNNER`, if it is not empty;
-3. the package `tansy-runner-<platform>-<arch>` installed for the command itself, found by
+3. with `"tansy".native`, the app's own runner, which cargo builds
+   ([The app's own runner](#the-apps-own-runner));
+4. the package `tansy-runner-<platform>-<arch>` installed for the command itself, found by
    Node's import algorithm and never through `NODE_PATH`. Only `darwin-arm64` exists;
-4. in this repository only, and only if that package has no `bin/`: what
+5. in this repository only, and only if that package has no `bin/`: what
    `cargo build --release -p tansy-runner` builds.
 
 `pnpm build:runner` fills the package's `bin/` in this repository; it then wins over cargo and
@@ -239,8 +241,36 @@ This happens once, at the start.
 it is a usage error (exit code 2). `tansy-runner --version [--json]` prints its versions, as
 JSON with the names that `hello` has. Both also state the runner's native modules as
 `modules`, an object `{ "<name>": <version> }` in registration order (`{}` for the stock
-runner; [host.md](host.md#native-modules-host-interface-5)). The command does not read it
-yet.
+runner; [host.md](host.md#native-modules-host-interface-5)). With `"tansy".native`, the
+command compares its `modules` with the `hello` line's before the first load: a module the
+runner lacks or has older than `"tansy".native` needs stops the command with 1 and a line
+that names it, as a version mismatch does. A runner that states no `modules` has none.
+Without `"tansy".native` nothing is checked.
+
+## The app's own runner
+
+An app with native modules runs its own runner: Tansy's runner with the app's modules
+registered, built from a Rust crate in the app. `"tansy".native.crate` names its directory,
+which must resolve inside the app, symbolic links resolved, and hold a Cargo.toml. The
+command builds it with
+`cargo build --release --manifest-path <crate>/Cargo.toml --message-format=json-render-diagnostics`
+in the crate's directory, where cargo finds the crate's `.cargo/config.toml` and rustup its
+`rust-toolchain.toml`, and runs the one binary of that crate cargo names; a crate with none
+or several is refused by name. `tansy package` builds it the same way.
+
+`tansy native init` writes such a crate, by default into `native/` (`--crate <dir>`, relative
+to the app): Cargo.toml, a workspace of its own whose one binary registers the module
+`greeting` 1 in `src/main.rs`; copies of Tansy's `rust-toolchain.toml`, `.cargo/config.toml`
+and the `[profile.release.package.tansy-gpui]` table of its Cargo.toml, without which the
+runner works but may paint slower; and a `.gitignore` of `target/`. It never replaces a
+file: if any of them exists, nothing is written. The crate depends on `tansy-runner` and
+`tansy-module` either by path into a checkout of Tansy (`--tansy-path <dir>`), whose
+Cargo.lock it starts from so that it builds with the versions Tansy is tested with, or by git
+(`--tansy-git <url> --tansy-rev <rev>`). Then it adds `"native": { "crate": <dir>,
+"modules": { "greeting": 1 } }` to package.json's `"tansy"`, keeping the order of its keys,
+unless package.json has a `"tansy".native`, which it leaves as it is and prints what it
+would be. A CLI installed outside a checkout copies the build settings its build took from
+the checkout it was built in.
 
 ## Line protocol 1
 
@@ -258,19 +288,19 @@ prints it.
 | `load`        | `session` `bundle` `assets`? | Replace the session with this bundle, and if it names a directory, its assets. Both are absolute paths. `bundle` is also the script's name in stacks, exactly as given. Only the newest load that is not being served is kept |
 | `quit`        |                              | Close the window and exit with 0. The end of stdin means the same                                                                                                                                                             |
 
-| To the command | Members                                              | Meaning                                                                                                               |
-| -------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `hello`        | `line_protocol` `runner` `protocol` `host_interface` | The first line, before any window                                                                                     |
-| `window`       |                                                      | The window exists; loads are accepted, also one that came before                                                      |
-| `started`      | `session`                                            | The session before is stopped and this one's engine was started                                                       |
-| `loaded`       | `session`                                            | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success        |
-| `applied`      | `session`                                            | The first batch of the session was applied; once per session                                                          |
-| `load_failed`  | `session` `message`                                  | The bundle could not be read, or the window refused it; the session before goes on                                    |
-| `console`      | `session` `level` `text`                             | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                  |
-| `exception`    | `session` `message` `stack` `rejection`              | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name     |
-| `stopped`      | `session` `reason` `detail`                          | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session |
-| `diagnostic`   | `text`                                               | Anything else worth a line in the terminal                                                                            |
-| `bye`          | `code`                                               | The last line of an orderly exit                                                                                      |
+| To the command | Members                                                        | Meaning                                                                                                               |
+| -------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `hello`        | `line_protocol` `runner` `protocol` `host_interface` `modules` | The first line, before any window                                                                                     |
+| `window`       |                                                                | The window exists; loads are accepted, also one that came before                                                      |
+| `started`      | `session`                                                      | The session before is stopped and this one's engine was started                                                       |
+| `loaded`       | `session`                                                      | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success        |
+| `applied`      | `session`                                                      | The first batch of the session was applied; once per session                                                          |
+| `load_failed`  | `session` `message`                                            | The bundle could not be read, or the window refused it; the session before goes on                                    |
+| `console`      | `session` `level` `text`                                       | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                  |
+| `exception`    | `session` `message` `stack` `rejection`                        | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name     |
+| `stopped`      | `session` `reason` `detail`                                    | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session |
+| `diagnostic`   | `text`                                                         | Anything else worth a line in the terminal                                                                            |
+| `bye`          | `code`                                                         | The last line of an orderly exit                                                                                      |
 
 - A line with `"truncated":true` has a `message`, `stack`, `text` or `detail` that was cut, at
   a code point's boundary.

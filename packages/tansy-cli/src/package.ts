@@ -58,7 +58,11 @@ import {
   VERSION_RULE,
 } from "./macos-bundle.js";
 import type { MappedError } from "./mapped-error.js";
-import { type ModuleVersions, runnerModules } from "./native-modules.js";
+import {
+  type ModuleVersions,
+  moduleProblem,
+  runnerModules,
+} from "./native-modules.js";
 import {
   chooseIdentity,
   describeStep,
@@ -228,7 +232,8 @@ interface Bundle {
  * embedded package as the runner checks it, and that a Developer ID identity is the one
  * valid Developer ID Application identity in the keychain it names. Only then is the
  * runner found, read and asked its versions, which must be those of the embedded package
- * or, without one, of the app's `tansy`.
+ * or, without one, of the app's `tansy`, and its native modules, which must serve those
+ * package.json `"tansy".native` needs.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -278,6 +283,12 @@ export async function packageApp(
   const versions = askVersions(run, runnerPath);
   if (embedded === undefined) checkTansy(versions, runnerPath, request.tansy);
   else checkEmbedded(versions, runnerPath, embedded);
+  const unmet = moduleProblem(
+    settings.native?.modules ?? new Map(),
+    versions.modules,
+    `the runner ${versions.runner} at ${runnerPath}`,
+  );
+  if (unmet !== null) throw new PackageError(unmet);
   const resources = join("Contents", "Resources", "tansy");
   const packageDirectory = join(target, resources, "package");
   const files = await packageContents(

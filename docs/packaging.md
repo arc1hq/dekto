@@ -77,9 +77,10 @@ Rules:
     scaled up from it, and the command prints a warning.
   - An `.icns` file is at most 16 MiB (`MAX_ICNS_BYTES`). It starts with `icns` and a
     big-endian length equal to the file's size, and its entries are whole.
-- **Runner:** found as `tansy dev` finds it: `--runner`, `TANSY_RUNNER`, the
-  `tansy-runner-darwin-arm64` package (its hash checked), or in this repository
-  `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
+- **Runner:** found as `tansy dev` finds it: `--runner`, `TANSY_RUNNER`, with
+  `"tansy".native` the app's own runner crate built by cargo
+  ([dev.md](dev.md#the-apps-own-runner)), the `tansy-runner-darwin-arm64` package (its hash
+  checked), or in this repository `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
   macOS in one LC_BUILD_VERSION. A universal binary, another CPU type, or a file that is not
   a Mach-O is refused by name. Only then is it run, as `<runner> --version --json`. The
   protocol and host interface it states must equal those of the app's `tansy` (its
@@ -92,7 +93,10 @@ Rules:
   has older is refused by name (`--embed <dir>: the package needs native module echo 2 or
   newer, but the runner … has echo 1, so the app would not start; …`), as is a runner
   whose `modules` is not an object of names and versions. A runner that states no
-  `modules` has none.
+  `modules` has none. With `"tansy".native`, with or without `--embed`, the runner must
+  also have every module its `modules` names, at that version or newer, because the bundle
+  calls them; a module it lacks or has older is refused by name (`the runner … has
+  greeting 1, but package.json "tansy".native needs greeting 2 or newer; …`).
 - **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
   other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
   base64 with padding, canonical, as the runner's `--update-key` takes it. `source` is

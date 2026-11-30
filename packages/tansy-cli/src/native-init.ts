@@ -1,0 +1,406 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
+import type { TansySource } from "./arguments.js";
+import { isObject } from "./config.js";
+import { insideApp } from "./runner.js";
+
+// `tansy native init`: the app's own runner crate, which `tansy dev` and `tansy package`
+// build when package.json names it in `"tansy".native`. It is built in a Cargo workspace
+// of its own, which does not inherit Tansy's build settings, so it gets copies of them:
+// the toolchain pin, PF-5's function alignment and PF-4's codegen units for tansy-gpui.
+
+/** `tansy native init` cannot make the crate; the message says why. */
+export class NativeInitError extends Error {
+  override readonly name = "NativeInitError";
+}
+
+/** The crate's directory when `--crate` is not given, relative to the app. */
+export const DEFAULT_CRATE = "native";
+
+/** Tansy's build settings, which the app's runner crate copies. */
+export interface BuildSettings {
+  /** Tansy's rust-toolchain.toml. */
+  readonly toolchain: string;
+  /** Tansy's .cargo/config.toml. */
+  readonly cargoConfig: string;
+  /** Tansy's Cargo.toml, which holds the release settings of tansy-gpui. */
+  readonly manifest: string;
+}
+
+/**
+ * Where build.ts copies Tansy's build settings, byte for byte, relative to the CLI
+ * package: a CLI installed outside a checkout of Tansy has no other copy. The files are
+ * `rust-toolchain.toml`, `cargo-config.toml` (Tansy's `.cargo/config.toml`) and
+ * `Cargo.toml`.
+ */
+export const BUILT_SETTINGS = "dist/build-settings";
+
+/**
+ * Tansy's build settings for the CLI at `packageRoot`: in a checkout of Tansy, which the
+ * CLI is part of, the checkout's own files, and else the copies its build holds.
+ */
+export function readBuildSettings(packageRoot: string): BuildSettings {
+  const workspace = resolve(packageRoot, "../..");
+  const inCheckout = existsSync(
+    join(workspace, "crates/tansy-runner/Cargo.toml"),
+  );
+  const read = (checkout: string, built: string) => {
+    const path = inCheckout
+      ? join(workspace, checkout)
+      : join(packageRoot, BUILT_SETTINGS, built);
+    try {
+      return readFileSync(path, "utf8");
+    } catch (error) {
+      throw new NativeInitError(
+        `cannot read Tansy's build settings ${path} (${reason(error)}); reinstall tansy-cli`,
+      );
+    }
+  };
+  return {
+    toolchain: read("rust-toolchain.toml", "rust-toolchain.toml"),
+    cargoConfig: read(".cargo/config.toml", "cargo-config.toml"),
+    manifest: read("Cargo.toml", "Cargo.toml"),
+  };
+}
+
+/** The header of the table in Tansy's Cargo.toml that the app's crate copies. */
+const RELEASE_PROFILE = "[profile.release.package.tansy-gpui]";
+
+/**
+ * The table {@link RELEASE_PROFILE} of Tansy's Cargo.toml as it is written there: the
+ * comment lines right above its header, the header, and its keys up to the next blank
+ * line or table.
+ */
+export function releaseProfile(manifest: string): string {
+  const lines = manifest.split("\n");
+  const header = lines.indexOf(RELEASE_PROFILE);
+  if (header === -1)
+    throw new NativeInitError(
+      `Tansy's Cargo.toml has no table ${RELEASE_PROFILE}, whose settings the crate copies; reinstall tansy-cli`,
+    );
+  let start = header;
+  while (lines[start - 1]?.startsWith("#") === true) start -= 1;
+  let end = header + 1;
+  for (let line = lines[end]; line !== undefined; line = lines[end]) {
+    if (line === "" || line.startsWith("[")) break;
+    end += 1;
+  }
+  return `${lines.slice(start, end).join("\n")}\n`;
+}
+
+/** The module the new crate registers, with its version. */
+export const FIRST_MODULE = { name: "greeting", version: 1 } as const;
+
+/** The new crate's src/main.rs: one module, registered with Tansy's runner. */
+const MAIN_RS = `//! The app's own runner: Tansy's runner with the app's native modules, which the app's
+//! JavaScript calls through \`NativeModules\` from \`tansy\`.
+use std::process::ExitCode;
+use tansy_module::{Arguments, Context, Module, ModuleError, Value};
+use tansy_runner::Modules;
+
+/// Greets by name: \`hello(name)\` resolves to a greeting.
+struct Greeting;
+
+impl Module for Greeting {
+    fn name(&self) -> &'static str {
+        "${FIRST_MODULE.name}"
+    }
+
+    fn version(&self) -> u32 {
+        ${FIRST_MODULE.version}
+    }
+
+    fn functions(&self) -> &'static [&'static str] {
+        &["hello"]
+    }
+
+    fn call(
+        &mut self,
+        function: &str,
+        arguments: Arguments,
+        _context: &Context,
+    ) -> Result<Value, ModuleError> {
+        match function {
+            "hello" => Ok(Value::String(format!("Hello, {}!", arguments.string(0)?))),
+            _ => Err(ModuleError::unknown_function()),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    tansy_runner::main(Modules::new().with(Greeting))
+}
+`;
+
+/** What `tansy native init` is asked to make. */
+export interface InitRequest {
+  /** The absolute directory of the app. */
+  readonly app: string;
+  /** The crate's directory, relative to the app. */
+  readonly crate: string;
+  /** Where the crate gets Tansy's crates; a checkout's path is absolute. */
+  readonly tansy: TansySource;
+  readonly settings: BuildSettings;
+}
+
+/** What `tansy native init` made. */
+export interface InitResult {
+  /** The crate's directory, every symbolic link resolved. */
+  readonly directory: string;
+  /** The files it wrote, relative to {@link directory}, in the order they were written. */
+  readonly files: readonly string[];
+  /** The app's `"tansy".native` for the crate, as JSON. */
+  readonly native: string;
+  /** Whether that was added to package.json, which it is only if package.json had none. */
+  readonly added: boolean;
+}
+
+/**
+ * Writes the app's runner crate into `crate`, which must be inside the app, and, if
+ * package.json has no `"tansy".native`, adds one that names the crate and its module.
+ * Everything is checked before the first file is written: the crate's place, the source
+ * of Tansy's crates, package.json, and that none of the crate's files exists. No file is
+ * ever replaced; package.json is rewritten last, with its keys in their order and an
+ * indent of two spaces.
+ */
+export function initNative({
+  app,
+  crate,
+  tansy,
+  settings,
+}: InitRequest): InitResult {
+  if (crate.includes("\0") || isAbsolute(crate))
+    throw new NativeInitError(
+      `--crate ${crate} must be a directory relative to the app, as package.json "tansy".native.crate is`,
+    );
+  const crateName = relative(app, resolve(app, crate));
+  if (crateName === "")
+    throw new NativeInitError(
+      `--crate ${crate} names the app's own directory; name a directory inside it, such as ${DEFAULT_CRATE}`,
+    );
+  const refuse = (message: string) => new NativeInitError(message);
+  const directory = insideApp(
+    app,
+    resolve(app, crate),
+    `--crate ${crate}`,
+    refuse,
+  );
+  const packagePath = join(app, "package.json");
+  const packageText = readText(packagePath);
+  const manifest = packageManifest(packageText, packagePath);
+  const configured = manifest.tansy;
+  if (configured !== undefined && !isObject(configured))
+    throw new NativeInitError(
+      `package.json "tansy" must be an object, so "tansy".native cannot be added to it`,
+    );
+  const native = {
+    crate: crateName,
+    modules: { [FIRST_MODULE.name]: FIRST_MODULE.version },
+  };
+  const added =
+    configured === undefined || !Object.hasOwn(configured, "native");
+  const source = tansySource(tansy, directory);
+  const name = packageName(app);
+  const files: ReadonlyArray<readonly [string, string]> = [
+    [
+      "Cargo.toml",
+      cargoManifest(
+        name,
+        source.dependencies,
+        releaseProfile(settings.manifest),
+      ),
+    ],
+    ...(source.lock === null ? [] : ([["Cargo.lock", source.lock]] as const)),
+    [".cargo/config.toml", settings.cargoConfig],
+    ["rust-toolchain.toml", settings.toolchain],
+    ["src/main.rs", MAIN_RS],
+    [".gitignore", "target/\n"],
+  ];
+  // A link counts as a file, even one whose target is gone: it is not replaced either.
+  const existing = files
+    .map(([file]) => file)
+    .filter(
+      (file) =>
+        lstatSync(join(directory, file), { throwIfNoEntry: false }) !==
+        undefined,
+    );
+  if (existing.length > 0)
+    throw new NativeInitError(
+      `${directory} already holds ${existing.join(", ")}; tansy native init never replaces a file: remove ${existing.length === 1 ? "it" : "them"} or pass another --crate`,
+    );
+  for (const [file] of files)
+    insideApp(app, join(directory, file), file, refuse);
+  for (const [file, text] of files) {
+    const path = join(directory, file);
+    onDisk(`writing ${path}`, () => {
+      mkdirSync(dirname(path), { recursive: true });
+      // `wx`: a file that appeared since the check above is not replaced either.
+      writeFileSync(path, text, { flag: "wx" });
+    });
+  }
+  if (added) {
+    const updated = { ...manifest, tansy: { ...configured, native } };
+    const ending = packageText.endsWith("\n") ? "\n" : "";
+    onDisk(`writing ${packagePath}`, () =>
+      writeFileSync(
+        packagePath,
+        `${JSON.stringify(updated, null, 2)}${ending}`,
+      ),
+    );
+  }
+  return {
+    directory,
+    files: files.map(([file]) => file),
+    native: JSON.stringify({ native }),
+    added,
+  };
+}
+
+/** The crate's dependencies on Tansy's crates, and with a checkout, its Cargo.lock. */
+interface Source {
+  readonly dependencies: string;
+  readonly lock: string | null;
+}
+
+/**
+ * The dependencies of the crate at `directory` on tansy-module and tansy-runner: by
+ * path into a checkout of Tansy, relative to the crate, whose Cargo.lock the crate starts
+ * from so that it builds with the versions Tansy is tested with; or by git.
+ */
+function tansySource(tansy: TansySource, directory: string): Source {
+  if (tansy.type === "git") {
+    const at = `git = ${tomlString(tansy.url)}, rev = ${tomlString(tansy.rev)}`;
+    return {
+      dependencies: `tansy-module = { ${at} }\ntansy-runner = { ${at} }\n`,
+      lock: null,
+    };
+  }
+  let checkout: string;
+  try {
+    checkout = realpathSync(tansy.directory);
+  } catch (error) {
+    throw new NativeInitError(
+      `--tansy-path ${tansy.directory} cannot be resolved (${reason(error)}); name a checkout of Tansy`,
+    );
+  }
+  for (const file of [
+    "crates/tansy-module/Cargo.toml",
+    "crates/tansy-runner/Cargo.toml",
+    "Cargo.lock",
+  ])
+    if (
+      statSync(join(checkout, file), { throwIfNoEntry: false })?.isFile() !==
+      true
+    )
+      throw new NativeInitError(
+        `--tansy-path ${checkout} is not a checkout of Tansy: it has no ${file}`,
+      );
+  const path = (crate: string) =>
+    tomlString(relative(directory, join(checkout, "crates", crate)));
+  return {
+    dependencies: `tansy-module = { path = ${path("tansy-module")} }\ntansy-runner = { path = ${path("tansy-runner")} }\n`,
+    lock: readText(join(checkout, "Cargo.lock")),
+  };
+}
+
+/** The crate's Cargo.toml. */
+function cargoManifest(
+  name: string,
+  dependencies: string,
+  profile: string,
+): string {
+  return `# The app's own runner: Tansy's runner with the app's native modules. tansy dev and
+# tansy package build it with cargo build --release, as package.json "tansy".native says.
+[package]
+name = "${name}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own, so that no Cargo workspace around the app takes this crate in.
+[workspace]
+
+[[bin]]
+name = "${name}"
+path = "src/main.rs"
+
+[dependencies]
+${dependencies}
+# Tansy's release settings for tansy-gpui, copied from Tansy's Cargo.toml. Without them the
+# runner still works, but its paint path may be slower than Tansy's prebuilt runner's.
+${profile}`;
+}
+
+/**
+ * The crate's package name: the app directory's name, lower case, with each run of
+ * characters a package name cannot hold as one `-`, then `-runner`. It starts with a
+ * letter, as Cargo requires.
+ */
+export function packageName(app: string): string {
+  const stem = basename(app)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+  if (stem === "") return "app-runner";
+  return /^[a-z]/.test(stem) ? `${stem}-runner` : `app-${stem}-runner`;
+}
+
+/** `text` as a TOML basic string. */
+function tomlString(text: string): string {
+  let quoted = '"';
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    if (character === '"' || character === "\\") quoted += `\\${character}`;
+    else if (code < 0x20 || code === 0x7f)
+      quoted += `\\u${code.toString(16).padStart(4, "0")}`;
+    else quoted += character;
+  }
+  return `${quoted}"`;
+}
+
+/** The members of package.json, refused unless it is a JSON object. */
+function packageManifest(text: string, path: string): Record<string, unknown> {
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(text);
+  } catch (error) {
+    throw new NativeInitError(
+      `${path} is not valid JSON (${reason(error)}), so "tansy".native cannot be added to it`,
+    );
+  }
+  if (!isObject(manifest))
+    throw new NativeInitError(`${path} must hold a JSON object`);
+  return manifest;
+}
+
+function readText(path: string): string {
+  return onDisk(`reading ${path}`, () => readFileSync(path, "utf8"));
+}
+
+/** Runs `work`, turning a file system failure into a refusal that says what was done. */
+function onDisk<T>(doing: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw new NativeInitError(`failed ${doing}: ${reason(error)}`);
+  }
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : `${error}`;
+}

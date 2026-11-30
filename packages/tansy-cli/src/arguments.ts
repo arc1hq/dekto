@@ -11,6 +11,7 @@ Commands
   publish <package>     sign a package into an update source
   package               make the app a macOS app, dist/<Name>.app
   notarize <app>        have Apple notarize a Developer ID signed app
+  native init           make the app's own runner crate, for native modules
 
 Run tansy <command> --help for its options.`;
 
@@ -136,6 +137,38 @@ tansy never reads, asks for or stores your Apple ID, password or API key:
 notarytool reads them from the keychain profile. An existing <Name>.zip is
 replaced only if tansy wrote it.`;
 
+/** What `tansy native --help` prints. */
+export const NATIVE_HELP = `Usage: tansy native init --tansy-path <dir> [--crate <dir>]
+       tansy native init --tansy-git <url> --tansy-rev <rev> [--crate <dir>]
+
+Makes the app's own runner crate: Tansy's runner with the app's native
+modules, which tansy dev and tansy package then build with cargo. Writes
+Cargo.toml, src/main.rs with one module, greeting, Tansy's toolchain pin
+and build settings, and .gitignore, and never replaces a file. Adds
+"tansy".native to package.json if it has none, else prints it.
+
+Options
+  --crate <dir>         the crate's directory, relative to the app
+                        (default: native)
+  --tansy-path <dir>    a checkout of Tansy: the crate depends on its
+                        crates by path and starts from its Cargo.lock
+  --tansy-git <url>     a Tansy repository: the crate depends on its
+                        crates by git, at --tansy-rev
+  --tansy-rev <rev>     the commit of --tansy-git
+  --help                print this text`;
+
+/** Where an app's runner crate gets Tansy's crates from. */
+export type TansySource =
+  | { readonly type: "path"; readonly directory: string }
+  | { readonly type: "git"; readonly url: string; readonly rev: string };
+
+/** The flags of `tansy native init`. */
+export interface NativeInitFlags {
+  /** The crate's directory, relative to the app. */
+  readonly crate?: string;
+  readonly tansy: TansySource;
+}
+
 /** The flags of `tansy dev`, as typed. */
 export interface DevFlags {
   readonly entry?: string;
@@ -185,6 +218,7 @@ export type Command =
   | { readonly type: "keygen"; readonly out: string }
   | { readonly type: "package"; readonly flags: PackageFlags }
   | { readonly type: "notarize"; readonly flags: NotarizeFlags }
+  | { readonly type: "native_init"; readonly flags: NativeInitFlags }
   | {
       readonly type: "publish";
       readonly package: string;
@@ -239,6 +273,15 @@ const COMMANDS = {
   publish: {
     help: PUBLISH_HELP,
     options: { key: { type: "string" }, to: { type: "string" } },
+  },
+  native: {
+    help: NATIVE_HELP,
+    options: {
+      crate: { type: "string" },
+      "tansy-path": { type: "string" },
+      "tansy-git": { type: "string" },
+      "tansy-rev": { type: "string" },
+    },
   },
 } as const satisfies Record<
   string,
@@ -338,7 +381,56 @@ export function parseCommand(argv: readonly string[]): Command {
         to: required(flags, "to"),
       };
     }
+    case "native": {
+      const [what, surplus] = positionals;
+      if (what === undefined)
+        throw new UsageError("name what tansy native is to do: init");
+      if (what !== "init")
+        throw new UsageError(
+          `unknown command native ${what}; tansy native has init only`,
+        );
+      if (surplus !== undefined)
+        throw new UsageError(`unexpected argument ${surplus}`);
+      for (const [name, value] of Object.entries(flags))
+        if (value === "") throw new UsageError(`--${name} must not be empty`);
+      const { crate } = flags;
+      return {
+        type: "native_init",
+        flags: {
+          ...(crate === undefined ? {} : { crate }),
+          tansy: tansySource(flags),
+        },
+      };
+    }
   }
+}
+
+/** `--tansy-path`, or `--tansy-git` with `--tansy-rev`; anything else is refused by name. */
+function tansySource(flags: Readonly<Record<string, string>>): TansySource {
+  const { "tansy-path": directory, "tansy-git": url, "tansy-rev": rev } = flags;
+  if (directory !== undefined) {
+    if (url !== undefined)
+      throw new UsageError(
+        "--tansy-path and --tansy-git are both given; pass one: where the crate gets Tansy's crates",
+      );
+    if (rev !== undefined)
+      throw new UsageError(
+        "--tansy-rev goes with --tansy-git, not with --tansy-path",
+      );
+    return { type: "path", directory };
+  }
+  if (url !== undefined) {
+    if (rev === undefined)
+      throw new UsageError(
+        "--tansy-git needs --tansy-rev <rev>: the commit to build with",
+      );
+    return { type: "git", url, rev };
+  }
+  if (rev !== undefined)
+    throw new UsageError("--tansy-rev needs --tansy-git <url>");
+  throw new UsageError(
+    "--tansy-path <dir> or --tansy-git <url> with --tansy-rev <rev> is required: where the crate gets Tansy's crates",
+  );
 }
 
 function isCommandName(name: string): name is CommandName {

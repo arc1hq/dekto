@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { RunnerError, type RunnerSearch, resolveRunner } from "./runner.js";
+import {
+  type RunCargo,
+  RunnerError,
+  type RunnerSearch,
+  resolveRunner,
+} from "./runner.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 /** A checkout-like directory with a runner crate, the CLI package and one file. */
@@ -274,5 +285,216 @@ test("an installed CLI without its platform's package says what to install", asy
     new RunnerError(
       "no runner found: tansy-runner-darwin-arm64 is not installed; install tansy-cli with its optional dependencies, pass --runner <path> or set TANSY_RUNNER",
     ),
+  );
+});
+
+describe("an app with its own runner crate", () => {
+  /** An app in a checkout, with `native/Cargo.toml`; every path is real. */
+  function appWithCrate() {
+    const at = checkout();
+    const root = realpathSync(at.root);
+    const app = join(root, "app");
+    mkdirSync(join(app, "native"), { recursive: true });
+    writeFileSync(join(app, "native/Cargo.toml"), "");
+    return {
+      root,
+      packageRoot: join(root, "packages/tansy-cli"),
+      app,
+      manifest: join(app, "native/Cargo.toml"),
+    };
+  }
+
+  const binary = (manifest: string, name: string, executable: string) =>
+    JSON.stringify({
+      reason: "compiler-artifact",
+      manifest_path: manifest,
+      target: { name, kind: ["bin"] },
+      executable,
+    });
+
+  /** A cargo that answers with `lines` and records each call. */
+  function cargo(lines: readonly string[], code = 0) {
+    const calls: { args: readonly string[]; cwd: string }[] = [];
+    const runCargo: RunCargo = async (args, cwd) => {
+      calls.push({ args, cwd });
+      return { code, stdout: `${lines.join("\n")}\n` };
+    };
+    return { calls, runCargo };
+  }
+
+  test("cargo builds it in its directory, after --runner and TANSY_RUNNER and before the prebuilt runner", async () => {
+    const at = appWithCrate();
+    addRunnerPackage(at);
+    writeFileSync(join(at.root, "other"), "");
+    const native = { app: at.app, crate: "native" };
+    const { calls, runCargo } = cargo([
+      JSON.stringify({
+        reason: "compiler-artifact",
+        manifest_path: join(at.root, "crates/tansy-runner/Cargo.toml"),
+        target: { name: "tansy_runner", kind: ["lib"] },
+        executable: null,
+      }),
+      binary(
+        join(at.root, "crates/tansy-runner/Cargo.toml"),
+        "tansy-runner",
+        "/target/release/tansy-runner",
+      ),
+      JSON.stringify({
+        reason: "compiler-artifact",
+        manifest_path: at.manifest,
+        target: { name: "build-script-build", kind: ["custom-build"] },
+        executable: "/target/release/build/app/build-script-build",
+      }),
+      binary(at.manifest, "app-runner", "/target/release/app-runner"),
+      '{"reason":"build-finished","success":true}',
+    ]);
+    expect(
+      await resolveRunner(
+        search(at, { flag: "runner", environment: "other", native, runCargo }),
+      ),
+    ).toBe(join(at.root, "runner"));
+    expect(
+      await resolveRunner(
+        search(at, { environment: "other", native, runCargo }),
+      ),
+    ).toBe(join(at.root, "other"));
+    expect(calls).toEqual([]);
+    const reports: string[] = [];
+    expect(
+      await resolveRunner(
+        search(at, {
+          environment: "",
+          native,
+          runCargo,
+          report: (text) => reports.push(text),
+        }),
+      ),
+    ).toBe("/target/release/app-runner");
+    expect(calls).toEqual([
+      {
+        args: [
+          "build",
+          "--release",
+          "--manifest-path",
+          at.manifest,
+          "--message-format=json-render-diagnostics",
+        ],
+        cwd: join(at.app, "native"),
+      },
+    ]);
+    expect(reports).toEqual([
+      `Building the app's runner (cargo build --release --manifest-path ${at.manifest}).`,
+    ]);
+  });
+
+  test("an installed CLI builds it too, on any platform", async () => {
+    const at = installation();
+    const app = realpathSync(at.root);
+    mkdirSync(join(app, "runner-crate"));
+    const manifest = join(app, "runner-crate/Cargo.toml");
+    writeFileSync(manifest, "");
+    const { runCargo } = cargo([binary(manifest, "r", "/target/r")]);
+    expect(
+      await resolveRunner(
+        search(at, {
+          platform: "linux-x64",
+          native: { app, crate: "runner-crate" },
+          runCargo,
+        }),
+      ),
+    ).toBe("/target/r");
+  });
+
+  test.each([
+    [
+      "no binary",
+      [],
+      "cargo built no binary of <manifest>; the app's runner crate needs one [[bin]], whose main calls tansy_runner::main",
+    ],
+    [
+      "only another package's binary",
+      ["<other>"],
+      "cargo built no binary of <manifest>; the app's runner crate needs one [[bin]], whose main calls tansy_runner::main",
+    ],
+    [
+      "two binaries",
+      ["first", "<other>", "second"],
+      "the app's runner crate <manifest> has 2 binaries (first, second); keep the one whose main calls tansy_runner::main and remove the others",
+    ],
+  ])("a crate with %s is refused by name", async (_what, names, message) => {
+    const at = appWithCrate();
+    const other = join(at.root, "crates/tansy-runner/Cargo.toml");
+    const { runCargo } = cargo(
+      names.map((name) =>
+        name === "<other>"
+          ? binary(other, "tansy-runner", "/target/tansy-runner")
+          : binary(at.manifest, name, `/target/${name}`),
+      ),
+    );
+    await expect(
+      resolveRunner(
+        search(at, { native: { app: at.app, crate: "native" }, runCargo }),
+      ),
+    ).rejects.toThrow(
+      new RunnerError(message.replaceAll("<manifest>", at.manifest)),
+    );
+  });
+
+  test("a crate cargo cannot build is refused with cargo's exit code", async () => {
+    const at = appWithCrate();
+    const { runCargo } = cargo([], 101);
+    await expect(
+      resolveRunner(
+        search(at, { native: { app: at.app, crate: "native" }, runCargo }),
+      ),
+    ).rejects.toThrow(
+      new RunnerError(
+        `cargo could not build the app's runner ${at.manifest} (exit 101); fix what it reports, or pass --runner <path>`,
+      ),
+    );
+  });
+
+  test("a crate outside the app, by its path or a link, is refused before cargo runs", async () => {
+    const at = appWithCrate();
+    const elsewhere = realpathSync(temporaryDirectory());
+    writeFileSync(join(elsewhere, "Cargo.toml"), "");
+    symlinkSync(elsewhere, join(at.app, "linked"));
+    mkdirSync(join(at.app, "half"));
+    symlinkSync(join(elsewhere, "Cargo.toml"), join(at.app, "half/Cargo.toml"));
+    const resolving = (crate: string) =>
+      resolveRunner(search(at, { native: { app: at.app, crate } }));
+    await expect(resolving("../crates")).rejects.toThrow(
+      new RunnerError(
+        `package.json "tansy".native.crate (../crates) resolves to ${join(at.root, "crates")}, outside the app ${at.app}; it must be inside the app`,
+      ),
+    );
+    await expect(resolving("linked")).rejects.toThrow(
+      new RunnerError(
+        `package.json "tansy".native.crate (linked) resolves to ${elsewhere}, outside the app ${at.app}; it must be inside the app`,
+      ),
+    );
+    await expect(resolving("linked/missing/deeper")).rejects.toThrow(
+      `resolves to ${join(elsewhere, "missing/deeper")}, outside the app`,
+    );
+    await expect(resolving("half")).rejects.toThrow(
+      new RunnerError(
+        `${join(at.app, "half/Cargo.toml")} resolves to ${join(elsewhere, "Cargo.toml")}, outside the app ${at.app}; it must be inside the app`,
+      ),
+    );
+  });
+
+  test.each(["missing", "empty"])(
+    "a crate directory without a Cargo.toml is refused by name: %s",
+    async (crate) => {
+      const at = appWithCrate();
+      mkdirSync(join(at.app, "empty"));
+      await expect(
+        resolveRunner(search(at, { native: { app: at.app, crate } })),
+      ).rejects.toThrow(
+        new RunnerError(
+          `package.json "tansy".native.crate (${crate}) names ${join(at.app, crate)}, which holds no Cargo.toml; run tansy native init to make the app's runner crate there, or name the directory that holds it`,
+        ),
+      );
+    },
   );
 });

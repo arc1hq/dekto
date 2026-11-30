@@ -8,6 +8,7 @@ import {
   type RunnerVersions,
 } from "./lines.js";
 import type { FailureLine, MappedError } from "./mapped-error.js";
+import { type ModuleVersions, moduleProblem } from "./native-modules.js";
 import type { TansyPackage } from "./tansy-package.js";
 
 // The whole of `tansy dev`'s decision making, with no process, file or timer in it.
@@ -130,6 +131,8 @@ export interface SessionState {
   readonly runnerPath: string;
   /** The `tansy` the app is bundled with, if it resolves one. */
   readonly tansy: TansyPackage | null;
+  /** The native modules package.json `"tansy".native` needs; none without it. */
+  readonly needs: ModuleVersions;
   /** Whether a person can press keys. */
   readonly interactive: boolean;
   /** `greeted` after a valid `hello`, `ready` once loads are accepted. */
@@ -179,6 +182,7 @@ export function initialState(options: {
   readonly entry: string;
   readonly runnerPath: string;
   readonly tansy: TansyPackage | null;
+  readonly needs: ModuleVersions;
   readonly interactive: boolean;
 }): SessionState {
   return {
@@ -410,6 +414,14 @@ function hello(
     );
   const mismatch = versionMismatch(state, line.versions);
   if (mismatch !== null) return close(state, 1, printError(mismatch));
+  const unmet = moduleProblem(
+    state.needs,
+    line.modules,
+    line.versions === null
+      ? `The runner ${state.runnerPath}`
+      : `The runner ${line.versions.runner} at ${state.runnerPath}`,
+  );
+  if (unmet !== null) return close(state, 1, printError(`${unmet}.`));
   return only(
     state.runner === "starting" ? { ...state, runner: "greeted" } : state,
   );

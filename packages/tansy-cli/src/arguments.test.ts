@@ -4,6 +4,7 @@ import {
   DEV_HELP,
   HELP,
   KEYGEN_HELP,
+  NATIVE_HELP,
   NOTARIZE_HELP,
   PACKAGE_HELP,
   PUBLISH_HELP,
@@ -155,9 +156,119 @@ test("the usage lists every command", () => {
     "keygen",
     "publish",
     "package",
+    "native init",
     "notarize",
   ])
     expect(HELP).toMatch(new RegExp(`^  ${command} `, "m"));
+});
+
+const atPath = { type: "path", directory: "../tansy" } as const;
+
+test.each([
+  [["native", "--help"], { type: "help", text: NATIVE_HELP }],
+  [["native", "init", "--help"], { type: "help", text: NATIVE_HELP }],
+  [
+    ["native", "init", "--tansy-path", "../tansy"],
+    { type: "native_init", flags: { tansy: atPath } },
+  ],
+  [
+    ["native", "init", "--crate", "rust/runner", "--tansy-path=../tansy"],
+    { type: "native_init", flags: { crate: "rust/runner", tansy: atPath } },
+  ],
+  [
+    [
+      "native",
+      "init",
+      "--tansy-git",
+      "https://example.com/tansy.git",
+      "--tansy-rev",
+      "6a0d4fbe",
+    ],
+    {
+      type: "native_init",
+      flags: {
+        tansy: {
+          type: "git",
+          url: "https://example.com/tansy.git",
+          rev: "6a0d4fbe",
+        },
+      },
+    },
+  ],
+])("%j parses", (argv, expected) => {
+  expect(parseCommand(argv)).toEqual(expected);
+});
+
+test.each([
+  [["native"], "name what tansy native is to do: init"],
+  [
+    ["native", "make"],
+    "unknown command native make; tansy native has init only",
+  ],
+  [["native", "init", "x", "--tansy-path", "t"], "unexpected argument x"],
+  [
+    ["native", "init"],
+    "--tansy-path <dir> or --tansy-git <url> with --tansy-rev <rev> is required: where the crate gets Tansy's crates",
+  ],
+  [
+    ["native", "init", "--crate", "n"],
+    "--tansy-path <dir> or --tansy-git <url> with --tansy-rev <rev> is required",
+  ],
+  [
+    ["native", "init", "--tansy-path", "t", "--tansy-git", "u"],
+    "--tansy-path and --tansy-git are both given; pass one: where the crate gets Tansy's crates",
+  ],
+  [
+    [
+      "native",
+      "init",
+      "--tansy-path",
+      "t",
+      "--tansy-git",
+      "u",
+      "--tansy-rev",
+      "r",
+    ],
+    "--tansy-path and --tansy-git are both given",
+  ],
+  [
+    ["native", "init", "--tansy-path", "t", "--tansy-rev", "r"],
+    "--tansy-rev goes with --tansy-git, not with --tansy-path",
+  ],
+  [
+    ["native", "init", "--tansy-git", "u"],
+    "--tansy-git needs --tansy-rev <rev>: the commit to build with",
+  ],
+  [
+    ["native", "init", "--tansy-rev", "r"],
+    "--tansy-rev needs --tansy-git <url>",
+  ],
+  [["native", "init", "--tansy-path", ""], "--tansy-path must not be empty"],
+  [
+    ["native", "init", "--tansy-git", "", "--tansy-rev", "r"],
+    "--tansy-git must not be empty",
+  ],
+  [
+    ["native", "init", "--tansy-git", "u", "--tansy-rev", ""],
+    "--tansy-rev must not be empty",
+  ],
+  [
+    ["native", "init", "--crate", "", "--tansy-path", "t"],
+    "--crate must not be empty",
+  ],
+  [
+    ["native", "init", "--tansy-path", "a", "--tansy-path", "b"],
+    "--tansy-path is given twice",
+  ],
+  [["native", "init", "--runner", "r"], "'--runner'"],
+])("%j is refused by name", (argv, message) => {
+  expect(() => parseCommand(argv)).toThrow(UsageError);
+  expect(() => parseCommand(argv)).toThrow(message);
+});
+
+test("native's help names every flag that parses", () => {
+  for (const flag of ["crate", "tansy-path", "tansy-git", "tansy-rev"])
+    expect(NATIVE_HELP).toContain(`--${flag} <`);
 });
 
 test("package's help names every flag that parses", () => {

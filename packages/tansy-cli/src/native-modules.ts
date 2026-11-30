@@ -99,3 +99,22 @@ export function sortedModules(
 export function presentText({ name, present }: UnmetModule): string {
   return present === null ? `no module ${name}` : `${name} ${present}`;
 }
+
+/**
+ * Why the runner named `runner`, which states `modules` (`null`: in a shape this CLI does
+ * not read), cannot run a bundle that needs `needs` by package.json `"tansy".native`, or
+ * `null` when it can: the first module it lacks or has older than needed, by name. No
+ * module is needed when `needs` is empty, so nothing is checked.
+ */
+export function moduleProblem(
+  needs: ModuleVersions,
+  modules: ModuleVersions | null,
+  runner: string,
+): string | null {
+  if (needs.size === 0) return null;
+  if (modules === null)
+    return `${runner} does not say which native modules it has, but package.json "tansy".native needs some; pass a runner of this release with --runner <path>`;
+  const unmet = unmetModule(needs, modules);
+  if (unmet === null) return null;
+  return `${runner} has ${presentText(unmet)}, but package.json "tansy".native needs ${unmet.name} ${unmet.needed} or newer; register ${unmet.name} ${unmet.needed} or newer in the app's runner crate, or pass a runner that has it with --runner <path>`;
+}

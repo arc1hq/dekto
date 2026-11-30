@@ -54,6 +54,7 @@ export async function dev(
     entry: relative(settings.app, settings.entry),
     runnerPath,
     tansy,
+    needs: settings.native?.modules ?? new Map(),
     interactive,
   });
   const dispatch = (input: SessionInput) => {

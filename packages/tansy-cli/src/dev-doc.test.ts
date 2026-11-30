@@ -131,6 +131,8 @@ const MEMBERS: Readonly<Record<string, unknown>> = {
   runner: "0.0.0",
   protocol: 1,
   host_interface: 1,
+  // Not empty: a runner that states no modules has none, as `{}` says.
+  modules: { greeting: 1 },
   code: 0,
 };
 

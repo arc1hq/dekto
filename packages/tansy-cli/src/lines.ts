@@ -1,4 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
+import { type ModuleVersions, runnerModules } from "./native-modules.js";
 
 /** The version of the runner's line protocol this CLI speaks. */
 export const LINE_PROTOCOL = 1;
@@ -45,6 +46,11 @@ export type RunnerLine =
       readonly lineProtocol: number;
       /** `null` if it does not state all of them, as another line protocol may not. */
       readonly versions: RunnerVersions | null;
+      /**
+       * Its native modules: none when it states no `modules`, as a runner older than native
+       * modules does, and `null` when it states them in a shape this CLI does not read.
+       */
+      readonly modules: ModuleVersions | null;
     }
   | { readonly type: "window" }
   | {
@@ -110,7 +116,12 @@ export function parseRunnerLine(line: string): RunnerLine | null {
     case "hello": {
       const lineProtocol = members.line_protocol;
       return isVersionNumber(lineProtocol)
-        ? { type: "hello", lineProtocol, versions: runnerVersions(members) }
+        ? {
+            type: "hello",
+            lineProtocol,
+            versions: runnerVersions(members),
+            modules: runnerModules(members.modules),
+          }
         : null;
     }
     case "window":

@@ -20,6 +20,12 @@ import {
 import { dev } from "./dev.js";
 import { formatError } from "./error-text.js";
 import { PackageError } from "./macos-bundle.js";
+import {
+  DEFAULT_CRATE,
+  initNative,
+  NativeInitError,
+  readBuildSettings,
+} from "./native-init.js";
 import { type Notarized, notarizeApp } from "./notarize.js";
 import {
   DEFAULT_PACKAGE_OUT,
@@ -59,6 +65,7 @@ export async function main(
     if (
       error instanceof CacheError ||
       error instanceof ConfigError ||
+      error instanceof NativeInitError ||
       error instanceof PackageError ||
       error instanceof RunnerError ||
       error instanceof UpdateError
@@ -79,7 +86,12 @@ async function run(command: Command, packageRoot: string): Promise<number> {
     case "dev": {
       const settings = appSettings(cwd, command.flags);
       const tansy = await findTansy(settings);
-      const runner = await findRunner(cwd, command.flags.runner, packageRoot);
+      const runner = await findRunner(
+        cwd,
+        command.flags.runner,
+        packageRoot,
+        settings,
+      );
       return await dev(settings, runner, tansy);
     }
     case "package":
@@ -95,6 +107,27 @@ async function run(command: Command, packageRoot: string): Promise<number> {
         `Wrote the private key to ${shown(cwd, out)}; keep it secret, it signs your updates.`,
       );
       console.log(`Public key (the runner's update key): ${publicKey}`);
+      return 0;
+    }
+    case "native_init": {
+      const { crate = DEFAULT_CRATE, tansy } = command.flags;
+      const made = initNative({
+        app: findApp(cwd),
+        crate,
+        tansy:
+          tansy.type === "path"
+            ? { ...tansy, directory: resolve(cwd, tansy.directory) }
+            : tansy,
+        settings: readBuildSettings(packageRoot),
+      });
+      console.log(
+        `Wrote the app's runner crate in ${shown(cwd, made.directory)}: ${made.files.join(", ")}.`,
+      );
+      console.log(
+        made.added
+          ? `Added "tansy".native to package.json, so tansy dev and tansy package build this runner: ${made.native}`
+          : `package.json already has "tansy".native, which was left as it is; for this crate it would be ${made.native}`,
+      );
       return 0;
     }
     case "publish": {
@@ -161,7 +194,7 @@ async function packageCommand(
     outName:
       flags.out === undefined ? DEFAULT_PACKAGE_OUT : `--out ${flags.out}`,
     platform: process.platform,
-    runner: () => findRunner(cwd, flags.runner, packageRoot),
+    runner: () => findRunner(cwd, flags.runner, packageRoot, settings),
     run: runProgram,
     runOutput: runProgramOutput,
   });
@@ -228,10 +261,12 @@ function findRunner(
   cwd: string,
   flag: string | undefined,
   packageRoot: string,
+  { app, native }: DevSettings,
 ): Promise<string> {
   return resolveRunner({
     flag,
     environment: process.env.TANSY_RUNNER,
+    ...(native === undefined ? {} : { native: { app, crate: native.crate } }),
     cwd,
     platform: `${process.platform}-${process.arch}`,
     packageRoot,

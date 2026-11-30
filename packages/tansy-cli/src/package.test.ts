@@ -1095,3 +1095,67 @@ test("an embedded package that needs native modules is refused by a runner whose
   });
   expect(plain.type).toBe("packaged");
 });
+
+const NATIVE = {
+  ...CONFIG,
+  native: { crate: "native", modules: { greeting: 2, files: 1 } },
+};
+
+test.each<[string, unknown, string]>([
+  [
+    "lacks one",
+    { greeting: 2 },
+    'has no module files, but package.json "tansy".native needs files 1 or newer; register files 1 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>',
+  ],
+  [
+    "has one older than needed",
+    { files: 1, greeting: 1 },
+    'has greeting 1, but package.json "tansy".native needs greeting 2 or newer; register greeting 2 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>',
+  ],
+  [
+    "states none, as an older runner does,",
+    undefined,
+    'has no module files, but package.json "tansy".native needs files 1 or newer; register files 1 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>',
+  ],
+  [
+    "states them in a shape the CLI does not read",
+    { greeting: "2" },
+    'does not say which native modules it has, but package.json "tansy".native needs some; pass a runner of this release with --runner <path>',
+  ],
+])(
+  'a runner that %s of the modules "tansy".native needs is refused by name before anything is written',
+  async (_, modules, problem) => {
+    const paths = app();
+    const { run, calls } = fakeRun(
+      undefined,
+      undefined,
+      versionsWithModules(modules),
+    );
+    await expect(packageAt(paths, { tansy: NATIVE, run })).rejects.toThrow(
+      new PackageError(`the runner 0.0.0 at ${paths.runner} ${problem}`),
+    );
+    expect(calls).toEqual([]);
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  },
+);
+
+test('the modules "tansy".native needs are checked with an embedded package too', async () => {
+  const paths = app();
+  const run = fakeRun(
+    undefined,
+    undefined,
+    versionsWithModules({ files: 1 }),
+  ).run;
+  const tansy = { ...UPDATING, native: NATIVE.native };
+  await expect(packageAt(paths, { tansy, embed: HELLO, run })).rejects.toThrow(
+    "has no module greeting, but package.json",
+  );
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+});
+
+test('a runner with every module "tansy".native needs, at its minimum version or newer, is packaged', async () => {
+  const modules = { greeting: 2, files: 3, other: 1 };
+  const { run } = fakeRun(undefined, undefined, versionsWithModules(modules));
+  const result = await packageAt(app(), { tansy: NATIVE, run });
+  expect(result.type).toBe("packaged");
+});

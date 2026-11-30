@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { buildFailure, type MappedError } from "./mapped-error.js";
+import type { ModuleVersions } from "./native-modules.js";
 import {
   advance,
   initialState,
@@ -15,11 +16,16 @@ class Machine {
   state: SessionState;
   outputs: readonly SessionOutput[] = [];
 
-  constructor(interactive = true, tansy: TansyPackage | null = null) {
+  constructor(
+    interactive = true,
+    tansy: TansyPackage | null = null,
+    needs: ModuleVersions = new Map(),
+  ) {
     this.state = initialState({
       entry: "src/index.tsx",
       runnerPath: "/bin/runner",
       tansy,
+      needs,
       interactive,
     });
   }
@@ -914,6 +920,96 @@ describe("the runner's greeting", () => {
   ])("a runner that matches %s is loaded", (_what, needed, versions) => {
     const machine = new Machine(true, needed);
     machine.feed(...built(1), greeting({ runner: "0.3.0", ...versions }));
+    expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
+  });
+
+  const needs = new Map([
+    ["greeting", 2],
+    ["files", 1],
+  ]);
+
+  test.each([
+    [
+      "lacks a module",
+      { greeting: 2 },
+      'has no module files, but package.json "tansy".native needs files 1 or newer; register files 1 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>.',
+    ],
+    [
+      "has one older than needed",
+      { files: 1, greeting: 1 },
+      'has greeting 1, but package.json "tansy".native needs greeting 2 or newer; register greeting 2 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>.',
+    ],
+    [
+      "states no modules, as an older runner does,",
+      undefined,
+      'has no module files, but package.json "tansy".native needs files 1 or newer; register files 1 or newer in the app\'s runner crate, or pass a runner that has it with --runner <path>.',
+    ],
+    [
+      "states them in a shape the CLI does not read",
+      ["greeting"],
+      'does not say which native modules it has, but package.json "tansy".native needs some; pass a runner of this release with --runner <path>.',
+    ],
+  ])(
+    "a runner that %s ends the command with 1 before any load",
+    (_what, modules, problem) => {
+      const machine = new Machine(true, tansy, needs);
+      machine.feed(...built(1));
+      expect(
+        machine.feed(
+          greeting({
+            runner: "0.3.0",
+            protocol: 53,
+            host_interface: 3,
+            ...(modules === undefined ? {} : { modules }),
+          }),
+        ),
+      ).toEqual([
+        printError(`The runner 0.3.0 at /bin/runner ${problem}`),
+        ...quitting,
+      ]);
+      expect(machine.feed(windowOpened)).toEqual([]);
+      expect(machine.feed(exited(0))).toEqual([exit(1)]);
+    },
+  );
+
+  test("the modules are checked without a tansy, and name the runner by its path when it states no versions", () => {
+    const machine = new Machine(true, null, needs);
+    expect(machine.feed(greeting({ modules: { files: 1 } }))).toEqual([
+      printError(
+        `The runner /bin/runner has no module greeting, but package.json "tansy".native needs greeting 2 or newer; register greeting 2 or newer in the app's runner crate, or pass a runner that has it with --runner <path>.`,
+      ),
+      ...quitting,
+    ]);
+  });
+
+  test("a version mismatch is named before the modules", () => {
+    const machine = new Machine(true, tansy, needs);
+    expect(
+      machine.feed(
+        greeting({ runner: "0.3.0", protocol: 52, host_interface: 3 }),
+      )[0],
+    ).toMatchObject({ text: expect.stringContaining("speaks protocol 52") });
+  });
+
+  test.each([
+    [
+      "has every module at its minimum version or newer",
+      needs,
+      { greeting: 3, files: 1, extra: 1 },
+    ],
+    ["has none, and none is needed", new Map(), undefined],
+    ["states them in another shape, and none is needed", new Map(), 7],
+  ])("a runner that %s is loaded", (_what, needed, modules) => {
+    const machine = new Machine(true, tansy, needed);
+    machine.feed(
+      ...built(1),
+      greeting({
+        runner: "0.3.0",
+        protocol: 53,
+        host_interface: 3,
+        ...(modules === undefined ? {} : { modules }),
+      }),
+    );
     expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
   });
 
