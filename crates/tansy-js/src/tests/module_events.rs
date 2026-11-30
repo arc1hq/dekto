@@ -30,7 +30,7 @@ const LOGS_EVENTS: &str =
 
 fn with_host(body: &str, host: Arc<dyn ModuleHost>) -> Options {
     Options {
-        modules: NativeModules::new([&FILES as &dyn Module], host).unwrap(),
+        modules: NativeModules::new([(&FILES as &dyn Module, host)]).unwrap(),
         ..options(&format!("{ACK}{READ}{SHOW}{body}"))
     }
 }

@@ -40,10 +40,10 @@ impl ModuleHost for Keeping {
 }
 
 fn registry(modules: &[Listing]) -> Result<NativeModules, RegistryError> {
-    NativeModules::new(
-        modules.iter().map(|module| module as &dyn Module),
-        Arc::new(Keeping::default()),
-    )
+    NativeModules::new(modules.iter().map(|module| {
+        let host: Arc<dyn ModuleHost> = Arc::new(Keeping::default());
+        (module as &dyn Module, host)
+    }))
 }
 
 fn connected() -> (Arc<Lane>, mpsc::Receiver<Message>) {

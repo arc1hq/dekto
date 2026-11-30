@@ -273,7 +273,8 @@ listenModules(listener: (event: { module: string; event: string; value: NativeVa
 
 **Registry.** `Options::modules` is a `tansy_js::NativeModules`: empty by default, or built
 by `NativeModules::new` from the runner's modules (anything implementing
-`tansy_module::Module`) and the `ModuleHost` their calls go to. `new` runs
+`tansy_module::Module`), each paired with the `ModuleHost` its calls go to, so a host
+receives only its own module's calls and never looks a module up. `new` runs
 `tansy_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a module
 listing more than `MAX_FUNCTIONS` (64) functions, a name that breaks the name rule, a
 module or function listed twice) is the embedder's typed
@@ -324,7 +325,8 @@ heap policy.
 
 **Submission.** The Promise resolvers are stored on the JS thread under the call's token,
 which never wraps, and the owned `tansy_js::ModuleCall` (registered module and function
-names, the `Arguments`, and a `ModuleReply`) goes to `ModuleHost::submit`. It is called on
+names, the `Arguments`, and a `ModuleReply`) goes to `ModuleHost::submit` of the host
+registered with that module. It is called on
 the JS thread and must not wait. A host that cannot take the call returns
 `Err(Busy(call))` with the call it was given: JS throws `busy` and that call's reply is
 never delivered. Module calls do not go through the output sink and are not ordered with

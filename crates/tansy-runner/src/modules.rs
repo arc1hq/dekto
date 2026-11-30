@@ -3,7 +3,7 @@
 //! target their events go to: the running session.
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     convert::Infallible,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
@@ -104,14 +104,12 @@ impl Registered {
             .into_iter()
             .map(|module| (module, Arc::new(Queue::new())))
             .collect();
-        let routes = modules
-            .iter()
-            .map(|(module, queue)| (module.name(), queue.clone()))
-            .collect();
-        let native = NativeModules::new(
-            modules.iter().map(|(module, _)| module.as_ref()),
-            Arc::new(Routes(routes)),
-        )?;
+        // Each module's queue is its host, so a call reaches its own module's worker
+        // without a lookup that could miss.
+        let native = NativeModules::new(modules.iter().map(|(module, queue)| {
+            let host: Arc<dyn ModuleHost> = queue.clone();
+            (module.as_ref(), host)
+        }))?;
         let versions = ModuleVersions(
             modules
                 .iter()
@@ -332,20 +330,8 @@ impl EventSink for EventTarget {
     }
 }
 
-/// Where each module's calls go: its own queue.
-struct Routes(HashMap<&'static str, Arc<Queue>>);
-
-impl ModuleHost for Routes {
-    /// Never waits: the queue's lock is held only to push or pop one call.
-    fn submit(&self, call: ModuleCall) -> Result<(), Busy> {
-        let Some(queue) = self.0.get(call.module()) else {
-            unreachable!("JS submits only calls to the modules this host was built with")
-        };
-        queue.offer(call)
-    }
-}
-
-/// The calls waiting for one module's worker, at most [`MAX_QUEUED_CALLS`] of them.
+/// The calls waiting for one module's worker, at most [`MAX_QUEUED_CALLS`] of them: the
+/// [`ModuleHost`] that module is registered with, so it receives only that module's calls.
 ///
 /// Its own queue rather than a channel, because closing it must reach the worker while
 /// every session's `NativeModules`, so a sender, may still be held by a JS thread that
@@ -371,18 +357,6 @@ impl Queue {
             }),
             ready: Condvar::new(),
         }
-    }
-
-    /// Queues `call` if the queue is open and has room; otherwise hands it back.
-    fn offer(&self, call: ModuleCall) -> Result<(), Busy> {
-        let mut state = self.lock();
-        if state.closed || state.calls.len() >= MAX_QUEUED_CALLS {
-            return Err(Busy(call));
-        }
-        state.calls.push_back(call);
-        drop(state);
-        self.ready.notify_one();
-        Ok(())
     }
 
     /// The oldest call, waiting for one; `None` once the queue is closed.
@@ -418,5 +392,20 @@ impl Queue {
     /// while the lock was held cannot leave the state half written.
     fn lock(&self) -> MutexGuard<'_, QueueState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ModuleHost for Queue {
+    /// Queues `call` if the queue is open and has room; otherwise hands it back. Never
+    /// waits: the queue's lock is held only to push or pop one call.
+    fn submit(&self, call: ModuleCall) -> Result<(), Busy> {
+        let mut state = self.lock();
+        if state.closed || state.calls.len() >= MAX_QUEUED_CALLS {
+            return Err(Busy(call));
+        }
+        state.calls.push_back(call);
+        drop(state);
+        self.ready.notify_one();
+        Ok(())
     }
 }

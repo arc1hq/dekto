@@ -24,7 +24,7 @@ use super::Message;
 /// The only constructors are [`NativeModules::default`], which registers nothing (so
 /// `__tansy.modules` is empty and every call is `no_module`), and [`NativeModules::new`],
 /// which checks the registry with [`check_registry`]. A registry that breaks a name rule
-/// therefore never reaches a session. Clones share one registry and one host.
+/// therefore never reaches a session. Clones share one registry and its hosts.
 #[derive(Clone, Default)]
 pub struct NativeModules(Option<Arc<Registry>>);
 
@@ -33,7 +33,6 @@ struct Registry {
     modules: Vec<Entry>,
     /// Each module's position in `modules`.
     positions: HashMap<&'static str, usize>,
-    host: Arc<dyn ModuleHost>,
 }
 
 struct Entry {
@@ -41,6 +40,8 @@ struct Entry {
     version: u32,
     functions: &'static [&'static str],
     lookup: HashSet<&'static str>,
+    /// Where this module's calls go, and only this module's.
+    host: Arc<dyn ModuleHost>,
 }
 
 /// One registered module as JS reads it: its name, version and functions.
@@ -51,7 +52,7 @@ pub(crate) struct Listed {
     pub(crate) functions: &'static [&'static str],
 }
 
-/// A registered module and function, and the host their calls go to.
+/// A registered module and function, and the host registered with that module.
 pub(crate) struct Found<'registry> {
     pub(crate) module: &'static str,
     pub(crate) function: &'static str,
@@ -59,29 +60,31 @@ pub(crate) struct Found<'registry> {
 }
 
 impl NativeModules {
-    /// The modules of `modules`, in that order, whose calls are submitted to `host`.
-    /// Their names, versions and function lists are read once, here.
+    /// The modules of `modules`, in that order, each with the host its calls are
+    /// submitted to. A host receives only the calls of the module it is paired with, so
+    /// it never has to look a call's module up. Names, versions and function lists are
+    /// read once, here.
     ///
     /// # Errors
     ///
     /// The [`RegistryError`] [`check_registry`] returns: too many modules, a name that
     /// breaks the name rule, or a module or function listed twice.
     pub fn new<'module>(
-        modules: impl IntoIterator<Item = &'module dyn Module>,
-        host: Arc<dyn ModuleHost>,
+        modules: impl IntoIterator<Item = (&'module dyn Module, Arc<dyn ModuleHost>)>,
     ) -> Result<Self, RegistryError> {
-        let modules: Vec<&dyn Module> = modules.into_iter().collect();
-        check_registry(modules.iter().copied())?;
+        let modules: Vec<(&dyn Module, Arc<dyn ModuleHost>)> = modules.into_iter().collect();
+        check_registry(modules.iter().map(|(module, _)| *module))?;
         if modules.is_empty() {
             return Ok(Self::default());
         }
         let entries: Vec<Entry> = modules
-            .iter()
-            .map(|module| Entry {
+            .into_iter()
+            .map(|(module, host)| Entry {
                 name: module.name(),
                 version: module.version(),
                 functions: module.functions(),
                 lookup: module.functions().iter().copied().collect(),
+                host,
             })
             .collect();
         let positions = entries
@@ -92,7 +95,6 @@ impl NativeModules {
         Ok(Self(Some(Arc::new(Registry {
             modules: entries,
             positions,
-            host,
         }))))
     }
 
@@ -107,8 +109,9 @@ impl NativeModules {
         })
     }
 
-    /// The registered names of `module` and its `function`, and the host its calls go to,
-    /// or `None` when the runner has no such module or the module no such function.
+    /// The registered names of `module` and its `function`, and the host registered with
+    /// that module, or `None` when the runner has no such module or the module no such
+    /// function.
     pub(crate) fn find(&self, module: &str, function: &str) -> Option<Found<'_>> {
         let registry = self.0.as_ref()?;
         let entry = registry.modules.get(*registry.positions.get(module)?)?;
@@ -116,7 +119,7 @@ impl NativeModules {
         Some(Found {
             module: entry.name,
             function,
-            host: &registry.host,
+            host: &entry.host,
         })
     }
 }
@@ -131,15 +134,16 @@ impl fmt::Debug for NativeModules {
     }
 }
 
-/// Where a session's module calls go: native code, usually one bounded queue per module
-/// with a worker thread behind it.
+/// Where one registered module's calls go: native code, usually a bounded queue with a
+/// worker thread behind it. [`NativeModules::new`] pairs each module with its host, and
+/// a host receives only that module's calls.
 ///
 /// The JS thread calls [`submit`](Self::submit) while JS waits, so it must return at once:
 /// it may hand the call to a queue that has room, and must never block on a full one.
 pub trait ModuleHost: Send + Sync {
-    /// Takes `call` for its module's worker. The worker completes the call's reply from
-    /// any thread, once; a reply dropped without completion completes as
-    /// `module_crashed`.
+    /// Takes `call`, a call of the module this host is registered with, for that module's
+    /// worker. The worker completes the call's reply from any thread, once; a reply
+    /// dropped without completion completes as `module_crashed`.
     ///
     /// # Errors
     ///
@@ -189,7 +193,8 @@ impl ModuleCall {
         }
     }
 
-    /// The registered module's name, by which a host routes the call.
+    /// The registered module's name: always the module the receiving host is registered
+    /// with.
     #[must_use]
     pub fn module(&self) -> &'static str {
         self.module

@@ -60,7 +60,7 @@ const FILES: Listing = Listing {
 fn a_call_the_host_hands_back_as_busy_leaves_no_reply_and_no_resolver()
 -> Result<(), Box<dyn std::error::Error>> {
     let host = Arc::new(Refusing::default());
-    let modules = NativeModules::new([&FILES as &dyn tansy_module::Module], host.clone())?;
+    let modules = NativeModules::new([(&FILES as &dyn tansy_module::Module, host.clone() as _)])?;
     with_session(|ctx, state, lane, keys| {
         for _ in 0..3 {
             let request = ctx
@@ -80,7 +80,7 @@ fn a_call_the_host_hands_back_as_busy_leaves_no_reply_and_no_resolver()
 fn an_exhausted_token_refuses_before_the_request_is_read() -> Result<(), Box<dyn std::error::Error>>
 {
     let host = Arc::new(Refusing::default());
-    let modules = NativeModules::new([&FILES as &dyn tansy_module::Module], host.clone())?;
+    let modules = NativeModules::new([(&FILES as &dyn tansy_module::Module, host.clone() as _)])?;
     with_session(|ctx, state, _, keys| {
         state.next_call.set(None);
         let request = ctx
@@ -98,7 +98,7 @@ fn an_exhausted_token_refuses_before_the_request_is_read() -> Result<(), Box<dyn
 fn a_reply_completed_after_the_session_is_cleared_is_dropped()
 -> Result<(), Box<dyn std::error::Error>> {
     let host = Arc::new(crate::module::tests::Keeping::default());
-    let modules = NativeModules::new([&FILES as &dyn tansy_module::Module], host.clone())?;
+    let modules = NativeModules::new([(&FILES as &dyn tansy_module::Module, host.clone() as _)])?;
     with_session(|ctx, state, lane, keys| {
         let request = ctx
             .eval::<Value, _>("({module:'files', function:'read', arguments:[]})")
@@ -119,7 +119,7 @@ fn a_reply_completed_after_the_session_is_cleared_is_dropped()
 #[test]
 fn a_decoded_call_leaves_no_engine_exception_pending() -> Result<(), Box<dyn std::error::Error>> {
     let host = Arc::new(crate::module::tests::Keeping::default());
-    let modules = NativeModules::new([&FILES as &dyn tansy_module::Module], host.clone())?;
+    let modules = NativeModules::new([(&FILES as &dyn tansy_module::Module, host.clone() as _)])?;
     with_session(|ctx, state, _, keys| {
         // A plain object, a detached view and a detached buffer each make rquickjs's
         // buffer probes throw as they find nothing.

@@ -569,6 +569,9 @@ fn a_load_that_cannot_be_read_leaves_the_running_session_untouched() -> TestResu
         "{MOUNT}__tansy.listen({{event(e){{console.log(e.kind);}},fatal(){{}}}});"
     ));
     stage.wait(running, "loaded");
+    // The JS thread reports "loaded" and a later main-thread turn "applied", so a snapshot
+    // after "loaded" alone may miss the batch that the settle below then applies.
+    stage.wait(running, "applied");
     let before = stage.all();
     let huge = stage.path("huge.js");
     std::fs::File::create(&huge)?.set_len(MAX_BUNDLE_BYTES + 1)?;

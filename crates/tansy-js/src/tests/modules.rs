@@ -25,7 +25,8 @@ const READ: &str =
 
 fn with_host(source: &str, host: Arc<dyn ModuleHost>) -> Options {
     Options {
-        modules: NativeModules::new([&FILES as &dyn Module, &CLOCK], host).unwrap(),
+        modules: NativeModules::new([(&FILES as &dyn Module, host.clone()), (&CLOCK, host)])
+            .unwrap(),
         ..options(source)
     }
 }
@@ -344,6 +345,32 @@ fn a_string_past_the_cap_is_refused_before_it_is_converted() {
             .iter()
             .any(|output| matches!(output, Output::Stopped(StopReason::Shutdown)))
     );
+}
+
+#[test]
+fn each_module_s_calls_reach_only_the_host_registered_with_it() {
+    let files = Arc::new(Keeping::default());
+    let clock = Arc::new(Keeping::default());
+    let files_host: Arc<dyn ModuleHost> = files.clone();
+    let clock_host: Arc<dyn ModuleHost> = clock.clone();
+    let options = Options {
+        modules: NativeModules::new([(&FILES as &dyn Module, files_host), (&CLOCK, clock_host)])
+            .unwrap(),
+        ..options(&script(
+            "read(1); __tansy.module({module:'clock', function:'now', arguments:[]}); read(2);",
+        ))
+    };
+    evaluate_options(options).unwrap();
+    let received = |host: &Keeping| -> Vec<(&str, &str)> {
+        host.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| (call.module(), call.function()))
+            .collect()
+    };
+    assert_eq!(received(&files), [("files", "read"), ("files", "read")]);
+    assert_eq!(received(&clock), [("clock", "now")]);
 }
 
 /// A host that keeps at most `capacity` calls and hands back the rest as busy.
