@@ -172,6 +172,7 @@ export const BUDGET_NAMES = [
   "environmentFacades",
   "locale",
   "minimalApp",
+  "nativeModulesFacade",
   "searchField",
   "serviceFacades",
   "sheet",

@@ -81,6 +81,13 @@ export {
   useWindowTitle,
 } from "./menu-bar.js";
 export { Modal, type ModalProps } from "./modal.js";
+export {
+  type NativeModule,
+  type NativeModuleError,
+  type NativeModuleInfo,
+  NativeModules,
+  type NativeValue,
+} from "./native-modules.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";

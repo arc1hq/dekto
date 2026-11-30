@@ -1,3 +1,4 @@
+import type { NativeModuleInfo, NativeValue } from "./native-modules.js";
 import type {
   Acknowledgement,
   ApplyError,
@@ -76,13 +77,39 @@ export interface ServiceHost extends Host {
   listenUpdates(listener: (status: UpdateStatus) => void): void;
   /** Asks native to try the pending package now; false when it refuses (host interface 4). */
   applyUpdate(): boolean;
+  /**
+   * The runner's registered native modules, frozen (host interface 5); absent on an
+   * older runner.
+   */
+  readonly modules?: readonly NativeModuleInfo[];
+  /**
+   * Calls a native module function (host interface 5). Throws synchronously for every
+   * refusal before submission; settles in a later native turn. Present whenever
+   * `modules` is.
+   */
+  module(request: {
+    module: string;
+    function: string;
+    arguments: readonly NativeValue[];
+  }): Promise<NativeValue>;
+  /**
+   * Replaces the one callback that hears native module events, in the order they were
+   * posted with call completions; absent on a runner built before module events.
+   */
+  listenModules?(
+    listener: (message: {
+      module: string;
+      event: string;
+      value: NativeValue;
+    }) => void,
+  ): void;
 }
 
 declare global {
   var __tansy: ServiceHost;
 }
 
-/** Stable own enumerable Error.code for host interface 3 services. */
+/** Stable own enumerable Error.code of host service and native module errors. */
 export type HostApiErrorCode =
   | "invalid_argument"
   | "too_large"
@@ -99,4 +126,7 @@ export type HostApiErrorCode =
   | "submission"
   | "open_failed"
   | "token_exhausted"
-  | "denied";
+  | "denied"
+  | "no_module"
+  | "module_failed"
+  | "module_crashed";

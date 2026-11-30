@@ -235,11 +235,66 @@ would rewrite them. See the
 [protocol URL grammar](protocol.md#linking) for the full contract.
 There are no incoming-link subscriptions, initial-URL, settings or intent methods.
 
+## Native modules
+
+```ts
+import { NativeModules } from "tansy";
+
+const files = NativeModules.get("files"); // NativeModule | null
+if (files !== null && files.version >= 1) {
+  const text = await files.call("readText", "/tmp/a.txt");
+  const remove = files.addListener("changed", (value) => {});
+}
+```
+
+A native module is Rust code compiled into the app's own runner, which registers it with
+`tansy_runner::main(Modules::new().with(module))`
+([host.md](host.md#native-modules-host-interface-5)); package.json `"tansy".native`
+names that runner's crate and the modules the bundle needs ([dev.md](dev.md)). The stock
+runner has none, so there `get` is `null` for every name and `list()` is empty, as they are
+on a runner older than host interface 5. An app that does not import `NativeModules` pays
+nothing for it in its bundle.
+
+- `NativeModules.list()` is the runner's registry, frozen, in registration order: one
+  `{ name, version, functions }` per module, which a bundle cannot change.
+- `NativeModules.get(name)` is the module registered as `name`, the same object on every
+  call, or `null`. Its `name`, `version` and `functions` are the registry's.
+- `module.call(functionName, ...args)` calls the function on the module's own thread and
+  returns a Promise of its result; it never throws and never waits. The arguments go to the
+  runner as one array, and the runner checks them, not JS. Each argument and the result is
+  a `NativeValue`: `null`, a boolean, a finite number, a string, a `Uint8Array` (bytes), an
+  array of them or a plain object of them, in key order. Calls to one module run one at a
+  time, in the order they were made.
+- `module.addListener(event, listener)` calls `listener` with the value of each later event
+  of that name the module emits, after the listeners added before it, and returns a remover
+  that is idempotent. Each call adds a separate subscription, even for the same function. A
+  listener that throws is logged as an error and the app goes on; the others still hear
+  the event. Event names are not checked: a name the module never emits is never heard. On a
+  runner whose interface 5 predates module events, `addListener` subscribes nothing,
+  never throws, and returns a remover that does nothing.
+
+An event a module emits before its call returns reaches its listeners before that call's
+Promise settles. Events and results travel in one queue per session, in the order the
+module posted them; events emitted while no listener is subscribed are dropped.
+
+A rejected call carries the code of every service's error
+([Concurrency, rates and errors](#concurrency-rates-and-errors)): `no_module` when the
+runner has no such module or function, `module_failed` when the module returned its own
+error, with that error's code in `error.reason` (the `NativeModuleError` type) and its
+message in `error.message`, and `module_crashed` when the module panicked in this call or
+an earlier one (it takes no more calls); also `invalid_argument` for an argument that is
+not a `NativeValue`, `too_large` for arguments or a result over the runner's caps
+([host.md](host.md#native-modules-host-interface-5)), `busy`, `not_ready`, `reentrant`,
+`stopped` and `token_exhausted`. A module function is native authority that every bundle
+the app runs can call, including every update and every npm dependency in it: a module
+treats its arguments as untrusted.
+
 ## Concurrency, rates and errors
 
 Call services from handlers or effects, never during render. All four async facades
-turn ordinary synchronous host admission throws into Promise rejections. Catch errors
-and use their stable own enumerable `code`, rather than matching message text:
+turn ordinary synchronous host admission throws into Promise rejections, and so does a
+native module's `call`. Catch errors and use their stable own enumerable `code`, rather
+than matching message text:
 
 ```ts
 try {
@@ -289,9 +344,9 @@ Service completion runs in a later native task and can overtake queued node inpu
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
 results without running JS; a catch does not revive a stopped runtime.
 
-An uncaught rejection of Clipboard, Linking or `Alert.show` is reported with its message
-and stack and the app goes on. So is a throw inside a promise callback (`.then`, an
-`async` function): it rejects that callback's promise. An exception that escapes a task
+An uncaught rejection of Clipboard, Linking, `Alert.show` or a native module's `call` is
+reported with its message and stack and the app goes on. So is a throw inside a promise
+callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
 (`busy`) in a `setTimeout`. So does an error a component throws while it renders that no

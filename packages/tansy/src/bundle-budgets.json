@@ -7,6 +7,7 @@
   "environmentFacades": 1200,
   "locale": 360,
   "minimalApp": 63390,
+  "nativeModulesFacade": 500,
   "searchField": 730,
   "serviceFacades": 500,
   "sheet": 370,
