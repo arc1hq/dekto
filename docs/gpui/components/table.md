@@ -66,6 +66,14 @@ The JS Table draws only the macOS inset style, measured on `NSTableView` (macOS 
   sets `backgroundColor`. `TableText` is one line, truncated, in `labelColor` (85%
   black or white: RGB 39 over white, RGB 221 over RGB 30) under the app's `color`.
   Header colours are `TABLE_COLORS`.
+- A header title is one line with no minimum width, cut with a tail ellipsis to its
+  cell's content box (the pane less 8 points of padding on each side) as
+  `NSTableHeaderCell` cuts its title; the sort indicator never shrinks and keeps its
+  4-point gap, so the title takes the shortfall. Before pk-1 a title kept its whole
+  width, ran into the cell's padding and, in a narrow column, past its pane, which
+  clipped it. A column narrower
+  than its 16 points of padding plus the indicator (the default minimum is 10) still
+  clips the indicator at the pane. `squeezed_labels` in tansy-gpui pins the layout.
 
 Bundle budget: the test "Table stays within its gzip budget, leaves nothing when unused
 and reaches only React" in `packages/tansy/src/table.test.ts` holds the Table to the

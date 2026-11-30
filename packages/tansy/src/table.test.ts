@@ -431,6 +431,41 @@ test("header cells are unfocusable buttons; only the primary column is emphasize
   ).toEqual(["▼"]);
 });
 
+// NSTableHeaderCell cuts a title that does not fit its column with a tail ellipsis.
+// With no line cap and no zero minimum, a one-line Text keeps its whole width as its
+// floor, so a long title ran into the cell's padding and past its pane (pk-1: "Date
+// Modified" 3 pt past its cell at every gallery width). The sort indicator keeps its
+// width (shrink 0); the title takes the shortfall.
+test("header titles keep one line and shrink to their cell, cut with a tail ellipsis", () => {
+  const runtime = realm();
+  runtime.render(
+    files({ sortDescriptors: [{ column: "date", ascending: false }] }),
+  );
+  const titles = opsOf(runtime.batches[0], "create").flatMap((op) =>
+    "text" in op.kind && op.kind.text.style?.font_size === 11
+      ? [op.kind.text]
+      : [],
+  );
+  expect(titles).toHaveLength(4);
+  for (const title of titles) {
+    expect(title.number_of_lines).toBe(1);
+    expect(title.ellipsize_mode).toBeUndefined();
+    expect(title.style).toMatchObject({
+      grow: 1,
+      shrink: 1,
+      min_width: { points: 0 },
+    });
+  }
+  const indicator = opsOf(runtime.batches[0], "create").flatMap((op) =>
+    "text" in op.kind && op.kind.text.style?.font_size === 9
+      ? [op.kind.text]
+      : [],
+  );
+  expect(indicator).toHaveLength(1);
+  expect(indicator[0]?.style?.shrink).toBe(0);
+  expect(indicator[0]?.style?.min_width).toBeUndefined();
+});
+
 test("the sort rule flips the primary column and promotes others with their last direction", () => {
   const columns = new Set(["name", "size", "date"]);
   const next = (current: SortDescriptor[], column: string, prototype = true) =>

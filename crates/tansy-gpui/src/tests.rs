@@ -337,4 +337,6 @@ mod toggle_label;
 
 mod segmented_layout;
 
+mod squeezed_labels;
+
 mod picker_layout;

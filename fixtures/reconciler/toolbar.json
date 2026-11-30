@@ -52,7 +52,7 @@
                 "border_color": [0, 0, 0, 0],
                 "background": [229, 229, 234, 255],
                 "opacity": 1,
-                "padding": [0, 8, 0, 8]
+                "padding": [0, 0, 0, 0]
               },
               "hover_style": {
                 "background": [229, 229, 234, 255]
@@ -81,14 +81,20 @@
             "text": {
               "style": {
                 "font_size": 13,
-                "color": [29, 29, 31, 255]
+                "color": [29, 29, 31, 255],
+                "max_width": {
+                  "percent": 100
+                },
+                "text_align": "center",
+                "margin": [0, 8, 0, 8]
               },
               "inactive_style": {
                 "color": [178, 178, 178, 255]
               },
               "accessibility": {
                 "hidden": true
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -186,7 +192,7 @@
                 "border_color": [0, 0, 0, 0],
                 "background": [0, 0, 0, 0],
                 "opacity": 0.2917,
-                "padding": [0, 8, 0, 8]
+                "padding": [0, 0, 0, 0]
               }
             },
             "hover_style": "reset",

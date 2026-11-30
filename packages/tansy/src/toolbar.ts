@@ -133,7 +133,8 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         gap: 8,
         minWidth: unified ? 36 : 30,
         height: unified ? 36 : 24,
-        paddingHorizontal: showsLabel ? 8 : 0,
+        // A text item's 8 pt beside its label are the label's margins (below).
+        paddingHorizontal: props.icon && showsLabel ? 8 : 0,
         borderRadius: 6,
         borderWidth: 2,
         borderColor: "transparent",
@@ -155,7 +156,19 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         Text,
         {
           accessibilityElementsHidden: true,
-          style: { fontSize: 13, color: dark ? "#f5f5f7" : "#1d1d1f" },
+          // One line, cut with a tail ellipsis inside an item a crowded toolbar squeezes
+          // to its minimum instead of painted past its sides. A text item's 8 pt beside
+          // the label are the label's margins, not item padding, so the item keeps its
+          // natural width, and the label's maximum (the content box, which bounds only
+          // a laid-out item) keeps the item's whole inner width for it there, where
+          // padding would leave 10 of 30 pt. Beside an icon no room is left.
+          numberOfLines: 1,
+          style: [
+            { fontSize: 13, color: dark ? "#f5f5f7" : "#1d1d1f" },
+            props.icon
+              ? { minWidth: 0 }
+              : { marginHorizontal: 8, maxWidth: "100%", textAlign: "center" },
+          ],
           // NSToolbar's item text ink while the window is not key (TL-5 measurement).
           inactiveStyle: { color: dark ? "#6e6e6e" : "#b2b2b2" },
         },

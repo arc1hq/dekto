@@ -175,7 +175,10 @@ const TABLE_COLORS = {
   },
 } as const;
 
-/** Every TableText stays on one line and truncates natively at the column's width. */
+/**
+ * Every TableText and header title stays on one line and truncates natively at the
+ * column's width.
+ */
 const TABLE_TEXT_LINE_PROPS = { numberOfLines: 1 };
 
 const DEFAULT_ITEM_EXTENT = 24;
@@ -283,7 +286,16 @@ function alignedStyles(align: "start" | "center" | "end") {
             ? "flex-end"
             : "center",
     },
-    title: { flexGrow: 1, flexShrink: 1, fontSize: 11, textAlign: align },
+    // NSTableHeaderCell cuts its title to the column with a tail ellipsis: one line
+    // with no min-content floor, so the title takes the cell's shortfall and the sort
+    // indicator, which never shrinks, keeps its width.
+    title: {
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: 0,
+      fontSize: 11,
+      textAlign: align,
+    },
   });
   return { cell, title };
 }
@@ -510,6 +522,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     const title = createElement(
       "Text",
       {
+        ...TABLE_TEXT_LINE_PROPS,
         style: [
           ALIGNED[align].title,
           scheme.title,

@@ -333,6 +333,58 @@ for (const scheme of ["light", "dark"] as const)
       );
   });
 
+// An item shrinks to its 30 or 36 pt minimum in a crowded toolbar; its label cuts to
+// one line inside it instead of keeping its whole width as a floor and painting past
+// the item's sides (pk-1: "Count" ran 3.5 pt past each side of a 30 pt item). A text
+// item's 8 pt beside the label are the label's margins, not the item's padding, and its
+// maximum is the item's content box, so a squeezed label keeps the item's inner width
+// (26 pt of a 30 pt item) where padding would leave it 10; beside an icon it may shrink
+// to nothing.
+/** The props of the item label's Text, the one 13 pt Text the page creates. */
+function labelText(batches: (Batch | undefined)[]) {
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if (
+        op.op === "create" &&
+        "text" in op.kind &&
+        op.kind.text.style?.font_size === 13
+      )
+        return op.kind.text;
+  return undefined;
+}
+
+test("a text item's label is one line bounded by the item's inner width", () => {
+  const runtime = realm();
+  runtime.page({}, { label: "Count" });
+  const item = withRole(runtime.batches, "button")[0];
+  const label = labelText(runtime.batches);
+  expect(item?.props.style?.padding).toEqual([0, 0, 0, 0]);
+  expect(label?.number_of_lines).toBe(1);
+  expect(label?.ellipsize_mode).toBeUndefined();
+  expect(label?.style).toMatchObject({
+    margin: [0, 8, 0, 8],
+    max_width: { percent: 100 },
+    text_align: "center",
+  });
+  expect(label?.style?.min_width).toBeUndefined();
+});
+
+test("an icon item's label is one line that may shrink to nothing", () => {
+  const runtime = realm();
+  runtime.page(
+    {},
+    { label: "Count", icon: { bundle: "count.png" }, showsLabel: true },
+  );
+  const item = withRole(runtime.batches, "button")[0];
+  const label = labelText(runtime.batches);
+  expect(item?.props.style?.padding).toEqual([0, 8, 0, 8]);
+  expect(label?.number_of_lines).toBe(1);
+  expect(label?.ellipsize_mode).toBeUndefined();
+  expect(label?.style?.min_width).toEqual({ points: 0 });
+  expect(label?.style?.margin).toBeUndefined();
+  expect(label?.style?.max_width).toBeUndefined();
+});
+
 test("toolbar reconciler golden", () => {
   const runtime = realm({ style: "transparent", height: 52, leading: 78 });
   runtime.page(

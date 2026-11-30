@@ -30,7 +30,21 @@ AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
 `ToolbarSpacer` is non-interactive space, 8 points or flexible (`flexGrow: 1`); empty
 space stays part of the bar's drag region. App title text is the app's own Text child,
 which takes no press, focus or selection, so a press on it drags the window. There is
-no overflow menu: items shrink with flex, and an app hides items by width itself.
+no overflow menu: items shrink with flex to their 30 or 36 point minimum, and an app
+hides items by width itself.
+
+An item's label is one line, cut with a tail ellipsis inside the item instead of
+painting past its sides when a crowded bar squeezes it (pk-1: at a 300 point gallery
+window "Count" ran 3.5 points past each side of its 30 point item). A text item's 8
+points beside its label are the label's margins, not item padding, and the label's
+maximum is the item's content box (`maxWidth: "100%"`), which bounds only a laid-out
+item. So the item keeps its natural width, and a squeezed label keeps the item's inner
+width (26 points of a 30 point item, centred): "Pin" stays whole and "Count" cuts to
+"C…" (system font, inferred from its measured widths), where item padding would leave a
+10 point content box that cuts every label to nothing. Beside an icon the label has no
+minimum and no room at the minimum (icon and gap take 24 of the 26 points), so it shows
+nothing there. `squeezed_labels` in tansy-gpui pins the layout and `toolbar.test.ts` the
+declared values.
 
 Bundle cost is a test bound: `toolbar.test.ts` fails if forcing the toolbar into a
 bundle adds more gzip bytes than the `toolbar` entry of

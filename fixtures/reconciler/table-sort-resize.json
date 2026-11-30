@@ -90,11 +90,15 @@
               "style": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "start",
                 "color": [0, 0, 0, 216],
                 "font_weight": "semibold"
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -204,10 +208,14 @@
               "style": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "end",
                 "color": [0, 0, 0, 216]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -280,10 +288,14 @@
               "style": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "center",
                 "color": [0, 0, 0, 216]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -361,10 +373,14 @@
               "style": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "start",
                 "color": [0, 0, 0, 216]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -1298,6 +1314,9 @@
               "set": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "start",
                 "color": [0, 0, 0, 216]
@@ -1325,6 +1344,9 @@
               "set": {
                 "grow": 1,
                 "shrink": 1,
+                "min_width": {
+                  "points": 0
+                },
                 "font_size": 11,
                 "text_align": "end",
                 "color": [0, 0, 0, 216],
