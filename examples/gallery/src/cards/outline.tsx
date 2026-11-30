@@ -3,8 +3,8 @@ import {
   Button as NativeButton,
   OutlineList,
   type OutlineListProps,
-  ScrollView,
   Text,
+  View,
 } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
@@ -82,9 +82,9 @@ export function OutlineSection(): ReactNode {
         Removing tests/ keeps its expanded keys, which are ignored until it
         returns.
       </Text>
-      {/* Three buttons that cannot shrink, in a row that cannot wrap: a narrow
-          card scrolls them sideways. */}
-      <ScrollView horizontal contentContainerStyle={styles.row}>
+      {/* Three buttons that cannot shrink (about 314 pt in one line): a narrow
+          card moves the last onto a second line. */}
+      <View style={styles.wrappingRow}>
         <NativeButton
           title="Expand all"
           onPress={() => setExpanded(branchKeys(items))}
@@ -97,7 +97,7 @@ export function OutlineSection(): ReactNode {
           title={withTests ? "Remove tests/" : "Restore tests/"}
           onPress={() => setWithTests(!withTests)}
         />
-      </ScrollView>
+      </View>
       <Text style={styles.caption}>
         {`Selected: ${selected ?? "none"} · expanded keys: ${expanded.size}`}
       </Text>

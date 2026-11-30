@@ -173,22 +173,105 @@ function card(runtime: Runtime, title: string): number {
 }
 
 test.each([
-  ["28 · Segments & radios", { label: "Alignment" }],
-  ["23 · List scrolling", { raw: "Section One" }],
-  ["37 · Outline", { raw: "Expand all" }],
+  ["28 · Segments & radios", 1280, { label: "Alignment" }],
+  ["28 · Segments & radios", 300, { label: "Alignment" }],
+  ["23 · List scrolling", 1280, { raw: "Section One" }],
+  ["23 · List scrolling", 300, { raw: "Section One" }],
+  ["37 · Outline", 1280, { raw: "Expand all" }],
+  ["37 · Outline", 300, { raw: "Expand all" }],
 ])(
-  "%s: a row that cannot shrink scrolls sideways, a direct child of its card",
-  (title, row) => {
-    const runtime = realm(300);
-    const { parent, scroll, raw, label } = nodes(runtime);
+  "%s at %i pt: a row too wide for a narrow card wraps onto another line, a direct child of its card that nothing scrolls",
+  (title, width, row) => {
+    const runtime = realm(width);
+    const { parent, style, scroll, raw, label } = nodes(runtime);
+    const owner = card(runtime, title);
     let id = "label" in row ? label.get(row.label) : raw.get(row.raw);
     expect(id).toBeDefined();
-    while (id !== undefined && scroll.get(id) === undefined)
+    while (id !== undefined && parent.get(id) !== owner) {
+      expect(scroll.get(id)).toBeUndefined();
       id = parent.get(id);
-    expect(id === undefined ? undefined : scroll.get(id)).toBe("horizontal");
-    expect(parent.get(id ?? -1)).toBe(card(runtime, title));
+    }
+    expect(id).toBeDefined();
+    expect(scroll.get(id ?? -1)).toBeUndefined();
+    expect(style.get(id ?? -1)).toMatchObject({
+      direction: "row",
+      flex_wrap: "wrap",
+    });
+    expect(runtime.realm.errors).toEqual([]);
   },
 );
+
+/** The children of `owner`, in the order the batches append them. */
+function children(runtime: Runtime, owner: number): number[] {
+  return runtime.realm.batches
+    .flatMap((batch) => batch.ops)
+    .filter((op) => op.op === "append" && op.parent === owner)
+    .map((op) => ("child" in op ? op.child : -1));
+}
+
+/** The node after the Text whose first raw text is `caption`, among its card's children. */
+function captioned(runtime: Runtime, title: string, caption: string) {
+  const { parent, style, raw } = nodes(runtime);
+  const owner = card(runtime, title);
+  const text = parent.get(raw.get(caption) ?? -1);
+  expect(parent.get(text ?? -1)).toBe(owner);
+  const siblings = children(runtime, owner);
+  const demo = siblings[siblings.indexOf(text ?? -1) + 1];
+  if (demo === undefined) throw new Error(`Nothing follows ${caption}`);
+  return {
+    style: style.get(demo),
+    children: children(runtime, demo).map((child) => style.get(child)),
+  };
+}
+
+/** A declared length in points; throws for a percentage or none. */
+function points(length: Style["height"]): number {
+  if (typeof length !== "object" || length.points === undefined)
+    throw new Error(`expected a length in points, got ${String(length)}`);
+  return length.points;
+}
+
+const WRAP_CAPTION =
+  'flexWrap: "wrap", gap 4: the chips break onto a new line as the card narrows';
+const ALIGN_SELF_CAPTION =
+  'alignItems: "flex-start"; the last chip alone takes alignSelf: "flex-end"';
+
+test.each([1280, 300])(
+  "1 · Flex: eight chips of different widths sit in a wrapping row at %i pt",
+  (width) => {
+    const runtime = realm(width);
+    const demo = captioned(runtime, FIRST_CARDS[0], WRAP_CAPTION);
+    expect(demo.style).toMatchObject({
+      direction: "row",
+      flex_wrap: "wrap",
+      gap: 4,
+    });
+    expect(demo.style?.height ?? "auto").toBe("auto");
+    expect(demo.children).toHaveLength(8);
+    const widths = demo.children.map((chip) => points(chip?.width));
+    expect(new Set(widths).size).toBe(8);
+    for (const chip of demo.children) expect(chip).not.toHaveProperty("grow");
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
+
+test("1 · Flex: one chip overrides its row's alignItems with alignSelf beside a taller sibling", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, FIRST_CARDS[0], ALIGN_SELF_CAPTION);
+  expect(demo.style).toMatchObject({ direction: "row", align: "start" });
+  expect(demo.style?.height ?? "auto").toBe("auto");
+  expect(demo.style).not.toHaveProperty("flex_wrap");
+  const [tall, ...chips] = demo.children;
+  const tallHeight = points(tall?.height);
+  for (const chip of chips)
+    expect(tallHeight).toBeGreaterThan(points(chip?.height));
+  expect(chips.map((chip) => chip?.align_self)).toEqual([
+    undefined,
+    undefined,
+    "end",
+  ]);
+  expect(runtime.realm.errors).toEqual([]);
+});
 
 /**
  * The View or Text `levels` above the first raw `text`, checked to lie inside the card

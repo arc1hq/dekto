@@ -56,6 +56,13 @@ export const lightStyles = StyleSheet.create({
   caption: { fontSize: 11, color: "#6b6556" },
   outlineRow: { height: 22, paddingTop: 4, fontSize: 12 },
   row: { flexDirection: "row", gap: 6, alignItems: "center" },
+  // A row of controls that cannot shrink: a narrow card moves the last onto a new line.
+  wrappingRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    alignItems: "center",
+  },
   track: {
     flexDirection: "row",
     height: 34,

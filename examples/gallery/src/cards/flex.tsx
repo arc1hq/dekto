@@ -11,6 +11,20 @@ const justifications = [
   "space-evenly",
 ] as const;
 const alignments = ["flex-start", "center", "flex-end", "stretch"] as const;
+/**
+ * Eight widths, 516 pt in one line with the track's gaps and padding: two lines in a
+ * card at 1280 or 960 pt, one at 700 pt, three at 300 pt.
+ */
+const wrapChips = [
+  { width: 48, ink: "#ffa94d" },
+  { width: 72, ink: "#fd7e14" },
+  { width: 32, ink: accents.flex },
+  { width: 88, ink: "#ffa94d" },
+  { width: 56, ink: "#fd7e14" },
+  { width: 40, ink: accents.flex },
+  { width: 80, ink: "#ffa94d" },
+  { width: 64, ink: "#fd7e14" },
+] as const;
 
 export function FlexSection(): ReactNode {
   const styles = useStyles();
@@ -61,6 +75,36 @@ export function FlexSection(): ReactNode {
         <View style={{ height: 8, backgroundColor: "#ffa94d" }} />
         <View style={{ height: 8, backgroundColor: "#fd7e14" }} />
         <View style={{ height: 8, backgroundColor: accents.flex }} />
+      </View>
+      <Text style={styles.caption}>
+        flexWrap: "wrap", gap 4: the chips break onto a new line as the card
+        narrows
+      </Text>
+      <View style={[styles.track, { height: "auto", flexWrap: "wrap" }]}>
+        {wrapChips.map(({ width, ink }) => (
+          <View
+            key={width}
+            style={[styles.chip, { width, height: 14, backgroundColor: ink }]}
+          />
+        ))}
+      </View>
+      <Text style={styles.caption}>
+        alignItems: "flex-start"; the last chip alone takes alignSelf:
+        "flex-end"
+      </Text>
+      <View
+        style={[styles.track, { height: "auto", alignItems: "flex-start" }]}
+      >
+        <View
+          style={[styles.chip, { height: 34, backgroundColor: "#ffa94d" }]}
+        />
+        <Chips colour={accents.flex} count={2} />
+        <View
+          style={[
+            styles.chip,
+            { alignSelf: "flex-end", backgroundColor: accents.flex },
+          ]}
+        />
       </View>
     </Card>
   );
