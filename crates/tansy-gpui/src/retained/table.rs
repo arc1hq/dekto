@@ -703,7 +703,10 @@ impl Renderer {
         };
         let extent = extent.get();
         let style = crate::overlay::effective(list_props, self.activity(state.id, list_props));
-        let pitch = extent + style.gap.map_or(0.0, tansy_core::NonNegative::get);
+        let pitch = extent
+            + style
+                .list_gap(config.axis)
+                .map_or(0.0, tansy_core::NonNegative::get);
         let scale = self.scale.unwrap_or(1.0);
         let placement = self.placement(slot);
         let padding = self.layout.padding(state.layout);

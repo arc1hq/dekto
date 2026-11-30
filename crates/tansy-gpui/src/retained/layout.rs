@@ -856,9 +856,11 @@ impl Flow {
 
 /// Layout style of a `View` or paragraph container. Percentages are first bounded by
 /// the ancestor growth `growth`; paint-only fields are ignored here. A container that
-/// wraps packs its lines at its cross start (React Native's line packing); every other
-/// container keeps Taffy's single-line defaults, so a style without `flex_wrap` maps as
-/// it did before wrapping existed.
+/// wraps packs its lines as its `align_content` says, at its cross start when it says
+/// nothing (React Native's line packing); every other container keeps Taffy's
+/// single-line defaults whatever it declares, so a style without `flex_wrap` maps as it
+/// did before wrapping existed. `row_gap` and `column_gap` win over `gap` on their own
+/// axis.
 pub(super) fn container_style(
     input: &core::Style,
     flow: Flow,
@@ -866,8 +868,17 @@ pub(super) fn container_style(
     scale: f32,
 ) -> taffy::Style {
     let (style, _) = style::bounded_percentages(input, growth);
-    let (flex_wrap, align_content) = lines(flow, style.flex_wrap);
-    let gap = inset(style.gap.map_or(0.0, core::NonNegative::get), scale);
+    let (flex_wrap, align_content) = lines(flow, style.flex_wrap, style.align_content);
+    let row_gap = inset(
+        style.resolved_row_gap().map_or(0.0, core::NonNegative::get),
+        scale,
+    );
+    let column_gap = inset(
+        style
+            .resolved_column_gap()
+            .map_or(0.0, core::NonNegative::get),
+        scale,
+    );
     let border = LengthPercentage::length(stroke(
         style::number(style.border_width.map_or(0.0, core::NonNegative::get)),
         scale,
@@ -944,8 +955,8 @@ pub(super) fn container_style(
             Some(core::Justify::SpaceEvenly) => JustifyContent::SPACE_EVENLY,
         },
         gap: taffy::Size {
-            width: gap,
-            height: gap,
+            width: column_gap,
+            height: row_gap,
         },
         flex_direction: match style.direction {
             Some(core::Direction::Row) => FlexDirection::Row,
@@ -960,13 +971,27 @@ pub(super) fn container_style(
     }
 }
 
-/// Taffy's wrap and line packing for a container with `flow` that declares `wrap`.
-fn lines(flow: Flow, wrap: Option<core::FlexWrap>) -> (FlexWrap, AlignContent) {
-    if flow.wraps && wrap == Some(core::FlexWrap::Wrap) {
-        (FlexWrap::Wrap, AlignContent::FLEX_START)
-    } else {
-        (FlexWrap::NoWrap, AlignContent::default())
+/// Taffy's wrap and line packing for a container with `flow` that declares `wrap` and
+/// `align`. Line packing is forced off wherever wrapping is: a container kept on one
+/// line maps exactly as one that declares neither.
+fn lines(
+    flow: Flow,
+    wrap: Option<core::FlexWrap>,
+    align: Option<core::AlignContent>,
+) -> (FlexWrap, AlignContent) {
+    if !flow.wraps || wrap != Some(core::FlexWrap::Wrap) {
+        return (FlexWrap::NoWrap, AlignContent::default());
     }
+    let packing = match align {
+        None | Some(core::AlignContent::Start) => AlignContent::FLEX_START,
+        Some(core::AlignContent::Center) => AlignContent::CENTER,
+        Some(core::AlignContent::End) => AlignContent::FLEX_END,
+        Some(core::AlignContent::Stretch) => AlignContent::STRETCH,
+        Some(core::AlignContent::SpaceBetween) => AlignContent::SPACE_BETWEEN,
+        Some(core::AlignContent::SpaceAround) => AlignContent::SPACE_AROUND,
+        Some(core::AlignContent::SpaceEvenly) => AlignContent::SPACE_EVENLY,
+    };
+    (FlexWrap::Wrap, packing)
 }
 
 /// Taffy's `align_self`; `None` defers to the parent's `align_items`.
@@ -1177,7 +1202,8 @@ pub(super) fn outline_gutter_style(style: &mut taffy::Style, gutter: f32, width:
 }
 
 /// Split declarations own the main direction, both gaps and the single line of panes,
-/// independently of style.
+/// independently of style: a split's `gap`, `row_gap`, `column_gap`, `flex_wrap` and
+/// `align_content` are stored without effect.
 pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split, scale: f32) {
     let row = split.direction == core::Direction::Row;
     style.flex_wrap = FlexWrap::NoWrap;

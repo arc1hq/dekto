@@ -1,6 +1,7 @@
 import {
   type Color,
   type Inset,
+  type Justify,
   type Length,
   MAX_ASPECT_RATIO,
   MAX_TRANSITION_DURATION_MS,
@@ -143,18 +144,12 @@ export interface UnsupportedStyle {
   insetInlineStart?: never;
   /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
   insetInlineEnd?: never;
-  /** Unsupported in Tansy: use `gap`, which spaces both axes. */
-  rowGap?: never;
-  /** Unsupported in Tansy: use `gap`, which spaces both axes. */
-  columnGap?: never;
   /** Unsupported in Tansy: use the `hidden` prop. */
   display?: never;
   /** Unsupported in Tansy: paint and hit order are tree order. */
   zIndex?: never;
   /** Unsupported in Tansy: paint and hit order are tree order. */
   elevation?: never;
-  /** Unsupported in Tansy. */
-  alignContent?: never;
   /** Unsupported in Tansy. */
   boxSizing?: never;
   /** Unsupported in Tansy. */
@@ -264,9 +259,22 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   alignItems?: "flex-start" | "center" | "flex-end" | "stretch";
   /**
    * "wrap" starts a new line where the next child would overflow the main axis; lines
-   * pack at the cross start and `gap` spaces them too. No "wrap-reverse".
+   * pack as `alignContent` says and `gap` spaces them too. No "wrap-reverse".
    */
   flexWrap?: "nowrap" | "wrap";
+  /**
+   * How a wrapping container spreads its lines across the cross space its declared,
+   * minimum or stretched size leaves; "flex-start" by default, as in React Native. No
+   * effect on a container kept on one line.
+   */
+  alignContent?:
+    | "flex-start"
+    | "center"
+    | "flex-end"
+    | "stretch"
+    | "space-between"
+    | "space-around"
+    | "space-evenly";
   /** This child's cross alignment; "auto" is its parent's `alignItems`. No "baseline". */
   alignSelf?: "auto" | "flex-start" | "center" | "flex-end" | "stretch";
   /**
@@ -275,7 +283,12 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
    * Native's string form ("16 / 9") is not accepted.
    */
   aspectRatio?: number;
+  /** Space between children on both axes; `rowGap` and `columnGap` override one. */
   gap?: number;
+  /** Space between rows, the vertical gap; defaults to `gap`. */
+  rowGap?: number;
+  /** Space between columns, the horizontal gap; defaults to `gap`. */
+  columnGap?: number;
   width?: Dimension;
   height?: Dimension;
   minWidth?: Dimension;
@@ -516,6 +529,12 @@ const emptyStyle: Style = Object.freeze({});
 handlers.gap = (output, value, component, key) => {
   output.gap = numeric(value, component, key);
 };
+handlers.rowGap = (output, value, component, key) => {
+  output.row_gap = numeric(value, component, key);
+};
+handlers.columnGap = (output, value, component, key) => {
+  output.column_gap = numeric(value, component, key);
+};
 handlers.flexGrow = (output, value, component, key) => {
   output.grow = numeric(value, component, key);
 };
@@ -576,29 +595,31 @@ handlers.flexDirection = (output, value, component, key) => {
       invalid(component, key, value);
   }
 };
-handlers.justifyContent = (output, value, component, key) => {
+/** The wire name of a `justifyContent` value, shared by `alignContent`. */
+function justify(value: unknown, component: string, key: string): Justify {
   switch (value) {
     case "flex-start":
-      output.justify = "start";
-      return;
+      return "start";
     case "center":
-      output.justify = "center";
-      return;
+      return "center";
     case "flex-end":
-      output.justify = "end";
-      return;
+      return "end";
     case "space-between":
-      output.justify = "space_between";
-      return;
+      return "space_between";
     case "space-around":
-      output.justify = "space_around";
-      return;
+      return "space_around";
     case "space-evenly":
-      output.justify = "space_evenly";
-      return;
+      return "space_evenly";
     default:
-      invalid(component, key, value);
+      return invalid(component, key, value);
   }
+}
+handlers.justifyContent = (output, value, component, key) => {
+  output.justify = justify(value, component, key);
+};
+handlers.alignContent = (output, value, component, key) => {
+  output.align_content =
+    value === "stretch" ? value : justify(value, component, key);
 };
 handlers.alignItems = (output, value, component, key) => {
   switch (value) {

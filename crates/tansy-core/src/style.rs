@@ -1,4 +1,4 @@
-use crate::{AspectRatio, Finite, NonNegative, Opacity, TransitionDuration};
+use crate::{AspectRatio, Finite, ListAxis, NonNegative, Opacity, TransitionDuration};
 
 #[cfg(feature = "serde")]
 mod wire;
@@ -73,6 +73,30 @@ pub enum FlexWrap {
     NoWrap,
     /// A child that would overflow the main axis starts a new line after the last one.
     Wrap,
+}
+
+/// How a wrapping container distributes its lines along its cross axis. Only a
+/// container that wraps and whose cross size leaves room beyond its lines (a declared,
+/// minimum or stretched size) has free cross space to distribute, so every other
+/// container lays out the same whatever it declares.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum AlignContent {
+    /// Pack the lines at the cross start.
+    Start,
+    /// Center the lines on the cross axis.
+    Center,
+    /// Pack the lines at the cross end.
+    End,
+    /// Share the free cross space between the lines, which grow by equal amounts.
+    Stretch,
+    /// Distribute the free space between the lines, none before the first or after the last.
+    SpaceBetween,
+    /// Distribute the free space around the lines, half a share before the first and after the last.
+    SpaceAround,
+    /// Distribute the free space in equal shares between the lines and at both ends.
+    SpaceEvenly,
 }
 
 /// One flex item's cross-axis alignment, overriding its parent's `align`.
@@ -325,12 +349,18 @@ style! {
     pub align: Option<Align> => decode_style_align => "decode_style_align",
     /// Whether children wrap onto more lines; defaults to one line.
     pub flex_wrap: Option<FlexWrap> => decode_style_flex_wrap => "decode_style_flex_wrap",
+    /// Line distribution of a wrapping container; defaults to start.
+    pub align_content: Option<AlignContent> => decode_style_align_content => "decode_style_align_content",
     /// This item's cross-axis alignment; defaults to auto, the parent's `align`.
     pub align_self: Option<AlignSelf> => decode_style_align_self => "decode_style_align_self",
     /// Width divided by height of an axis left auto; defaults to none.
     pub aspect_ratio: Option<AspectRatio> => decode_style_aspect_ratio => "decode_style_aspect_ratio",
-    /// Nonnegative logical-point spacing between children; defaults to zero.
+    /// Nonnegative logical-point spacing between children on both axes; defaults to zero.
     pub gap: Option<NonNegative> => decode_style_gap => "decode_style_gap",
+    /// Nonnegative logical-point spacing between rows (the vertical gap); defaults to `gap`.
+    pub row_gap: Option<NonNegative> => decode_style_row_gap => "decode_style_row_gap",
+    /// Nonnegative logical-point spacing between columns (the horizontal gap); defaults to `gap`.
+    pub column_gap: Option<NonNegative> => decode_style_column_gap => "decode_style_column_gap",
     /// Clockwise nonnegative logical-point insets; defaults to zero.
     pub padding: Option<Edges<NonNegative>> => decode_style_padding => "decode_style_padding",
     /// Clockwise finite logical-point margins, including negative values; defaults to zero.
@@ -386,6 +416,31 @@ style! {
 }
 
 impl Style {
+    /// The space between rows, which is the vertical gap: `row_gap` when set, else
+    /// `gap`. The specific field wins over the general one after any overlay merge.
+    #[must_use]
+    pub fn resolved_row_gap(&self) -> Option<NonNegative> {
+        self.row_gap.or(self.gap)
+    }
+
+    /// The space between columns, which is the horizontal gap: `column_gap` when set,
+    /// else `gap`.
+    #[must_use]
+    pub fn resolved_column_gap(&self) -> Option<NonNegative> {
+        self.column_gap.or(self.gap)
+    }
+
+    /// The space between consecutive rows of a list laid out along `axis`: a vertical
+    /// list stacks its rows, so the row gap spaces them; a horizontal list lays them
+    /// side by side, so the column gap does.
+    #[must_use]
+    pub fn list_gap(&self, axis: ListAxis) -> Option<NonNegative> {
+        match axis {
+            ListAxis::Vertical => self.resolved_row_gap(),
+            ListAxis::Horizontal => self.resolved_column_gap(),
+        }
+    }
+
     /// Whether `self` and `other` set the same value, or both leave unset, every field
     /// that can change a box's size or position or a paragraph's shaping and line
     /// breaks. When this holds, the two styles differ at most in paint: fills, colours,
@@ -407,12 +462,16 @@ impl Style {
             align,
             // Breaks children onto lines: moves and sizes them.
             flex_wrap,
+            // Distributes a wrapping container's lines; `stretch` sizes them.
+            align_content,
             // This item's cross-axis alignment; `stretch` sizes it.
             align_self,
             // Sizes an auto axis from the other.
             aspect_ratio,
             // Space between children.
             gap,
+            row_gap,
+            column_gap,
             // Insets the content box.
             padding,
             // Offsets and sizes the margin box.
@@ -460,9 +519,12 @@ impl Style {
             && *justify == other.justify
             && *align == other.align
             && *flex_wrap == other.flex_wrap
+            && *align_content == other.align_content
             && *align_self == other.align_self
             && *aspect_ratio == other.aspect_ratio
             && *gap == other.gap
+            && *row_gap == other.row_gap
+            && *column_gap == other.column_gap
             && *padding == other.padding
             && *margin == other.margin
             && *position == other.position

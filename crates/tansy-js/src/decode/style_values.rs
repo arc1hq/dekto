@@ -3,8 +3,8 @@
 use super::{DecodeError, Reason, fail, text};
 use rquickjs::Value;
 use tansy_core::{
-    Align, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontWeight, Justify, Overflow,
-    Position, TextAlign,
+    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontWeight, Justify,
+    Overflow, Position, TextAlign,
 };
 
 pub(super) fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
@@ -41,6 +41,19 @@ pub(super) fn flex_wrap(value: Value<'_>) -> Result<FlexWrap, DecodeError> {
     match text(value, 32)?.as_str() {
         "no_wrap" => Ok(FlexWrap::NoWrap),
         "wrap" => Ok(FlexWrap::Wrap),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn align_content(value: Value<'_>) -> Result<AlignContent, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "start" => Ok(AlignContent::Start),
+        "center" => Ok(AlignContent::Center),
+        "end" => Ok(AlignContent::End),
+        "stretch" => Ok(AlignContent::Stretch),
+        "space_between" => Ok(AlignContent::SpaceBetween),
+        "space_around" => Ok(AlignContent::SpaceAround),
+        "space_evenly" => Ok(AlignContent::SpaceEvenly),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

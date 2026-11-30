@@ -75,6 +75,8 @@ struct Shape {
     mounted: u32,
     selectable: bool,
     padding_bottom: f64,
+    /// The body's `gap`, `row_gap` and `column_gap`.
+    gaps: [Option<f64>; 3],
 }
 
 impl Shape {
@@ -86,6 +88,7 @@ impl Shape {
             mounted,
             selectable: false,
             padding_bottom: 0.0,
+            gaps: [None; 3],
         }
     }
 
@@ -108,6 +111,9 @@ impl Shape {
             })),
             focusable: true,
             style: Style {
+                gap: self.gaps[0].map(number),
+                row_gap: self.gaps[1].map(number),
+                column_gap: self.gaps[2].map(number),
                 grow: Some(number(1.0)),
                 padding: Some(tansy_core::Edges {
                     top: number(0.0),
@@ -369,6 +375,28 @@ fn a_body_scrolled_to_an_odd_first_row_starts_odd_and_continues_past_its_end() -
     })?;
     mounted.wheel(80.0);
     assert_eq!(mounted.stripes()?, expected(TOP - 8.0, true, 11));
+    Ok(())
+}
+
+#[test]
+fn stripes_step_by_the_row_gap_of_the_body_falling_back_to_gap() -> TestResult {
+    // Every stripe that starts inside the 240pt viewport is drawn: 4 at a 74pt pitch,
+    // 8 at a 30pt one.
+    for (gaps, pitch, count) in [
+        ([Some(50.0), None, None], 74.0, 4),
+        ([Some(50.0), Some(6.0), Some(40.0)], 30.0, 8),
+        ([None, Some(6.0), None], 30.0, 8),
+        ([Some(6.0), None, Some(40.0)], 30.0, 8),
+    ] {
+        let mut window = Window::new(Shape {
+            gaps,
+            ..Shape::table(5, 2)
+        })?;
+        let expected: Vec<(f32, bool)> = (0..count)
+            .map(|index: u16| (TOP + f32::from(index) * pitch, index % 2 == 1))
+            .collect();
+        assert_eq!(window.stripes()?, expected, "{gaps:?}");
+    }
     Ok(())
 }
 

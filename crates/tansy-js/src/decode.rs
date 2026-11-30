@@ -1,7 +1,7 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
-    Acknowledgement, Batch, Checked, Color, Edges, Finite, FocusGroup, FocusGroupActivation,
+    Acknowledgement, Batch, Checked, Color, Finite, FocusGroup, FocusGroupActivation,
     FocusGroupOrientation, ItemExtent, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
     NodeId, NonNegative, Op, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
@@ -524,9 +524,12 @@ keys! {
     justify,
     align,
     flex_wrap,
+    align_content,
     align_self,
     aspect_ratio,
     gap,
+    row_gap,
+    column_gap,
     padding,
     margin,
     position,
@@ -3530,19 +3533,6 @@ impl Decoder<'_> {
             u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
         })
         .map(Color::from)
-    }
-
-    fn padding(&self, value: Value<'_>) -> Result<Edges<NonNegative>, DecodeError> {
-        self.tuple(value, nonnegative).map(Edges::from)
-    }
-
-    fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
-        self.tuple(value, finite).map(Edges::from)
-    }
-
-    fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
-        self.tuple(value, |edge| self.signed_length(edge))
-            .map(Edges::from)
     }
 }
 

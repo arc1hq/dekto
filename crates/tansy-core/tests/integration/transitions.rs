@@ -59,7 +59,9 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     // Protocol v22's `position` fits in padding; the four signed inset lengths add 64.
     // Style is out of line, so Props, PropsPatch and Op do not grow with it. Protocol
     // v56's `aspect_ratio`, an optional f64 that round-trips the wire number, adds 16.
-    assert_eq!(size_of::<Style>(), 432);
+    // v57's `row_gap` and `column_gap` add 16 each; `align_content`, one byte, fits in
+    // existing padding.
+    assert_eq!(size_of::<Style>(), 464);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);

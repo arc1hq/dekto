@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 56 as const;
+export const PROTOCOL_VERSION = 57 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -26,6 +26,8 @@ export type Justify =
 export type Align = "start" | "center" | "end" | "stretch";
 /** Whether a container lays its children on one line or wraps them onto more. */
 export type FlexWrap = "no_wrap" | "wrap";
+/** How a wrapping container distributes its lines along its cross axis. */
+export type AlignContent = Justify | "stretch";
 /** One item's cross-axis alignment; `auto` follows its parent's `align`. */
 export type AlignSelf = "auto" | "start" | "center" | "end" | "stretch";
 export type TextAlign = "start" | "center" | "end";
@@ -171,10 +173,16 @@ export interface Style {
   justify?: Justify;
   align?: Align;
   flex_wrap?: FlexWrap;
+  /** Line distribution of a wrapping container; absent packs lines at the start. */
+  align_content?: AlignContent;
   align_self?: AlignSelf;
   /** Width over height, in MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO. */
   aspect_ratio?: number;
   gap?: number;
+  /** The vertical gap, between rows; absent means `gap`. */
+  row_gap?: number;
+  /** The horizontal gap, between columns; absent means `gap`. */
+  column_gap?: number;
   padding?: Edges;
   margin?: Edges;
   position?: Position;

@@ -16,9 +16,12 @@ fn style_defaults_and_families() -> TestResult {
         justify: Some(tansy_core::Justify::SpaceEvenly),
         align: Some(tansy_core::Align::End),
         flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        align_content: Some(tansy_core::AlignContent::SpaceAround),
         align_self: Some(tansy_core::AlignSelf::Center),
         aspect_ratio: Some(tansy_core::AspectRatio::new(1.5)?),
         gap: Some(number),
+        row_gap: Some(NonNegative::new(5.0)?),
+        column_gap: None,
         padding: Some([number; 4].into()),
         margin: Some([tansy_core::Finite::new(-2.0)?; 4].into()),
         width: Some(points(20.0)),
@@ -51,12 +54,14 @@ fn style_defaults_and_families() -> TestResult {
     let mapped = legacy::layout(&input, true);
     assert_eq!(mapped.flex_direction, Some(FlexDirection::Row));
     assert_eq!(mapped.flex_wrap, Some(gpui::FlexWrap::Wrap));
-    assert_eq!(mapped.align_content, Some(gpui::AlignContent::FlexStart));
+    assert_eq!(mapped.align_content, Some(gpui::AlignContent::SpaceAround));
     assert_eq!(mapped.align_self, Some(AlignItems::Center));
     assert_eq!(mapped.aspect_ratio, Some(1.5));
     assert_eq!(mapped.justify_content, Some(JustifyContent::SpaceEvenly));
     assert_eq!(mapped.align_items, Some(AlignItems::FlexEnd));
+    // The row gap is the vertical one; the column gap falls back to `gap`.
     assert_eq!(mapped.gap.width, Some(px(12.0).into()));
+    assert_eq!(mapped.gap.height, Some(px(5.0).into()));
     assert_eq!(mapped.padding.left, Some(px(12.0).into()));
     assert_eq!(mapped.margin.top, Some(px(-2.0).into()));
     assert_eq!(mapped.size.width, Some(px(20.0).into()));

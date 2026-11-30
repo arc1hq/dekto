@@ -17,9 +17,12 @@ const viewKeys: ViewStyle = {
   justifyContent: "space-between",
   alignItems: "stretch",
   flexWrap: "wrap",
+  alignContent: "space-between",
   alignSelf: "center",
   aspectRatio: 1.5,
   gap: 2,
+  rowGap: 3,
+  columnGap: 4,
   padding: 1,
   paddingHorizontal: 1,
   paddingVertical: 1,
@@ -126,8 +129,8 @@ const sheetText = StyleSheet.create({
   label: { color: "#000", textTransform: "uppercase" },
 });
 const sheetSpread = StyleSheet.create({
-  // @ts-expect-error: rowGap is unsupported inside a spread in StyleSheet.create.
-  row: { ...(raised ? { rowGap: 4 } : {}), height: 30 },
+  // @ts-expect-error: elevation is unsupported inside a spread in StyleSheet.create.
+  row: { ...(raised ? { elevation: 4 } : {}), height: 30 },
 });
 const textWrap: TextProps = {
   // @ts-expect-error: flexWrap is unsupported on Text, whose text breaks its own lines.
@@ -148,9 +151,9 @@ const baselineSelf: ViewProps = {
   // @ts-expect-error: alignSelf has no "baseline".
   style: { height: 30, alignSelf: "baseline" },
 };
-const declared = { height: 30, columnGap: 1 };
+const declared = { height: 30, elevation: 1 };
 const variableView: ViewProps = {
-  // @ts-expect-error: columnGap is unsupported on a previously declared object.
+  // @ts-expect-error: elevation is unsupported on a previously declared object.
   style: declared,
 };
 const ratioView: ViewProps = { style: { width: "100%", aspectRatio: 16 / 9 } };
@@ -158,6 +161,21 @@ const ratioText: TextProps = { style: { color: "#000", aspectRatio: 2 } };
 const ratioString: ViewProps = {
   // @ts-expect-error: aspectRatio is a number; React Native's "16 / 9" string is not.
   style: { width: "100%", aspectRatio: "16 / 9" },
+};
+// Text and TextInput take the line keys as they take `gap`.
+const linesText: TextProps = {
+  style: { color: "#000", rowGap: 1, columnGap: 2, alignContent: "center" },
+};
+const linesInput: TextInputProps = {
+  style: { height: 30, rowGap: 1, columnGap: 2, alignContent: "stretch" },
+};
+const normalContent: ViewProps = {
+  // @ts-expect-error: alignContent has no "normal", "start" or "baseline".
+  style: { height: 30, alignContent: "normal" },
+};
+const stringGap: ViewProps = {
+  // @ts-expect-error: rowGap is a number of points, not a string.
+  style: { height: 30, rowGap: "4" },
 };
 
 export const styleTypeChecks = [
@@ -188,6 +206,10 @@ export const styleTypeChecks = [
   ratioView,
   ratioText,
   ratioString,
+  linesText,
+  linesInput,
+  normalContent,
+  stringGap,
 ];
 
 // Every unsupported key, not only one per group, in the shapes above. `Accepted`

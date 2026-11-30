@@ -1,14 +1,17 @@
 //! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
 use super::style_values::{
-    align, align_self, cursor, direction, flex_wrap, font_family, font_weight, justify, overflow,
-    position, text_align,
+    align, align_content, align_self, cursor, direction, flex_wrap, font_family, font_weight,
+    justify, overflow, position, text_align,
 };
 use super::{
-    At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, nonnegative, number,
-    text,
+    At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, finite, nonnegative,
+    number, text,
 };
 use rquickjs::Value;
-use tansy_core::{AspectRatio, Opacity, Style, TransitionDuration, TransitionEasing};
+use tansy_core::{
+    AspectRatio, Edges, NonNegative, Opacity, SignedLength, Style, TransitionDuration,
+    TransitionEasing,
+};
 
 impl Decoder<'_> {
     #[expect(clippy::too_many_lines, reason = "one fixed schema in scan-list order")]
@@ -50,6 +53,9 @@ impl Decoder<'_> {
                 flex_wrap,
                 align_self,
                 aspect_ratio,
+                align_content,
+                row_gap,
+                column_gap,
             }
         }
 
@@ -224,7 +230,34 @@ impl Decoder<'_> {
                 aspect_ratio(self.get(&object, &self.keys.aspect_ratio)?).field("aspect_ratio")?,
             );
         }
+        if present.has(style::align_content) {
+            result.align_content = Some(
+                align_content(self.get(&object, &self.keys.align_content)?)
+                    .field("align_content")?,
+            );
+        }
+        if present.has(style::row_gap) {
+            result.row_gap =
+                Some(nonnegative(self.get(&object, &self.keys.row_gap)?).field("row_gap")?);
+        }
+        if present.has(style::column_gap) {
+            result.column_gap =
+                Some(nonnegative(self.get(&object, &self.keys.column_gap)?).field("column_gap")?);
+        }
         Ok(result)
+    }
+
+    fn padding(&self, value: Value<'_>) -> Result<Edges<NonNegative>, DecodeError> {
+        self.tuple(value, nonnegative).map(Edges::from)
+    }
+
+    fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
+        self.tuple(value, finite).map(Edges::from)
+    }
+
+    fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
+        self.tuple(value, |edge| self.signed_length(edge))
+            .map(Edges::from)
     }
 }
 

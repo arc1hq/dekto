@@ -828,3 +828,132 @@ fn flex_wraps_and_align_selves_round_trip_with_exact_spellings() {
         assert!(error.to_string().contains(field), "{error}");
     }
 }
+
+#[test]
+fn align_contents_round_trip_with_exact_spellings() {
+    for (align, spelling) in [
+        (AlignContent::Start, "start"),
+        (AlignContent::Center, "center"),
+        (AlignContent::End, "end"),
+        (AlignContent::Stretch, "stretch"),
+        (AlignContent::SpaceBetween, "space_between"),
+        (AlignContent::SpaceAround, "space_around"),
+        (AlignContent::SpaceEvenly, "space_evenly"),
+    ] {
+        assert_eq!(json!(align), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<AlignContent>(json!(spelling)).unwrap(),
+            align
+        );
+        let style = serde_json::from_value::<Style>(json!({ "align_content": spelling })).unwrap();
+        assert_eq!(style.align_content, Some(align));
+    }
+    for invalid in [
+        json!("flex-start"),
+        json!("flex_start"),
+        json!("space-between"),
+        json!("baseline"),
+        json!("normal"),
+        json!("Center"),
+        json!(""),
+        json!(0),
+        json!(true),
+    ] {
+        assert!(serde_json::from_value::<AlignContent>(invalid.clone()).is_err());
+        let error =
+            serde_json::from_value::<Style>(json!({ "align_content": invalid })).unwrap_err();
+        assert!(error.to_string().contains("align_content"), "{error}");
+    }
+    // In a style, null is no value at all, not an absent field.
+    let error = serde_json::from_value::<Style>(json!({ "align_content": null })).unwrap_err();
+    assert!(error.to_string().contains("align_content"), "{error}");
+}
+
+#[test]
+fn row_and_column_gaps_take_exactly_the_values_gap_takes() {
+    for field in ["gap", "row_gap", "column_gap"] {
+        for valid in [json!(0), json!(0.25), json!(tansy_core::MAX_MAGNITUDE)] {
+            let style = serde_json::from_value::<Style>(json!({ field: valid })).unwrap();
+            let value = match field {
+                "gap" => style.gap,
+                "row_gap" => style.row_gap,
+                _ => style.column_gap,
+            };
+            assert_eq!(value.map(NonNegative::get), valid.as_f64(), "{field}");
+        }
+        for invalid in [
+            json!(-1),
+            json!(-0.25),
+            json!(tansy_core::MAX_MAGNITUDE * 2.0),
+            json!("4"),
+            json!({ "points": 4 }),
+            json!(true),
+            Value::Null,
+        ] {
+            let error = serde_json::from_value::<Style>(json!({ field: invalid })).unwrap_err();
+            assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_specific_gap_wins_over_gap_on_its_own_axis_after_the_overlay_merge() {
+    let points = |value: f64| Some(NonNegative::new(value).unwrap());
+    let style = |gap: Option<f64>, row: Option<f64>, column: Option<f64>| Style {
+        gap: gap.and_then(points),
+        row_gap: row.and_then(points),
+        column_gap: column.and_then(points),
+        ..Style::default()
+    };
+    let resolved = |style: &Style| {
+        (
+            style.resolved_row_gap().map(NonNegative::get),
+            style.resolved_column_gap().map(NonNegative::get),
+            style.list_gap(ListAxis::Vertical).map(NonNegative::get),
+            style.list_gap(ListAxis::Horizontal).map(NonNegative::get),
+        )
+    };
+    assert_eq!(resolved(&Style::default()), (None, None, None, None));
+    assert_eq!(
+        resolved(&style(Some(4.0), None, None)),
+        (Some(4.0), Some(4.0), Some(4.0), Some(4.0))
+    );
+    assert_eq!(
+        resolved(&style(Some(4.0), Some(8.0), None)),
+        (Some(8.0), Some(4.0), Some(8.0), Some(4.0))
+    );
+    assert_eq!(
+        resolved(&style(Some(4.0), None, Some(2.0))),
+        (Some(4.0), Some(2.0), Some(4.0), Some(2.0))
+    );
+    // A zero specific gap still wins: it is set, not absent.
+    assert_eq!(
+        resolved(&style(Some(4.0), Some(0.0), Some(0.0))),
+        (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    );
+    assert_eq!(
+        resolved(&style(None, Some(8.0), None)),
+        (Some(8.0), None, Some(8.0), None)
+    );
+    // An overlay sets fields, and resolution runs on the merged style: a hover
+    // `row_gap` over a base `gap` spaces rows only, and a hover `gap` over a base
+    // `row_gap` changes only the axis the base left general.
+    let mut merged = style(Some(4.0), None, None);
+    merged.overlay(&style(None, Some(8.0), None));
+    assert_eq!(
+        resolved(&merged),
+        (Some(8.0), Some(4.0), Some(8.0), Some(4.0))
+    );
+    let mut merged = style(None, Some(8.0), None);
+    merged.overlay(&style(Some(2.0), None, None));
+    assert_eq!(
+        resolved(&merged),
+        (Some(8.0), Some(2.0), Some(8.0), Some(2.0))
+    );
+    let mut merged = style(Some(4.0), Some(8.0), Some(6.0));
+    merged.overlay(&style(None, None, Some(1.0)));
+    assert_eq!(
+        resolved(&merged),
+        (Some(8.0), Some(1.0), Some(8.0), Some(1.0))
+    );
+}

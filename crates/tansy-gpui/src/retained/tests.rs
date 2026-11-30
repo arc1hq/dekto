@@ -250,6 +250,91 @@ fn only_a_view_or_image_that_does_not_scroll_wraps_and_packs_its_lines_at_the_st
 }
 
 #[test]
+fn line_packing_maps_only_where_lines_wrap_and_each_specific_gap_maps_to_its_axis()
+-> Result<(), Box<dyn std::error::Error>> {
+    use taffy::style::{AlignContent, FlexWrap, LengthPercentage};
+    use tansy_core::{AlignContent as Lines, Scroll};
+    let view = layout::Flow::from_parts(&Content::View, false, Scroll::None);
+    let wrapping = |align_content| Style {
+        flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        align_content,
+        ..Style::default()
+    };
+    for (declared, expected) in [
+        (None, AlignContent::FLEX_START),
+        (Some(Lines::Start), AlignContent::FLEX_START),
+        (Some(Lines::Center), AlignContent::CENTER),
+        (Some(Lines::End), AlignContent::FLEX_END),
+        (Some(Lines::Stretch), AlignContent::STRETCH),
+        (Some(Lines::SpaceBetween), AlignContent::SPACE_BETWEEN),
+        (Some(Lines::SpaceAround), AlignContent::SPACE_AROUND),
+        (Some(Lines::SpaceEvenly), AlignContent::SPACE_EVENLY),
+    ] {
+        let mapped = layout::container_style(&wrapping(declared), view, 1.0, 2.0);
+        assert_eq!(
+            (mapped.flex_wrap, mapped.align_content),
+            (FlexWrap::Wrap, expected),
+            "{declared:?}"
+        );
+        // A single line, and every kind kept on one line, maps exactly as a style that
+        // declares no line packing: today's Taffy style, byte for byte.
+        let unset = layout::container_style(&Style::default(), view, 1.0, 2.0);
+        let single = Style {
+            align_content: declared,
+            ..Style::default()
+        };
+        assert_eq!(layout::container_style(&single, view, 1.0, 2.0), unset);
+        let explicit = Style {
+            flex_wrap: Some(tansy_core::FlexWrap::NoWrap),
+            ..single
+        };
+        assert_eq!(layout::container_style(&explicit, view, 1.0, 2.0), unset);
+        for flow in [
+            layout::Flow::from_parts(&Content::View, false, Scroll::Vertical),
+            layout::Flow::from_parts(&Content::View, true, Scroll::Horizontal),
+            layout::Flow::from_parts(&Content::View, false, Scroll::Both),
+            layout::Flow::from_parts(
+                &Content::Input(Box::new(InputState::new())),
+                false,
+                Scroll::None,
+            ),
+        ] {
+            let kept = layout::container_style(&wrapping(declared), flow, 1.0, 2.0);
+            let plain = layout::container_style(&Style::default(), flow, 1.0, 2.0);
+            assert_eq!(kept, plain, "{flow:?} {declared:?}");
+        }
+    }
+    // The row gap is Taffy's height gap and the column gap its width gap, each falling
+    // back to `gap`, in device pixels.
+    let points = |value| tansy_core::NonNegative::new(value);
+    for (gap, row_gap, column_gap, width, height) in [
+        (Some(3.0), None, None, 6.0, 6.0),
+        (Some(3.0), Some(5.0), None, 6.0, 10.0),
+        (Some(3.0), None, Some(7.0), 14.0, 6.0),
+        (None, Some(5.0), Some(7.0), 14.0, 10.0),
+        (Some(3.0), Some(0.0), Some(0.0), 0.0, 0.0),
+        (None, None, None, 0.0, 0.0),
+    ] {
+        let style = Style {
+            gap: gap.map(points).transpose()?,
+            row_gap: row_gap.map(points).transpose()?,
+            column_gap: column_gap.map(points).transpose()?,
+            ..Style::default()
+        };
+        let mapped = layout::container_style(&style, view, 1.0, 2.0);
+        assert_eq!(
+            mapped.gap,
+            taffy::Size {
+                width: LengthPercentage::length(width),
+                height: LengthPercentage::length(height),
+            },
+            "{gap:?} {row_gap:?} {column_gap:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_list_view_keeps_one_line_as_the_scroll_container_it_is()
 -> Result<(), Box<dyn std::error::Error>> {
     use tansy_core::{ItemExtent, ListAxis, ListConfig, ListExtent, Props};

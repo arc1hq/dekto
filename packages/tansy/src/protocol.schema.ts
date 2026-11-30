@@ -67,6 +67,15 @@ export const justify = z.enum([
 ]);
 export const align = z.enum(["start", "center", "end", "stretch"]);
 export const flexWrap = z.enum(["no_wrap", "wrap"]);
+export const alignContent = z.enum([
+  "start",
+  "center",
+  "end",
+  "stretch",
+  "space_between",
+  "space_around",
+  "space_evenly",
+]);
 export const alignSelf = z.enum(["auto", "start", "center", "end", "stretch"]);
 export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "semibold", "bold"]);
@@ -314,9 +323,12 @@ export const styleSchema = z
     justify,
     align,
     flex_wrap: flexWrap,
+    align_content: alignContent,
     align_self: alignSelf,
     aspect_ratio: z.number().min(MIN_ASPECT_RATIO).max(MAX_ASPECT_RATIO),
     gap: nonnegative,
+    row_gap: nonnegative,
+    column_gap: nonnegative,
     padding: edges(nonnegative),
     margin: edges(finite),
     position,

@@ -182,6 +182,21 @@ const invalid: [string, unknown][] = [
   ["gap", NaN],
   ["gap", Infinity],
   ["gap", "2"],
+  ...["rowGap", "columnGap"].flatMap((key) =>
+    [-1, NaN, Infinity, 2 ** 24 + 2, "2", null].map(
+      (value) => [key, value] as [string, unknown],
+    ),
+  ),
+  ...[
+    "start",
+    "end",
+    "normal",
+    "baseline",
+    "space_between",
+    "Center",
+    null,
+    1,
+  ].map((value) => ["alignContent", value] as [string, unknown]),
   ["padding", -1],
   ["margin", Infinity],
   ["width", "-5%"],
@@ -475,7 +490,6 @@ test("rejects unknown and wrong-type transition easing", () => {
 
 // Runtime twin of `UnsupportedStyle`; the type check below keeps the two identical.
 const unsupportedKeys = [
-  "alignContent",
   "backfaceVisibility",
   "borderBlockColor",
   "borderBlockEndColor",
@@ -508,7 +522,6 @@ const unsupportedKeys = [
   "borderTopWidth",
   "boxShadow",
   "boxSizing",
-  "columnGap",
   "direction",
   "display",
   "elevation",
@@ -552,7 +565,6 @@ const unsupportedKeys = [
   "pointerEvents",
   "resizeMode",
   "rotation",
-  "rowGap",
   "scaleX",
   "scaleY",
   "shadowColor",
@@ -638,9 +650,12 @@ const supportedValues = {
   justifyContent: "center",
   alignItems: "stretch",
   flexWrap: "wrap",
+  alignContent: "center",
   alignSelf: "center",
   aspectRatio: 1,
   gap: 1,
+  rowGap: 1,
+  columnGap: 1,
   padding: 1,
   paddingHorizontal: 1,
   paddingVertical: 1,
@@ -822,4 +837,42 @@ test("aspectRatio passes a ratio in 2^-24..=2^24 through on every kind", () => {
       "hoverStyle",
     ),
   ).toThrow(new TypeError("View hoverStyle.aspectRatio: invalid value 16 / 9"));
+});
+
+test("rowGap and columnGap pass points through beside gap on every kind and overlay", () => {
+  for (const component of ["View", "Text", "TextInput", "Image"])
+    expect(
+      normalizeStyle({ gap: 4, rowGap: 0, columnGap: 2 ** 24 }, component),
+    ).toEqual({ gap: 4, row_gap: 0, column_gap: 2 ** 24 });
+  // Each is its own wire field; JS never folds one into another.
+  expect(normalizeStyle({ rowGap: 3 }, "View")).toEqual({ row_gap: 3 });
+  expect(
+    normalizeOverlay({ gap: 4 }, { columnGap: 8 }, "View", "hoverStyle"),
+  ).toEqual({ column_gap: 8 });
+  expect(() =>
+    normalizeOverlay({}, { rowGap: -1 }, "View", "pressedStyle"),
+  ).toThrow(new TypeError("View pressedStyle.rowGap: invalid value -1"));
+});
+
+test("alignContent maps React Native's seven values on every kind and overlay", () => {
+  for (const [value, wire] of [
+    ["flex-start", "start"],
+    ["center", "center"],
+    ["flex-end", "end"],
+    ["stretch", "stretch"],
+    ["space-between", "space_between"],
+    ["space-around", "space_around"],
+    ["space-evenly", "space_evenly"],
+  ] as const) {
+    for (const component of ["View", "Text", "TextInput", "Image"])
+      expect(normalizeStyle({ alignContent: value }, component)).toEqual({
+        align_content: wire,
+      });
+    expect(
+      normalizeOverlay({}, { alignContent: value }, "View", "focusStyle"),
+    ).toEqual({ align_content: wire });
+  }
+  expect(() =>
+    normalizeStyle({ justifyContent: "stretch" } as never, "View"),
+  ).toThrow(new TypeError("View style.justifyContent: invalid value stretch"));
 });

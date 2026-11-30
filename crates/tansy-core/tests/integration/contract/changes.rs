@@ -952,6 +952,18 @@ fn layout_styles() -> Vec<Style> {
             aspect_ratio: Some(AspectRatio::new(1.5).unwrap()),
             ..Style::default()
         },
+        Style {
+            align_content: Some(AlignContent::Center),
+            ..Style::default()
+        },
+        Style {
+            row_gap: Some(four),
+            ..Style::default()
+        },
+        Style {
+            column_gap: Some(four),
+            ..Style::default()
+        },
     ]
 }
 

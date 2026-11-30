@@ -13,7 +13,7 @@ use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
 use gpui::Window;
 use std::collections::{HashMap, HashSet, VecDeque};
-use tansy_core::{ListAxis, NodeId, NodeMap, NodeRef, Tree};
+use tansy_core::{ListAxis, NodeId, NodeMap, NodeRef, NonNegative, Tree};
 
 pub(super) use super::list_index::RowIndex;
 pub(super) use state::{ListIndices, Lists};
@@ -2409,8 +2409,8 @@ impl Renderer {
             padding.bottom
         } / scale;
         let style = super::overlay::effective(list_props, self.activity(state.id, list_props));
-        let gap = style.gap.map_or(0.0, tansy_core::NonNegative::get);
         let axis = config.axis;
+        let gap = style.list_gap(axis).map_or(0.0, NonNegative::get);
         let extent = config.extent.get();
         let stride = extent + gap;
         let index = self.list_indices.get(self.nodes.get(slot).id);

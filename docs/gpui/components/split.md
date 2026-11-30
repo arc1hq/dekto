@@ -42,6 +42,11 @@ can be stale. An unknown id warns; a pane destroyed before commit drops its comm
 
 ## Layout
 
+The split container owns its main direction, its one line of panes and both gaps: the
+divider thickness is the main-axis gap and the cross-axis gap is zero. Its declared
+`direction`, `gap`, `row_gap`, `column_gap` (v57), `flex_wrap` and `align_content` (v57)
+are stored without effect (`layout::split_container_style`).
+
 Visible in-flow panes use their stored size as flex basis, their declared min and max,
 and zero main-axis margins, and drop their `aspect_ratio`, through which Taffy would carry the
 native main-axis min and max to the cross size; other cross-axis styles stay. Hidden and collapsed panes are

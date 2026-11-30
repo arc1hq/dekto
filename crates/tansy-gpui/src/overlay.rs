@@ -228,9 +228,12 @@ pub(crate) fn reach(style: &Style) -> Reach {
         justify,
         align,
         flex_wrap,
+        align_content,
         align_self,
         aspect_ratio,
         gap,
+        row_gap,
+        column_gap,
         padding,
         margin,
         width,
@@ -266,9 +269,12 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || justify.is_some()
             || align.is_some()
             || flex_wrap.is_some()
+            || align_content.is_some()
             || align_self.is_some()
             || aspect_ratio.is_some()
             || gap.is_some()
+            || row_gap.is_some()
+            || column_gap.is_some()
             || padding.is_some()
             || margin.is_some()
             || width.is_some()

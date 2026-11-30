@@ -256,6 +256,16 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.AlignContent] extends [Exact<z.infer<typeof Schema.alignContent>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.alignContent>>] extends [Wire.AlignContent]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.AlignSelf] extends [Exact<z.infer<typeof Schema.alignSelf>>]
       ? true
       : false

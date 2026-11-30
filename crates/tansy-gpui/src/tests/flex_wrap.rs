@@ -18,31 +18,31 @@ use tansy_core::{
 /// Test node numbers are offsets into the JS identity range; 0 is the root.
 const FIRST: u64 = 65_536;
 
-fn node(number: u64) -> NodeId {
+pub(super) fn node(number: u64) -> NodeId {
     id(if number == 0 { 0 } else { FIRST + number })
 }
 
-fn create(number: u64, props: Props) -> Op {
+pub(super) fn create(number: u64, props: Props) -> Op {
     view(FIRST + number, props)
 }
 
-fn attach(parent: u64, child: u64) -> Op {
+pub(super) fn attach(parent: u64, child: u64) -> Op {
     Op::Append {
         parent: node(parent),
         child: node(child),
     }
 }
 
-fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
+pub(super) fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
     native.handle().submit(batch(ops))?;
     native.apply_next()?;
     Ok(())
 }
 
 /// `x`, `y`, width and height in points.
-type Placed = (f32, f32, f32, f32);
+pub(super) type Placed = (f32, f32, f32, f32);
 
-fn bounds(native: &mut Headless, number: u64) -> Result<Placed, Box<dyn Error>> {
+pub(super) fn bounds(native: &mut Headless, number: u64) -> Result<Placed, Box<dyn Error>> {
     let PaintedBounds {
         x,
         y,
@@ -54,7 +54,7 @@ fn bounds(native: &mut Headless, number: u64) -> Result<Placed, Box<dyn Error>> 
     Ok((x, y, width, height))
 }
 
-fn number(value: f64) -> NonNegative {
+pub(super) fn number(value: f64) -> NonNegative {
     NonNegative::new(value).expect("test number")
 }
 
@@ -70,7 +70,7 @@ fn row(wrap: Option<FlexWrap>) -> Style {
 }
 
 /// `parent` (node 10) holding five 60 by 20 children, nodes 11 to 15.
-fn five(parent: Props) -> Vec<Op> {
+pub(super) fn five(parent: Props) -> Vec<Op> {
     let mut ops = vec![create(10, parent), attach(0, 10)];
     for child in 11..=15 {
         ops.extend([create(child, styled(sized(60.0, 20.0))), attach(10, child)]);
@@ -79,7 +79,7 @@ fn five(parent: Props) -> Vec<Op> {
 }
 
 /// Bounds of nodes 11 to 15.
-fn children(native: &mut Headless) -> Result<Vec<Placed>, Box<dyn Error>> {
+pub(super) fn children(native: &mut Headless) -> Result<Vec<Placed>, Box<dyn Error>> {
     (11..=15).map(|child| bounds(native, child)).collect()
 }
 
@@ -354,8 +354,9 @@ fn align_self_other_than_stretch_shrinks_an_absolute_box_between_opposing_insets
     Ok(())
 }
 
-/// A 300pt row split of three panes 150pt by default, with a 1pt divider.
-fn split(wrap: Option<FlexWrap>) -> Result<Vec<Op>, Box<dyn Error>> {
+/// A 300pt row split of three panes 150pt by default, with a 1pt divider, whose own
+/// style adds `declared`.
+pub(super) fn split(declared: &Style) -> Result<Vec<Op>, Box<dyn Error>> {
     let container = Props {
         view: ViewDeclarations {
             split: Some(Split {
@@ -367,8 +368,9 @@ fn split(wrap: Option<FlexWrap>) -> Result<Vec<Op>, Box<dyn Error>> {
         }
         .into(),
         style: Style {
-            flex_wrap: wrap,
-            ..sized(300.0, 100.0)
+            width: Some(points(300.0)),
+            height: Some(points(100.0)),
+            ..declared.clone()
         }
         .into(),
         ..Props::default()
@@ -396,7 +398,13 @@ fn a_split_keeps_its_panes_on_one_line_whatever_wrap_it_declares() -> TestResult
     let mut panes = Vec::new();
     for wrap in [None, Some(FlexWrap::Wrap)] {
         let mut native = Headless::new()?;
-        apply(&mut native, split(wrap)?)?;
+        apply(
+            &mut native,
+            split(&Style {
+                flex_wrap: wrap,
+                ..Style::default()
+            })?,
+        )?;
         let placed = (11..=13)
             .map(|pane| bounds(&mut native, pane))
             .collect::<Result<Vec<_>, _>>()?;
@@ -476,7 +484,7 @@ fn a_list_ignores_wrap_and_its_rows_ignore_align_self() -> TestResult {
 }
 
 /// A one-column table whose single body row holds one cell styled `cell`.
-fn table(cell: Style) -> Result<Vec<Op>, Box<dyn Error>> {
+pub(super) fn table(cell: Style) -> Result<Vec<Op>, Box<dyn Error>> {
     let pane = Props {
         view: ViewDeclarations {
             split_pane: Some(SplitPane {

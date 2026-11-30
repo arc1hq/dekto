@@ -443,6 +443,94 @@ pub(super) fn wrapping_row() -> Vec<Vec<Op>> {
     ]
 }
 
+/// A 200 by 150 wrapping row of five 60pt-wide children of different heights (one
+/// auto), spaced 4pt apart in a line and 10pt between lines, through every
+/// `align_content`; then `gap` alone, a wrapping
+/// column whose specific gaps swap axes, and a single line that declares packing.
+pub(super) fn wrapping_lines() -> Vec<Vec<Op>> {
+    let restyle = |style: Style| {
+        vec![Op::Patch {
+            id: id(65536),
+            props: tansy_core::PropsPatch {
+                style: tansy_core::Patch::Set(style.into()),
+                ..Default::default()
+            },
+        }]
+    };
+    let lines =
+        |direction, wrap, align_content, row_gap: Option<f64>, column_gap: Option<f64>| Style {
+            direction: Some(direction),
+            flex_wrap: Some(wrap),
+            align_content,
+            gap: Some(number(1.0)),
+            row_gap: row_gap.map(number),
+            column_gap: column_gap.map(number),
+            ..sized(200.0, 150.0)
+        };
+    let row = |align_content| {
+        lines(
+            tansy_core::Direction::Row,
+            tansy_core::FlexWrap::Wrap,
+            align_content,
+            Some(10.0),
+            Some(4.0),
+        )
+    };
+    let mut steps = vec![vec![
+        view(65536, styled(row(None))),
+        view(65537, styled(sized(60.0, 20.0))),
+        view(65538, styled(sized(60.0, 30.0))),
+        view(65539, styled(sized(60.0, 10.0))),
+        view(
+            65540,
+            styled(Style {
+                width: Some(points(60.0)),
+                ..Default::default()
+            }),
+        ),
+        view(65541, styled(sized(60.0, 25.0))),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(65536, 65539),
+        append(65536, 65540),
+        append(65536, 65541),
+        append(0, 65536),
+    ]];
+    for align_content in [
+        tansy_core::AlignContent::Start,
+        tansy_core::AlignContent::Center,
+        tansy_core::AlignContent::End,
+        tansy_core::AlignContent::Stretch,
+        tansy_core::AlignContent::SpaceBetween,
+        tansy_core::AlignContent::SpaceAround,
+        tansy_core::AlignContent::SpaceEvenly,
+    ] {
+        steps.push(restyle(row(Some(align_content))));
+    }
+    steps.push(restyle(lines(
+        tansy_core::Direction::Row,
+        tansy_core::FlexWrap::Wrap,
+        Some(tansy_core::AlignContent::Center),
+        None,
+        None,
+    )));
+    steps.push(restyle(lines(
+        tansy_core::Direction::Column,
+        tansy_core::FlexWrap::Wrap,
+        Some(tansy_core::AlignContent::SpaceBetween),
+        Some(10.0),
+        Some(4.0),
+    )));
+    steps.push(restyle(lines(
+        tansy_core::Direction::Row,
+        tansy_core::FlexWrap::NoWrap,
+        Some(tansy_core::AlignContent::End),
+        Some(10.0),
+        Some(4.0),
+    )));
+    steps
+}
+
 fn ratio(value: f64) -> tansy_core::AspectRatio {
     tansy_core::AspectRatio::new(value).expect("a fixture ratio is in range")
 }
@@ -565,6 +653,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("growth_changes", growth_changes()),
         ("move_from_destroyed", move_from_destroyed()),
         ("wrapping_row", wrapping_row()),
+        ("wrapping_lines", wrapping_lines()),
         ("aspect_ratios", aspect_ratios()),
         ("ratio_chain", ratio_chain(false)),
         ("ratio_chain percentages", ratio_chain(true)),

@@ -64,7 +64,7 @@ pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
 
 /// The element style of a node with `style`. `wraps` is whether its kind may wrap its
 /// children, as `retained::layout::Flow` decides: a wrapping container packs its lines
-/// at its cross start.
+/// as its `align_content` says, at its cross start by default.
 pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
     let wrapping = wraps && style.flex_wrap == Some(core::FlexWrap::Wrap);
     let mut result = StyleRefinement {
@@ -95,7 +95,15 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
             Some(core::AlignSelf::Stretch) => Some(AlignItems::Stretch),
         },
         aspect_ratio: style.aspect_ratio.map(|ratio| style::number(ratio.get())),
-        align_content: wrapping.then_some(AlignContent::FlexStart),
+        align_content: wrapping.then_some(match style.align_content {
+            None | Some(core::AlignContent::Start) => AlignContent::FlexStart,
+            Some(core::AlignContent::Center) => AlignContent::Center,
+            Some(core::AlignContent::End) => AlignContent::FlexEnd,
+            Some(core::AlignContent::Stretch) => AlignContent::Stretch,
+            Some(core::AlignContent::SpaceBetween) => AlignContent::SpaceBetween,
+            Some(core::AlignContent::SpaceAround) => AlignContent::SpaceAround,
+            Some(core::AlignContent::SpaceEvenly) => AlignContent::SpaceEvenly,
+        }),
         flex_wrap: Some(if wrapping {
             FlexWrap::Wrap
         } else {
@@ -119,9 +127,14 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
     result.min_size.height = Some(length(style.min_height));
     result.max_size.width = Some(length(style.max_width));
     result.max_size.height = Some(length(style.max_height));
-    let gap = px(style::number(style.gap.map_or(0.0, core::NonNegative::get))).into();
-    result.gap.width = Some(gap);
-    result.gap.height = Some(gap);
+    let gap = |specific: Option<core::NonNegative>| {
+        px(style::number(
+            specific.or(style.gap).map_or(0.0, core::NonNegative::get),
+        ))
+        .into()
+    };
+    result.gap.width = Some(gap(style.column_gap));
+    result.gap.height = Some(gap(style.row_gap));
     if let Some(edges) = style.padding {
         result.padding.top = Some(px(style::number(edges.top.get())).into());
         result.padding.right = Some(px(style::number(edges.right.get())).into());

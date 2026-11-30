@@ -90,7 +90,8 @@ logical row at the row's border box, the selection fill's span, with the same
 `ROW_FILL_RADIUS` (6-point) ends: stripe and selection corners measured identical
 within 0.15 device pixels at 2x. Parity follows visible rank, so the first body row is
 even and hidden rows break nothing. Placeholders are striped, and below the last row
-stripes continue at `item_extent + gap` to the viewport end, as AppKit fills its clip
+stripes continue at `item_extent` plus the body's row gap (`row_gap`, else `gap`; v57)
+to the viewport end, as AppKit fills its clip
 view. Row boxes and the body's padding box keep stripes 10 points in from each edge.
 
 The palette ([appearance](appearance.md)) reads `alternatingContentBackgroundColors`
