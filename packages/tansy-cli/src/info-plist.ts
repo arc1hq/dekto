@@ -2,11 +2,16 @@
 // rule that excludes the characters XML 1.0 forbids (the app id rule, the name rule and
 // the version rule), so escaping `&`, `<` and `>` is all it needs.
 
+import { executableName } from "./macos-bundle.js";
+
 /** What Info.plist states about the app. */
 export interface InfoPlist {
   /** `CFBundleIdentifier`: the app id. */
   readonly identifier: string;
-  /** `CFBundleName`, `CFBundleDisplayName` and `CFBundleExecutable`. */
+  /**
+   * `CFBundleName` and `CFBundleDisplayName` as written, and decomposed by
+   * {@link executableName}, `CFBundleExecutable`.
+   */
   readonly name: string;
   /** `CFBundleShortVersionString`. */
   readonly version: string;
@@ -27,7 +32,7 @@ export function infoPlist(plist: InfoPlist): string {
     ["CFBundleIdentifier", plist.identifier],
     ["CFBundleName", plist.name],
     ["CFBundleDisplayName", plist.name],
-    ["CFBundleExecutable", plist.name],
+    ["CFBundleExecutable", executableName(plist.name)],
     ["CFBundlePackageType", "APPL"],
     ["CFBundleInfoDictionaryVersion", "6.0"],
     ["CFBundleShortVersionString", plist.version],

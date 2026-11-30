@@ -163,14 +163,14 @@ test.each<[string, Options, Error]>([
     "no name and no title",
     { tansy: { app: "com.example.notes" } },
     new ConfigError(
-      'a packaged app needs a name: set package.json "tansy".name (or "tansy".title) to 1 to 128 UTF-8 bytes without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
+      'a packaged app needs a name: set package.json "tansy".name (or "tansy".title) to 1 to 128 UTF-8 bytes, also decomposed (NFD), without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
     ),
   ],
   [
     "a title that cannot name the app",
     { tansy: { app: "com.example.notes", title: "Notes: 2026" } },
     new ConfigError(
-      'package.json "tansy".title holds "/" or ":", so it cannot name the app; set package.json "tansy".name to 1 to 128 UTF-8 bytes without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
+      'package.json "tansy".title holds "/" or ":", so it cannot name the app; set package.json "tansy".name to 1 to 128 UTF-8 bytes, also decomposed (NFD), without "/", ":" or control characters, not starting with "." and without leading or trailing spaces',
     ),
   ],
   [
@@ -349,6 +349,28 @@ test("an app tansy package wrote is replaced as a whole", async () => {
   expect(readFileSync(join(target, "Contents/Info.plist"), "utf8")).toContain(
     "<string>1.3</string>",
   );
+});
+
+test("an app named with a precomposed character has its executable named decomposed (NFD), and the name as written everywhere else", async () => {
+  // Escapes keep the forms fixed: "\u00e9" is one code point, "e\u0301" two.
+  const name = "H\u00e9llo";
+  const decomposed = "He\u0301llo";
+  const paths = app();
+  const { run, calls } = fakeRun();
+  const result = await packageAt(paths, { tansy: { ...CONFIG, name }, run });
+  const target = join(paths.root, `dist/${name}.app`);
+  expect(result).toMatchObject({ type: "packaged", app: target, name });
+  // Listings return the bytes written, whatever the file system matches on lookup.
+  expect(readdirSync(join(paths.root, "dist"))).toEqual([`${name}.app`]);
+  expect(readdirSync(join(target, "Contents/MacOS"))).toEqual([decomposed]);
+  expect(readFileSync(join(target, "Contents/MacOS", decomposed))).toEqual(
+    RUNNER,
+  );
+  const plist = readFileSync(join(target, "Contents/Info.plist"), "utf8");
+  expect(plist).toContain(
+    `<key>CFBundleName</key>\n\t<string>${name}</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>${name}</string>\n\t<key>CFBundleExecutable</key>\n\t<string>${decomposed}</string>\n`,
+  );
+  expect(calls[0]?.[1][3]).toMatch(new RegExp(`/${name}\\.app$`));
 });
 
 test.each([

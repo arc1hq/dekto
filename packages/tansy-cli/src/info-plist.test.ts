@@ -62,6 +62,13 @@ test("&, < and > in the name are escaped", () => {
   expect(text).not.toContain("<Co>");
 });
 
+test("CFBundleExecutable is the name decomposed (NFD), and CFBundleName and CFBundleDisplayName keep it as written", () => {
+  const text = infoPlist({ ...NOTES, name: "H\u00e9llo" });
+  expect(text).toContain(
+    "\t<key>CFBundleName</key>\n\t<string>H\u00e9llo</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>H\u00e9llo</string>\n\t<key>CFBundleExecutable</key>\n\t<string>He\u0301llo</string>\n",
+  );
+});
+
 test("plutil accepts it, and reads back every value", ({ skip }) => {
   skip(process.platform !== "darwin", "plutil is part of macOS only");
   const path = join(temporaryDirectory(), "Info.plist");

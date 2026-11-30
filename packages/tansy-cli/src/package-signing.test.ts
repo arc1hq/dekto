@@ -27,6 +27,7 @@ import {
   snapshot,
   TWIN,
 } from "./package.test-helper.js";
+import { writeFiles } from "./update.test-helper.js";
 import { zipOf } from "./zip.test-helper.js";
 import { zipEntryNames } from "./zip-entries.js";
 
@@ -299,6 +300,66 @@ test("a zip tansy package wrote is replaced, and without --zip any zip is left a
   writeFileSync(zip, "mine");
   await packageAt(paths);
   expect(readFileSync(zip, "utf8")).toBe("mine");
+});
+
+test("the zip marker holds the name as written, as the app's directory does: one with the name decomposed is not tansy package's", async () => {
+  const name = "H\u00e9llo";
+  const tansy = { ...CONFIG, name };
+  const paths = app();
+  const zip = join(paths.root, `dist/${name}.zip`);
+  const marker = `${name}.app/Contents/Resources/tansy/launch.json`;
+  mkdirSync(join(paths.root, "dist"));
+  writeFileSync(
+    zip,
+    zipOf(["He\u0301llo.app/Contents/Resources/tansy/launch.json"]),
+  );
+  await expect(packageAt(paths, { tansy, zip: true })).rejects.toThrow(
+    new PackageError(
+      `${zip} exists, but tansy package did not write it (it is not a zip with ${marker}); remove it yourself or pass another --out`,
+    ),
+  );
+  writeFileSync(zip, zipOf([marker], "old"));
+  const { run, calls } = fakeRun();
+  await packageAt(paths, { tansy, zip: true, run });
+  // ditto is given the staged app as written, and the zip it made is read back for it.
+  expect(calls.find(([program]) => program === "ditto")?.[1][3]).toMatch(
+    new RegExp(`/${name}\\.app$`),
+  );
+  expect(zipEntryNames(zip, MAX_ZIP_DIRECTORY_BYTES)?.map(String)).toEqual([
+    marker,
+  ]);
+});
+
+test("an app and zip packaged before the executable's name was decomposed are replaced", async () => {
+  // U+2126 OHM SIGN decomposes to U+03A9, but codesign verified an executable named with
+  // it, so such an app could be packaged before: its executable named as written.
+  const name = "\u2126 Notes";
+  const paths = app();
+  const dist = join(paths.root, "dist");
+  const marker = `${name}.app/Contents/Resources/tansy/launch.json`;
+  writeFiles(join(dist, `${name}.app`), {
+    [`Contents/MacOS/${name}`]: "old runner",
+    "Contents/Resources/tansy/launch.json": "{}",
+  });
+  writeFileSync(
+    join(dist, `${name}.zip`),
+    zipOf(
+      [`${name}.app/`, marker, `${name}.app/Contents/MacOS/${name}`],
+      "old",
+    ),
+  );
+  expect(
+    await packageAt(paths, { tansy: { ...CONFIG, name }, zip: true }),
+  ).toMatchObject({ type: "packaged", app: join(dist, `${name}.app`) });
+  expect(readdirSync(dist).sort()).toEqual([`${name}.app`, `${name}.zip`]);
+  expect(readdirSync(join(dist, `${name}.app/Contents/MacOS`))).toEqual([
+    "\u03a9 Notes",
+  ]);
+  expect(
+    zipEntryNames(join(dist, `${name}.zip`), MAX_ZIP_DIRECTORY_BYTES)?.map(
+      String,
+    ),
+  ).toEqual([marker]);
 });
 
 test.each<[string, (zip: string, root: string) => void]>([

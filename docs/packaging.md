@@ -32,7 +32,7 @@ bundled: it embeds the package `--embed` names instead
 | Where                  | Key                                    | Becomes                                                                                   |
 | ---------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
-| package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name and `CFBundleName`. Defaults to `title`            |
+| package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name (NFD) and `CFBundleName`. Defaults to `title`      |
 | package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
 | package.json `"tansy"` | `updates`                              | launch.json `updates`; optional, and then `--embed` is required                           |
 | package.json `"tansy"` | `signing`                              | the identity the app is signed with, unless `--sign` is given; optional                   |
@@ -47,6 +47,17 @@ Rules:
   with `.`, or start or end with whitespace. It must also be well-formed Unicode without
   U+FFFE or U+FFFF, because Info.plist is XML. A title that breaks this rule cannot name the
   app; set `"tansy".name` as well.
+- **Name, decomposed:** the executable, `Contents/MacOS/<Name>`, and `CFBundleExecutable`
+  take the name decomposed (Unicode NFD): `Héllo` with `é` as one code point (U+00E9)
+  gives an executable named `He` + U+0301 + `llo`. `codesign --verify --strict` refuses an
+  app whose executable's name holds a precomposed character such as `é` or a Hangul
+  syllable, and verifies the same app with that name decomposed (seen on macOS 26). The
+  `.app` directory, the zip, its marker entry, `CFBundleName` and `CFBundleDisplayName`
+  keep the name as written. Both forms go to disk, so the decomposed name must be at most
+  128 UTF-8 bytes too: `é` is 2 bytes as one code point and 3 decomposed, so 64 of them
+  (128 bytes) are refused as 192 bytes decomposed. An app packaged before this rule, whose
+  executable is named as written, is replaced as a whole like any app `tansy package`
+  wrote.
 - **Version:** one to three dot-separated whole numbers without leading zeros, such as
   `1.2.0`. `1.0.0-beta.1` is refused. `--build` follows the same rule; breaking it is a
   usage error with exit status 2.
@@ -102,7 +113,8 @@ Rules:
 <out>/<Name>.app/
   Contents/
     Info.plist
-    MacOS/<Name>                 the runner binary, written as new bytes, mode 0755
+    MacOS/<Name>                 the runner binary, written as new bytes, mode 0755; its
+                                 name decomposed (NFD), see the name rules
     Resources/AppIcon.icns       only with "tansy".icon
     Resources/tansy/
       launch.json                format 1: format, app, window, updates
@@ -128,7 +140,8 @@ is refused by name. No source map is written. launch.json is at most 16 KiB, whi
 refused.
 
 Info.plist has these keys: `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`,
-`CFBundleExecutable` (the last three are the name), `CFBundlePackageType` `APPL`,
+`CFBundleExecutable` (the last three are the name, `CFBundleExecutable` decomposed),
+`CFBundlePackageType` `APPL`,
 `CFBundleInfoDictionaryVersion` `6.0`, `CFBundleShortVersionString`, `CFBundleVersion`,
 `LSMinimumSystemVersion`, `NSHighResolutionCapable` `true`, and `CFBundleIconFile`
 `AppIcon` when the app has an icon.

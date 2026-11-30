@@ -51,6 +51,7 @@ import { minimumMacos } from "./macho.js";
 import {
   APP_NAME_RULE,
   appNameProblem,
+  executableName,
   isBundleVersion,
   MAX_APP_NAME_BYTES,
   PackageError,
@@ -211,7 +212,8 @@ interface Bundle {
 }
 
 /**
- * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`,
+ * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`
+ * (the name decomposed by {@link executableName}; everywhere else it is as written),
  * `Resources/tansy/launch.json`, in `Resources/tansy/package/` the production bundle with
  * its assets or, with `"tansy".updates`, the signed package `--embed` names byte for byte,
  * and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed and verified: ad hoc, or
@@ -306,7 +308,7 @@ export async function packageApp(
       writeFileSync(join(contents, "Info.plist"), plist);
       // New bytes in a new file: macOS kills a process whose signed file is rewritten in
       // place, and a copy call could carry extended attributes codesign refuses.
-      const executable = join(contents, "MacOS", bundle.name);
+      const executable = join(contents, "MacOS", executableName(bundle.name));
       writeFileSync(executable, runner);
       chmodSync(executable, 0o755);
       writeFileSync(join(staged, resources, LAUNCH_SETTINGS_FILE), launch);

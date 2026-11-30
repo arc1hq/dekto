@@ -257,8 +257,6 @@ test("--zip writes <Name>.zip of the signed app with the real ditto, and a secon
   writeFiles(cwd, {
     "package.json": JSON.stringify({
       version: "1.0.0",
-      // ✎ has no decomposed form: codesign --verify --strict refuses a bundle whose
-      // executable name holds a precomposed character such as "é" (seen on macOS 26).
       tansy: { app: "dev.tansy.test", name: "Hello ✎", updates: { key } },
     }),
     "src/index.tsx": 'import "tansy";\n',
@@ -302,4 +300,77 @@ test("--zip writes <Name>.zip of the signed app with the real ditto, and a secon
   expect(packaged()).toMatchObject({ status: 0, stderr: "", stdout });
   expect(statSync(zip).ino).not.toBe(first);
   expect(zipHasEntry(zip, marker, MAX_ZIP_DIRECTORY_BYTES)).toBe(true);
+}, 120_000);
+
+test("an app named with a precomposed character verifies: its executable's name is decomposed, and the rest keeps the name as written", ({
+  skip,
+}) => {
+  skip(process.platform !== "darwin", "codesign and ditto are macOS only");
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  // Escapes, so that no editor or tool changes which form the test holds: "é" as one
+  // code point (NFC) and as "e" with a combining acute accent (NFD).
+  const name = "H\u00e9llo";
+  const decomposed = "He\u0301llo";
+  const cwd = realpathSync(temporaryDirectory());
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({
+      version: "1.0.0",
+      tansy: { app: "com.example.hello", name },
+    }),
+    "src/index.tsx": 'import "tansy";\n',
+    ...tansyFiles(),
+  });
+  const { TANSY_RUNNER: _inherited, ...environment } = process.env;
+  const packaged = spawnSync(
+    process.execPath,
+    [cli?.bin ?? "", "package", "--runner", RUNNER, "--zip"],
+    { cwd, encoding: "utf8", env: { ...environment, NODE_PATH: "" } },
+  );
+  expect(packaged).toMatchObject({
+    status: 0,
+    stderr: "",
+    stdout: `Packaged ${name} 1.0.0 (build 1.0.0) as dist/${name}.app, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.\nZipped it as dist/${name}.zip.\n`,
+  });
+  // APFS keeps names byte for byte, so the listings show the forms that were written.
+  const dist = join(cwd, "dist");
+  expect(readdirSync(dist).sort()).toEqual([`${name}.app`, `${name}.zip`]);
+  const app = join(dist, `${name}.app`);
+  expect(readdirSync(join(app, "Contents/MacOS"))).toEqual([decomposed]);
+  execFileSync("codesign", ["--verify", "--strict", app], { stdio: "pipe" });
+  const plist = JSON.parse(
+    execFileSync(
+      "plutil",
+      ["-convert", "json", "-o", "-", join(app, "Contents/Info.plist")],
+      { encoding: "utf8" },
+    ),
+  );
+  expect(plist).toMatchObject({
+    CFBundleName: name,
+    CFBundleDisplayName: name,
+    CFBundleExecutable: decomposed,
+  });
+  const version = spawnSync(
+    join(app, "Contents/MacOS", decomposed),
+    ["--version", "--json"],
+    { encoding: "utf8" },
+  );
+  expect(version.status).toBe(0);
+  // ditto stores the names as they are on disk: the marker is in the name as written.
+  const zip = join(dist, `${name}.zip`);
+  expect(
+    zipHasEntry(
+      zip,
+      `${name}.app/Contents/Resources/tansy/launch.json`,
+      MAX_ZIP_DIRECTORY_BYTES,
+    ),
+  ).toBe(true);
+  const unpacked = realpathSync(temporaryDirectory());
+  execFileSync("ditto", ["-x", "-k", zip, unpacked], { stdio: "pipe" });
+  execFileSync(
+    "codesign",
+    ["--verify", "--strict", join(unpacked, `${name}.app`)],
+    {
+      stdio: "pipe",
+    },
+  );
 }, 120_000);
