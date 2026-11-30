@@ -44,8 +44,9 @@ pointer-only.
 
 `Window::on_a11y_action` passes each listener the request's `Option<&ActionData>`
 (crates/gpui/src/window.rs:7314; crates/gpui/src/window.rs:7332);
-`SurfaceElement::paint` decodes it with `AccessibilityAction::request`, and `SetValue`
-acts only on `ActionData::NumericValue`. The pinned adapter
+each listener runs `application::accessibility_request`, which decodes it: on a slider
+`SetValue` acts only on `ActionData::NumericValue` (`AccessibilityAction::request`; a
+string value is a TextInput's text set). The pinned adapter
 (accesskit_macos-0.26.3/src/node.rs) sends a number as `NumericValue` (:556), offers
 `AXIncrement`, `AXDecrement` and a settable value only for advertised actions (:1216,
 :1238), and reads `AXValue` from `numeric_value` when there is no string value (:335). A

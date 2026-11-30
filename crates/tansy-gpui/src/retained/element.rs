@@ -177,11 +177,7 @@ impl Element for SurfaceElement {
         {
             let surface = surface.clone();
             window.on_a11y_action(platform, action, move |data, window, cx| {
-                // The data is the platform's, decoded per request: a SetValue that
-                // carries no number is a no-op, as a stale target is.
-                if let Some(request) = super::a11y::AccessibilityAction::request(action, data) {
-                    crate::application::accessibility_action(&surface, node, request, window, cx);
-                }
+                crate::application::accessibility_request(&surface, node, action, data, window, cx);
             });
         }
         // GPUI's scrollable `div` converts line deltas with the painting element's

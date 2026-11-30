@@ -605,3 +605,37 @@ fn hiding_an_ancestor_delivers_the_final_snapshot_after_blur() -> TestResult {
     assert_eq!(change.composing(), None);
     Ok(())
 }
+
+#[test]
+fn a_text_set_value_mid_composition_replaces_the_marked_text_and_ends_the_session() -> TestResult {
+    use gpui::accesskit::{Action, ActionData};
+    let mut app = TestAppContext::single();
+    let mut pair = pair(&mut app)?;
+    pair.mark(COMPOSED);
+    pair.take_events();
+    // A set on another input leaves A's composition alone.
+    pair.request(B, Action::SetValue, Some(&ActionData::Value("b".into())));
+    assert_eq!(pair.state(B), Some(("b".into(), (1, 1), None)));
+    assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), Some((0, 7)))));
+    assert_eq!(pair.take_marks(), [(B, false)]);
+    assert!(!pair.resetting());
+    // On A, one edit replaces the marked text with the rest, one snapshot reports no
+    // composition, and the platform session is discarded.
+    pair.request(A, Action::SetValue, Some(&ActionData::Value("abc".into())));
+    assert_eq!(pair.state(A), Some(("abc".into(), (3, 3), None)));
+    assert_eq!(pair.take_marks(), [(A, false)]);
+    assert!(pair.resetting());
+    pair.cx.run_until_parked();
+    assert_eq!((pair.prepared.get(), pair.discarded.get()), (1, 1));
+    assert!(!pair.resetting());
+    // Undo takes back the set and the composition it ended in one step.
+    pair.key_with(
+        "z",
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    assert_eq!(pair.state(A), Some((String::new(), (0, 0), None)));
+    Ok(())
+}

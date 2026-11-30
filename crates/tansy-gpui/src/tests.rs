@@ -225,6 +225,8 @@ mod controlled;
 
 mod composition;
 
+mod text_input_a11y;
+
 mod images;
 
 mod image_loading;

@@ -304,6 +304,15 @@ impl Renderer {
     pub(super) fn a11y_selection_changed(&mut self) {
         self.a11y_dirty = true;
     }
+
+    /// Records an assistive text set's edit for the accessibility snapshot. The cache
+    /// key follows only the focus target's edit revision, and the set may edit an
+    /// unfocused input, whose published value would otherwise stay stale until an
+    /// unrelated change, though the client reads it back at once. The next frame
+    /// rebuilds the snapshot once.
+    pub(crate) fn a11y_text_set(&mut self) {
+        self.a11y_dirty = true;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1109,6 +1118,9 @@ fn shared_semantics(
         tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper)) => Some(stepper),
         _ => None,
     };
+    if let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = core.kind() {
+        actions = actions.on_input(input);
+    }
     if let Some(stepper) = stepper {
         node.clear_value();
         if let Some(label) = props(core)

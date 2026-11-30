@@ -16,7 +16,8 @@ use super::super::{
 };
 use gpui::accesskit::{self, Action, ActionData, Node};
 use tansy_core::{
-    DisclosureAction, Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree,
+    DisclosureAction, Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, TextInputProps,
+    Tree,
 };
 
 /// A semantic identity and delayed action destination. Placeholder and divider keys
@@ -121,8 +122,10 @@ pub(crate) enum AccessibilityAction {
 
 impl AccessibilityAction {
     /// The request a platform `action` with `data` makes, or `None` for a combination
-    /// Tansy does not handle: `SetValue` needs `ActionData::NumericValue` (macOS also
-    /// sends string values, which a slider ignores). Other actions ignore their data.
+    /// this type does not carry: `SetValue` needs `ActionData::NumericValue`. A string
+    /// value (macOS sets `AXValue` with a string) is a text set, which
+    /// `application::accessibility_request` routes to a `TextInput`'s editing instead.
+    /// Other actions ignore their data.
     pub(crate) fn request(action: Action, data: Option<&ActionData>) -> Option<Self> {
         Some(match (action, data) {
             (Action::Click, _) => Self::Click,
@@ -154,6 +157,8 @@ pub(crate) struct Actions {
     adjust: bool,
     /// Increment and Decrement only, on an enabled Stepper.
     stepper_adjust: bool,
+    /// `SetValue` with text, on a `TextInput` that `sets_text` admits.
+    set_text: bool,
     /// `ShowContextMenu`, where the node declares `context_menu`.
     context_menu: bool,
     /// Expand and Collapse, on a mounted expandable row of an outline list.
@@ -176,6 +181,7 @@ impl Actions {
             scroll_into_view: scrolled,
             adjust: false,
             stepper_adjust: false,
+            set_text: false,
             context_menu: properties.is_some_and(|props| props.context_menu),
             disclose: false,
         }
@@ -206,6 +212,16 @@ impl Actions {
             click: false,
             adjust: false,
             stepper_adjust: !stepper.disabled,
+            ..self
+        }
+    }
+
+    /// These actions on a `TextInput`: `SetValue` where an assistive text set would
+    /// replace its text (`sets_text`). macOS lets `AXValue` be set only where the
+    /// action is advertised, since Tansy publishes no text runs.
+    pub(super) fn on_input(self, input: &TextInputProps) -> Self {
+        Self {
+            set_text: sets_text(input),
             ..self
         }
     }
@@ -264,7 +280,7 @@ impl Actions {
             (self.scroll_into_view, Action::ScrollIntoView),
             (self.adjust || self.stepper_adjust, Action::Increment),
             (self.adjust || self.stepper_adjust, Action::Decrement),
-            (self.adjust, Action::SetValue),
+            (self.adjust || self.set_text, Action::SetValue),
             (self.context_menu, Action::ShowContextMenu),
             (self.disclose, Action::Expand),
             (self.disclose, Action::Collapse),
@@ -285,8 +301,8 @@ pub(crate) struct Target {
 
 impl Target {
     /// The platform node, platform action and Tansy node of every listener this
-    /// target needs. The listener turns the request's data into an
-    /// `AccessibilityAction` with `AccessibilityAction::request`.
+    /// target needs. The listener runs `application::accessibility_request`, which
+    /// decodes the request's data (a text `SetValue` included).
     pub(crate) fn listeners(
         self,
     ) -> impl Iterator<Item = (accesskit::NodeId, Action, ActionTarget)> {
@@ -330,8 +346,9 @@ impl Renderer {
     /// additionally needs `press` or a `TextInput` and no numeric control, and focuses a
     /// focusable target before its press (see `accessibility_click`); Focus needs a
     /// focusable node; Increment and Decrement need a Slider or Stepper, and
-    /// `SetValue` needs a Slider. Core refuses disabled numeric edits; these actions
-    /// post only `value_change`.
+    /// `SetValue` needs a Slider (a text `SetValue` on a `TextInput` is not an
+    /// `AccessibilityAction`; see `text_settable`). Core refuses disabled numeric
+    /// edits; these actions post only `value_change`.
     /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
     /// and posts only `context_menu` at that box's bottom-left corner. Expand and
     /// Collapse need a direct row of an outline list that declares itself
@@ -633,6 +650,16 @@ impl Renderer {
         self.focus.reveal = Some(target);
     }
 
+    /// Whether an assistive `SetValue` with text may replace `target`'s text now: an
+    /// actionable `TextInput` that is editable and not declared disabled, re-validated
+    /// like every request because it can arrive after later commits.
+    pub(crate) fn text_settable(&self, tree: &Tree, target: NodeId) -> bool {
+        self.actionable(tree, target)
+            && tree.get(target).is_some_and(|node| {
+                matches!(node.kind(), NodeKind::Element(Kind::TextInput(input)) if sets_text(input))
+            })
+    }
+
     /// Whether an action may address `target` now; see `accessibility_action`.
     fn actionable(&self, tree: &Tree, target: NodeId) -> bool {
         self.in_focus_scope(tree, target)
@@ -649,6 +676,12 @@ impl Renderer {
             .is_some_and(|node| role(node).is_some() && !matches!(node.kind(), NodeKind::Root))
             && self.shown(tree, target)
     }
+}
+
+/// Whether an assistive `SetValue` with text may replace `input`'s text: it is
+/// editable and its accessibility state does not declare it disabled.
+fn sets_text(input: &TextInputProps) -> bool {
+    input.editable && !super::super::nodes::declares_disabled(&input.props)
 }
 
 /// Whether `target` or an ancestor declares `accessibility.hidden`.

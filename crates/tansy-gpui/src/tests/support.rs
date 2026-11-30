@@ -335,6 +335,27 @@ impl TestWindow {
         });
     }
 
+    /// Delivers the platform request `action` with `data` on `target` as GPUI's
+    /// listener for it does, decoding included. It does not settle the executor.
+    pub(crate) fn request(
+        &mut self,
+        target: u64,
+        action: accesskit::Action,
+        data: Option<&accesskit::ActionData>,
+    ) {
+        let weak = self.entity.downgrade();
+        self.cx.update(|window, cx| {
+            crate::application::accessibility_request(
+                &weak,
+                ActionTarget::Node(id(target)),
+                action,
+                data,
+                window,
+                cx,
+            );
+        });
+    }
+
     /// Asks the window to redraw, then settles the executor, which draws it.
     pub(crate) fn redraw(&mut self) {
         self.cx.update(|window, _| window.refresh());

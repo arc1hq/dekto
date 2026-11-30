@@ -1,5 +1,9 @@
+#[path = "accessibility_request.rs"]
+mod accessibility_request;
 #[path = "environment.rs"]
 pub(crate) mod environment;
+
+pub(crate) use accessibility_request::{accessibility_action, accessibility_request};
 
 use crate::{
     Callbacks, Handle, Options, RunError,
@@ -933,8 +937,8 @@ impl Surface {
         let effect = match self.tree.edit_input(id, command) {
             Ok(effect) => effect,
             Err(refusal) => {
-                // Callers route only to the live focused input, so just the field's own
-                // rules (read-only, length, budget, revision) can refuse.
+                // Callers route only to a live input (focused, or a validated assistive
+                // set's target), so only its rules (read-only, length, budget, revision) refuse.
                 debug_assert!(
                     !matches!(
                         refusal,
@@ -1515,44 +1519,6 @@ impl Render for Surface {
                 })
         } else {
             host
-        }
-    }
-}
-
-/// Runs an assistive-technology request for `node` from a GPUI action listener: the
-/// renderer re-validates the target inside the surface lease, and the events it queued
-/// are delivered after the lease ends, so a callback may re-enter the surface. Never
-/// calls into JS synchronously; the event callback only posts to the JS queue.
-pub(crate) fn accessibility_action(
-    surface: &WeakEntity<Surface>,
-    node: impl Into<crate::retained::a11y::ActionTarget>,
-    action: crate::retained::a11y::AccessibilityAction,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let node = node.into();
-    let delivery = surface.update(cx, |surface, cx| {
-        let Surface { tree, renderer, .. } = surface;
-        if renderer.accessibility_action(tree, node, action) {
-            // Tansy focus reaches keys only while the surface holds GPUI focus. Blur
-            // never touches GPUI focus, so keys keep reaching the surface.
-            if action == crate::retained::a11y::AccessibilityAction::Focus
-                && !surface.focus_handle.is_focused(window)
-            {
-                window.focus(&surface.focus_handle, cx);
-            }
-            // Moving focus can end a composition, as Tab does.
-            surface.settle_composition(cx);
-            cx.notify();
-        }
-        // A refused Stepper step (revision exhaustion) queues a diagnostic but draws no
-        // frame, so deliver it now rather than at the next unrelated frame.
-        surface.deliver_diagnostics(cx);
-        (surface.renderer.focus_events(), surface.event.clone())
-    });
-    if let Ok((events, callback)) = delivery {
-        for event in events {
-            callback(event);
         }
     }
 }

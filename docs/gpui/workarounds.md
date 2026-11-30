@@ -118,30 +118,38 @@ active-descendant contract.
 TextInputs publish `read_only` when `editable` is false, including multiline fields
 (`retained::a11y::input_semantics`). The pinned macOS adapter allows the
 `setAccessibilityValue:` selector when text ranges are supported and the node is not
-read-only, or when SetValue is advertised (accesskit_macos-0.26.3/src/node.rs:1238).
-Tansy publishes the input value directly, without TextRun children, so the consumer
-reports `supports_text_ranges() == false`. TextInputs advertise Click, Focus and
-optionally ScrollIntoView, with no text-editing actions. The selector gate therefore
-returns false for editable and read-only inputs. Any live node change, an `editable`
-patch included, dirties the full accessibility snapshot (`Renderer::apply`); the
-in-place refresh in `SharedSnapshot::build` covers only native Slider, Stepper and split
-divider values.
+read-only, or when SetValue is advertised (accesskit_macos-0.26.3/src/node.rs:1238), and
+sends a string value as `SetValue` with `ActionData::Value` (:555). Tansy publishes the
+input value directly, without TextRun children, so the consumer reports
+`supports_text_ranges() == false` and SetValue alone decides the gate. A TextInput that
+is `editable` and whose accessibility state does not declare `disabled` advertises and
+listens for SetValue (`Actions::on_input`, from `shared_semantics`, so realized nodes
+and unrealized list rows agree); a read-only or disabled one advertises Click, Focus
+and optionally ScrollIntoView only. Any live node change, an `editable` patch included,
+dirties the full accessibility snapshot (`Renderer::apply`); the in-place refresh in
+`SharedSnapshot::build` covers only native Slider, Stepper and split divider values.
+
+A string SetValue reaches `application::accessibility_request`, the one body of every
+GPUI listener, which routes it to `set_text` instead of `AccessibilityAction::request`
+(a numeric SetValue keeps the slider path, where an input ignores it). `set_text`
+re-validates the target (`Renderer::text_settable`) and applies one ranged
+`EditCommand::Replace` over the whole text through `Surface::edit_input`, the path a
+paste takes ([text input](components/text-input.md#assistive-value-set)).
 
 The selector gate does **not** make `AXValue` report as non-settable on macOS 26.5.1. A
 live AX probe of both field kinds finds that AppKit calls the gate, receives false, then
 falls back to `respondsToSelector(setAccessibilityValue:)` in
 `_accessibilityConvenienceIsAttributeSettable`. AccessKitNode implements the setter
 unconditionally and inherits no `accessibilityIsAttributeSettable:` implementation, so
-`AXUIElementIsAttributeSettable(AXValue)` returns success/true for both editable and
-read-only fields. `AXUIElementSetAttributeValue` also returns success, but the false
-selector gate stops the setter from running, and the field values stay unchanged. Tansy
-also registers no SetValue listener on inputs and rejects SetValue requests without a
-numeric value (`AccessibilityAction::request`). Correct read-only publication is
-necessary but does not fix this adapter/AppKit query discrepancy. An upstream adapter
-fix must make the settable query honour the same eligibility policy; no Tansy
-publication change that keeps input semantics is known to do so. Hiding the input from
-accessibility would remove the query target at the cost of all assistive access, so it
-is not an acceptable workaround.
+`AXUIElementIsAttributeSettable(AXValue)` returns success/true for read-only and disabled
+fields too. `AXUIElementSetAttributeValue` on such a field also returns success, but the
+false selector gate stops the setter from running, and the value stays unchanged; were
+a request to arrive anyway, `text_settable` refuses it. An upstream adapter fix must make
+the settable query honour the same eligibility policy; no Tansy publication change that
+keeps input semantics is known to do so. Hiding the input from accessibility would
+remove the query target at the cost of all assistive access, so it is not an acceptable
+workaround. Not probed live after this change (no desktop run): that AppKit now runs the
+setter on an editable field.
 
 ### 5. Accessibility action lifecycle and Blur fallback
 

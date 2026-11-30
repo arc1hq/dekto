@@ -215,6 +215,37 @@ defaults, so no test reads the user's settings.
   another process's changes), so a defaults change waits for the next activation or
   appearance change.
 
+## Assistive value set
+
+Assistive technology and UI automation set a field's value with `AXValue`, which the
+pinned AccessKit adapter sends as SetValue with a string. `NSTextField` applies it as an
+edit, and so does Tansy (`application::accessibility_request::set_text`):
+
+- Only on a TextInput that is `editable` and whose accessibility state does not declare
+  `disabled`, single-line or multiline, focused or not. Only such an input advertises
+  SetValue, so macOS lets `AXValue` be set only there
+  ([workaround](../workarounds.md#textinput-settable-value)). Anything else, a numeric
+  value, a stale, hidden or out-of-scope target, is a no-op.
+- One native edit, a ranged `EditCommand::Replace` over the whole text: exactly a paste
+  over a full selection. Line breaks are normalized as paste normalizes them (spaces in
+  a single-line field, LF in a multiline one). `max_length_utf16`, `MAX_TEXT_BYTES` and
+  the tree's text budget refuse a value whose result is over the limit whole, as they
+  refuse a paste; nothing is cut, and an empty value always applies.
+- The caret goes to the end of the new text, focus does not move, and exactly one
+  `change_text` (`sync: false`) is posted when the text or selection changed; a value
+  equal to the text, with the caret already at its end, posts nothing.
+- It is one undo unit of its own, never merged with typing before or after it.
+- A marked range is replaced by the same edit, so the snapshot already reports
+  `composing: null`, and the platform input-method session is then discarded. Undo
+  after a set made mid-composition takes back the set and the preedit together, as a
+  commit of that preedit would have been. A composition in another input is left alone.
+- It reaches the combobox and multiline paths a paste reaches: a shown popup's list
+  selection is cleared, and a focused multiline field reveals its caret row. An
+  unfocused multiline field remeasures and relayouts to the new text like a focused one.
+- The next frame republishes the value (`Renderer::a11y_text_set`), so a client that
+  reads `AXValue` back gets the new text. The accessibility cache key follows only the
+  focus target's edit revision, which an unfocused set does not move.
+
 ## Differences from AppKit
 
 - Not reproduced: the four-step ramp, the ~0.2 s fade-in on regaining key and about 50 ms

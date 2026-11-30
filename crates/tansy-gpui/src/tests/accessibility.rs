@@ -1710,12 +1710,16 @@ fn input_read_only_semantics_follow_editable_patches_for_both_field_kinds() -> T
                 assert_eq!(field.data().is_read_only(), !editable);
                 assert_eq!(field.is_read_only(), !editable);
                 assert_eq!(field.value().as_deref(), Some("draft"));
-                // Exactly the advertised non-editing actions: no SetValue or
-                // ReplaceSelectedText can bypass the macOS read-only predicate.
+                // Exactly Click and Focus, plus SetValue (a whole-text set) only while
+                // editable: no ReplaceSelectedText, and nothing lets macOS set the
+                // value of a read-only field.
                 let mut expected = field.data().clone();
                 expected.clear_actions();
                 expected.add_action(Action::Click);
                 expected.add_action(Action::Focus);
+                if editable {
+                    expected.add_action(Action::SetValue);
+                }
                 assert_eq!(field.data(), &expected);
             }
         }
@@ -1930,39 +1934,6 @@ fn sliders_publish_their_role_range_step_jump_orientation_and_live_value() -> Te
 }
 
 #[test]
-fn set_value_requires_numeric_data_and_other_requests_ignore_theirs() {
-    use gpui::accesskit::ActionData;
-    let request = AccessibilityAction::request;
-    assert_eq!(
-        request(Action::SetValue, Some(&ActionData::NumericValue(5.0))),
-        Some(AccessibilityAction::SetValue(5.0))
-    );
-    assert_eq!(request(Action::SetValue, None), None);
-    assert_eq!(
-        request(Action::SetValue, Some(&ActionData::Value("5".into()))),
-        None
-    );
-    assert_eq!(
-        request(Action::Increment, None),
-        Some(AccessibilityAction::Increment)
-    );
-    assert_eq!(
-        request(Action::Decrement, Some(&ActionData::NumericValue(1.0))),
-        Some(AccessibilityAction::Decrement)
-    );
-    assert_eq!(request(Action::Click, None), Some(Click));
-    assert_eq!(request(Action::Focus, None), Some(Focus));
-    assert_eq!(request(Action::Blur, None), Some(Blur));
-    assert_eq!(request(Action::ScrollIntoView, None), Some(ScrollIntoView));
-    // Outline rows take Expand and Collapse (O-A1); unhandled actions stay `None`.
-    assert_eq!(
-        request(Action::Expand, None),
-        Some(AccessibilityAction::Expand)
-    );
-    assert_eq!(request(Action::ShowTooltip, None), None);
-}
-
-#[test]
 fn increment_decrement_and_set_value_adjust_and_post_only_value_changes() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx, events) = mounted(&mut app, sliders())?;
@@ -2127,10 +2098,12 @@ fn searchbox_publishes_search_input_with_normal_editing_semantics() -> TestResul
             }
         );
         assert_eq!(field.value().as_deref(), Some("query"));
+        // An editable field: Click, Focus and the whole-text SetValue.
         let mut expected = field.data().clone();
         expected.clear_actions();
         expected.add_action(Action::Click);
         expected.add_action(Action::Focus);
+        expected.add_action(Action::SetValue);
         assert_eq!(field.data(), &expected);
         assert!(!field.is_read_only());
     }

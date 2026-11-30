@@ -715,8 +715,9 @@ other overlay. Its target rules and the `drop` declaration are in
   `getItemAccessibility(item, index) => AccessibilityProps` for the wrapper row outside
   `renderItem` content; equal canonical results emit no patch.
 - Actions (native only, no wire change): published nodes advertise Click where they
-  have `press` or are a TextInput, Focus where they are focusable, and ScrollIntoView
-  where an ancestor scrolls (ScrollView or list). Requests are re-validated when they
+  have `press` or are a TextInput, Focus where they are focusable, ScrollIntoView
+  where an ancestor scrolls (ScrollView or list), and SetValue on a TextInput that is
+  `editable` and whose accessibility state does not declare `disabled`. Requests are re-validated when they
   arrive, which can be after later commits: a destroyed, detached, hidden or
   accessibility-hidden target, a target outside the active modal scope, inline text,
   or a list row the list cannot lay out (empty viewport) is a
@@ -733,6 +734,19 @@ other overlay. Its target rules and the `drop` declaration are in
   ordered queue; no action waits on JS. ShowContextMenu posts `context_menu` on a node
   that declares it; it is not advertised on a node in
   a List row outside the realized window, which has no painted box to post at.
+  SetValue with a string (macOS sets `AXValue`) on such a TextInput, focused or not,
+  single-line or multiline, is one native edit that replaces the whole text, exactly
+  like a paste over a full selection: line breaks are normalized as typing and paste
+  normalize them (single-line: CRLF, CR, LF, U+2028 and U+2029 each become one space;
+  multiline: LF), `max_length_utf16` and `MAX_TEXT_BYTES` refuse it atomically when the
+  result would be over the limit (no truncation; an empty value always applies), the
+  caret goes to the end, and a marked range of the input is replaced in the same edit,
+  after which the platform input-method session is discarded. It posts exactly one
+  `change_text` (`sync: false`, `composing: null`) when the text or selection changed,
+  and nothing when it did not, and it is one undo step of its own, never merged with
+  typing before or after it (mid-composition, that step also takes back the preedit).
+  A read-only or `disabled` input, any other node kind, a numeric SetValue on an input,
+  and a stale target are no-ops.
 - Popover layers (native only, no wire change): a `navigation: "menu"` popover has the
   implicit role Menu and a `"tab"` popover Dialog, neither with the modal flag (a passive
   `"none"` popover has no implicit role and publishes as an ordinary View); declared
