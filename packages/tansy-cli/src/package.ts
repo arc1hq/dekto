@@ -91,7 +91,7 @@ import {
   type PackageFile,
   writeContents,
 } from "./update-package.js";
-import { zipHasEntry } from "./zip-entries.js";
+import { zipEntryNames, zipHasEntry } from "./zip-entries.js";
 
 // `tansy package`: the app as `<out>/<Name>.app`, signed ad hoc or with a Developer ID,
 // and with `--zip` `<out>/<Name>.zip` of it. The app is made, signed and zipped in a
@@ -142,7 +142,8 @@ export const runProgramOutput: RunOutput = (program, args) => {
  * a zip with a larger one is not replaced. It bounds what is read, whatever the zip's
  * size. ditto writes one record per path in the app: at most {@link MAX_FILES} assets, 8
  * other files and 8 fixed directories, counted again for asset directories and doubled
- * for the AppleDouble `._` record of a path with extended attributes. A record is 46
+ * for the AppleDouble `._` record of a path with extended attributes, which ditto wrote
+ * before this command passed it `--norsrc`, so an older zip is still replaced. A record is 46
  * bytes, ditto's 12-byte timestamp field and its name: the prefix
  * `<Name>.app/Contents/Resources/tansy/package/` (with `._`) and the asset path, whose
  * bytes the manifest bounds. An app whose asset tree is deeper than this counts can make
@@ -812,22 +813,37 @@ function sign(
 /**
  * Zips the signed `app` into `output` with ditto, keeping `<name>.app/` as the top
  * entry, then checks the zip holds the marker, since ditto can exit with 0 having made
- * less.
+ * less, and nothing outside `<name>.app/`. `--norsrc` (which implies `--noextattr` and
+ * `--noacl`) leaves out the AppleDouble `._` entries ditto otherwise writes for every
+ * path with extended attributes: an unzip tool that does not know them writes them into
+ * the app as files and breaks its seal. The signature is in the executable and
+ * `_CodeSignature`, which are files, so the unpacked app still verifies.
  */
 export function zip(run: Run, app: string, output: string, name: string): void {
   const subject = `${name}.zip`;
   runStep(run, {
     program: "ditto",
-    args: ["-c", "-k", "--keepParent", app, output],
-    flags: "-c -k --keepParent",
+    args: ["-c", "-k", "--norsrc", "--keepParent", app, output],
+    flags: "-c -k --norsrc --keepParent",
     subject,
   });
-  const marked = onDisk(`reading the ${subject} ditto made`, () =>
-    zipHasEntry(output, zipMarker(name), MAX_ZIP_DIRECTORY_BYTES),
+  const entries = onDisk(
+    `reading the ${subject} ditto made`,
+    () => zipEntryNames(output, MAX_ZIP_DIRECTORY_BYTES) ?? [],
   );
-  if (!marked)
+  const marker = Buffer.from(zipMarker(name), "utf8");
+  if (!entries.some((entry) => entry.equals(marker)))
     throw new PackageError(
       `the ${subject} ditto made has no ${zipMarker(name)}, so it is not a zip of the app`,
+    );
+  // An entry such as __MACOSX/, where ditto --sequesterRsrc puts resource forks.
+  const top = Buffer.from(`${name}.app/`, "utf8");
+  const outside = entries.find(
+    (entry) => !entry.subarray(0, top.length).equals(top),
+  );
+  if (outside !== undefined)
+    throw new PackageError(
+      `the ${subject} ditto made holds ${outside.toString("utf8")}, which is outside ${name}.app/, so it is not a zip of the app alone`,
     );
 }
 

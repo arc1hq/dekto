@@ -260,7 +260,7 @@ test("--zip zips the signed app in staging with ditto and moves the zip beside t
   expect(fake.calls).toEqual([
     FIND_IDENTITY,
     ...developerIdCalls(staged),
-    ["ditto", ["-c", "-k", "--keepParent", staged, stagedZip]],
+    ["ditto", ["-c", "-k", "--norsrc", "--keepParent", staged, stagedZip]],
   ]);
   expect(readdirSync(join(paths.root, "dist")).sort()).toEqual([
     "Notes.app",
@@ -282,7 +282,14 @@ test("--zip with ad hoc signing zips after the two codesign calls", async () => 
     ...adHocCalls(staged),
     [
       "ditto",
-      ["-c", "-k", "--keepParent", staged, staged.replace(/app$/, "zip")],
+      [
+        "-c",
+        "-k",
+        "--norsrc",
+        "--keepParent",
+        staged,
+        staged.replace(/app$/, "zip"),
+      ],
     ],
   ]);
 });
@@ -322,7 +329,7 @@ test("the zip marker holds the name as written, as the app's directory does: one
   const { run, calls } = fakeRun();
   await packageAt(paths, { tansy, zip: true, run });
   // ditto is given the staged app as written, and the zip it made is read back for it.
-  expect(calls.find(([program]) => program === "ditto")?.[1][3]).toMatch(
+  expect(calls.find(([program]) => program === "ditto")?.[1].at(-2)).toMatch(
     new RegExp(`/${name}\\.app$`),
   );
   expect(zipEntryNames(zip, MAX_ZIP_DIRECTORY_BYTES)?.map(String)).toEqual([
@@ -451,7 +458,7 @@ test("a zip ditto made without the app is refused, and the old app and zip stay"
   const failing = fakeRun((_, program) => program === "ditto");
   await expect(packageAt(paths, { ...failing, zip: true })).rejects.toThrow(
     new PackageError(
-      "ditto -c -k --keepParent failed for Notes.zip: Notes.app: a sealed resource is missing or invalid",
+      "ditto -c -k --norsrc --keepParent failed for Notes.zip: Notes.app: a sealed resource is missing or invalid",
     ),
   );
   expect(files()).toEqual(before);
@@ -460,6 +467,44 @@ test("a zip ditto made without the app is refused, and the old app and zip stay"
     "Notes.app",
     "Notes.zip",
   ]);
+});
+
+test("a zip ditto made with an entry outside the app, such as __MACOSX/, is refused, and the old app and zip stay", async () => {
+  const paths = app();
+  const { before, files } = await packagedOnce(paths, { zip: true });
+  const zip = readFileSync(join(paths.root, "dist/Notes.zip"));
+  const fake = fakeRun();
+  const outside = "__MACOSX/Notes.app/Contents/._Info.plist";
+  const run: typeof fake.run = (program, args) => {
+    const output = fake.run(program, args);
+    if (program === "ditto")
+      writeFileSync(
+        args.at(-1) ?? "",
+        zipOf(["Notes.app/", MARKER, "__MACOSX/", outside]),
+      );
+    return output;
+  };
+  await expect(packageAt(paths, { ...fake, run, zip: true })).rejects.toThrow(
+    new PackageError(
+      `the Notes.zip ditto made holds __MACOSX/, which is outside Notes.app/, so it is not a zip of the app alone`,
+    ),
+  );
+  // A name that only starts like the app's directory is outside it too.
+  const sibling = (program: string, args: readonly string[]) => {
+    const output = fake.run(program, args);
+    if (program === "ditto")
+      writeFileSync(args.at(-1) ?? "", zipOf([MARKER, "Notes.apps/x"]));
+    return output;
+  };
+  await expect(
+    packageAt(paths, { ...fake, run: sibling, zip: true }),
+  ).rejects.toThrow(
+    new PackageError(
+      `the Notes.zip ditto made holds Notes.apps/x, which is outside Notes.app/, so it is not a zip of the app alone`,
+    ),
+  );
+  expect(files()).toEqual(before);
+  expect(readFileSync(join(paths.root, "dist/Notes.zip"))).toEqual(zip);
 });
 
 /** A rename that fails with EBUSY on the calls `failing` picks, counting from 1. */

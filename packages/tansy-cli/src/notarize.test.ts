@@ -265,7 +265,7 @@ function checks(app: string): Call[] {
 /** The runs that zip and upload `app` as `upload`. */
 function uploads(app: string, upload: string): Call[] {
   return [
-    ["ditto", ["-c", "-k", "--keepParent", app, upload]],
+    ["ditto", ["-c", "-k", "--norsrc", "--keepParent", app, upload]],
     [
       "xcrun",
       [
@@ -347,7 +347,7 @@ test("--zip zips the stapled app again and moves it beside the app", () => {
     ...checks(app),
     ...uploads(app, upload),
     ...staples(app),
-    ["ditto", ["-c", "-k", "--keepParent", app, stapled]],
+    ["ditto", ["-c", "-k", "--norsrc", "--keepParent", app, stapled]],
   ]);
   expect(existsSync(dirname(upload))).toBe(false);
   expect(readdirSync(dist).sort()).toEqual(["Notes.app", "Notes.zip"]);
@@ -771,7 +771,7 @@ test("validating failing is reported, and nothing is zipped", () => {
 test("ditto failing uploads nothing", () => {
   failsAfterUpload(
     { ditto: { stderr: "ditto: No space left on device\n" } },
-    "ditto -c -k --keepParent failed for Notes.zip: ditto: No space left on device",
+    "ditto -c -k --norsrc --keepParent failed for Notes.zip: ditto: No space left on device",
     (app, upload) => uploads(app, upload).slice(0, 1),
   );
 });

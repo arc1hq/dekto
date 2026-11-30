@@ -1,6 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -15,11 +17,11 @@ import {
   installCli,
   tansyFiles,
 } from "./dev-run.test-helper.js";
-import { MAX_ZIP_DIRECTORY_BYTES } from "./package.js";
+import { MAX_ZIP_DIRECTORY_BYTES, runProgram, zip } from "./package.js";
 import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
-import { zipHasEntry } from "./zip-entries.js";
+import { zipEntryNames, zipHasEntry } from "./zip-entries.js";
 
 // The installed CLI packages an app with the runner `cargo test` built, the real sips and
 // iconutil for its PNG icon and the real codesign, and the packaged executable, started with no arguments as Finder starts it,
@@ -287,6 +289,12 @@ test("--zip writes <Name>.zip of the signed app with the real ditto, and a secon
     "Hello ✎.app",
     "Hello ✎.zip",
   ]);
+  // No AppleDouble "._" entries, whatever extended attributes the app's files have.
+  expect(
+    zipEntryNames(zip, MAX_ZIP_DIRECTORY_BYTES)
+      ?.map(String)
+      .filter((entry) => /(^|\/)\._/.test(entry)),
+  ).toEqual([]);
   // The zip unpacks to an app codesign verifies.
   const unpacked = realpathSync(temporaryDirectory());
   execFileSync("ditto", ["-x", "-k", zip, unpacked], { stdio: "pipe" });
@@ -301,6 +309,71 @@ test("--zip writes <Name>.zip of the signed app with the real ditto, and a secon
   expect(statSync(zip).ino).not.toBe(first);
   expect(zipHasEntry(zip, marker, MAX_ZIP_DIRECTORY_BYTES)).toBe(true);
 }, 120_000);
+
+test("zip leaves the extended attributes of a signed app out, so unzip unpacks it to an app that verifies", ({
+  skip,
+}) => {
+  skip(
+    process.platform !== "darwin",
+    "codesign, ditto and xattr are macOS only",
+  );
+  const directory = realpathSync(temporaryDirectory());
+  const app = join(directory, "Notes.app");
+  writeFiles(app, {
+    "Contents/Info.plist": `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.notes</string>
+<key>CFBundleExecutable</key><string>Notes</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+`,
+    "Contents/Resources/tansy/launch.json": "{}\n",
+  });
+  mkdirSync(join(app, "Contents/MacOS"));
+  copyFileSync("/usr/bin/true", join(app, "Contents/MacOS/Notes"));
+  execFileSync("codesign", ["--force", "--sign", "-", app], { stdio: "pipe" });
+  // As a download or a copy leaves them, after signing, which they do not break.
+  for (const path of [
+    app,
+    join(app, "Contents/MacOS/Notes"),
+    join(app, "Contents/Resources/tansy/launch.json"),
+  ])
+    execFileSync("xattr", ["-w", "com.example.tansy", "1", path]);
+  execFileSync("codesign", ["--verify", "--deep", "--strict", app]);
+  const output = join(directory, "Notes.zip");
+  zip(runProgram, app, output, "Notes");
+  expect(
+    zipEntryNames(output, MAX_ZIP_DIRECTORY_BYTES)?.map(String).sort(),
+  ).toEqual([
+    "Notes.app/",
+    "Notes.app/Contents/",
+    "Notes.app/Contents/Info.plist",
+    "Notes.app/Contents/MacOS/",
+    "Notes.app/Contents/MacOS/Notes",
+    "Notes.app/Contents/Resources/",
+    "Notes.app/Contents/Resources/tansy/",
+    "Notes.app/Contents/Resources/tansy/launch.json",
+    "Notes.app/Contents/_CodeSignature/",
+    "Notes.app/Contents/_CodeSignature/CodeResources",
+  ]);
+  // unzip knows no AppleDouble: a "._" entry would land in the app as a file.
+  const unzipped = join(directory, "unzipped");
+  execFileSync("/usr/bin/unzip", ["-q", output, "-d", unzipped]);
+  execFileSync("codesign", [
+    "--verify",
+    "--deep",
+    "--strict",
+    join(unzipped, "Notes.app"),
+  ]);
+  const unpacked = join(directory, "unpacked");
+  execFileSync("ditto", ["-x", "-k", output, unpacked]);
+  execFileSync("codesign", [
+    "--verify",
+    "--deep",
+    "--strict",
+    join(unpacked, "Notes.app"),
+  ]);
+});
 
 test("an app named with a precomposed character verifies: its executable's name is decomposed, and the rest keeps the name as written", ({
   skip,

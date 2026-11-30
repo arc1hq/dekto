@@ -72,8 +72,12 @@ The bar is strict. Work that does not meet it is sent back.
 - `pnpm check` at the repo root must pass before you report. It runs formatting, lints,
   type checks and every test for both languages. It also formats, lints (clippy defaults,
   `-D warnings`) and tests `examples/native/native`, an app's own runner crate with a
-  workspace of its own, which the workspace's `cargo` commands do not reach. Paste its real
-  final output in your report. Never report a check you did not run.
+  workspace of its own, which the workspace's `cargo` commands do not reach. Its lint and
+  test run with `--locked`: when a change to the workspace's crates no longer matches its
+  committed Cargo.lock, the check fails; run
+  `cargo update --offline --workspace --manifest-path examples/native/native/Cargo.toml` and
+  commit the lock with the change. Paste its real final output in your report. Never report
+  a check you did not run.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
   docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
   `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only

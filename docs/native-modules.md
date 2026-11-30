@@ -12,7 +12,12 @@ before the module sees them; what they mean (a path, a URL, an id) is the module
 check. A module that reads files, for example, checks each path against a root it chose.
 
 [`examples/native`](../examples/native) is a whole app built this way: a call with its
-result, events from a thread the module owns, a module error, and a panic.
+result, events from a thread the module owns, a module error, and a panic. Its crate
+depends on Tansy's crates by path and commits its own Cargo.lock, which `pnpm check` builds
+and tests with `--locked`: when a change to Tansy's crates (a version or a dependency) no
+longer matches that lock, the check fails instead of rewriting it. Then run
+`cargo update --offline --workspace --manifest-path examples/native/native/Cargo.toml`,
+which changes only the entries that no longer match, and commit the lock with the change.
 
 ## Quick start
 
@@ -58,8 +63,13 @@ want more.
 If `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` is set when the CLI is about to build a
 runner, even to an empty value, cargo uses it instead of the crate's
 `.cargo/config.toml`, which aligns every function to 64 bytes
-([PF-5](decisions/PF-5.md)). The CLI says so in one line and builds with your flags; the
-runner works, but may paint slower.
+([PF-5](decisions/PF-5.md)). So does a `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` that holds a
+flag, when cargo builds for that triple; empty or blank, it leaves the config's flags in
+place. The CLI says so in one line, naming each such variable, and builds with your flags;
+the runner works, but may paint slower. `CARGO_BUILD_RUSTFLAGS` adds to the config's flags,
+so the CLI says nothing of it. The CLI names a target variable whatever its triple, though
+only the one for the triple cargo builds for (the host's, `aarch64-apple-darwin` on an
+Apple silicon Mac) applies.
 
 ## The `tansy-module` crate
 

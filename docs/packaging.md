@@ -150,13 +150,17 @@ Rules:
 ```
 
 With `--zip`, `<out>/<Name>.zip` sits beside the app. It is
-`ditto -c -k --keepParent <Name>.app <Name>.zip` of the signed app, so its top entry is
-`<Name>.app/`. ditto also stores each file's extended attributes as an AppleDouble `._`
-entry beside it; macOS adds `com.apple.provenance` to files some processes write, so such
-entries are usual (seen on macOS 26). ditto puts them back as extended attributes when it
-unpacks the zip, and the unpacked app verifies with `codesign --verify --strict`. The zip is
-meant to be opened by Finder or Archive Utility, which do the same; an unzip tool that does
-not know AppleDouble writes the `._` entries into the app as files and breaks its seal.
+`ditto -c -k --norsrc --keepParent <Name>.app <Name>.zip` of the signed app, so its top
+entry is `<Name>.app/` and every entry is inside it. Without `--norsrc`, ditto would also
+store each file's extended attributes as an AppleDouble `._` entry beside it, and macOS adds
+`com.apple.provenance` to files some processes write, so every path would have one (seen on
+macOS 26). An unzip tool that does not know AppleDouble writes those entries into the app as
+files, which breaks its seal. `--norsrc`, which implies `--noextattr` and `--noacl`, leaves
+them out: the signature is in the executable and `Contents/_CodeSignature`, which are files,
+so the app unpacked by `ditto -x -k` or by `unzip` verifies with
+`codesign --verify --deep --strict`. A zip ditto made with an entry outside `<Name>.app/`
+(such as the `__MACOSX/` of `--sequesterRsrc`) is refused, and the old app and zip stay.
+A zip an older `tansy package` wrote with `._` entries is still recognised and replaced.
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
@@ -341,7 +345,7 @@ Then these run, in this order:
 ```sh
 codesign --verify --strict <app>
 codesign -dvv <app>
-ditto -c -k --keepParent <app> <dir>/.notarize-<random>/<Name>.zip
+ditto -c -k --norsrc --keepParent <app> <dir>/.notarize-<random>/<Name>.zip
 xcrun notarytool submit <zip> --keychain-profile <profile> --wait --output-format json
 xcrun stapler staple <app>
 xcrun stapler validate <app>
@@ -369,10 +373,12 @@ The JSON shapes (`id` and `status` from `submit`, and the log's `issues` with `p
 built from them, and Tansy has not yet notarized a real app.
 
 The ticket becomes part of the app, so a zip made before stapling lacks it. `--zip` zips the
-stapled app again with `ditto -c -k --keepParent` and moves the zip over `<Name>.zip` beside
-the app. The upload uses the same command, which is the one Apple's notarization guide
-gives (from memory). Like `tansy package --zip`, the zip holds AppleDouble `._` entries for
-extended attributes; open it with Finder or Archive Utility, which put them back.
+stapled app again with `ditto -c -k --norsrc --keepParent` and moves the zip over
+`<Name>.zip` beside the app. The upload uses the same command: Apple's notarization guide
+gives `ditto -c -k --keepParent` (from memory), and `--norsrc` only leaves out the
+AppleDouble `._` entries of extended attributes, as for `tansy package --zip`; the code
+signature the notary service checks is in the app's files. No upload with `--norsrc` has
+been made: Tansy has not yet notarized a real app.
 
 On success it prints:
 

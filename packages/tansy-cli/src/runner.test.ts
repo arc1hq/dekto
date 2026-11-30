@@ -295,6 +295,35 @@ const REPLACING_FLAGS = [
     { RUSTFLAGS: "-C x", CARGO_ENCODED_RUSTFLAGS: "-Cx", HOME: "/home" },
     "RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace",
   ],
+  // target.<triple>.rustflags from the environment: cargo 1.98.1 drops the config's
+  // flags for it when it holds a flag.
+  [
+    { CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "--cfg other" },
+    "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS replaces, for the target it names,",
+  ],
+  [
+    {
+      CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "-C x",
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C x",
+    },
+    "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS and CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS replace, for the targets they name,",
+  ],
+  [
+    {
+      CARGO_BUILD_RUSTFLAGS: "-C x",
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C x",
+      RUSTFLAGS: "-C x",
+    },
+    "RUSTFLAGS and CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS replace",
+  ],
+  [
+    {
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C x",
+      CARGO_ENCODED_RUSTFLAGS: "-Cx",
+      RUSTFLAGS: "-C x",
+    },
+    "RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, and CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS replace",
+  ],
 ] as const;
 
 /** Environments that leave them, or that this warning does not read. */
@@ -303,6 +332,13 @@ const KEEPING_FLAGS = [
   { HOME: "/home", MY_RUSTFLAGS: "-C x", RUSTDOCFLAGS: "-C x" },
   // Cargo adds this one to the config's list instead of replacing it.
   { CARGO_BUILD_RUSTFLAGS: "-C x" },
+  // An empty or blank target.<triple>.rustflags leaves the config's flags in place.
+  { CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "" },
+  { CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: " \t " },
+  // Cargo reads neither, nor any other key of a target.
+  { cargo_target_aarch64_apple_darwin_rustflags: "-C x" },
+  { CARGO_HOST_RUSTFLAGS: "-C x" },
+  { CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: "cc" },
 ] as const;
 
 const flagsWarning = (config: string, replacing: string) =>

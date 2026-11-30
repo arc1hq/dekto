@@ -235,10 +235,14 @@ only `scripts/build-runner.mjs` writes. That finds a damaged or mixed-up install
 attacker: the manifest lies beside the binary.
 
 Before either cargo build (steps 3 and 5) the command says in one line when `RUSTFLAGS` or
-`CARGO_ENCODED_RUSTFLAGS` is set, even to an empty value: cargo then uses it instead of the
-rustflags of the crate's or the checkout's `.cargo/config.toml`, which align every function
-to 64 bytes ([PF-5](decisions/PF-5.md)), so the runner may paint slower. The build goes on
-with those flags. `pnpm build:runner` removes them before it builds, so it says nothing.
+`CARGO_ENCODED_RUSTFLAGS` is set, even to an empty value, or a
+`CARGO_TARGET_<TRIPLE>_RUSTFLAGS` holds a flag: cargo then uses it instead of the rustflags
+of the crate's or the checkout's `.cargo/config.toml`, which align every function to 64 bytes
+([PF-5](decisions/PF-5.md)), so the runner may paint slower (a target variable only when
+cargo builds for its triple; the line names it whatever the triple). The line names every
+such variable. `CARGO_BUILD_RUSTFLAGS` adds to the config's flags, so it is not named. The
+build goes on with those flags. `pnpm build:runner` removes them all before it builds, so it
+says nothing.
 
 The runner's `hello` is compared with the `tansyRunner` versions in the package.json of the
 `tansy` the app resolves, before the first load. esbuild says which one that is, as it does for

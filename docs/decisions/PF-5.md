@@ -55,8 +55,11 @@ every function, `drain` included, starts at an address ≡ 0 (mod 64).
 - Every crate and every profile is built with the flag, including debug, test and
   `pnpm check` builds; changing it rebuilds every dependency once. The release
   render_timing binary grows about 3.4 %.
-- A `RUSTFLAGS` environment variable replaces `build.rustflags`, and the build silently
-  loses the alignment.
+- A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` environment variable (even empty), or a
+  `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` that holds a flag for the triple being built, replaces
+  `build.rustflags`, and the build loses the alignment (cargo 1.98.1, measured in hyg-4).
+  `CARGO_BUILD_RUSTFLAGS` adds to it. The CLI names each such variable before it builds a
+  runner; plain cargo commands say nothing.
 - `-align-all-functions` is an LLVM option, not a stable rustc flag. After a toolchain
   upgrade, check that `crates/tansy-gpui/scripts/paint-codegen.sh` still prints
   `start-mod-64 0` for both functions.

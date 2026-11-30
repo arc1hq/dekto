@@ -77,20 +77,48 @@ export type CargoBuild = Pick<
 const RUST_FLAG_VARIABLES = ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] as const;
 
 /**
+ * `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, which sets `target.<triple>.rustflags`: cargo takes
+ * it in place of the config's `build.rustflags` when it builds for that triple, but only
+ * if it holds a flag (empty or blank, the config's flags stay). `target.<cfg>.rustflags`
+ * has no environment form, and `CARGO_BUILD_RUSTFLAGS` adds to the config's list.
+ */
+const TARGET_RUST_FLAGS = /^CARGO_TARGET_[A-Z0-9_]+_RUSTFLAGS$/;
+
+/**
  * The one line said before cargo builds a runner whose `config` (a `.cargo/config.toml`)
  * sets PF-5's function alignment, when `environment` sets `RUSTFLAGS` or
- * `CARGO_ENCODED_RUSTFLAGS`, which cargo uses instead even when empty; `null` otherwise.
- * The build goes on with the user's flags.
+ * `CARGO_ENCODED_RUSTFLAGS`, which cargo uses instead even when empty, or a
+ * `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` that holds a flag, which cargo uses instead when it
+ * builds for that triple; `null` otherwise. The line names every such variable. The build
+ * goes on with the user's flags.
  */
 export function rustFlagsWarning(
   environment: CargoEnvironment,
   config: string,
 ): string | null {
-  const set = RUST_FLAG_VARIABLES.filter(
+  const replacing = RUST_FLAG_VARIABLES.filter(
     (name) => environment[name] !== undefined,
   );
-  if (set.length === 0) return null;
-  return `${set.join(" and ")} replace${set.length === 1 ? "s" : ""} the rustflags of ${config}, which align every function to 64 bytes (PF-5), so the runner may paint slower; building with your flags.`;
+  const targets = Object.keys(environment)
+    .filter(
+      (name) =>
+        TARGET_RUST_FLAGS.test(name) && /\S/.test(environment[name] ?? ""),
+    )
+    .sort();
+  const names = [...replacing, ...targets];
+  if (names.length === 0) return null;
+  const listed = new Intl.ListFormat("en", { type: "conjunction" }).format(
+    names,
+  );
+  const verb = names.length === 1 ? "replaces" : "replace";
+  // Only RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS replaces the flags for every target.
+  const scope =
+    replacing.length > 0
+      ? ""
+      : names.length === 1
+        ? ", for the target it names,"
+        : ", for the targets they name,";
+  return `${listed} ${verb}${scope} the rustflags of ${config}, which align every function to 64 bytes (PF-5), so the runner may paint slower; building with your flags.`;
 }
 
 /** The package that carries the runner of each supported platform. */
