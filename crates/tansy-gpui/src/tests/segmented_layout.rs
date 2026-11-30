@@ -45,16 +45,21 @@ struct Chrome {
     room: Room,
 }
 
-/// Where a segment's 8 pt on each side of its label lives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Room {
-    /// The segment's horizontal padding, which flex layout never shrinks: a segment is
-    /// never narrower than it and its ring border, 20 pt.
-    Padding,
-    /// The label's horizontal margins, inside the segment's content box, so the segment
-    /// may shrink to its 4 pt of ring border and the label's room shrinks first.
-    LabelMargin,
+/// How a segment's 8 pt on each side of its label is split between the segment's
+/// horizontal padding, which flex layout never shrinks, and the label's horizontal
+/// margin, inside the segment's content box, which shrinks with the label's room. A
+/// segment is never narrower than its padding and 2 pt ring border on each side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    padding: f64,
+    margin: f64,
 }
+
+/// All 8 pt as the segment's padding, as before tz-4: a segment is never under 20 pt.
+const PADDED: Room = Room {
+    padding: 8.0,
+    margin: 0.0,
+};
 
 /// How wide a track may be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +80,10 @@ const SHIPPED: Chrome = Chrome {
     one_line: true,
     content_basis: true,
     track_bound: TrackBound::Parent,
-    room: Room::LabelMargin,
+    room: Room {
+        padding: 4.0,
+        margin: 4.0,
+    },
 };
 
 /// The chrome of Tabs' bar, which is the shipped control's.
@@ -135,17 +143,13 @@ const TINT: Color = Color {
 fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) -> Vec<Op> {
     let mut ops = vec![view(TRACK, styled(track_style(chrome, app)))];
     let count: u64 = labels.len().try_into().unwrap();
-    let padding = if chrome.room == Room::Padding {
-        8.0
-    } else {
-        0.0
-    };
+    let Room { padding, margin } = chrome.room;
     for (index, label) in (0..).zip(labels) {
         let node = segment(index);
         let mut label_props = styled(Style {
             font_size: chrome.font_size.map(number),
-            margin: (chrome.room == Room::LabelMargin).then(|| {
-                let side = Finite::new(8.0).unwrap();
+            margin: (margin > 0.0).then(|| {
+                let side = Finite::new(margin).unwrap();
                 let zero = Finite::new(0.0).unwrap();
                 Edges::from([zero, side, zero, side])
             }),
@@ -551,8 +555,8 @@ fn span(left: f32, right: f32) -> Span {
     Span { left, right }
 }
 
-/// A segment's chrome around its label: its 2 pt ring border and 8 pt padding on each
-/// side.
+/// A segment's chrome around its label: its 2 pt ring border, 4 pt padding and the
+/// label's 4 pt margin on each side.
 const SEGMENT_CHROME: f32 = 20.0;
 
 /// The three titles `segmented_layout`'s Tabs tests lay out, and their whole one-line
@@ -608,12 +612,12 @@ fn assert_label_sized(bar: &Bar, width: f32, whole: &[f32]) {
 /// over zero bases (look-7's first bar) keeps equal 110 pt shares but wraps the long
 /// label onto three lines and grows the bar to 58 pt. The shipped bar sizes its segments
 /// from their labels (79 and 214 pt) with no minimum and one-line labels, so the 73 pt
-/// the column lacks comes off both segments in proportion to their labels and the 16 pt
-/// of margins beside each (tz-4; 62 and 158 pt while the 16 pt was padding, which flex
-/// layout does not count): 60 and 160 pt, "General" showing 34 of its 59 pt and the long
-/// title 135 of its 194, each on one 17 pt line inside its segment, in a 24 pt bar,
-/// standalone or in Tabs. Three short titles only 9 pt too wide together are each cut a
-/// little.
+/// the column lacks comes off both segments in proportion to their labels and the 8 pt
+/// of margins beside each (tz-6; flex layout does not count padding, so 62 and 158 pt
+/// while all 16 pt was padding, 60 and 160 while it was all margin, tz-4): 61 and
+/// 159 pt, "General" showing 34 of its 59 pt and the long title 135 of its 194, each on
+/// one 17 pt line inside its segment, in a 24 pt bar, standalone or in Tabs. Three short
+/// titles only 9 pt too wide together are each cut a little.
 #[test]
 fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     // The standalone control before tz-3.
@@ -646,7 +650,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     );
     assert_eq!(
         standalone.segments,
-        [span(0.0, 60.0), span(60.0, 220.0)],
+        [span(0.0, 61.0), span(61.0, 220.0)],
         "{standalone:?}"
     );
     assert_inside(&standalone);
@@ -670,7 +674,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     assert!((bar.track_height - 24.0).abs() < f32::EPSILON, "{bar:?}");
     assert_eq!(
         bar.segments,
-        [span(0.0, 60.0), span(60.0, 220.0)],
+        [span(0.0, 61.0), span(61.0, 220.0)],
         "{bar:?}"
     );
     assert_inside(&bar);
@@ -869,7 +873,7 @@ fn a_tab_bar_with_horizontal_margins_stays_inside_a_narrow_column_or_row() {
         );
         assert_eq!(
             bar.segments,
-            [span(0.0, 54.0), span(54.0, 123.0), span(123.0, 200.0)],
+            [span(0.0, 54.5), span(54.5, 123.5), span(123.5, 200.0)],
             "{parent:?} {bar:?}"
         );
         assert_inside(&bar);
@@ -923,7 +927,7 @@ fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
         );
         assert_eq!(
             bar.segments,
-            [span(0.0, 60.0), span(60.0, 220.0)],
+            [span(0.0, 61.0), span(61.0, 220.0)],
             "{parent:?} {bar:?}"
         );
         assert_inside(&bar);
@@ -956,7 +960,7 @@ fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
     let grown = tabs_laid_out(TAB_BAR, Parent::NarrowRow, grow, None, &LONG);
     assert_eq!(
         grown.segments,
-        [span(0.0, 60.0), span(60.0, 220.0)],
+        [span(0.0, 61.0), span(61.0, 220.0)],
         "{grown:?}"
     );
 }
@@ -993,7 +997,7 @@ fn an_app_lifts_the_tab_bar_s_bound_with_auto_maximum_and_minimum_widths() {
         if row {
             assert_eq!(
                 half.segments,
-                [span(0.0, 60.0), span(60.0, 220.0)],
+                [span(0.0, 61.0), span(61.0, 220.0)],
                 "{parent:?} {half:?}"
             );
         } else {
@@ -1009,9 +1013,9 @@ fn an_app_lifts_the_tab_bar_s_bound_with_auto_maximum_and_minimum_widths() {
 /// The zero minimum lets a row narrower than the titles shrink the bar with its
 /// siblings, each by flex-shrink in proportion to its basis, as CSS does: beside a
 /// 200 pt sibling in a 220 pt row the long pair's bar is 131 pt and the sibling 89 pt,
-/// the titles cut to 9 and 68 pt (17 and 68 while the segments' 16 pt beside each label was
-/// padding, before tz-4). Before tz-2 the bar held its 293 pt and squeezed the
-/// sibling to nothing.
+/// the titles cut to 17 and 68 pt (9 and 68 while all 16 pt beside each label was margin,
+/// tz-4 to tz-6). Before tz-2 the bar held its 293 pt and squeezed the sibling to
+/// nothing.
 #[test]
 fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
     let sibling = Style {
@@ -1030,11 +1034,11 @@ fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
     assert!((bar.track_width - 131.0).abs() < f32::EPSILON, "{bar:?}");
     assert_eq!(
         bar.segments,
-        [span(0.0, 36.5), span(36.5, 131.0)],
+        [span(0.0, 38.5), span(38.5, 131.0)],
         "{bar:?}"
     );
     assert_inside(&bar);
-    assert_eq!(bar.label_widths(), [9.0, 68.0], "{bar:?}");
+    assert_eq!(bar.label_widths(), [17.0, 68.0], "{bar:?}");
     assert_eq!(bar.label_heights, [17.0; 2], "{bar:?}");
 
     let titles = tabs_laid_out(
@@ -1127,9 +1131,8 @@ fn a_standalone_segmented_control_in_a_wide_stretching_column_gives_each_label_a
 /// card). Its segments shrink below their one-line labels with no minimum, each label
 /// cut with a tail ellipsis inside its segment as `NSSegmentedControl` cuts it, and the
 /// track's `maxWidth: "100%"` holds it to a 220 pt row, centring or start column, as
-/// does stretching: 0–59.5–135.5–220 pt (0–60–135.5–220 before tz-4 moved the 16 pt
-/// beside each label from padding to margins), labels 34, 51 and 59 of their 42, 59 and
-/// 68 pt.
+/// does stretching: 0–59.5–135.5–220 pt (0–60–135.5–220 while the 16 pt beside each
+/// label was all padding, before tz-4), labels 34, 51 and 59 of their 42, 59 and 68 pt.
 /// Before, its segments kept their labels and the track overflowed at 229 pt (centred
 /// 4.5 pt past each side), or in the stretching column stayed 220 pt while its segments
 /// ran 9 pt past it.
@@ -1174,7 +1177,7 @@ fn a_standalone_segmented_control_fits_a_narrow_parent_and_cuts_its_labels_insid
         let long = standalone_laid_out(parent, None, &LONG);
         assert_eq!(
             long.segments,
-            [span(0.0, 60.0), span(60.0, 220.0)],
+            [span(0.0, 61.0), span(61.0, 220.0)],
             "{parent:?} {long:?}"
         );
         assert_inside(&long);
@@ -1214,7 +1217,7 @@ fn a_standalone_segmented_control_s_bound_yields_to_the_app_s_style() {
         );
         assert_eq!(
             control.segments,
-            [span(0.0, 54.0), span(54.0, 123.0), span(123.0, 200.0)],
+            [span(0.0, 54.5), span(54.5, 123.5), span(123.5, 200.0)],
             "{parent:?} {control:?}"
         );
         assert_inside(&control);
@@ -1306,14 +1309,16 @@ fn assert_within_track(bar: &Bar, width: f32) {
 /// bounds. Flex layout never shrinks a box below its padding and border, so while each
 /// segment padded its label by 8 pt it stayed at least 20 pt wide: desk-10's four
 /// "Density" segments ran 16.5 pt past a 63.5 pt track, and in a 50 pt parent they end
-/// 30 pt past it, the selected last segment's fill painted there. With the 8 pt as the
-/// label's margins the segments shrink to fit, their labels cut away first, so every
-/// segment, its accessibility frame and the selected fill stay inside the track in a
-/// stretching, centring or start-aligned column and in a row, standalone or in Tabs.
+/// 30 pt past it, the selected last segment's fill painted there. With 4 pt of the 8 pt
+/// as padding and 4 pt as the label's margin (tz-6; tz-4 made all 8 pt margin) a
+/// segment shrinks to 12 pt, its labels cut away first, so four segments fit 50 pt and
+/// every segment, its accessibility frame and the selected fill stay inside the track in
+/// a stretching, centring or start-aligned column and in a row, standalone or in Tabs.
+/// No segment is under the 12 pt of its padding and ring border.
 #[test]
 fn segments_narrower_than_their_padding_stay_inside_the_track() {
     let padded = Chrome {
-        room: Room::Padding,
+        room: PADDED,
         ..SHIPPED
     };
     let last = Some(3);
@@ -1358,6 +1363,13 @@ fn segments_narrower_than_their_padding_stay_inside_the_track() {
             last,
         );
         assert_within_track(&control, 50.0);
+        assert!(
+            control
+                .segments
+                .iter()
+                .all(|segment| segment.width() >= 12.0),
+            "{parent:?} {control:?}"
+        );
 
         let tabs = laid_out_in(
             TAB_BAR,

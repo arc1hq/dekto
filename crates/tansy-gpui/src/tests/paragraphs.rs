@@ -347,7 +347,9 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
             ],
         )?;
         let TruncationStats { shapes, fallbacks } = Renderer::take_truncation_stats();
-        assert_eq!(shapes, if mode == EllipsizeMode::Clip { 1 } else { 2 });
+        // The advances' cut and the probe of the next longer one (tz-6), plus the
+        // ellipsis for its advance where there is one.
+        assert_eq!(shapes, if mode == EllipsizeMode::Clip { 2 } else { 3 });
         assert_eq!(fallbacks, 0);
         let frame = cx
             .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
@@ -718,7 +720,9 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
                     }],
                 )?;
                 let TruncationStats { shapes, fallbacks } = Renderer::take_truncation_stats();
-                assert!(shapes <= 2, "{mode:?}, {source:?}, {width}: {shapes}");
+                // The advances' cut, the probe of the next longer one (tz-6), which this
+                // font's unkerned glyphs never fit, and an ellipsis on a font's first use.
+                assert!(shapes <= 3, "{mode:?}, {source:?}, {width}: {shapes}");
                 fast_total += shapes;
                 fallback_total += fallbacks;
                 cx.update(|window, cx| {

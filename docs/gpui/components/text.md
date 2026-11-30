@@ -30,22 +30,38 @@ Selection over a Text is in [selectable text](selectable-text.md). The wire rule
   kerning across the cut can make that narrower than the advance estimate that chose the
   cut, so cutting again at the leaf's own width painted one grapheme fewer than layout
   measured: desk-9's 21.5 pt "Draft" tab drew a bare "…" where CoreText sets "D…" in
-  20.5 pt. An exact search gives the same cut at those widths (it fits, and the next
+  20.5 pt. A fresh one-line cut gives the same cut at those widths (it fits, and the next
   longer cut did not fit the wider width). The memo keeps its wider key, so such a label
   asks again on every frame; a shaping without wrap boundaries answers from its lines'
   widths, without walking glyphs. `kerned_truncation` pins it with a kerning test
   shaper.
-- Single-row modes cut from the retained max-content shape: candidate prefix and suffix
-  advances come from `x_for_index` at source grapheme boundaries. Ellipsis advances are
-  shaped once per adjacent font and cached in the `Truncation` box.
-- A changed truncating width normally shapes only the final display (plus an ellipsis on
-  a font's first use). An unchanged frame shapes nothing. Width changes recompute on the
-  GPUI thread; quiet frames reuse the retained shape.
-- A cut that fits after reshaping is kept even when kerning across the cut changes the
-  joined advance, so at the width it is cut for it may keep one grapheme fewer than an
-  exact search would; the narrower widths above reuse it. Only an
-  overshoot uses the backstop: at most three shorter grapheme cuts, then a binary search
-  that shapes each candidate. Multi-row caps use that search directly.
+- Single-row modes start from the retained max-content shape: candidate prefix and
+  suffix advances come from `x_for_index` at source grapheme boundaries. Ellipsis
+  advances are shaped once per adjacent font and cached in the `Truncation` box.
+- The advances only choose where to start. A single-row cut fits by its shaped width
+  (`shape_text` wraps at glyph positions, which carry kerning). Kerning across the cut
+  makes that differ from the advances either way (CoreText sets "D…" in 20.52 pt where
+  its advances sum to 21.14), so once the advances' cut fits, the next longer cuts are
+  shaped while they fit, at most three (`CUT_STEPS`), and the longest that fits is kept
+  (tz-6). A label laid out from scratch at a width so shows what one cut wider and
+  dragged down to it shows; before tz-6 the advances' cut was kept, and a room from
+  20.52 pt up to 21.14 pt showed a bare "…" fresh but "D…" when dragged. A font whose
+  kerning against "…" spans more than three graphemes can still leave a fresh cut short
+  of the exact one (`kerned_truncation` pins the bound with thin glyphs).
+- A changed truncating width shapes the advances' cut and the next longer one (one
+  probe that does not fit), plus each longer cut that fits, plus an ellipsis on a font's
+  first use. Those shapings run where `ParagraphState::shaped` misses its memo, in
+  measure when layout offers a new width and in paint when the leaf's own width is one
+  the memo does not answer, and in paint when a span colour changes, since recolouring
+  reshapes the cut at its width (a selected segment's label turning white, a colour
+  hover). Text colour does not animate; a `margin` transition that changes a cut
+  label's room cuts it afresh on each frame it runs, as before tz-6, now with the probe.
+  An unchanged frame shapes nothing, nor does a narrower width the cut still fits.
+  Width changes recompute on the GPUI thread; quiet frames reuse the retained shape.
+- If the advances' cut does not fit by its shaped width (kerning or a ligature across
+  the cut widens it), the backstop steps down at most three graphemes, then runs a
+  binary search that shapes each candidate at the width. Multi-row caps use that search
+  directly.
 - The pinned APIs are `WindowTextSystem::shape_text`, which takes a wrap width and line
   clamp (Zed `crates/gpui/src/text_system.rs:716`), and `LineWrapper::truncate_line`,
   which keeps runs while estimating width with one font

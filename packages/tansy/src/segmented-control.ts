@@ -46,7 +46,7 @@ export interface SegmentedControlProps
   backgroundColor?: string;
   /**
    * Unselected label style, over #222222 ink in Light and white at 216/255 in Dark and
-   * 8 pt horizontal margins.
+   * 4 pt horizontal margins.
    */
   fontStyle?: StyleInput<TextStyle>;
   activeFontStyle?: StyleInput<TextStyle>;
@@ -89,14 +89,16 @@ const SEPARATOR = "#00000019";
 // one-line label cut with a tail ellipsis, as NSSegmentedControl cuts a label longer than
 // its segment (look-6's headless probe, tz-3). The app's style comes after the bound.
 //
-// Flex layout never shrinks a box below its padding and border, so the 8 pt beside each
-// label is the label's margin, not the segment's padding: a segment may then shrink to
-// its ring border, its label's room going first, and a track narrower than its segments'
-// 20 pt of chrome each still holds them down to the 4 pt of ring border each, as
-// NSSegmentedControl keeps its segments inside its bounds (desk-10 saw four padded
-// segments run 16.5 pt past a 63.5 pt track, tz-4). A segment's content basis still
-// counts the margins, so it sizes as before wherever it does not shrink, but a narrow
-// parent's shortfall comes off each segment in proportion to its label plus 16 pt.
+// Flex layout never shrinks a box below its padding and border, and a segment that pads
+// its label by 8 pt on each side is at least 20 pt wide (desk-10 saw four of them run
+// 16.5 pt past a 63.5 pt track, tz-4). So the 8 pt beside each label is split: 4 pt of
+// segment padding and 4 pt of label margin. A segment then shrinks to 12 pt, its
+// padding and ring border, so four fit a 50 pt track, as NSSegmentedControl keeps its
+// segments inside its bounds. A segment's content basis counts the margins, so it sizes
+// as before wherever it does not shrink, and a narrow parent's shortfall comes off each
+// segment in proportion to its label plus 8 pt: the less of it margin, the closer to
+// the label's own proportion, which leaves a short label more room (tz-6: all 8 pt as
+// margin left "Draft" 20.4 pt of room at 560 pt, too little for "D…").
 const styles = StyleSheet.create({
   track: {
     flexDirection: "row",
@@ -112,6 +114,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 1.5,
+    paddingHorizontal: 4,
     borderWidth: 2,
     borderColor: "transparent",
     borderRadius: 5,
@@ -127,7 +130,7 @@ const styles = StyleSheet.create({
   disabled: { cursor: "default" },
   disabledText: { opacity: AppKitOpacity.DISABLED },
   disabledActiveText: { opacity: 128 / 255 },
-  label: { marginHorizontal: 8 },
+  label: { marginHorizontal: 4 },
   text: { color: "#222222" },
   darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },

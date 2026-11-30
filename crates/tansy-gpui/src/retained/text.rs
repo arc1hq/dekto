@@ -631,10 +631,10 @@ impl Shaped {
     /// Whether this wrapped shaping is what `width` paints. A paragraph capped at
     /// `limit` lines, cut to fit a wider width, also answers every narrower width its
     /// rows still fit in: layout sizes the leaf to the cut's shaped width rounded up,
-    /// which kerning across the cut can make narrower than the advance estimate that
-    /// chose it, so cutting again at the leaf's own width would paint one grapheme
-    /// fewer than layout measured (tz-3; desk-9's bare "…" tab). An exact search
-    /// returns the same cut there: it fits, and the next longer one did not fit wider.
+    /// which kerning across the cut can make narrower than the advance estimate, so
+    /// before tz-6 cutting again at the leaf's own width painted one grapheme fewer than
+    /// layout measured (tz-3; desk-9's bare "…" tab). A fresh one-line cut there is the
+    /// same cut (tz-6): it fits, and the next longer one did not fit wider.
     ///
     /// The memo keeps its wider key, so a label drawn narrower than it was cut for asks
     /// this on every frame: a shaping without wrap boundaries, which every one-line cut
@@ -1243,42 +1243,74 @@ impl ParagraphState {
         let display = truncate_display(&self.content, &self.runs, mode, |display| {
             estimate(display) <= width
         });
-        let mut shaped = truncation_shape(text, &display, self.metrics.font_size, width);
-        let fits = fits_lines(&shaped, width, 1);
-        // A cut that fits is kept even when kerning across it makes the joined advance
-        // differ from the estimate: at worst it keeps one grapheme fewer than the exact
-        // search would, and real fonts would otherwise send most width changes of a
-        // column drag down the full search.
-        if fits && !force_truncation_fallback() {
-            return (display, shaped);
-        }
-        // Cross-cut kerning can defeat the source advance estimate. Bound local
-        // repairs, then retain the old search as the correctness backstop.
-        if !fits && !force_truncation_fallback() {
+        // The advances only choose where to start: a cut fits by its shaped width (GPUI
+        // wraps at glyph positions, which carry kerning), which is what paint draws and
+        // what a cut made wider is reused by (`Shaped::answers`), so a fresh cut and a
+        // reused one agree at every width (tz-6).
+        let shaped = truncation_shape(text, &display, self.metrics.font_size, width);
+        if !force_truncation_fallback() {
             let boundaries = GraphemeBoundaries::new(&self.content);
-            let retained = boundaries
-                .offsets
-                .partition_point(|offset| *offset < display.prefix)
-                + boundaries.offsets.len()
-                - boundaries
-                    .offsets
-                    .partition_point(|offset| *offset < display.suffix)
-                - 1;
-            for step in 1..=3.min(retained) {
+            if fits_lines(&shaped, width, 1) {
+                return self.longest_cut(width, text, mode, &boundaries, (display, shaped));
+            }
+            // Kerning or a ligature across the cut can also make it wider than its
+            // advances: step down a bounded number of graphemes, then fall back to the
+            // old search as the correctness backstop.
+            let retained = boundaries.retained(&display);
+            for step in 1..=CUT_STEPS.min(retained) {
                 let repaired =
                     boundaries.display(&self.runs, mode, retained - step, display.affix > 0);
-                shaped = truncation_shape(text, &repaired, self.metrics.font_size, width);
-                if fits_lines(&shaped, width, 1) {
-                    return (repaired, shaped);
+                let lines = truncation_shape(text, &repaired, self.metrics.font_size, width);
+                if fits_lines(&lines, width, 1) {
+                    return (repaired, lines);
                 }
             }
         }
         test_count!(TRUNCATION_FALLBACKS);
         let display = self.search_display(width, 1, mode, text);
-        shaped = truncation_shape(text, &display, self.metrics.font_size, width);
+        let shaped = truncation_shape(text, &display, self.metrics.font_size, width);
+        (display, shaped)
+    }
+
+    /// `cut`, which fits `width`, or the longest of the next [`CUT_STEPS`] longer cuts
+    /// whose shaped width fits, probing them in order until one does not. A cut that
+    /// keeps nothing, not even the ellipsis, has nothing longer that fits.
+    fn longest_cut(
+        &self,
+        width: Pixels,
+        text: &WindowTextSystem,
+        mode: tansy_core::EllipsizeMode,
+        boundaries: &GraphemeBoundaries<'_>,
+        cut: (Display, Vec<WrappedLine>),
+    ) -> (Display, Vec<WrappedLine>) {
+        let ellipsis = mode != tansy_core::EllipsizeMode::Clip;
+        let (mut display, mut shaped) = cut;
+        if ellipsis && display.affix == 0 {
+            return (display, shaped);
+        }
+        // As `truncate_display`, never every grapheme and an ellipsis.
+        let longest = boundaries.clusters().saturating_sub(usize::from(ellipsis));
+        let retained = boundaries.retained(&display);
+        for longer in (retained + 1..=longest).take(CUT_STEPS) {
+            let candidate = boundaries.display(&self.runs, mode, longer, ellipsis);
+            let lines = truncation_shape(text, &candidate, self.metrics.font_size, width);
+            if !fits_lines(&lines, width, 1) {
+                break;
+            }
+            (display, shaped) = (candidate, lines);
+        }
         (display, shaped)
     }
 }
+
+/// How many graphemes a fresh one-line cut moves from the cut its advances chose, by
+/// shaping, in either direction. The advances err by the kerning across the cut (the
+/// last kept grapheme against the ellipsis instead of the grapheme it replaces), a
+/// fraction of an em, and most graphemes are wider than that, so one step settles almost
+/// every cut; three leave room for thin graphemes beside a wide kerning pair while
+/// bounding a fresh cut's extra shapings: at most three longer cuts are probed (tz-6),
+/// or three shorter ones before the full search (TX-2).
+const CUT_STEPS: usize = 3;
 
 /// What `number_of_lines` declares, after head and middle fold to tail where they
 /// cannot apply.
@@ -1491,6 +1523,24 @@ impl<'a> GraphemeBoundaries<'a> {
     // `at` returns a valid source boundary maintained by the constructor.
     fn suffix(&self, cluster: usize) -> &str {
         &self.source[self.at(cluster)..]
+    }
+
+    /// The source's grapheme count.
+    fn clusters(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    /// How many graphemes `display`, cut from this source, keeps on both sides of its
+    /// cut.
+    fn retained(&self, display: &Display) -> usize {
+        let before_prefix = self
+            .offsets
+            .partition_point(|offset| *offset < display.prefix);
+        let from_suffix = self.offsets.len()
+            - self
+                .offsets
+                .partition_point(|offset| *offset < display.suffix);
+        before_prefix + from_suffix - 1
     }
 }
 
