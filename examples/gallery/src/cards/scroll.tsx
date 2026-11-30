@@ -2,6 +2,11 @@ import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "tansy";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 
+/**
+ * The strip's tile fills, pale to deep. The clipped stripes below reuse four of them.
+ * Labels take black on tiles 1–8 and white on 9–12: no one ink reads at 4.5:1 on all
+ * twelve, and each of these does on its own tile (5.00:1 at the least, tile 9's white).
+ */
 const tiles = [
   "#c3fae8",
   "#96f2d7",
@@ -16,6 +21,9 @@ const tiles = [
   "#1864ab",
   "#364fc7",
 ];
+
+/** How many of the first, paler tiles label in black; the rest label in white. */
+const DARK_INK_TILES = 8;
 
 export function ScrollSection(): ReactNode {
   const styles = useStyles();
@@ -50,7 +58,12 @@ export function ScrollSection(): ReactNode {
                 alignItems: "center",
               }}
             >
-              <Text style={{ fontSize: 11, color: "#ffffff" }}>
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: index < DARK_INK_TILES ? "#000000" : "#ffffff",
+                }}
+              >
                 {`tile ${index + 1}`}
               </Text>
             </View>

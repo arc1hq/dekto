@@ -148,8 +148,17 @@ a request to arrive anyway, `text_settable` refuses it. An upstream adapter fix 
 the settable query honour the same eligibility policy; no Tansy publication change that
 keeps input semantics is known to do so. Hiding the input from accessibility would
 remove the query target at the cost of all assistive access, so it is not an acceptable
-workaround. Not probed live after this change (no desktop run): that AppKit now runs the
-setter on an editable field.
+workaround. Probed live in desk-14 (61986c26): AppKit runs the setter on an editable field,
+focused or not, single-line or multiline; `AXValue` reads the new text back one frame later
+(about 6–13 ms), when the next frame republishes the snapshot.
+
+The gallery's card 16 ("Multiline text") ends with one input of each refused kind for a
+desk check: "Read-only field" (`editable={false}`, value "Read-only value") and
+"Disabled field" (`accessibilityState={{ disabled: true }}` only, still `editable`,
+value "Disabled value"; TextInput has no `disabled` prop). A set on either should leave
+the value unchanged while `AXUIElementIsAttributeSettable(AXValue)` still reports true.
+Tansy inputs expose their accessibility label as `AXTitle` (desk-14), and a card enters
+the AX tree only once it has been scrolled into view.
 
 ### 5. Accessibility action lifecycle and Blur fallback
 

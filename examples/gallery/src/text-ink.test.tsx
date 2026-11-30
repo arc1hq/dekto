@@ -466,3 +466,35 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
   for (const text of ["Name", "Menu inside a dialog"])
     expect(JSON.stringify(opened.dark)).toContain(JSON.stringify(text));
 });
+
+test("card 10's tile labels read at 4.5:1 on their own tiles in both appearances", () => {
+  // desk-14: white labels on the pale tiles were hard to read. The tiles keep their
+  // fills (the clipped stripes reuse them); black reads on tiles 1–8, white on 9–12.
+  const black = [0, 0, 0, 255] as const;
+  const white = [255, 255, 255, 255] as const;
+  for (const scheme of ["light", "dark"] as const) {
+    const { kinds, colors, firstRaw, surface } = tree(mounts[scheme]);
+    const labels = [...kinds]
+      .filter(
+        ([node, kind]) =>
+          kind === "text" && /^tile \d+$/.test(firstRaw.get(node) ?? ""),
+      )
+      .map(([node]) => {
+        const ink = colors.get(node) ?? NATIVE[scheme].label;
+        const below = surface(node, NATIVE[scheme].window);
+        return {
+          label: firstRaw.get(node),
+          ink,
+          readable: contrast(over(ink, below), below) >= 4.5,
+        };
+      });
+    expect([scheme, labels]).toEqual([
+      scheme,
+      Array.from({ length: 12 }, (_, index) => ({
+        label: `tile ${index + 1}`,
+        ink: index < 8 ? black : white,
+        readable: true,
+      })),
+    ]);
+  }
+});

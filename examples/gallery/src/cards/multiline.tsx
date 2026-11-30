@@ -91,6 +91,27 @@ export function MultilineSection(): ReactNode {
         style={styles.field}
         focusStyle={styles.fieldFocus}
       />
+      <Text style={styles.caption}>
+        {"Read-only: editable={false}. An assistive value set is refused."}
+      </Text>
+      <TextInput
+        editable={false}
+        defaultValue="Read-only value"
+        accessibilityLabel="Read-only field"
+        style={styles.field}
+        focusStyle={styles.fieldFocus}
+      />
+      <Text style={styles.caption}>
+        Disabled: accessibilityState disabled (TextInput has no disabled prop).
+        An assistive value set is refused.
+      </Text>
+      <TextInput
+        defaultValue="Disabled value"
+        accessibilityLabel="Disabled field"
+        accessibilityState={{ disabled: true }}
+        style={styles.field}
+        focusStyle={styles.fieldFocus}
+      />
     </Card>
   );
 }
