@@ -42,6 +42,7 @@ crates/tansy-js       the only crate that depends on rquickjs; owns the JS threa
 crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
+crates/tansy-module   engine-neutral values, the Module trait and the limits native modules are held to; no engine, GPUI or tansy-core dependency
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, and `tansy package` for macOS apps; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/

@@ -34,6 +34,7 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 | `crates/tansy-runner`          | The binary that wires them together                        |
 | `crates/tansy-assets`          | Bounded PNG and JPEG loading for images                    |
 | `crates/tansy-updates`         | Signed update packages, the update store, rollback         |
+| `crates/tansy-module`          | Values, the Module trait and limits for native modules     |
 | `packages/tansy`               | React reconciler and components                            |
 | `packages/tansy-cli`           | The `tansy` command: [`tansy dev`](docs/dev.md), updates   |
 | `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
