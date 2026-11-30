@@ -1013,6 +1013,65 @@ describe("the runner's greeting", () => {
     expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
   });
 
+  const runnerModules = (modules?: unknown) =>
+    greeting({
+      runner: "0.3.0",
+      protocol: 53,
+      host_interface: 3,
+      ...(modules === undefined ? {} : { modules }),
+    });
+
+  test("an accepted hello names the runner's modules once, by name in byte order", () => {
+    const machine = new Machine(true, tansy, needs);
+    expect(
+      machine.feed(
+        ...built(1),
+        runnerModules({ ticker: 1, greeting: 2, files: 3, Zed: 4 }),
+      ),
+    ).toEqual([
+      builtText,
+      print("Runner modules: Zed 4, files 3, greeting 2, ticker 1."),
+    ]);
+    expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
+  });
+
+  test.each([
+    ["states no modules", undefined],
+    ["states none", {}],
+    ["states them in a shape the CLI does not read", 7],
+    ["states a name that breaks the module name rule", { "a\u001b[31m": 1 }],
+  ])("a runner that %s is loaded and names no modules", (_what, modules) => {
+    const machine = new Machine(true, tansy);
+    expect(machine.feed(...built(1), runnerModules(modules))).toEqual([
+      builtText,
+    ]);
+    expect(machine.feed(windowOpened)).toEqual([load(1, 1)]);
+  });
+
+  test("a hello that is refused names no modules", () => {
+    const machine = new Machine(true, tansy, needs);
+    expect(machine.feed(runnerModules({ greeting: 1, files: 1 }))).toEqual([
+      printError(
+        `The runner 0.3.0 at /bin/runner has greeting 1, but package.json "tansy".native needs greeting 2 or newer; register greeting 2 or newer in the app's runner crate, or pass a runner that has it with --runner <path>.`,
+      ),
+      ...quitting,
+    ]);
+  });
+
+  test("the runner's modules are not named again on a reload or a second hello", () => {
+    const machine = new Machine(true, tansy);
+    machine.feed(...built(1), runnerModules({ greeting: 1 }), windowOpened);
+    expect(machine.feed(started(1), loaded(1))).toEqual([
+      print("Loaded src/index.tsx."),
+      prepare,
+    ]);
+    expect(machine.feed(press("r"), started(2), loaded(2))).toEqual([
+      load(2, 1),
+      print("Reloaded src/index.tsx."),
+    ]);
+    expect(machine.feed(runnerModules({ greeting: 1 }))).toEqual([]);
+  });
+
   test("a protocol line before hello ends the command with 1", () => {
     const machine = new Machine();
     expect(machine.feed(...built(1), windowOpened)).toEqual([

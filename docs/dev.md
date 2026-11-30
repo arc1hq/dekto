@@ -251,7 +251,12 @@ runner; [host.md](host.md#native-modules-host-interface-5)). With `"tansy".nativ
 command compares its `modules` with the `hello` line's before the first load: a module the
 runner lacks or has older than `"tansy".native` needs stops the command with 1 and a line
 that names it, as a version mismatch does. A runner that states no `modules` has none.
-Without `"tansy".native` nothing is checked.
+Without `"tansy".native` nothing is checked. Once the `hello` is accepted, the command
+prints the runner's modules in one line, by name in byte order, such as
+`Runner modules: greeting 1, ticker 1.`; a reload does not print it again. A runner with no
+module, or with `modules` in a shape the command does not read, gets no such line, so a plain
+app's output is unchanged. The names follow the module name rule
+([native-modules.md](native-modules.md#names)), so they carry no control characters.
 
 ## The app's own runner
 

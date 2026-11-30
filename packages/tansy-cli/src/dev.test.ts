@@ -454,6 +454,31 @@ console.log("second", boom);
     expect(load.source).toContain('"three"');
   });
 
+  test("the runner's native modules are printed once, after its hello", async () => {
+    const run = await start({
+      files: { [ENTRY]: 'console.log("one");' },
+      manual: true,
+    });
+    await run.event("spawned");
+    const write = (message: object) =>
+      run.order({ order: "write", line: JSON.stringify(message) });
+    write({
+      type: "hello",
+      line_protocol: 1,
+      modules: { ticker: 1, greeting: 1 },
+    });
+    write({ type: "window" });
+    await run.event("load");
+    write({ type: "loaded", session: 1 });
+    await run.printed("Loaded");
+    run.write(ENTRY, 'console.log("two");');
+    await run.event("load");
+    write({ type: "loaded", session: 2 });
+    await run.printed("Reloaded");
+    expect(run.output.split("Runner modules:")).toHaveLength(2);
+    expect(run.output).toContain("Runner modules: greeting 1, ticker 1.\n");
+  });
+
   test("console text, diagnostics and unknown lines reach the terminal", async () => {
     const run = await start({ files: { [ENTRY]: 'console.log("app");' } });
     await run.event("load");

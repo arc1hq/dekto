@@ -47,7 +47,8 @@ none of them reads the Rust code.
 (`buildAppRunner` in `packages/tansy-cli/src/runner.ts`) and use its binary instead of
 the stock runner: `tansy dev` runs it, `tansy package` packages it. Before the first load,
 `tansy dev` compares `modules` with the runner's `hello` line and refuses a module that is
-missing or older, by name. `--runner <path>` and `TANSY_RUNNER` still win over the crate.
+missing or older, by name. Then it prints the modules the runner has, such as
+`Runner modules: greeting 1.` `--runner <path>` and `TANSY_RUNNER` still win over the crate.
 Rust changes need a restart of `tansy dev`; a reload only replaces the bundle.
 
 The crate has its own Cargo workspace, so the lints of Tansy's workspace do not reach it.

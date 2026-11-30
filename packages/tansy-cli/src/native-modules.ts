@@ -95,6 +95,23 @@ export function sortedModules(
   );
 }
 
+/**
+ * The line `tansy dev` prints for a runner that states `modules`: each name and version, by
+ * name in byte order; `null` when it states none, or states them in a shape this CLI does
+ * not read. Each name came through `runnerModules`, so it follows the module name rule
+ * (`isModuleName`, after `validate_name` in crates/tansy-module/src/names.rs): no control
+ * character from the runner reaches the terminal.
+ */
+export function runnerModulesText(
+  modules: ModuleVersions | null,
+): string | null {
+  if (modules === null || modules.size === 0) return null;
+  const named = sortedModules(modules).map(
+    ([name, version]) => `${name} ${version}`,
+  );
+  return `Runner modules: ${named.join(", ")}.`;
+}
+
 /** How a runner's version of a module is named in a message. */
 export function presentText({ name, present }: UnmetModule): string {
   return present === null ? `no module ${name}` : `${name} ${present}`;

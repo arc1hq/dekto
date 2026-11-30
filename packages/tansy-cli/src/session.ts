@@ -8,7 +8,11 @@ import {
   type RunnerVersions,
 } from "./lines.js";
 import type { FailureLine, MappedError } from "./mapped-error.js";
-import { type ModuleVersions, moduleProblem } from "./native-modules.js";
+import {
+  type ModuleVersions,
+  moduleProblem,
+  runnerModulesText,
+} from "./native-modules.js";
 import type { TansyPackage } from "./tansy-package.js";
 
 // The whole of `tansy dev`'s decision making, with no process, file or timer in it.
@@ -422,8 +426,12 @@ function hello(
       : `The runner ${line.versions.runner} at ${state.runnerPath}`,
   );
   if (unmet !== null) return close(state, 1, printError(`${unmet}.`));
+  // A runner says hello once; one that says it again is not named again.
+  if (state.runner !== "starting") return only(state);
+  const modules = runnerModulesText(line.modules);
   return only(
-    state.runner === "starting" ? { ...state, runner: "greeted" } : state,
+    { ...state, runner: "greeted" },
+    ...(modules === null ? [] : [print(modules)]),
   );
 }
 
