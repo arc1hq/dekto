@@ -2,7 +2,8 @@
 
 A packaged app is a macOS `<Name>.app` bundle that holds the runner, the app's JS bundle and
 its launch settings. Finder, the Dock and `open` start it like any other app. `tansy package`
-writes it ([Packaging an app](#packaging-an-app)); [How a packaged app starts](#how-a-packaged-app-starts)
+writes it ([Packaging an app](#packaging-an-app)), and `tansy notarize` has Apple notarize a
+Developer ID signed one ([Notarizing](#notarizing)); [How a packaged app starts](#how-a-packaged-app-starts)
 describes what the runner reads.
 
 ## Packaging an app
@@ -131,7 +132,9 @@ With `--zip`, `<out>/<Name>.zip` sits beside the app. It is
 `<Name>.app/`. ditto also stores each file's extended attributes as an AppleDouble `._`
 entry beside it; macOS adds `com.apple.provenance` to files some processes write, so such
 entries are usual (seen on macOS 26). ditto puts them back as extended attributes when it
-unpacks the zip, and the unpacked app verifies with `codesign --verify --strict`.
+unpacks the zip, and the unpacked app verifies with `codesign --verify --strict`. The zip is
+meant to be opened by Finder or Archive Utility, which do the same; an unzip tool that does
+not know AppleDouble writes the `._` entries into the app as files and breaks its seal.
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
@@ -253,7 +256,7 @@ engine, compiles nothing to machine code. GPUI compiles its Metal shaders when t
 starts; if a Developer ID signed app fails to start under the hardened runtime, report it.
 
 A Developer ID signature alone does not let a downloaded copy past Gatekeeper: Apple must
-also notarize the app ([Not yet](#not-yet)).
+also notarize the app ([Notarizing](#notarizing)).
 
 #### What it prints
 
@@ -265,9 +268,95 @@ Zipped it as dist/Notes.zip.
 ```
 
 Signed with a Developer ID, the first line ends `signed by Developer ID Application: Jane
-Doe (ABCDE12345) with the hardened runtime: notarize it before you hand it out, or
-Gatekeeper blocks a downloaded copy (tansy does not notarize yet).` Warnings and errors go
-to standard error.
+Doe (ABCDE12345) with the hardened runtime: notarize it with tansy notarize before you hand
+it out, or Gatekeeper blocks a downloaded copy.` Warnings and errors go to standard error.
+
+### Notarizing
+
+Gatekeeper lets a downloaded copy of a Developer ID signed app run only once Apple has
+notarized it. `tansy notarize` uploads the app to Apple's notary service, waits for the
+answer and staples the ticket Apple issues to the app. Nothing else runs it, and it needs
+the network.
+
+Once, store your notarization credentials in the keychain under a profile name, with
+`notarytool`'s own prompt (an Apple ID with an app-specific password, or an App Store
+Connect API key):
+
+```sh
+xcrun notarytool store-credentials notes-notary
+```
+
+Then, after `tansy package --sign`:
+
+```sh
+tansy notarize dist/Notes.app --keychain-profile notes-notary
+tansy notarize dist/Notes.app --keychain-profile notes-notary --zip   # also dist/Notes.zip
+```
+
+tansy passes only the profile's name to `notarytool`. It never reads, asks for or stores an
+Apple ID, password, team id or API key, and has no option for them. `notarytool` and
+`stapler` come with the Command Line Tools or Xcode. The command runs on macOS only.
+
+Before anything is uploaded, the command refuses, by name:
+
+- a path that is not a `<Name>.app` directory holding `Contents/Resources/tansy/launch.json`,
+  the marker of an app `tansy package` wrote. A symlink to one is followed.
+- with `--zip`, an existing `<Name>.zip` beside the app that tansy did not write, by the
+  rule `tansy package --zip` uses (a regular file and a zip with the entry
+  `<Name>.app/Contents/Resources/tansy/launch.json`).
+- a signature `codesign --verify --strict` refuses, as for an app that is not signed.
+- from `codesign -dvv`, which describes the signature on standard error: an ad-hoc
+  signature (a `CodeDirectory` line with the `adhoc` flag, `0x2`); a signature whose
+  certificate, the first `Authority=` line, is not a `Developer ID Application: ` one, such
+  as `Apple Development: …`; and a signature without the hardened runtime (`0x10000`). Plain
+  `codesign -dv` prints no `Authority=` lines, which is why this check asks for `-dvv`.
+
+Each refusal says how to sign the app: `tansy package --sign "Developer ID Application: …"`.
+Then these run, in this order:
+
+```sh
+codesign --verify --strict <app>
+codesign -dvv <app>
+ditto -c -k --keepParent <app> <dir>/.notarize-<random>/<Name>.zip
+xcrun notarytool submit <zip> --keychain-profile <profile> --wait --output-format json
+xcrun stapler staple <app>
+xcrun stapler validate <app>
+```
+
+The upload zip goes in a fresh `.notarize-<random>` directory beside the app, and must hold
+the marker entry, as `--zip` checks its zip. The directory is removed when the command ends,
+whatever happened. `notarytool submit --wait` uploads the zip and waits for Apple's answer,
+which can take minutes; the command prints a line before it starts.
+
+`notarytool` answers with JSON. Only the status `Accepted` is stapled. For another status,
+such as `Invalid` or `Rejected`, the command fetches the submission's log with
+`xcrun notarytool log <id> --keychain-profile <profile>`, lists its first 10 `issues`
+(`MAX_LISTED_ISSUES` in `notarize.ts`) as `<path>: <message>`, and fails with that command
+for the whole log; nothing is stapled. An id is passed back to `notarytool` only if it is
+letters, digits and hyphens and starts with a letter or digit (Apple's ids are UUIDs). If
+`notarytool` exits with an error, the command fails with the first line of its standard
+error, unless its standard output still holds a refused submission, which is reported as
+above. An answer without a status fails too, and points at
+`xcrun notarytool history --keychain-profile <profile>`. A failed staple or validate is
+reported the same way.
+
+The JSON shapes (`id` and `status` from `submit`, and the log's `issues` with `path` and
+`message`) are from Apple's documentation and memory, not from a run: the tests use fakes
+built from them, and Tansy has not yet notarized a real app.
+
+The ticket becomes part of the app, so a zip made before stapling lacks it. `--zip` zips the
+stapled app again with `ditto -c -k --keepParent` and moves the zip over `<Name>.zip` beside
+the app. The upload uses the same command, which is the one Apple's notarization guide
+gives (from memory). Like `tansy package --zip`, the zip holds AppleDouble `._` entries for
+extended attributes; open it with Finder or Archive Utility, which put them back.
+
+On success it prints:
+
+```text
+Uploading Notes.app to Apple's notary service and waiting for its answer; this can take minutes.
+Apple notarized dist/Notes.app (submission 2efe2717-52ef-43a5-96dc-0797e4ca1041), and its ticket is stapled to it, so Gatekeeper lets a downloaded copy run.
+Zipped it as dist/Notes.zip.
+```
 
 ### Updates over the air
 
@@ -306,13 +395,6 @@ and, if set, the source, exactly as the runner decodes it.
 `"tansy".updates` without `--embed` is refused: the app would have no package that
 verifies. `--embed` without `"tansy".updates` is refused too: nothing would say which key
 the package is checked with.
-
-### Not yet
-
-Notarization. `tansy notarize` does not exist yet; until it does, notarize a Developer ID
-signed app yourself: `xcrun notarytool submit <Name>.zip --keychain-profile <profile>
---wait` with credentials you stored once with `xcrun notarytool store-credentials`, then
-`xcrun stapler staple <Name>.app`, and zip the stapled app again to hand it out.
 
 ## How a packaged app starts
 

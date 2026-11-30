@@ -751,7 +751,7 @@ function sign(
  * entry, then checks the zip holds the marker, since ditto can exit with 0 having made
  * less.
  */
-function zip(run: Run, app: string, output: string, name: string): void {
+export function zip(run: Run, app: string, output: string, name: string): void {
   const subject = `${name}.zip`;
   runStep(run, {
     program: "ditto",
@@ -769,7 +769,7 @@ function zip(run: Run, app: string, output: string, name: string): void {
 }
 
 /** The entry that marks a `<name>.zip` tansy package wrote: the app's launch.json. */
-function zipMarker(name: string): string {
+export function zipMarker(name: string): string {
   return `${name}.app/Contents/Resources/tansy/${LAUNCH_SETTINGS_FILE}`;
 }
 
@@ -817,7 +817,7 @@ function undoMoves(rename: Rename, done: readonly Move[]): string[] {
  * Runs `step` and returns its stdout; a failure becomes a {@link PackageError} that names
  * the step.
  */
-function runStep(
+export function runStep(
   run: Run,
   { program, args, flags, subject }: ToolStep,
 ): string {
@@ -831,7 +831,7 @@ function runStep(
 }
 
 /** The first line a failed program wrote to stderr, else the error's message. */
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   const stderr =
     error instanceof Error && "stderr" in error ? `${error.stderr}` : "";
   const line = stderr
@@ -842,7 +842,7 @@ function reason(error: unknown): string {
 }
 
 /** Runs `step`; a filesystem error becomes a {@link PackageError} saying what was done. */
-function onDisk<Result>(doing: string, step: () => Result): Result {
+export function onDisk<Result>(doing: string, step: () => Result): Result {
   try {
     return step();
   } catch (error) {
@@ -857,7 +857,7 @@ function onDisk<Result>(doing: string, step: () => Result): Result {
 }
 
 /** `lstat`, or `null` when `path` or a directory on the way to it does not exist. */
-function lstatOrNull(path: string): Stats | null {
+export function lstatOrNull(path: string): Stats | null {
   try {
     return lstatSync(path, { throwIfNoEntry: false }) ?? null;
   } catch (error) {

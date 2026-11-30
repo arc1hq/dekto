@@ -42,7 +42,8 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
 [host APIs](docs/host-apis.md), [updates](docs/ota.md),
 [packaged apps](docs/packaging.md) (`tansy package` makes `dist/<Name>.app`, signed ad hoc
-or with a Developer ID, and with `--zip` `dist/<Name>.zip`).
+or with a Developer ID, and with `--zip` `dist/<Name>.zip`; `tansy notarize` has Apple
+notarize a Developer ID signed one).
 
 ## License
 

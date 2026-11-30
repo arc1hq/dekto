@@ -1,8 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { BUILD_HELP, HELP, PACKAGE_HELP } from "./arguments.js";
+import { BUILD_HELP, HELP, NOTARIZE_HELP, PACKAGE_HELP } from "./arguments.js";
 import {
   type InstalledCli,
   installCli,
@@ -171,6 +177,32 @@ test("package's --help prints its own usage", () => {
   });
 });
 
+test("notarize's --help prints its own usage", () => {
+  expect(tansy(["notarize", "--help"])).toEqual({
+    status: 0,
+    stdout: `${NOTARIZE_HELP}\n`,
+    stderr: "",
+  });
+});
+
+test("notarize refuses a path that is not an app tansy package wrote with one line, and exit 1, before running anything", () => {
+  const cwd = realpathSync(temporaryDirectory());
+  writeFiles(cwd, { "Notes.app/Contents/Info.plist": "plist" });
+  const { status, stdout, stderr } = tansy(
+    ["notarize", "Notes.app", "--keychain-profile", "notes-notary"],
+    { cwd },
+  );
+  const expected =
+    process.platform === "darwin"
+      ? `${join(cwd, "Notes.app")} is not an app tansy package wrote (a <Name>.app directory with Contents/Resources/tansy/launch.json); pass the <Name>.app tansy package --sign wrote`
+      : `tansy notarize runs macOS's notarytool and stapler, so it runs on macOS only, not ${process.platform}`;
+  expect({ status, stdout, stderr }).toEqual({
+    status: 1,
+    stdout: "",
+    stderr: `tansy: ${expected}\n`,
+  });
+});
+
 test("package refuses an app it cannot name with one line, and exit 1", () => {
   const cwd = temporaryDirectory();
   writeFiles(cwd, {
@@ -198,6 +230,12 @@ test.each([
   [["package", "--build", "1.0.0-beta.1"], "--build must be one to three"],
   [["package", "--sign", ""], "--sign must not be empty"],
   [["package", "--zip=yes"], "'--zip' does not take an argument"],
+  [["notarize", "Notes.app"], "--keychain-profile is required"],
+  [
+    ["notarize", "Notes.app", "--keychain-profile", ""],
+    "--keychain-profile must not be empty",
+  ],
+  [["notarize", "--keychain-profile", "p"], "name the <Name>.app to notarize"],
 ])("%j is a usage error", (args, message) => {
   const { status, stderr } = tansy(args);
   expect(status).toBe(2);

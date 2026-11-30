@@ -20,10 +20,13 @@ import {
   TWIN,
 } from "./package.test-helper.js";
 import {
+  authorityStep,
   chooseIdentity,
   describeStep,
   hasHardenedRuntime,
+  isSignedAdHoc,
   listedIdentities,
+  signingAuthority,
   signingRequest,
   signingSteps,
 } from "./signing.js";
@@ -283,4 +286,82 @@ test("the real codesign -dv, through the real runner, shows the runtime flag onl
       stderr: expect.stringContaining("No such file"),
     }),
   );
+});
+
+test.each<[string, string, boolean]>([
+  [
+    "an ad-hoc signature",
+    "CodeDirectory v=20400 size=323 flags=0x2(adhoc) hashes=3+3 location=embedded\n",
+    true,
+  ],
+  [
+    "an ad-hoc signature with the runtime",
+    "CodeDirectory v=20500 size=363 flags=0x10002(adhoc,runtime) hashes=5+2 location=embedded\n",
+    true,
+  ],
+  ["a Developer ID signature with the runtime", RUNTIME_DESCRIPTION, false],
+  [
+    "the word without the bit",
+    "CodeDirectory v=20500 flags=0x10000(adhoc,runtime) hashes=1\n",
+    false,
+  ],
+  [
+    "two CodeDirectory lines, one with the bit",
+    "CodeDirectory v=20500 flags=0x10000(runtime) hashes=1\nCodeDirectory v=20500 flags=0x2(adhoc) hashes=1\n",
+    true,
+  ],
+  ["only a Signature=adhoc line", "Signature=adhoc\n", false],
+  ["nothing", "", false],
+])("the ad-hoc flag is read from %s", (_, description, expected) => {
+  expect(isSignedAdHoc(description)).toBe(expected);
+});
+
+test.each<[string, string, string | null]>([
+  [
+    "the first of its Authority lines, the certificate that signed",
+    `${RUNTIME_DESCRIPTION}Authority=Developer ID Application: Jane Doe (ABCDE12345)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\n`,
+    "Developer ID Application: Jane Doe (ABCDE12345)",
+  ],
+  [
+    "an Apple Development certificate",
+    "Authority=Apple Development: jane@example.com (VWXYZ67890)\nAuthority=Apple Root CA\n",
+    "Apple Development: jane@example.com (VWXYZ67890)",
+  ],
+  [
+    "a description without one, as codesign -dv prints",
+    RUNTIME_DESCRIPTION,
+    null,
+  ],
+  [
+    "a line that only contains the word",
+    "x Authority=Developer ID Application: y\n",
+    null,
+  ],
+])("the signing authority is %s", (_, description, expected) => {
+  expect(signingAuthority(description)).toBe(expected);
+});
+
+test("the real codesign -dvv of an ad-hoc app shows the ad-hoc flag and no authority", ({
+  skip,
+}) => {
+  skip(process.platform !== "darwin", "codesign is macOS only");
+  const directory = realpathSync(temporaryDirectory());
+  const app = join(directory, "Notes.app");
+  mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+  const executable = join(app, "Contents/MacOS/Notes");
+  writeFileSync(executable, readFileSync("/bin/ls"));
+  chmodSync(executable, 0o755);
+  execFileSync(
+    "codesign",
+    ["--force", "--sign", "-", "--options", "runtime", app],
+    {
+      stdio: "pipe",
+    },
+  );
+  const { program, args } = authorityStep(app, "Notes.app");
+  expect([program, ...args]).toEqual(["codesign", "-dvv", app]);
+  const { stderr } = runProgramOutput(program, args);
+  expect(isSignedAdHoc(stderr)).toBe(true);
+  expect(hasHardenedRuntime(stderr)).toBe(true);
+  expect(signingAuthority(stderr)).toBeNull();
 });

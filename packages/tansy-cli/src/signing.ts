@@ -14,6 +14,9 @@ export const AD_HOC = "-";
 /** The code signature flag of the hardened runtime, `CS_RUNTIME` in `cs_blobs.h`. */
 const RUNTIME_FLAG = 0x10000;
 
+/** The code signature flag of an ad-hoc signature, `CS_ADHOC` in `cs_blobs.h`. */
+const AD_HOC_FLAG = 0x2;
+
 /** What the developer asked to sign with, before the keychain is asked. */
 export type SigningRequest =
   | { readonly type: "ad hoc" }
@@ -148,20 +151,55 @@ export function describeStep(app: string, subject: string): ToolStep {
 }
 
 /**
+ * The flags each `CodeDirectory` line of a `codesign -dv` description states, as in
+ * `flags=0x10000(runtime)`; `null` for a line that states none.
+ */
+function codeDirectoryFlags(description: string): (number | null)[] {
+  return description
+    .split("\n")
+    .filter((line) => line.startsWith("CodeDirectory "))
+    .map((line) => {
+      const hex = /\sflags=0x([0-9A-Fa-f]+)\(/.exec(line)?.[1];
+      return hex === undefined ? null : Number.parseInt(hex, 16);
+    });
+}
+
+/**
  * Whether the signature `codesign -dv` described (its stderr) has the hardened runtime:
  * it has a `CodeDirectory` line, and every one states flags with the runtime bit, as in
  * `flags=0x10000(runtime)`. A `Runtime Version=` line is not the flag.
  */
 export function hasHardenedRuntime(description: string): boolean {
-  const flags = description
-    .split("\n")
-    .filter((line) => line.startsWith("CodeDirectory "))
-    .map((line) => /\sflags=0x([0-9A-Fa-f]+)\(/.exec(line)?.[1]);
+  const flags = codeDirectoryFlags(description);
   return (
     flags.length > 0 &&
-    flags.every(
-      (hex) =>
-        hex !== undefined && (Number.parseInt(hex, 16) & RUNTIME_FLAG) !== 0,
-    )
+    flags.every((bits) => bits !== null && (bits & RUNTIME_FLAG) !== 0)
   );
+}
+
+/**
+ * Whether a `CodeDirectory` line of the signature `codesign -dv` described states the
+ * ad-hoc bit, as in `flags=0x2(adhoc)`.
+ */
+export function isSignedAdHoc(description: string): boolean {
+  return codeDirectoryFlags(description).some(
+    (bits) => bits !== null && (bits & AD_HOC_FLAG) !== 0,
+  );
+}
+
+/** The codesign run that describes `app`'s signature with its certificates, on stderr. */
+export function authorityStep(app: string, subject: string): ToolStep {
+  return { program: "codesign", args: ["-dvv", app], flags: "-dvv", subject };
+}
+
+/**
+ * The name of the certificate that signed, from the first `Authority=` line of a
+ * `codesign -dvv` description (the leaf; the lines after it are its issuers), or `null`
+ * when there is none, as for an ad-hoc signature. `codesign -dv` prints no such line.
+ */
+export function signingAuthority(description: string): string | null {
+  const line = description
+    .split("\n")
+    .find((text) => text.startsWith("Authority="));
+  return line === undefined ? null : line.slice("Authority=".length).trim();
 }

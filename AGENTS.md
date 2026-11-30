@@ -44,14 +44,14 @@ crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS de
 crates/tansy-updates  signed update packages (app id, manifest formats 1 and 2, the native modules a format 2 manifest needs, checked against the runner's by the module name rule and MAX_MODULES of tansy-module, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 crates/tansy-module   engine-neutral values, the Module trait, the Context and Emitter a call gets (events go through an EventSink the host supplies) and the limits native modules are held to; no engine, GPUI or tansy-core dependency
 packages/tansy        npm package: components, React reconciler host config
-packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, and `tansy package` for macOS apps; `pnpm build` writes its dist/
+packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, `tansy package` for macOS apps and `tansy notarize` to have Apple notarize one; `pnpm build` writes its dist/
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable example apps
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
-docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, and --embed for apps that update
+docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, --embed for apps that update, signing and notarizing
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs

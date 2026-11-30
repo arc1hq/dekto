@@ -556,7 +556,7 @@ test("the success lines: the app and how it is signed, then the zip", () => {
       zip: "/a/dist/Notes.zip",
     }),
   ).toEqual([
-    `Packaged Notes 1.2.0 (build 7) as dist/Notes.app with update 12 embedded, signed by ${JANE} with the hardened runtime: notarize it before you hand it out, or Gatekeeper blocks a downloaded copy (tansy does not notarize yet).`,
+    `Packaged Notes 1.2.0 (build 7) as dist/Notes.app with update 12 embedded, signed by ${JANE} with the hardened runtime: notarize it with tansy notarize before you hand it out, or Gatekeeper blocks a downloaded copy.`,
     "Zipped it as dist/Notes.zip.",
   ]);
   // An identity's name is printed safely.

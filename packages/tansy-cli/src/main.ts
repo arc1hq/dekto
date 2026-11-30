@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path";
 import {
   type BuildFlags,
   type Command,
+  type NotarizeFlags,
   type PackageFlags,
   parseCommand,
   UsageError,
@@ -19,6 +20,7 @@ import {
 import { dev } from "./dev.js";
 import { formatError } from "./error-text.js";
 import { PackageError } from "./macos-bundle.js";
+import { type Notarized, notarizeApp } from "./notarize.js";
 import {
   DEFAULT_PACKAGE_OUT,
   type PackageResult,
@@ -82,6 +84,8 @@ async function run(command: Command, packageRoot: string): Promise<number> {
     }
     case "package":
       return await packageCommand(cwd, command.flags, packageRoot);
+    case "notarize":
+      return notarize(cwd, command.flags);
     case "build":
       return await build(cwd, command.flags);
     case "keygen": {
@@ -171,6 +175,31 @@ async function packageCommand(
   return 0;
 }
 
+function notarize(cwd: string, flags: NotarizeFlags): number {
+  const result = notarizeApp({
+    app: resolve(cwd, flags.app),
+    profile: flags.profile,
+    ...(flags.zip === undefined ? {} : { zip: true }),
+    platform: process.platform,
+    run: runProgram,
+    runOutput: runProgramOutput,
+    report: (text) => console.log(printable(text)),
+  });
+  for (const line of notarizedLines(cwd, result)) console.log(line);
+  return 0;
+}
+
+/** What a notarized app prints: the app and its submission, then with `--zip` the zip. */
+export function notarizedLines(cwd: string, result: Notarized): string[] {
+  const submission = result.id === null ? "" : ` (submission ${result.id})`;
+  return [
+    `Apple notarized ${shown(cwd, result.app)}${submission}, and its ticket is stapled to it, so Gatekeeper lets a downloaded copy run.`,
+    ...(result.zip === undefined
+      ? []
+      : [`Zipped it as ${shown(cwd, result.zip)}.`]),
+  ];
+}
+
 /**
  * What a packaged app prints: the app, how it is signed and what that means for handing it
  * out, then with `--zip` where the zip is.
@@ -186,7 +215,7 @@ export function packagedLines(
   const signed =
     result.identity === undefined
       ? "signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper"
-      : `signed by ${printable(result.identity.name)} with the hardened runtime: notarize it before you hand it out, or Gatekeeper blocks a downloaded copy (tansy does not notarize yet)`;
+      : `signed by ${printable(result.identity.name)} with the hardened runtime: notarize it with tansy notarize before you hand it out, or Gatekeeper blocks a downloaded copy`;
   return [
     `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}${embedded}, ${signed}.`,
     ...(result.zip === undefined

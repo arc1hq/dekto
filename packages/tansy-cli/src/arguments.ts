@@ -10,6 +10,7 @@ Commands
   keygen                make a key pair for signing updates
   publish <package>     sign a package into an update source
   package               make the app a macOS app, dist/<Name>.app
+  notarize <app>        have Apple notarize a Developer ID signed app
 
 Run tansy <command> --help for its options.`;
 
@@ -109,9 +110,31 @@ With "tansy".updates (its key and an optional source) the app updates
 over the air, and --embed names the package it starts with; packaging
 never needs the private key.
 A Developer ID signed app still needs notarizing before Gatekeeper lets
-a downloaded copy run; tansy does not notarize yet.
+a downloaded copy run: tansy notarize <app> does it.
 An existing <Name>.app or <Name>.zip is replaced only if tansy package
 wrote it.`;
+
+/** What `tansy notarize --help` prints. */
+export const NOTARIZE_HELP = `Usage: tansy notarize <app> --keychain-profile <profile> [--zip]
+
+Uploads an app tansy package signed with a Developer ID to Apple's notary
+service, waits for Apple's answer and staples the ticket to the app, so
+Gatekeeper lets a downloaded copy run. Nothing is uploaded unless the app
+is signed with a Developer ID Application identity and the hardened
+runtime, as tansy package --sign <identity> signs it.
+
+  app                   the <Name>.app tansy package wrote
+
+Options
+  --keychain-profile <profile>
+                        the notarytool credentials you stored once with
+                        xcrun notarytool store-credentials <profile>
+  --zip                 also write <Name>.zip of the stapled app, beside it
+  --help                print this text
+
+tansy never reads, asks for or stores your Apple ID, password or API key:
+notarytool reads them from the keychain profile. An existing <Name>.zip is
+replaced only if tansy wrote it.`;
 
 /** The flags of `tansy dev`, as typed. */
 export interface DevFlags {
@@ -144,6 +167,16 @@ export interface PackageFlags {
   readonly zip?: true;
 }
 
+/** The arguments of `tansy notarize`. */
+export interface NotarizeFlags {
+  /** The `<Name>.app`, as given. */
+  readonly app: string;
+  /** `--keychain-profile`: the name of notarytool's stored credentials. */
+  readonly profile: string;
+  /** `--zip`: also write `<Name>.zip` of the stapled app. */
+  readonly zip?: true;
+}
+
 /** One parsed command line. */
 export type Command =
   | { readonly type: "help"; readonly text: string }
@@ -151,6 +184,7 @@ export type Command =
   | { readonly type: "build"; readonly flags: BuildFlags }
   | { readonly type: "keygen"; readonly out: string }
   | { readonly type: "package"; readonly flags: PackageFlags }
+  | { readonly type: "notarize"; readonly flags: NotarizeFlags }
   | {
       readonly type: "publish";
       readonly package: string;
@@ -192,6 +226,13 @@ const COMMANDS = {
       build: { type: "string" },
       embed: { type: "string" },
       sign: { type: "string" },
+      zip: { type: "boolean" },
+    },
+  },
+  notarize: {
+    help: NOTARIZE_HELP,
+    options: {
+      "keychain-profile": { type: "string" },
       zip: { type: "boolean" },
     },
   },
@@ -265,6 +306,21 @@ export function parseCommand(argv: readonly string[]): Command {
           ...(build === undefined ? {} : { build }),
           ...(embed === undefined ? {} : { embed }),
           ...(sign === undefined ? {} : { sign }),
+          ...(values.zip === true ? { zip: true } : {}),
+        },
+      };
+    }
+    case "notarize": {
+      const [app, surplus] = positionals;
+      if (app === undefined)
+        throw new UsageError("name the <Name>.app to notarize");
+      if (surplus !== undefined)
+        throw new UsageError(`unexpected argument ${surplus}`);
+      return {
+        type: "notarize",
+        flags: {
+          app,
+          profile: required(flags, "keychain-profile"),
           ...(values.zip === true ? { zip: true } : {}),
         },
       };

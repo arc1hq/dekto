@@ -4,6 +4,7 @@ import {
   DEV_HELP,
   HELP,
   KEYGEN_HELP,
+  NOTARIZE_HELP,
   PACKAGE_HELP,
   PUBLISH_HELP,
   parseCommand,
@@ -50,6 +51,18 @@ test.each([
       type: "package",
       flags: { zip: true, sign: "1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D" },
     },
+  ],
+  [["notarize", "--help"], { type: "help", text: NOTARIZE_HELP }],
+  [
+    ["notarize", "dist/Notes.app", "--keychain-profile", "notes-notary"],
+    {
+      type: "notarize",
+      flags: { app: "dist/Notes.app", profile: "notes-notary" },
+    },
+  ],
+  [
+    ["notarize", "--zip", "--keychain-profile=p", "Notes.app"],
+    { type: "notarize", flags: { app: "Notes.app", profile: "p", zip: true } },
   ],
   [["dev"], { type: "dev", flags: {} }],
   [["dev", "src/app.tsx"], { type: "dev", flags: { entry: "src/app.tsx" } }],
@@ -108,13 +121,42 @@ test.each([
   [["package", "--embed", "a", "--embed", "b"], "--embed is given twice"],
   [["package", "--title", "Notes"], "'--title'"],
   [["package", "--out", "a", "--out", "b"], "--out is given twice"],
+  [["notarize"], "name the <Name>.app to notarize"],
+  [["notarize", "--keychain-profile", "p"], "name the <Name>.app to notarize"],
+  [["notarize", "Notes.app"], "--keychain-profile is required"],
+  [
+    ["notarize", "Notes.app", "--keychain-profile", ""],
+    "--keychain-profile must not be empty",
+  ],
+  [["notarize", "Notes.app", "--keychain-profile"], "--keychain-profile"],
+  [
+    ["notarize", "A.app", "B.app", "--keychain-profile", "p"],
+    "unexpected argument B.app",
+  ],
+  [
+    ["notarize", "A.app", "--keychain-profile", "p", "--keychain-profile", "q"],
+    "--keychain-profile is given twice",
+  ],
+  [
+    ["notarize", "A.app", "--keychain-profile", "p", "--zip=yes"],
+    "'--zip' does not take an argument",
+  ],
+  [["notarize", "A.app", "--keychain-profile", "p", "--sign", "x"], "'--sign'"],
+  [["notarize", "A.app", "--apple-id", "jane@example.com"], "'--apple-id'"],
 ])("%j is refused by name", (argv, message) => {
   expect(() => parseCommand(argv)).toThrow(UsageError);
   expect(() => parseCommand(argv)).toThrow(message);
 });
 
 test("the usage lists every command", () => {
-  for (const command of ["dev", "build", "keygen", "publish", "package"])
+  for (const command of [
+    "dev",
+    "build",
+    "keygen",
+    "publish",
+    "package",
+    "notarize",
+  ])
     expect(HELP).toMatch(new RegExp(`^  ${command} `, "m"));
 });
 
@@ -139,6 +181,17 @@ test("package's help names --zip, which takes no value", () => {
   expect(parseCommand(["package", "--zip"])).toEqual({
     type: "package",
     flags: { zip: true },
+  });
+});
+
+test("notarize's help names --keychain-profile and --zip, which parse", () => {
+  expect(NOTARIZE_HELP).toMatch(/^ {2}--keychain-profile <profile>$/m);
+  expect(NOTARIZE_HELP).toMatch(/^ {2}--zip {2}/m);
+  expect(
+    parseCommand(["notarize", "A.app", "--keychain-profile", "p", "--zip"]),
+  ).toEqual({
+    type: "notarize",
+    flags: { app: "A.app", profile: "p", zip: true },
   });
 });
 
