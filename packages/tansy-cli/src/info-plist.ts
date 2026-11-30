@@ -14,9 +14,14 @@ export interface InfoPlist {
   readonly build: string;
   /** `LSMinimumSystemVersion`: the runner's own minimum macOS. */
   readonly minimumSystemVersion: string;
+  /** `CFBundleIconFile`, the icon's name in `Contents/Resources`; absent without an icon. */
+  readonly iconFile?: string;
 }
 
-/** The text of the Info.plist that states `plist`, keys in a fixed order. */
+/**
+ * The text of the Info.plist that states `plist`, keys in a fixed order; `CFBundleIconFile`
+ * comes last, and only with an icon.
+ */
 export function infoPlist(plist: InfoPlist): string {
   const strings: readonly (readonly [string, string])[] = [
     ["CFBundleIdentifier", plist.identifier],
@@ -40,6 +45,12 @@ export function infoPlist(plist: InfoPlist): string {
     ]),
     "\t<key>NSHighResolutionCapable</key>",
     "\t<true/>",
+    ...(plist.iconFile === undefined
+      ? []
+      : [
+          "\t<key>CFBundleIconFile</key>",
+          `\t<string>${escapeXml(plist.iconFile)}</string>`,
+        ]),
     "</dict>",
     "</plist>",
     "",

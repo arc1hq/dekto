@@ -13,6 +13,7 @@ import {
   runnerArguments,
   TITLEBAR_HEIGHT,
 } from "./config.js";
+import { ICON_RULE } from "./icon.js";
 import { APP_NAME_RULE } from "./macos-bundle.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
@@ -26,6 +27,7 @@ describe("parseConfig", () => {
     const config = {
       entry: "src/main.tsx",
       name: "Notes",
+      icon: "assets/App Icon.png",
       title: "",
       width: 640,
       height: 480.5,
@@ -60,12 +62,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, title, width, height, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -76,6 +78,12 @@ describe("parseConfig", () => {
     ["name", 7, `must be a string: ${APP_NAME_RULE}`],
     ["name", "", `is empty; it must be ${APP_NAME_RULE}`],
     ["name", "a/b", `holds "/" or ":"; it must be ${APP_NAME_RULE}`],
+    ["icon", 7, `must be ${ICON_RULE}`],
+    ["icon", "", `must be ${ICON_RULE}`],
+    ["icon", "icon.jpg", `must be ${ICON_RULE}`],
+    ["icon", "icon.png/", `must be ${ICON_RULE}`],
+    ["icon", "/Users/me/icon.png", `must be ${ICON_RULE}`],
+    ["icon", "a\0.png", `must be ${ICON_RULE}`],
     ["title", null, text],
     ["title", "a\0b", text],
     ["width", "640", points],
@@ -98,6 +106,17 @@ describe("parseConfig", () => {
     );
     expect(() => parseConfig(parsed)).toThrow(
       new ConfigError(`package.json "tansy".${key} ${message}`),
+    );
+  });
+
+  test("an icon of either kind, in any case, is accepted, and the runner is not told of it", () => {
+    for (const icon of ["icon.png", "icon.ICNS", "../shared/icon.icns"])
+      expect(parseConfig({ icon })).toEqual({ icon });
+    const config = parseConfig({ title: "Notes", icon: "icon.png" });
+    const withIcon = settings(config, {});
+    expect(withIcon.icon).toBe("icon.png");
+    expect(runnerArguments(withIcon)).toEqual(
+      runnerArguments(settings({ title: "Notes" }, {})),
     );
   });
 

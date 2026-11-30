@@ -26,6 +26,7 @@ only, because it signs with macOS's `codesign`.
 | ---------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
 | package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name and `CFBundleName`. Defaults to `title`            |
+| package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
 | package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
 | package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
 | the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
@@ -39,6 +40,21 @@ Rules:
 - **Version:** one to three dot-separated whole numbers without leading zeros, such as
   `1.2.0`. `1.0.0-beta.1` is refused. `--build` follows the same rule; breaking it is a
   usage error with exit status 2.
+- **Icon:** a path relative to the app that ends in `.png` or `.icns`, in any case. An
+  absolute path or another extension is a config error for every command; `tansy dev` and
+  `tansy build` accept the key and do not read the file. `tansy package` checks the file
+  before any work and refuses it by name if it breaks a rule:
+  - It must exist and resolve, through any symlinks, to a regular file inside the app
+    directory. A path or symlink that leads out of the app is refused, and so is a
+    directory.
+  - A PNG is at most 8 MiB (`MAX_PNG_ICON_BYTES`). It starts with the PNG signature and an
+    IHDR chunk, is square and at least 512 px on a side, and states a bit depth and colour
+    type that PNG defines. Its chunks must be whole with a correct CRC, up to a final IEND
+    with nothing after it. The pixels themselves are decoded by `sips`.
+  - Use a 1024 px PNG. A smaller one works, but its largest image, 512 points at 2x, is
+    scaled up from it, and the command prints a warning.
+  - An `.icns` file is at most 16 MiB (`MAX_ICNS_BYTES`). It starts with `icns` and a
+    big-endian length equal to the file's size, and its entries are whole.
 - **Runner:** found as `tansy dev` finds it: `--runner`, `TANSY_RUNNER`, the
   `tansy-runner-darwin-arm64` package (its hash checked), or in this repository
   `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
@@ -52,6 +68,7 @@ Rules:
   Contents/
     Info.plist
     MacOS/<Name>                 the runner binary, written as new bytes, mode 0755
+    Resources/AppIcon.icns       only with "tansy".icon
     Resources/tansy/
       launch.json                format 1: format, app, window
       package/
@@ -67,7 +84,27 @@ is refused by name. No source map is written. launch.json is at most 16 KiB, whi
 Info.plist has these keys: `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`,
 `CFBundleExecutable` (the last three are the name), `CFBundlePackageType` `APPL`,
 `CFBundleInfoDictionaryVersion` `6.0`, `CFBundleShortVersionString`, `CFBundleVersion`,
-`LSMinimumSystemVersion`, and `NSHighResolutionCapable` `true`.
+`LSMinimumSystemVersion`, `NSHighResolutionCapable` `true`, and `CFBundleIconFile`
+`AppIcon` when the app has an icon.
+
+### The icon
+
+An `.icns` icon is written as new bytes from the bytes that were checked. A PNG icon is
+made into one in the staging directory, never inside the app:
+
+1. The checked bytes are written to `AppIcon.png` in staging.
+2. `sips -z <n> <n> AppIcon.png --out AppIcon.iconset/<file>` writes the ten images of an
+   iconset: `icon_16x16.png`, `icon_16x16@2x.png`, and so on for 32, 128, 256 and 512
+   points. Each `@2x` image has twice the pixels.
+3. `iconutil -c icns AppIcon.iconset -o <app>/Contents/Resources/AppIcon.icns` converts
+   the iconset.
+4. The `.icns` iconutil made is read back and checked as a given one would be, because
+   iconutil can exit with status 0 having made less.
+
+Tested on macOS 26: `sips` and `iconutil` accept every bit depth and colour type PNG
+defines, and an interlaced 8-bit RGBA PNG. A failure in any step is refused with the tool's first line
+of stderr, as in `sips -z 64 64 failed for icon_32x32@2x.png: …`. The old app then stays
+as it was.
 
 ### Where it writes, and what it replaces
 
@@ -96,9 +133,9 @@ hand out"; Developer ID signing and notarization are separate, later steps.
 
 ### Not yet
 
-The `icon` and `updates` keys and the `--embed`, `--sign` and `--zip` flags do not exist
-yet. Each is refused as unknown: `"tansy".icon` is not a known key, and `--sign` is an
-unknown option.
+The `updates` key and the `--embed`, `--sign` and `--zip` flags do not exist yet. Each is
+refused as unknown: `"tansy".updates` is not a known key, and `--sign` is an unknown
+option.
 
 ## How a packaged app starts
 

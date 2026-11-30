@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -8,11 +14,12 @@ import {
   installCli,
   tansyFiles,
 } from "./dev-run.test-helper.js";
+import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 
-// The installed CLI packages an app with the runner `cargo test` built and the real
-// codesign, and the packaged executable, started with no arguments as Finder starts it,
+// The installed CLI packages an app with the runner `cargo test` built, the real sips and
+// iconutil for its PNG icon and the real codesign, and the packaged executable, started with no arguments as Finder starts it,
 // reads the launch.json and the bundle the CLI wrote. No window opens: the last step runs
 // a bundle the runner refuses before it opens one.
 
@@ -27,6 +34,39 @@ const RUNNER = resolve(
 // have no Rust build.
 const missing =
   !existsSync(RUNNER) && process.env.npm_lifecycle_event !== "check";
+
+/**
+ * The ten image types iconutil writes for the ten iconset images, as seen on macOS 26:
+ * `ic04` and `ic05` for 16 and 32 px, `ic11` to `ic14` for the 2x images up to 512 px,
+ * `ic07` to `ic10` for 128 to 1024 px.
+ */
+const ICNS_IMAGES = [
+  "ic04",
+  "ic05",
+  "ic07",
+  "ic08",
+  "ic09",
+  "ic10",
+  "ic11",
+  "ic12",
+  "ic13",
+  "ic14",
+];
+
+/** The entry types of the `.icns` at `path`, after checking its header and lengths. */
+function icnsEntries(path: string): string[] {
+  const bytes = readFileSync(path);
+  expect(bytes.toString("latin1", 0, 4)).toBe("icns");
+  expect(bytes.readUInt32BE(4)).toBe(bytes.length);
+  const types: string[] = [];
+  for (let offset = 8; offset < bytes.length; ) {
+    types.push(bytes.toString("latin1", offset, offset + 4));
+    const length = bytes.readUInt32BE(offset + 4);
+    expect(length).toBeGreaterThanOrEqual(8);
+    offset += length;
+  }
+  return types;
+}
 
 let cli: InstalledCli | undefined;
 
@@ -53,8 +93,10 @@ test("tansy package makes an app that codesign verifies and that runs its own bu
         name: "Field Notes ✎",
         title: "Notes",
         width: 480,
+        icon: "art/icon.png",
       },
     }),
+    "art/icon.png": png(1024),
     "src/index.tsx": 'import "tansy";\nglobalThis.packaged = true;\n',
     "assets/logo.png": "logo",
     ...tansyFiles(),
@@ -86,6 +128,22 @@ test("tansy package makes an app that codesign verifies and that runs its own bu
   expect(execFileSync("plutil", ["-lint", plist], { encoding: "utf8" })).toBe(
     `${plist}: OK\n`,
   );
+  expect(
+    execFileSync(
+      "plutil",
+      ["-extract", "CFBundleIconFile", "raw", "-o", "-", plist],
+      { encoding: "utf8" },
+    ),
+  ).toBe("AppIcon\n");
+  // iconutil made all ten images: 16 to 512 points at 1x and 2x, 1024 px the largest.
+  expect(icnsEntries(join(app, "Contents/Resources/AppIcon.icns"))).toEqual(
+    expect.arrayContaining(ICNS_IMAGES),
+  );
+  expect(readdirSync(join(app, "Contents/Resources")).sort()).toEqual([
+    "AppIcon.icns",
+    "tansy",
+  ]);
+  expect(readdirSync(join(cwd, "dist"))).toEqual(["Field Notes ✎.app"]);
   const minimum = execFileSync(
     "plutil",
     ["-extract", "LSMinimumSystemVersion", "raw", "-o", "-", plist],

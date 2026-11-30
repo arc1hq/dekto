@@ -243,6 +243,7 @@ test("the options and the configuration are the CLI's", () => {
     app: "com.example.app",
     entry: "a.tsx",
     name: "App",
+    icon: "icon.png",
     title: "",
     width: 1,
     height: 1,

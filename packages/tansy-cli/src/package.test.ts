@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -7,13 +8,15 @@ import {
   realpathSync,
   renameSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { ConfigError, type DevSettings, parseConfig } from "./config.js";
 import { tansyFiles } from "./dev-run.test-helper.js";
+import { ICONSET_ENTRIES, MAX_PNG_ICON_BYTES } from "./icon.js";
 import { infoPlist } from "./info-plist.js";
 import { launchSettingsBytes } from "./launch-settings.js";
 import { PackageError } from "./macos-bundle.js";
@@ -24,6 +27,7 @@ import {
   type Rename,
   type Run,
 } from "./package.js";
+import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 
@@ -65,18 +69,29 @@ function app(files: Readonly<Record<string, string | Uint8Array>> = {}): {
   return { root, runner };
 }
 
-/** What `tansy` runs, recorded; `fails` throws for the matching call. */
-function fakeRun(fails?: (args: readonly string[]) => boolean): {
+/** The smallest `.icns`: its header and one entry header with 4 bytes of data. */
+const MADE_ICNS = Buffer.from("icns\0\0\0\x14ic10\0\0\0\x0cdata", "latin1");
+
+/**
+ * What `tansy` runs, recorded; `fails` throws for the matching call. Its iconutil writes
+ * `made` at its `-o` path, unless `made` is `null`.
+ */
+function fakeRun(
+  fails?: (args: readonly string[], program: string) => boolean,
+  made: Uint8Array | null = MADE_ICNS,
+): {
   run: Run;
   calls: (readonly [string, readonly string[]])[];
 } {
   const calls: (readonly [string, readonly string[]])[] = [];
   const run: Run = (program, args) => {
     calls.push([program, [...args]]);
-    if (fails?.(args) === true)
+    if (fails?.(args, program) === true)
       throw Object.assign(new Error("Command failed"), {
         stderr: "\nNotes.app: a sealed resource is missing or invalid\nmore\n",
       });
+    if (program === "iconutil" && made !== null)
+      writeFileSync(args.at(-1) ?? "", made);
     return "";
   };
   return { run, calls };
@@ -581,3 +596,281 @@ test("an asset an app cannot carry is refused by name before anything is written
   );
   expect(existsSync(join(paths.root, "dist"))).toBe(false);
 });
+
+const ICON_LAYOUT = [
+  ...LAYOUT,
+  "Notes.app/Contents/Resources/AppIcon.icns",
+].sort();
+
+/** Info.plist of the test app, with or without its icon. */
+function plistFor(icon: boolean): string {
+  return infoPlist({
+    identifier: "com.example.notes",
+    name: "Notes",
+    version: "1.2.0",
+    build: "1.2.0",
+    minimumSystemVersion: "11.0",
+    ...(icon ? { iconFile: "AppIcon" } : {}),
+  });
+}
+
+test("a PNG icon is scaled by sips and converted by iconutil in staging, into Resources/AppIcon.icns", async () => {
+  const icon = png(1024);
+  const paths = app({ "art/icon.png": icon });
+  const fake = fakeRun();
+  const sources: Buffer[] = [];
+  const run: Run = (program, args) => {
+    if (program === "sips") sources.push(readFileSync(args[3] ?? ""));
+    return fake.run(program, args);
+  };
+  const result = await packageAt(paths, {
+    tansy: { ...CONFIG, icon: "art/icon.png" },
+    run,
+  });
+  expect(result).toMatchObject({ type: "packaged", warnings: [] });
+  const staging = /^(.*)\/AppIcon\.png$/.exec(fake.calls[0]?.[1][3] ?? "")?.[1];
+  expect(staging).toMatch(new RegExp(`^${paths.root}/dist/\\.package-[^/]+$`));
+  const iconset = `${staging}/AppIcon.iconset`;
+  const staged = `${staging}/Notes.app`;
+  expect(fake.calls).toEqual([
+    ...ICONSET_ENTRIES.map(({ file, pixels }) => [
+      "sips",
+      [
+        "-z",
+        `${pixels}`,
+        `${pixels}`,
+        `${staging}/AppIcon.png`,
+        "--out",
+        `${iconset}/${file}`,
+      ],
+    ]),
+    [
+      "iconutil",
+      [
+        "-c",
+        "icns",
+        iconset,
+        "-o",
+        `${staged}/Contents/Resources/AppIcon.icns`,
+      ],
+    ],
+    ["codesign", ["--force", "--sign", "-", staged]],
+    ["codesign", ["--verify", "--strict", staged]],
+  ]);
+  // sips read the bytes that were checked, from staging; nothing of it is in the app.
+  expect(sources).toHaveLength(10);
+  for (const source of sources) expect(source).toEqual(icon);
+  expect(tree(join(paths.root, "dist"))).toEqual(ICON_LAYOUT);
+  const contents = join(paths.root, "dist/Notes.app/Contents");
+  expect(readFileSync(join(contents, "Resources/AppIcon.icns"))).toEqual(
+    MADE_ICNS,
+  );
+  expect(readFileSync(join(contents, "Info.plist"), "utf8")).toBe(
+    plistFor(true),
+  );
+});
+
+test("an .icns icon is copied as new bytes and runs no tool but codesign", async () => {
+  const icns = Buffer.concat([
+    MADE_ICNS.subarray(0, 4),
+    Buffer.from([0, 0, 0, 24]),
+    Buffer.from("ic10\0\0\0\x10datadata", "latin1"),
+  ]);
+  const paths = app({ "Icon.ICNS": icns });
+  symlinkSync(join(paths.root, "Icon.ICNS"), join(paths.root, "linked.icns"));
+  const { run, calls } = fakeRun();
+  await packageAt(paths, { tansy: { ...CONFIG, icon: "./linked.icns" }, run });
+  expect(calls.map(([program]) => program)).toEqual(["codesign", "codesign"]);
+  expect(tree(join(paths.root, "dist"))).toEqual(ICON_LAYOUT);
+  const copied = join(
+    paths.root,
+    "dist/Notes.app/Contents/Resources/AppIcon.icns",
+  );
+  expect(readFileSync(copied)).toEqual(icns);
+  expect(lstatSync(copied).isFile()).toBe(true);
+  expect(
+    readFileSync(
+      join(paths.root, "dist/Notes.app/Contents/Info.plist"),
+      "utf8",
+    ),
+  ).toBe(plistFor(true));
+});
+
+test("an app without an icon has no AppIcon.icns and no CFBundleIconFile", async () => {
+  const paths = app({ "icon.png": png(1024) });
+  await packageAt(paths);
+  expect(tree(join(paths.root, "dist"))).toEqual(LAYOUT);
+  expect(
+    readFileSync(
+      join(paths.root, "dist/Notes.app/Contents/Info.plist"),
+      "utf8",
+    ),
+  ).toBe(plistFor(false));
+});
+
+test("a PNG icon under 1024 px is scaled up for its largest image, with a warning", async () => {
+  const paths = app({ "icon.png": png(512) });
+  const { run, calls } = fakeRun();
+  const result = await packageAt(paths, {
+    tansy: { ...CONFIG, icon: "icon.png" },
+    run,
+  });
+  expect(result).toMatchObject({
+    type: "packaged",
+    warnings: [
+      {
+        kind: "warning",
+        title: "The icon is scaled up",
+        message:
+          'package.json "tansy".icon icon.png is 512 px, so its 1024 px image (512 points at 2x) is scaled up from it; a 1024 px PNG is sharp on Retina displays',
+      },
+    ],
+  });
+  expect(calls.filter(([program]) => program === "sips")).toHaveLength(10);
+});
+
+test.each<
+  [string, Readonly<Record<string, string | Uint8Array>>, string, string]
+>([
+  ["a missing icon", {}, "icon.png", "does not exist"],
+  [
+    "a missing directory on the way",
+    { "icon.png": png(512) },
+    "icon.png/icon.png",
+    "does not exist",
+  ],
+  ["a directory", { "icon.png/x": "x" }, "icon.png", "is not a file"],
+  [
+    "a PNG that is not square",
+    { "icon.png": png(1024, 512) },
+    "icon.png",
+    "is 1024×512 px; an icon must be square",
+  ],
+  [
+    "a PNG too small",
+    { "icon.png": png(256) },
+    "icon.png",
+    "is 256 px square; an icon must be at least 512 px (1024 px recommended)",
+  ],
+  [
+    "a JPEG named .png",
+    { "icon.png": Buffer.from([0xff, 0xd8, 0xff]) },
+    "icon.png",
+    "is not a PNG: it does not start with the PNG signature",
+  ],
+  [
+    "a PNG named .icns",
+    { "icon.icns": png(1024) },
+    "icon.icns",
+    'is not an .icns file: it does not start with "icns"',
+  ],
+  [
+    "an .icns of the wrong length",
+    { "icon.icns": Buffer.from("icns\0\0\0\x10x", "latin1") },
+    "icon.icns",
+    "is not an .icns file: it states 16 bytes but has 9",
+  ],
+])("%s is refused by name before any work", async (_, files, icon, problem) => {
+  await refusedBeforeWork(
+    app(files),
+    { tansy: { ...CONFIG, icon } },
+    new PackageError(`package.json "tansy".icon ${icon} ${problem}`),
+  );
+});
+
+test("a PNG icon over the cap is refused by its size before it is read", async () => {
+  const paths = app();
+  const path = join(paths.root, "icon.png");
+  writeFileSync(path, png(512));
+  // Sparse and unreadable: the cap is checked on the file's size, before any read.
+  truncateSync(path, MAX_PNG_ICON_BYTES + 1);
+  chmodSync(path, 0o200);
+  await refusedBeforeWork(
+    paths,
+    { tansy: { ...CONFIG, icon: "icon.png" } },
+    new PackageError(
+      `package.json "tansy".icon icon.png is ${MAX_PNG_ICON_BYTES + 1} bytes, more than 8388608 an icon may be`,
+    ),
+  );
+});
+
+test("an icon outside the app, by path or through a symlink, is refused before any work", async () => {
+  const paths = app();
+  const elsewhere = realpathSync(temporaryDirectory());
+  writeFileSync(join(elsewhere, "icon.png"), png(1024));
+  const outside = (icon: string) =>
+    new PackageError(
+      `package.json "tansy".icon ${icon} resolves to ${join(elsewhere, "icon.png")}, outside the app ${paths.root}; the icon must be inside the app`,
+    );
+  const relativePath = join("..", basename(elsewhere), "icon.png");
+  await refusedBeforeWork(
+    paths,
+    { tansy: { ...CONFIG, icon: relativePath } },
+    outside(relativePath),
+  );
+  symlinkSync(join(elsewhere, "icon.png"), join(paths.root, "icon.png"));
+  await refusedBeforeWork(
+    paths,
+    { tansy: { ...CONFIG, icon: "icon.png" } },
+    outside("icon.png"),
+  );
+  symlinkSync(elsewhere, join(paths.root, "art"));
+  await refusedBeforeWork(
+    paths,
+    { tansy: { ...CONFIG, icon: "art/icon.png" } },
+    outside("art/icon.png"),
+  );
+});
+
+test.each([
+  [
+    "sips",
+    "sips -z 64 64 failed for icon_32x32@2x.png",
+    (args: readonly string[]) => args[1] === "64",
+  ],
+  [
+    "iconutil",
+    "iconutil -c icns failed for AppIcon.iconset",
+    (_: readonly string[], program: string) => program === "iconutil",
+  ],
+])(
+  "%s failing leaves the old app untouched and no staging behind",
+  async (_, message, fails) => {
+    const paths = app({ "icon.png": png(1024) });
+    const { target, before, files } = await packagedOnce(paths);
+    const { run, calls } = fakeRun(fails);
+    await expect(
+      packageAt(paths, { tansy: { ...CONFIG, icon: "icon.png" }, run }),
+    ).rejects.toThrow(
+      new PackageError(
+        `${message}: Notes.app: a sealed resource is missing or invalid`,
+      ),
+    );
+    expect(calls.some(([program]) => program === "codesign")).toBe(false);
+    expect(files()).toEqual(before);
+    expect(readdirSync(join(paths.root, "dist"))).toEqual(["Notes.app"]);
+    expect(existsSync(target)).toBe(true);
+  },
+);
+
+test.each<[string, Uint8Array | null, string]>([
+  ["nothing", null, "reading the AppIcon.icns iconutil made failed (ENOENT)"],
+  [
+    "a file that is not an .icns",
+    Buffer.from("icns"),
+    'the AppIcon.icns iconutil made is not an .icns file: it does not start with "icns"',
+  ],
+])(
+  "iconutil exiting with 0 having made %s is refused, and the old app stays",
+  async (_, made, message) => {
+    const paths = app({ "icon.png": png(1024) });
+    const { before, files } = await packagedOnce(paths);
+    const { run, calls } = fakeRun(undefined, made);
+    await expect(
+      packageAt(paths, { tansy: { ...CONFIG, icon: "icon.png" }, run }),
+    ).rejects.toThrow(new PackageError(message));
+    expect(calls.at(-1)?.[0]).toBe("iconutil");
+    expect(files()).toEqual(before);
+    expect(readdirSync(join(paths.root, "dist"))).toEqual(["Notes.app"]);
+  },
+);

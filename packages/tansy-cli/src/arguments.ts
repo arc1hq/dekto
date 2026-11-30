@@ -94,7 +94,8 @@ Options
   --help                print this text
 
 The app's name comes from "tansy".name in the app's package.json, else
-"tansy".title; its id from "tansy".app and its version from "version".
+"tansy".title; its id from "tansy".app, its version from "version" and
+its icon, if any, from "tansy".icon (a .png or .icns file in the app).
 An existing <Name>.app is replaced only if tansy package wrote it.`;
 
 /** The flags of `tansy dev`, as typed. */

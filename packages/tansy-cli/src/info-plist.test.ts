@@ -43,6 +43,17 @@ test("Info.plist states the app in a fixed order", () => {
 `);
 });
 
+test("CFBundleIconFile comes last, and only with an icon", () => {
+  const without = infoPlist(NOTES);
+  expect(without).not.toContain("CFBundleIconFile");
+  expect(infoPlist({ ...NOTES, iconFile: "AppIcon" })).toBe(
+    without.replace(
+      "\t<true/>\n",
+      "\t<true/>\n\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n",
+    ),
+  );
+});
+
 test("&, < and > in the name are escaped", () => {
   const text = infoPlist({ ...NOTES, name: 'Notes & <Co> > "it\'s"' });
   expect(text).toContain(
@@ -55,7 +66,7 @@ test("plutil accepts it, and reads back every value", ({ skip }) => {
   skip(process.platform !== "darwin", "plutil is part of macOS only");
   const path = join(temporaryDirectory(), "Info.plist");
   const name = "Notes & <Co> ✎";
-  writeFileSync(path, infoPlist({ ...NOTES, name }));
+  writeFileSync(path, infoPlist({ ...NOTES, name, iconFile: "AppIcon" }));
   expect(execFileSync("plutil", ["-lint", path], { encoding: "utf8" })).toBe(
     `${path}: OK\n`,
   );
@@ -75,5 +86,6 @@ test("plutil accepts it, and reads back every value", ({ skip }) => {
     CFBundleVersion: "42",
     LSMinimumSystemVersion: "11.0",
     NSHighResolutionCapable: true,
+    CFBundleIconFile: "AppIcon",
   });
 });

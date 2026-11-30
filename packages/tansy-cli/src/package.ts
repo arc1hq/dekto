@@ -12,8 +12,29 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { ConfigError, type DevSettings } from "./config.js";
+import {
+  type CheckedIcon,
+  checkIcon,
+  ICNS_FILE,
+  ICON_FILE,
+  ICON_RULE,
+  ICONSET_DIRECTORY,
+  icnsSteps,
+  iconKind,
+  iconTooLarge,
+  RECOMMENDED_ICON_PIXELS,
+  type ToolStep,
+} from "./icon.js";
 import { infoPlist } from "./info-plist.js";
 import {
   LAUNCH_SETTINGS_FILE,
@@ -99,11 +120,13 @@ interface Bundle {
 
 /**
  * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`,
- * `Resources/tansy/launch.json` and the production bundle with its assets in
- * `Resources/tansy/package/`, signed ad hoc and verified. Everything that can be checked
- * before work is: the app's id, name and version, its launch.json, the platform, that `out` resolves inside
- * the app, and that an existing `<Name>.app` is one `tansy package` wrote (it holds
- * `Contents/Resources/tansy/launch.json`). Only then is the runner found and read.
+ * `Resources/tansy/launch.json`, the production bundle with its assets in
+ * `Resources/tansy/package/` and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed
+ * ad hoc and verified. Everything that can be checked before work is: the app's id, name
+ * and version, its launch.json, the platform, the icon file (inside the app, and its
+ * bytes), that `out` resolves inside the app, and that an existing `<Name>.app` is one
+ * `tansy package` wrote (it holds `Contents/Resources/tansy/launch.json`). Only then is
+ * the runner found and read.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -115,6 +138,10 @@ export async function packageApp(
     throw new PackageError(
       `tansy package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not ${request.platform}`,
     );
+  const icon =
+    settings.icon === undefined
+      ? undefined
+      : readIcon(settings.app, settings.icon);
   const out = onDisk(`resolving ${request.outName}`, () =>
     confined(settings.app, request.out, request.outName),
   );
@@ -139,6 +166,7 @@ export async function packageApp(
     version: bundle.version,
     build: bundle.build,
     minimumSystemVersion,
+    ...(icon === undefined ? {} : { iconFile: ICON_FILE }),
   });
   onDisk(`making ${out}`, () => mkdirSync(out, { recursive: true }));
   const staging = onDisk(`making a staging directory in ${out}`, () =>
@@ -159,7 +187,11 @@ export async function packageApp(
       chmodSync(executable, 0o755);
       writeFileSync(join(staged, resources, LAUNCH_SETTINGS_FILE), launch);
       writeContents(join(staged, resources, "package"), bundled.script, found);
+      if (icon?.kind === "icns")
+        writeFileSync(join(contents, "Resources", ICNS_FILE), icon.bytes);
     });
+    if (icon?.kind === "png")
+      makeIcns(run, icon, staging, join(staged, "Contents", "Resources"));
     sign(run, staged);
     // A leading "." keeps it apart from `staged`: the name rule refuses one.
     const previous = join(staging, ".previous.app");
@@ -186,8 +218,88 @@ export async function packageApp(
     type: "packaged",
     ...bundle,
     app: target,
-    warnings: bundled.warnings,
+    warnings: [...bundled.warnings, ...iconWarnings(icon)],
   };
+}
+
+/** The icon `"tansy".icon` names, with the bytes that were checked. */
+type AppIcon = CheckedIcon & {
+  readonly bytes: Buffer;
+  /** The icon as messages name it. */
+  readonly name: string;
+};
+
+/**
+ * Reads and checks the icon at `icon`, relative to the app. It must resolve, through any
+ * symlinks, to a regular file inside the app, at most its kind's cap, which is checked
+ * before it is read. The bytes checked are the bytes used.
+ */
+function readIcon(app: string, icon: string): AppIcon {
+  const name = `package.json "tansy".icon ${icon}`;
+  const kind = iconKind(icon);
+  if (kind === null) throw new ConfigError(`${name} must be ${ICON_RULE}`);
+  const real = onDisk(`resolving ${name}`, () => {
+    try {
+      return realpathSync(resolve(app, icon));
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === "ENOENT" || code === "ENOTDIR")
+        throw new PackageError(`${name} does not exist`);
+      throw error;
+    }
+  });
+  const root = onDisk("resolving the app directory", () => realpathSync(app));
+  if (!isInside(root, real))
+    throw new PackageError(
+      `${name} resolves to ${real}, outside the app ${root}; the icon must be inside the app`,
+    );
+  const stats = onDisk(`reading ${name}`, () => statSync(real));
+  if (!stats.isFile()) throw new PackageError(`${name} is not a file`);
+  const tooLarge = iconTooLarge(kind, stats.size);
+  if (tooLarge !== null) throw new PackageError(`${name} ${tooLarge}`);
+  const bytes = onDisk(`reading ${name}`, () => readFileSync(real));
+  return { ...checkIcon(kind, bytes, name), bytes, name };
+}
+
+/**
+ * Writes `Resources/AppIcon.icns` from a PNG icon: the checked bytes go into `staging`,
+ * `sips` scales them into the iconset there and `iconutil` converts it, then the `.icns`
+ * is read back and checked, since `iconutil` can exit with 0 having made less.
+ */
+function makeIcns(
+  run: Run,
+  icon: AppIcon,
+  staging: string,
+  resources: string,
+): void {
+  const source = join(staging, `${ICON_FILE}.png`);
+  const iconset = join(staging, ICONSET_DIRECTORY);
+  const output = join(resources, ICNS_FILE);
+  onDisk(`writing ${iconset}`, () => {
+    writeFileSync(source, icon.bytes);
+    mkdirSync(iconset);
+  });
+  for (const step of icnsSteps(source, iconset, output)) runStep(run, step);
+  const made = onDisk(`reading the ${ICNS_FILE} iconutil made`, () =>
+    readFileSync(output),
+  );
+  checkIcon("icns", made, `the ${ICNS_FILE} iconutil made`);
+}
+
+/** A warning for a PNG icon smaller than the largest iconset image, which is scaled up. */
+function iconWarnings(icon: AppIcon | undefined): MappedError[] {
+  if (icon?.kind !== "png" || icon.pixels >= RECOMMENDED_ICON_PIXELS) return [];
+  return [
+    {
+      kind: "warning",
+      title: "The icon is scaled up",
+      message: `${icon.name} is ${icon.pixels} px, so its ${RECOMMENDED_ICON_PIXELS} px image (512 points at 2x) is scaled up from it; a ${RECOMMENDED_ICON_PIXELS} px PNG is sharp on Retina displays`,
+      frames: [],
+      excerpt: null,
+      componentStack: [],
+      truncated: false,
+    },
+  ];
 }
 
 /** The app id, name, version and build, each refused by its rule before any work. */
@@ -252,12 +364,17 @@ function confined(app: string, out: string, outName: string): string {
       `${outName} names ${ancestor}${missing.length === 0 ? "" : " as a directory"}, which is not a directory`,
     );
   const resolved = join(ancestor, ...missing);
-  const inside = relative(root, resolved);
-  if (inside.split(sep)[0] === ".." || isAbsolute(inside))
+  if (!isInside(root, resolved))
     throw new PackageError(
       `${outName} resolves to ${resolved}, outside the app ${root}; tansy package writes only inside the app`,
     );
   return resolved;
+}
+
+/** Whether `path` is `root` or below it; both are resolved. */
+function isInside(root: string, path: string): boolean {
+  const inside = relative(root, path);
+  return inside.split(sep)[0] !== ".." && !isAbsolute(inside);
 }
 
 /**
@@ -279,17 +396,28 @@ function existingApp(target: string): boolean {
 
 /** Signs `app` ad hoc, which also seals its resources, then has codesign verify it. */
 function sign(run: Run, app: string): void {
-  for (const args of [
-    ["--force", "--sign", "-", app],
-    ["--verify", "--strict", app],
+  const subject = basename(app);
+  for (const flags of [
+    ["--force", "--sign", "-"],
+    ["--verify", "--strict"],
   ])
-    try {
-      run("codesign", args);
-    } catch (error) {
-      throw new PackageError(
-        `codesign ${args.slice(0, -1).join(" ")} failed for ${basename(app)}: ${reason(error)}`,
-      );
-    }
+    runStep(run, {
+      program: "codesign",
+      args: [...flags, app],
+      flags: flags.join(" "),
+      subject,
+    });
+}
+
+/** Runs `step`; a failure becomes a {@link PackageError} that names the step. */
+function runStep(run: Run, { program, args, flags, subject }: ToolStep): void {
+  try {
+    run(program, args);
+  } catch (error) {
+    throw new PackageError(
+      `${program} ${flags} failed for ${subject}: ${reason(error)}`,
+    );
+  }
 }
 
 /** The first line a failed program wrote to stderr, else the error's message. */

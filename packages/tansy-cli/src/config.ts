@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
+import { ICON_RULE, iconKind } from "./icon.js";
 import { APP_NAME_RULE, appNameProblem } from "./macos-bundle.js";
 
 /** Reserved heights the runner accepts for a transparent titlebar, in points. */
@@ -16,6 +17,11 @@ export interface AppConfig {
   readonly entry?: string;
   /** The packaged app's name (key `name`); `tansy package` falls back to the title. */
   readonly name?: string;
+  /**
+   * The packaged app's icon (key `icon`): a path relative to the app, ending in `.png` or
+   * `.icns`. Only `tansy package` reads the file.
+   */
+  readonly icon?: string;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -32,6 +38,8 @@ export interface DevSettings {
   readonly appId?: string;
   /** See {@link AppConfig.name}. */
   readonly name?: string;
+  /** See {@link AppConfig.icon}. */
+  readonly icon?: string;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -89,6 +97,9 @@ export function parseConfig(value: unknown): AppConfig {
       case "name":
         config = { ...config, name: appName(member, name) };
         break;
+      case "icon":
+        config = { ...config, icon: icon(member, name) };
+        break;
       case "title":
         config = { ...config, title: text(member, name) };
         break;
@@ -101,7 +112,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, title, width, height, titlebar)`,
         );
     }
   }
@@ -172,6 +183,17 @@ function appName(value: unknown, name: string): string {
   const problem = appNameProblem(value);
   if (problem !== null)
     throw new ConfigError(`${name} ${problem}; it must be ${APP_NAME_RULE}`);
+  return value;
+}
+
+function icon(value: unknown, name: string): string {
+  if (
+    typeof value !== "string" ||
+    value.includes("\0") ||
+    isAbsolute(value) ||
+    iconKind(value) === null
+  )
+    throw new ConfigError(`${name} must be ${ICON_RULE}`);
   return value;
 }
 
