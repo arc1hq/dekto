@@ -8,9 +8,9 @@
 use super::{fixtures::*, *};
 use crate::headless::{Headless, PaintedBounds};
 use tansy_core::{
-    AspectRatio, Direction, EstimatedItemExtent, ItemExtent, Layer, ListAxis, ListConfig,
-    ListExtent, MAX_ASPECT_RATIO, MIN_ASPECT_RATIO, ModalLayer, Overlay, Split, SplitPane,
-    SplitThickness, Table, TableCell, ViewDeclarations,
+    AspectRatio, Direction, Edges, EstimatedItemExtent, Finite, ItemExtent, Layer, ListAxis,
+    ListConfig, ListExtent, MAX_ASPECT_RATIO, MIN_ASPECT_RATIO, ModalLayer, Overlay, Split,
+    SplitPane, SplitThickness, Table, TableCell, ViewDeclarations,
 };
 
 /// Test node numbers are offsets into the JS identity range; 0 is the root.
@@ -292,18 +292,6 @@ fn the_growth_bound_counts_a_ratio_and_drops_one_past_it() {
         bounded(2.0, tansy_core::MAX_MAGNITUDE),
         (None, tansy_core::MAX_MAGNITUDE)
     );
-    // With a percentage on the same node, the larger factor is the node's growth.
-    let both = Style {
-        width: Some(percent(300.0)),
-        aspect_ratio: Some(ratio(0.5)),
-        ..Style::default()
-    };
-    let (style, next) = crate::style::bounded_percentages(&both, 2.0);
-    assert_eq!(
-        (style.width, style.aspect_ratio),
-        (both.width, both.aspect_ratio)
-    );
-    assert_eq!(next, 6.0);
 }
 
 /// Lays out `ops` on a thread with the depth limit's stack and returns the bounds of
@@ -619,5 +607,246 @@ fn fixed_list_rows_ignore_a_ratio_and_measured_rows_derive_their_extent_from_it(
     let [first, second] = rows(estimated()?, MIN_ASPECT_RATIO)?;
     assert_eq!(first, None);
     assert_eq!(second, Some((0.0, 20.0, 200.0, 10.0)));
+    Ok(())
+}
+
+/// `[top, right, bottom, left]` insets of an absolute box: a percentage, or auto for
+/// `None`.
+fn stretched(edges: [Option<f64>; 4], mut style: Style) -> Style {
+    let edge = |value: Option<f64>| {
+        value.map_or(tansy_core::SignedLength::Auto, |value| {
+            tansy_core::SignedLength::Percent(Finite::new(value).expect("inset"))
+        })
+    };
+    style.position = Some(tansy_core::Position::Absolute);
+    style.inset = Some(Edges::from(edges.map(edge)));
+    style
+}
+
+/// The growth `style` passes on from `growth`, with its width and ratio after bounding.
+fn passed(style: &Style, growth: f64) -> (Option<Length>, Option<f64>, f64) {
+    let (bounded, next) = crate::style::bounded_percentages(style, growth);
+    (
+        bounded.width,
+        bounded.aspect_ratio.map(AspectRatio::get),
+        next,
+    )
+}
+
+#[test]
+fn a_node_passes_on_the_product_of_its_growth_factors() {
+    // A 300% width derives a height twice as large: 2 × 3 × 2.
+    let percent_and_ratio = Style {
+        width: Some(percent(300.0)),
+        aspect_ratio: Some(ratio(0.5)),
+        ..Style::default()
+    };
+    assert_eq!(
+        passed(&percent_and_ratio, 2.0),
+        (Some(percent(300.0)), Some(0.5), 12.0)
+    );
+    // Insets stretch the width to twice the containing block's, and the ratio derives a
+    // height four times that.
+    let inset_and_ratio = stretched([None, Some(-50.0), None, Some(-50.0)], ratio_style(0.25));
+    assert_eq!(passed(&inset_and_ratio, 1.0), (None, Some(0.25), 8.0));
+    // An inset stretch and a percentage multiply too, though they size different axes:
+    // the rule is conservative.
+    let inset_and_percent = stretched(
+        [Some(-100.0), None, Some(-100.0), None],
+        Style {
+            width: Some(percent(300.0)),
+            ..Style::default()
+        },
+    );
+    assert_eq!(
+        passed(&inset_and_percent, 1.0),
+        (Some(percent(300.0)), None, 9.0)
+    );
+    // Insets in both axes stretch different axes, so the larger stretch counts.
+    let both_axes = stretched(
+        [Some(-100.0), Some(-50.0), Some(-100.0), Some(-50.0)],
+        Style::default(),
+    );
+    assert_eq!(passed(&both_axes, 1.0), (None, None, 3.0));
+    // A factor at or below one never lowers the growth: insets that shrink an auto
+    // width to half, inverted insets, a 50% width and a square ratio.
+    for style in [
+        stretched([None, Some(25.0), None, Some(25.0)], ratio_style(1.0)),
+        stretched([None, Some(80.0), None, Some(80.0)], ratio_style(4.0)),
+        Style {
+            width: Some(percent(50.0)),
+            aspect_ratio: Some(ratio(1.0)),
+            ..Style::default()
+        },
+    ] {
+        let expected = style.aspect_ratio.map_or(1.0, AspectRatio::get) * 2.0;
+        assert_eq!(passed(&style, 2.0).2, expected, "{style:?}");
+    }
+}
+
+/// 2^12 and 2^13: each factor alone is within the bound, a product of two is not.
+const TWO_POW_12: f64 = 4096.0;
+const TWO_POW_13: f64 = 8192.0;
+
+#[test]
+fn past_the_bound_the_later_factor_drops_in_inset_ratio_percent_order() {
+    // Inset stretch 2^13 on the vertical axis.
+    let inset = |style: Style| stretched([Some(-409_550.0), None, Some(-409_550.0), None], style);
+    let wide = Style {
+        width: Some(percent(TWO_POW_12 * 100.0)),
+        ..Style::default()
+    };
+    let wide_and_ratio = Style {
+        aspect_ratio: Some(ratio(TWO_POW_13.recip())),
+        ..wide.clone()
+    };
+    // Each factor alone is admitted.
+    assert_eq!(
+        passed(&wide, 1.0),
+        (Some(percent(TWO_POW_12 * 100.0)), None, TWO_POW_12)
+    );
+    assert_eq!(
+        passed(&ratio_style(TWO_POW_13.recip()), 1.0),
+        (None, Some(TWO_POW_13.recip()), TWO_POW_13)
+    );
+    assert_eq!(passed(&inset(Style::default()), 1.0).2, TWO_POW_13);
+    // A ratio and a percentage whose product is 2^25: the ratio stays and the
+    // percentage becomes 100%.
+    assert_eq!(
+        passed(&wide_and_ratio, 1.0),
+        (Some(percent(100.0)), Some(TWO_POW_13.recip()), TWO_POW_13)
+    );
+    // An inset stretch and a percentage: the insets stay, the percentage becomes 100%.
+    let (bounded, next) = crate::style::bounded_percentages(&inset(wide.clone()), 1.0);
+    assert_eq!(
+        (bounded.inset, bounded.width, next),
+        (inset(wide).inset, Some(percent(100.0)), TWO_POW_13)
+    );
+    // An inset stretch and a ratio: the insets stay, the ratio goes.
+    let (bounded, next) =
+        crate::style::bounded_percentages(&inset(ratio_style(TWO_POW_13.recip())), 1.0);
+    assert_eq!(
+        (bounded.inset, bounded.aspect_ratio, next),
+        (inset(Style::default()).inset, None, TWO_POW_13)
+    );
+}
+
+/// Attaches `styles` as a chain under the root, 11 the outermost, and lays it out;
+/// returns each level's bounds after checking every recorded growth (the fold
+/// `propagate_growth` makes down the path) is within the bound.
+fn laid_out_chain(styles: Vec<Style>) -> Result<Vec<Placed>, Box<dyn Error>> {
+    let mut growth = 1.0;
+    for style in &styles {
+        growth = crate::style::bounded_percentages(style, growth).1;
+        assert!(growth <= tansy_core::MAX_MAGNITUDE, "{growth}");
+    }
+    let mut ops = Vec::new();
+    let mut parent = 0;
+    for (number, style) in (11..).zip(styles) {
+        ops.extend([create(number, styled(style)), attach(parent, number)]);
+        parent = number;
+    }
+    let mut native = Headless::new()?;
+    apply(&mut native, ops)?;
+    (11..=parent)
+        .map(|number| bounds(&mut native, number))
+        .collect()
+}
+
+/// Every percentage base in these chains is at most the window's 640pt width, so a
+/// size within the growth bound is at most 640pt × 2^24.
+fn within_the_bound(levels: &[Placed]) -> bool {
+    levels.iter().all(|&level| {
+        finite(level) && f64::from(level.2.max(level.3)) <= 640.0 * tansy_core::MAX_MAGNITUDE
+    })
+}
+
+#[test]
+fn compounding_percentages_and_ratios_stay_within_the_growth_bound() -> TestResult {
+    // Odd levels take a width of 2^12 × their parent's and derive a height 2^12 times
+    // that; even levels take a height of 2^12 × their parent's and derive a width 2^12
+    // times that. Each derived axis is its parent's main axis and the next level's
+    // percentage base, so every level multiplies the size its child reads by both.
+    let share = Some(percent(TWO_POW_12 * 100.0));
+    let styles = (1..=3)
+        .map(|level| {
+            let derives_height = level % 2 == 1;
+            Style {
+                direction: Some(if derives_height {
+                    Direction::Row
+                } else {
+                    Direction::Column
+                }),
+                align: Some(tansy_core::Align::Start),
+                shrink: Some(NonNegative::ZERO),
+                width: share.filter(|_| derives_height),
+                height: share.filter(|_| !derives_height),
+                aspect_ratio: Some(ratio(if derives_height {
+                    TWO_POW_12.recip()
+                } else {
+                    TWO_POW_12
+                })),
+                ..Style::default()
+            }
+        })
+        .collect();
+    let levels = laid_out_chain(styles)?;
+    assert!(within_the_bound(&levels), "{levels:?}");
+    // The first level spends the whole bound: a 2^12 share of 640pt, 2^12 times as tall.
+    assert_eq!(
+        levels.first(),
+        Some(&(0.0, 0.0, 640.0 * 4096.0, 640.0 * 16_777_216.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_later_level_keeps_its_ratio_and_loses_the_percentage_the_bound_cannot_take() -> TestResult {
+    // The outer level spends 2^12; the inner one's ratio (2^6) and percentage (2^8)
+    // each fit in what is left, but not both.
+    let outer = Style {
+        width: Some(percent(TWO_POW_12 * 100.0)),
+        height: Some(points(10.0)),
+        align: Some(tansy_core::Align::Start),
+        ..Style::default()
+    };
+    let inner = Style {
+        width: Some(percent(25_600.0)),
+        aspect_ratio: Some(ratio(64.0_f64.recip())),
+        shrink: Some(NonNegative::ZERO),
+        ..Style::default()
+    };
+    let levels = laid_out_chain(vec![outer, inner])?;
+    assert!(within_the_bound(&levels), "{levels:?}");
+    // The inner width is 100% of the outer's, and its height 2^6 times that.
+    assert_eq!(
+        levels,
+        [
+            (0.0, 0.0, 640.0 * 4096.0, 10.0),
+            (0.0, 0.0, 640.0 * 4096.0, 640.0 * 4096.0 * 64.0)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_ratio_on_a_stretched_absolute_box_stays_within_the_growth_bound() -> TestResult {
+    // Left and right insets stretch the width to 2^13 × the 640pt container's, and the
+    // ratio would derive a height 2^13 times that: 640pt × 2^26 in all. Each fits the
+    // bound alone, so the ratio, which comes second, is dropped.
+    let container = sized(640.0, 480.0);
+    let stretched = stretched(
+        [None, Some(-409_550.0), None, Some(-409_550.0)],
+        Style {
+            min_height: Some(points(10.0)),
+            ..ratio_style(TWO_POW_13.recip())
+        },
+    );
+    let levels = laid_out_chain(vec![container, stretched])?;
+    assert!(within_the_bound(&levels), "{levels:?}");
+    assert_eq!(
+        levels.get(1),
+        Some(&(-640.0 * 4095.5, 0.0, 640.0 * 8192.0, 10.0))
+    );
     Ok(())
 }

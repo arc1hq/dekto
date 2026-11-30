@@ -60,10 +60,15 @@ pub(crate) const DEFAULT_LINE_HEIGHT: f32 = 1.2;
 
 // Repeated legal percentages and aspect ratios overflow f32 in Taffy's recursive
 // layout. Preserve ordinary ones, but stop multiplicative growth after a path reaches
-// 2^24: an over-bound percentage becomes 100 % and an over-bound ratio is dropped.
+// 2^24. A node passes on the product of every factor that can multiply a size through
+// it, each counted as at least one: the larger of its two inset stretches, then its
+// ratio, then its largest percentage. Each is admitted only while the product stays
+// within the bound; past it, that axis's inset percentages become 0 %, the ratio is
+// dropped and a percentage becomes 100 %. The product is conservative: it also counts
+// factors that size different axes, and a ratio whose node declares both sizes.
 pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::Style, f64) {
     let mut result = style.clone();
-    let mut next_growth = growth;
+    let mut stretch: f64 = 1.0;
     let core::Style {
         position,
         inset,
@@ -97,10 +102,22 @@ pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::St
                     }
                 }
             } else {
-                next_growth = next_growth.max(growth * factor);
+                stretch = stretch.max(factor);
             }
         }
     }
+    let mut next_growth = growth * stretch;
+    if let Some(ratio) = result.aspect_ratio {
+        // A ratio sizes one axis from the other, multiplying a size by the ratio or by
+        // its reciprocal, whichever axis it derives.
+        let factor = ratio.get().max(ratio.get().recip());
+        if next_growth * factor > core::MAX_MAGNITUDE {
+            result.aspect_ratio = None;
+        } else {
+            next_growth *= factor;
+        }
+    }
+    let mut share: f64 = 1.0;
     for length in [
         &mut result.width,
         &mut result.height,
@@ -112,27 +129,17 @@ pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::St
     ] {
         if let Some(core::Length::Percent(value)) = length {
             let factor = value.get() / 100.0;
-            if growth * factor > core::MAX_MAGNITUDE {
+            if next_growth * factor > core::MAX_MAGNITUDE {
                 *length = Some(core::Length::Percent(
                     core::NonNegative::new(100.0)
                         .unwrap_or_else(|_| unreachable!("100 is a valid percentage")),
                 ));
             } else {
-                next_growth = next_growth.max(growth * factor);
+                share = share.max(factor);
             }
         }
     }
-    if let Some(ratio) = result.aspect_ratio {
-        // A ratio sizes one axis from the other, multiplying a size by the ratio or by
-        // its reciprocal, whichever axis it derives.
-        let factor = ratio.get().max(ratio.get().recip());
-        if growth * factor > core::MAX_MAGNITUDE {
-            result.aspect_ratio = None;
-        } else {
-            next_growth = next_growth.max(growth * factor);
-        }
-    }
-    (result, next_growth)
+    (result, next_growth * share)
 }
 
 /// An inset's percentage; points add linearly, like margins, so they count as none.
