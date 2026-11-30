@@ -2,6 +2,7 @@
 //! owns it; its JS thread holds only the latches and the reporter in [`Outputs`].
 use crate::{
     Outcome,
+    modules::Running,
     notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
     timings::Timings,
@@ -40,6 +41,8 @@ pub(crate) struct Settings {
     /// Whether `limits` are the development budgets, which a stop's text depends on.
     pub(crate) development: bool,
     pub(crate) scope: Scope,
+    /// The process's native modules, which every session calls and none ends.
+    pub(crate) modules: Rc<Running>,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -71,6 +74,7 @@ pub(crate) struct Session {
     pub(crate) overflow: Overflow,
     spawn: Rc<Spawn>,
     limits: tansy_js::Limits,
+    modules: tansy_js::NativeModules,
     /// The newest environment sample taken before the engine was attached.
     retained: Option<EnvironmentSnapshot>,
 }
@@ -98,6 +102,7 @@ impl Session {
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
             limits: settings.limits.clone(),
+            modules: settings.modules.native(),
             retained: None,
         }
     }
@@ -139,7 +144,7 @@ impl Session {
             },
             limits: self.limits.clone(),
             updates,
-            modules: tansy_js::NativeModules::default(),
+            modules: self.modules.clone(),
         };
         self.start(options, renderer);
     }

@@ -1,6 +1,8 @@
 //! Main-thread application lifecycle and bounded, engine-independent runner wiring.
 mod args;
 mod dev;
+mod entry;
+mod modules;
 mod notice;
 mod observer;
 // Reading launch settings without following a symlink uses rustix, which is unix only.
@@ -17,9 +19,13 @@ pub use args::{
     Arguments, Command, Dimension, HomeError, StoreLocation, UpdateSettings, UpdateSource,
     UsageError,
 };
+pub use dev::LINE_PROTOCOL;
 #[cfg(feature = "test-support")]
 pub use dev::headless;
-pub use dev::{LINE_PROTOCOL, dev, version};
+use dev::{dev, version};
+pub use entry::main;
+pub use modules::Modules;
+use modules::{Registered, STOP_WAIT};
 pub use observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop, Terminal};
 #[cfg(unix)]
 pub use packaged::{
@@ -57,6 +63,9 @@ pub enum Error {
     /// The streams or threads of the line protocol could not be set up.
     #[error("could not start the line protocol: {0}")]
     Dev(std::io::Error),
+    /// A native module's worker thread could not be started.
+    #[error("could not start a native module's thread: {0}")]
+    Modules(std::io::Error),
     /// The versions could not be written as JSON.
     #[error("could not write the versions: {0}")]
     Version(#[from] serde_json::Error),
@@ -171,15 +180,20 @@ fn app_bundle(executable: &std::path::Path) -> Option<(&std::path::Path, &str)> 
     (!name.trim().is_empty()).then_some((bundle, name))
 }
 
-/// Runs a desktop session, preserving the last published frame after failure.
-/// On macOS `AppKit` terminates without returning; the runner finishes synchronously
-/// in the quit callback and exits with the joined session's status.
+/// Runs a desktop session with the native modules of `registered`, preserving the last
+/// published frame after failure. On macOS `AppKit` terminates without returning; the
+/// runner finishes synchronously in the quit callback and exits with the joined session's
+/// status.
 ///
 /// # Errors
-/// Returns bundle or stack validation errors. Native and JS failures produce
+/// Returns bundle, stack or module thread errors. Native and JS failures produce
 /// `Outcome::Failed`. `started` selects the timing reference when enabled;
 /// absent timestamps are acquired only on the enabled path.
-pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
+fn run(
+    mut arguments: Arguments,
+    started: Option<Instant>,
+    registered: Registered,
+) -> Result<Outcome, Error> {
     let observer: Arc<dyn Observer> = Arc::new(Terminal);
     let (bundle, observer, ending, replaceable) = match arguments.updates.take() {
         None => (
@@ -210,7 +224,8 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
     let measurement = arguments
         .timings
         .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now)));
-    let settings = Settings::of(observer, arguments.development, Scope::Single);
+    let mut settings = Settings::of(observer, arguments.development, Scope::Single);
+    settings.modules = std::rc::Rc::new(registered.start(STOP_WAIT).map_err(Error::Modules)?);
     let exit: sessions::Exit = match ending {
         None => Box::new(exit_process),
         // The verdict a clean quit gives is written before the process exits.

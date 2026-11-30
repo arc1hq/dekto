@@ -66,7 +66,9 @@ fn the_version_names_the_protocol_and_the_host_interface() -> Result<(), Box<dyn
     );
     assert_eq!(
         version(&["--version", "--json"])?,
-        format!("{{\"runner\":\"{runner}\",\"protocol\":{protocol},\"host_interface\":{host}}}\n")
+        format!(
+            "{{\"runner\":\"{runner}\",\"protocol\":{protocol},\"host_interface\":{host},\"modules\":{{}}}}\n"
+        )
     );
     Ok(())
 }

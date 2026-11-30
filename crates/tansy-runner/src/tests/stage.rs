@@ -3,6 +3,7 @@
 use super::ImageTestDirectory;
 use crate::{
     Load, LoadError, Loader, Observation, Observer, Outcome, Report, SessionNumber,
+    modules::Running,
     observer::console_level,
     session::{Scope, Settings, Spawn},
     sessions::{Bundle, Sessions, Wiring},
@@ -251,19 +252,32 @@ pub(super) struct Stage {
 impl Stage {
     /// A process with an empty window that loads on request, as `--dev` will run it.
     pub(super) fn open() -> Result<Self, Box<dyn Error>> {
-        Self::start(tansy_js::Limits::default(), None)
+        Self::start(tansy_js::Limits::default(), None, Rc::new(Running::none()))
     }
 
     pub(super) fn open_with(limits: tansy_js::Limits) -> Result<Self, Box<dyn Error>> {
-        Self::start(limits, None)
+        Self::start(limits, None, Rc::new(Running::none()))
     }
 
     /// Requests session 1 of `source` before there is a window.
     pub(super) fn open_loaded(source: &str) -> Result<Self, Box<dyn Error>> {
-        Self::start(tansy_js::Limits::default(), Some(source))
+        Self::start(
+            tansy_js::Limits::default(),
+            Some(source),
+            Rc::new(Running::none()),
+        )
     }
 
-    fn start(limits: tansy_js::Limits, early: Option<&str>) -> Result<Self, Box<dyn Error>> {
+    /// A process whose sessions call `modules`, which its quit stops.
+    pub(super) fn open_modules(modules: Rc<Running>) -> Result<Self, Box<dyn Error>> {
+        Self::start(tansy_js::Limits::default(), None, modules)
+    }
+
+    fn start(
+        limits: tansy_js::Limits,
+        early: Option<&str>,
+        modules: Rc<Running>,
+    ) -> Result<Self, Box<dyn Error>> {
         // One slot: a full one already makes the main thread look again.
         let (nudge, nudged) = mpsc::sync_channel(1);
         let recorder = Recorder::new(nudge.clone());
@@ -288,6 +302,7 @@ impl Stage {
         settings.spawn =
             Rc::new(move |options, output| spawning.spawn(options, output, nudge.clone()));
         settings.limits = limits;
+        settings.modules = modules;
         let (loader, requests) = Loader::pair();
         let exits = Rc::new(RefCell::new(Vec::new()));
         let exited = exits.clone();

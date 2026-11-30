@@ -39,7 +39,7 @@ working around it.
 crates/tansy-core     node arena, style and prop schema, op protocol, events
 crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
-crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app
+crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app; `tansy_runner::main(Modules)` is that binary's whole entry, which an app's own runner calls with its native modules (one worker thread per module)
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 crates/tansy-module   engine-neutral values, the Module trait and the limits native modules are held to; no engine, GPUI or tansy-core dependency

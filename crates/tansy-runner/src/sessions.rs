@@ -2,6 +2,7 @@
 //! them from any thread, and the main-thread state that replaces and ends them.
 use crate::{
     Error, Outcome, bundle_image_roots, image_roots,
+    modules::Running,
     notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
@@ -242,6 +243,7 @@ impl Settings {
             limits: crate::args::limits(development),
             development,
             scope,
+            modules: Rc::new(Running::none()),
         }
     }
 }
@@ -428,7 +430,8 @@ impl Sessions {
     }
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
-    /// an older JS thread that still runs ends with the process.
+    /// an older JS thread that still runs ends with the process. Then stops the native
+    /// modules, waiting for their workers at most for the stop wait.
     pub(crate) fn finish(&mut self, result: Result<(), RunError>) -> Outcome {
         if let Some(outcome) = self.outcome {
             return outcome;
@@ -446,6 +449,9 @@ impl Sessions {
             }
             ran
         };
+        // After the session's JS thread, so the calls a stop drops reply into its closed
+        // queue.
+        self.settings.modules.stop();
         let outcome = match self.settings.scope {
             Scope::Single => ended,
             Scope::Replaceable => ran,

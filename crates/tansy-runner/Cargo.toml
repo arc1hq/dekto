@@ -18,8 +18,17 @@ name = "tansy-runner-headless"
 path = "src/bin/tansy-runner-headless.rs"
 required-features = ["test-support"]
 
+[[bin]]
+name = "tansy-runner-modules"
+path = "src/bin/tansy-runner-modules.rs"
+required-features = ["test-support"]
+
 [[test]]
 name = "dev"
+required-features = ["test-support"]
+
+[[test]]
+name = "modules"
 required-features = ["test-support"]
 
 [dependencies]
@@ -29,6 +38,7 @@ tansy-assets = { path = "../tansy-assets" }
 tansy-core = { path = "../tansy-core" }
 tansy-gpui = { path = "../tansy-gpui" }
 tansy-js = { path = "../tansy-js" }
+tansy-module = { path = "../tansy-module" }
 tansy-updates = { path = "../tansy-updates" }
 thiserror.workspace = true
 

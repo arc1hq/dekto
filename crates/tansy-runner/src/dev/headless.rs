@@ -1,7 +1,7 @@
 //! `--dev` on the headless renderer, with real engines and real pipes but no window: what
 //! this crate's and the CLI's tests start as the runner's process.
 use super::{Process, ends};
-use crate::Error;
+use crate::{Error, modules::ModuleVersions};
 use std::{
     io::{BufReader, Write},
     rc::Rc,
@@ -20,7 +20,8 @@ pub enum HeadlessError {
     Renderer(#[from] tansy_gpui::RunError),
 }
 
-/// Runs [`crate::dev`] without a window, with engines of `heap_bytes` if given. The
+/// Runs `--dev` without a window and without native modules, with engines of
+/// `heap_bytes` if given. The
 /// renderer's clock stands still. Prints `loaded` whenever a script has completed, whether
 /// or not anyone reads the process's lines.
 ///
@@ -35,7 +36,13 @@ pub fn run(window: tansy_gpui::Options, heap_bytes: Option<usize>) -> Result<(),
     };
     let output = super::claim_stdout().map_err(Error::Dev)?;
     let input = BufReader::new(std::io::stdin());
-    let Process { lines, host } = Process::start(input, output, window, wake.clone())?;
+    let Process { lines, host } = Process::start(
+        input,
+        output,
+        window,
+        ModuleVersions::default(),
+        wake.clone(),
+    )?;
     let mut settings = host.settings();
     if let Some(bytes) = heap_bytes {
         settings.limits.memory_bytes = bytes;

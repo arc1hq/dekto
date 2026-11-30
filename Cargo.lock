@@ -5406,6 +5406,7 @@ dependencies = [
  "tansy-core",
  "tansy-gpui",
  "tansy-js",
+ "tansy-module",
  "tansy-updates",
  "thiserror 2.0.21",
 ]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::ModuleVersions;
 
 fn line(message: &Message) -> String {
     serde_json::to_string(message).unwrap()
@@ -16,9 +17,24 @@ fn every_line_is_the_frozen_one() {
                     runner: "0.0.0",
                     protocol: 53,
                     host_interface: 3,
+                    modules: ModuleVersions::default(),
                 },
             },
-            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3}"#
+            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{}}"#
+                .to_owned(),
+        ),
+        (
+            Message::Hello {
+                line_protocol: 1,
+                versions: Versions {
+                    runner: "0.0.0",
+                    protocol: 53,
+                    host_interface: 5,
+                    // In registration order, not sorted.
+                    modules: ModuleVersions::listing(&[("zeta", 2), ("alpha", 1)]),
+                },
+            },
+            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":5,"modules":{"zeta":2,"alpha":1}}"#
                 .to_owned(),
         ),
         (Message::Window, r#"{"type":"window"}"#.into()),
@@ -153,19 +169,23 @@ fn an_exception_s_message_starts_with_the_error_s_name() {
 
 #[test]
 fn the_versions_are_this_build_s() {
+    let modules = ModuleVersions::listing(&[("files", 1)]);
     let Versions {
         runner,
         protocol,
         host_interface,
-    } = Versions::THIS;
+        modules: listed,
+    } = Versions::of(modules.clone());
     assert_eq!(runner, env!("CARGO_PKG_VERSION"));
     assert_eq!(protocol, tansy_core::PROTOCOL_VERSION);
     assert_eq!(host_interface, tansy_js::HOST_INTERFACE_VERSION);
+    assert_eq!(listed, modules);
     assert_eq!(
         Versions {
             runner: "1.2.3",
             protocol: 53,
-            host_interface: 3
+            host_interface: 3,
+            modules,
         }
         .to_string(),
         "tansy-runner 1.2.3 (protocol 53, host interface 3)"

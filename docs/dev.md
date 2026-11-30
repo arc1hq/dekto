@@ -234,7 +234,10 @@ This happens once, at the start.
 
 `tansy-runner --dev` takes the window options of `tansy-runner <bundle.js>`. `--timings` with
 it is a usage error (exit code 2). `tansy-runner --version [--json]` prints its versions, as
-JSON with the names that `hello` has.
+JSON with the names that `hello` has. Both also state the runner's native modules as
+`modules`, an object `{ "<name>": <version> }` in registration order (`{}` for the stock
+runner; [host.md](host.md#native-modules-host-interface-5)). The command does not read it
+yet.
 
 ## Line protocol 1
 

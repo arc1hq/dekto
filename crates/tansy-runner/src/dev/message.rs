@@ -1,4 +1,5 @@
 //! The lines the runner writes to the CLI, as data.
+use crate::modules::ModuleVersions;
 use serde::Serialize;
 
 /// Bytes a text may have; a longer one is cut.
@@ -65,19 +66,25 @@ pub(crate) enum Message {
 }
 
 /// What a runner is, as `hello` and `--version --json` say it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Versions {
     runner: &'static str,
     protocol: u32,
     host_interface: u32,
+    /// The native modules it registers, an empty object for the stock runner.
+    modules: ModuleVersions,
 }
 
 impl Versions {
-    pub(crate) const THIS: Self = Self {
-        runner: env!("CARGO_PKG_VERSION"),
-        protocol: tansy_core::PROTOCOL_VERSION,
-        host_interface: tansy_js::HOST_INTERFACE_VERSION,
-    };
+    /// This runner's versions, with the native modules it registers.
+    pub(crate) fn of(modules: ModuleVersions) -> Self {
+        Self {
+            runner: env!("CARGO_PKG_VERSION"),
+            protocol: tansy_core::PROTOCOL_VERSION,
+            host_interface: tansy_js::HOST_INTERFACE_VERSION,
+            modules,
+        }
+    }
 }
 
 impl std::fmt::Display for Versions {
@@ -86,6 +93,7 @@ impl std::fmt::Display for Versions {
             runner,
             protocol,
             host_interface,
+            ..
         } = self;
         write!(
             formatter,

@@ -1,6 +1,7 @@
 //! A whole `--dev` process in this one: its threads and its streams, with the headless
 //! renderer, and what ends it recorded instead of ending the tests.
 use super::*;
+use crate::modules::ModuleVersions;
 use crate::tests::{
     ImageTestDirectory,
     stage::{HELLO, WATCHDOG},
@@ -39,6 +40,12 @@ impl Dev {
 
     /// A process whose CLI closes its output after `most` lines.
     fn read_up_to(most: usize) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::naming(most, ModuleVersions::default())
+    }
+
+    /// A process whose `hello` names `modules`, and whose CLI closes its output after
+    /// `most` lines.
+    fn naming(most: usize, modules: ModuleVersions) -> Result<Self, Box<dyn std::error::Error>> {
         let (nudge, nudged) = mpsc::sync_channel(1);
         let wake = move || {
             let _ = nudge.try_send(());
@@ -47,7 +54,7 @@ impl Dev {
         let (output, stdout) = std::io::pipe()?;
         let window = tansy_gpui::Options::default();
         let Process { lines, host } =
-            Process::start(BufReader::new(stdin), stdout, window, wake.clone())?;
+            Process::start(BufReader::new(stdin), stdout, window, modules, wake.clone())?;
         let mut settings = host.settings();
         let engine_wake = wake.clone();
         settings.spawn = Rc::new(move |options, sink| {
@@ -147,6 +154,7 @@ fn hello_is_the_first_line_and_window_the_next() -> TestResult {
         "runner": env!("CARGO_PKG_VERSION"),
         "protocol": tansy_core::PROTOCOL_VERSION,
         "host_interface": tansy_js::HOST_INTERFACE_VERSION,
+        "modules": {},
     });
     let output = dev.output();
     let first: serde_json::Value = serde_json::from_str(&output[0])?;
@@ -156,9 +164,29 @@ fn hello_is_the_first_line_and_window_the_next() -> TestResult {
 }
 
 #[test]
+fn hello_names_the_native_modules_in_registration_order() -> TestResult {
+    let modules = ModuleVersions::listing(&[("zeta", 2), ("alpha", 1)]);
+    let mut dev = Dev::naming(usize::MAX, modules)?;
+    dev.send(r#"{"type":"quit"}"#);
+    assert_eq!(dev.quits(), [Outcome::Success]);
+    let output = dev.output();
+    let modules = output[0]
+        .split_once(r#""modules":"#)
+        .map(|(_, modules)| modules);
+    assert_eq!(modules, Some(r#"{"zeta":2,"alpha":1}}"#));
+    Ok(())
+}
+
+#[test]
 fn engines_get_the_development_heap() -> TestResult {
     let window = tansy_gpui::Options::default();
-    let process = Process::start(std::io::empty(), std::io::sink(), window, || {})?;
+    let process = Process::start(
+        std::io::empty(),
+        std::io::sink(),
+        window,
+        ModuleVersions::default(),
+        || {},
+    )?;
     let settings = process.host.settings();
     assert_eq!(settings.limits.memory_bytes, 256 * 1024 * 1024);
     assert_eq!(settings.scope, crate::session::Scope::Replaceable);

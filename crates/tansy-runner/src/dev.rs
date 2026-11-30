@@ -8,7 +8,11 @@ mod message;
 mod output;
 mod report;
 
-use crate::{Config, Error, Host, Outcome, app_name, host, sessions::exit_process};
+use crate::{
+    Config, Error, Host, Outcome, app_name, host,
+    modules::{ModuleVersions, Registered, STOP_WAIT},
+    sessions::exit_process,
+};
 use input::{Request, Requests};
 use loads::Loads;
 use message::{Message, Versions};
@@ -22,33 +26,47 @@ use std::{
 pub const LINE_PROTOCOL: u32 = 1;
 
 /// Runs the app until the CLI asks it to quit, its input or output ends, or its window
-/// closes. It does not return where the platform does not return from its event loop; the
-/// process then exits with the outcome's status.
+/// closes, with the native modules of `registered`, which every session shares. It does not
+/// return where the platform does not return from its event loop; the process then exits
+/// with the outcome's status.
 ///
 /// # Errors
 /// Returns an insufficient main-thread stack, or stdio or threads the process cannot
 /// have, before opening the window.
-pub fn dev(mut window: tansy_gpui::Options) -> Result<Outcome, Error> {
+pub(crate) fn dev(
+    mut window: tansy_gpui::Options,
+    registered: Registered,
+) -> Result<Outcome, Error> {
     crate::stack::check()?;
     window.app_name = app_name(std::env::current_exe().ok().as_deref(), &window.title);
     let output = claim_stdout().map_err(Error::Dev)?;
-    let process = Process::start(BufReader::new(std::io::stdin()), output, window, || {})?;
+    let process = Process::start(
+        BufReader::new(std::io::stdin()),
+        output,
+        window,
+        registered.versions().clone(),
+        || {},
+    )?;
+    let mut settings = process.host.settings();
+    settings.modules = std::rc::Rc::new(registered.start(STOP_WAIT).map_err(Error::Modules)?);
     let outcome = process
         .host
-        .run(ends(process.lines.clone(), exit_process))?;
+        .wiring(settings, ends(process.lines.clone(), exit_process))
+        .run();
     process.lines.finish(None);
     Ok(outcome)
 }
 
-/// The runner's versions, for a person or as JSON.
+/// The runner's versions, with the native modules it registers, for a person or as JSON.
 ///
 /// # Errors
 /// Returns a JSON serialization failure.
-pub fn version(json: bool) -> Result<String, Error> {
+pub(crate) fn version(json: bool, modules: &ModuleVersions) -> Result<String, Error> {
+    let versions = Versions::of(modules.clone());
     if json {
-        Ok(serde_json::to_string(&Versions::THIS)?)
+        Ok(serde_json::to_string(&versions)?)
     } else {
-        Ok(Versions::THIS.to_string())
+        Ok(versions.to_string())
     }
 }
 
@@ -89,18 +107,19 @@ struct Process {
 }
 
 impl Process {
-    /// `asked` is called after every request to the main thread, which a platform's event
-    /// loop sees by itself.
+    /// `hello` names `modules`. `asked` is called after every request to the main thread,
+    /// which a platform's event loop sees by itself.
     fn start(
         input: impl BufRead + Send + 'static,
         output: impl Write + Send + 'static,
         window: tansy_gpui::Options,
+        modules: ModuleVersions,
         asked: impl Fn() + Clone + Send + 'static,
     ) -> Result<Self, Error> {
         let lines = Lines::new();
         lines.keep(Message::Hello {
             line_protocol: LINE_PROTOCOL,
-            versions: Versions::THIS,
+            versions: Versions::of(modules),
         });
         let (loader, host) = host(Config {
             window,

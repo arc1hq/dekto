@@ -351,6 +351,38 @@ enumerable `reason`, the module's own error code, and the module's message, whic
 `module_crashed`, and the shared `invalid_argument`, `too_large`, `busy`, `not_ready`,
 `reentrant`, `stopped` and `token_exhausted`.
 
+**In the runner.** `tansy_runner::main(modules)` is the runner's whole command line: the
+stock binary is `tansy_runner::main(Modules::new())`, and an app's own runner registers its
+modules with `Modules::new().with(module)`. The registry is checked first, before the
+command line is read: an invalid one is the embedder's error, so the runner prints
+`[fatal]` and the `RegistryError` on stderr and exits 1 before any window opens or any JS
+runs.
+
+- Each module gets one worker thread, `tansy-module-<name>`, with an 8 MiB stack. The
+  worker owns the module and runs its calls one at a time, in the order they were
+  submitted. A module that wants parallelism starts its own threads.
+- `submit` puts a call in the module's own queue, which holds at most `MAX_QUEUED_CALLS`
+  (32) calls waiting besides the one running; one more is `busy`. The queue's lock is held
+  only to push or pop one call, so the JS thread never waits for a module.
+- A call runs inside `catch_unwind`. A panic rejects that call `module_crashed`, and every
+  later call to the module rejects `module_crashed` without running, because its state is
+  unknown. A runner built with `panic = "abort"` loses this: a panic ends the process.
+- A result is checked by its reply (`Budget::result()`) on the worker. Dropping, cloning,
+  comparing and formatting a `Value` recurse to its full depth, and the stack holds that
+  easily for a value at `MAX_VALUE_DEPTH`. A module that builds a value nested far deeper
+  (tens of thousands of levels) can overflow it, which aborts the process: that is the
+  module's bug.
+- Modules live for the whole process. Every session, across `tansy dev` reloads and
+  update replacements, calls the same workers, and a reply for a session that has ended
+  is dropped.
+- On quit, once the running session's JS thread has been joined, the queues close. Calls
+  not yet taken reject `module_crashed` (for a session that has ended they are dropped),
+  later calls are `busy`, and idle workers drop their module and end. The quit waits for
+  the workers at most 200 ms, the time GPUI gives its own quit handlers. A worker still
+  inside a call is left to end with the process, and its module is not dropped.
+- `--version --json` and the dev `hello` line state the registry as `modules`, an object
+  `{ "<name>": <version> }` in registration order, `{}` for the stock runner.
+
 ## Heap exhaustion
 
 When the engine heap reaches `Limits::memory_bytes`, the session stops with
@@ -538,7 +570,9 @@ latch of the session that made them, and nothing of a replaced session reaches a
   again with each replacement). The failed engine's commits and alerts are dropped and its
   host requests rejected. A first batch that native rejects shows its empty tree at once.
 - A JS thread that never ends delays neither a replacement nor a quit. Quit waits only for
-  the running session's thread; an older one ends with the process.
+  the running session's thread, and then at most 200 ms for native module workers
+  ([Native modules](#native-modules-host-interface-5)); an older JS thread, and a module
+  still inside a call, end with the process.
 - `Observer::observe` is called on the main thread and on JS threads and must return
   promptly.
 - `tansy-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
