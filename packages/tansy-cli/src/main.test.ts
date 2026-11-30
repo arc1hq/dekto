@@ -196,8 +196,8 @@ test.each([
   [["publish", "--key", "k", "--to", "s"], "name the package directory"],
   [["publish", "p", "--to", "s"], "--key is required"],
   [["package", "--build", "1.0.0-beta.1"], "--build must be one to three"],
-  [["package", "--sign", "-"], "'--sign'"],
-  [["package", "--zip"], "'--zip'"],
+  [["package", "--sign", ""], "--sign must not be empty"],
+  [["package", "--zip=yes"], "'--zip' does not take an argument"],
 ])("%j is a usage error", (args, message) => {
   const { status, stderr } = tansy(args);
   expect(status).toBe(2);

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   lstatSync,
@@ -52,12 +52,24 @@ import {
   APP_NAME_RULE,
   appNameProblem,
   isBundleVersion,
+  MAX_APP_NAME_BYTES,
   PackageError,
   VERSION_RULE,
 } from "./macos-bundle.js";
 import type { MappedError } from "./mapped-error.js";
+import {
+  chooseIdentity,
+  describeStep,
+  FIND_IDENTITY,
+  hasHardenedRuntime,
+  listedIdentities,
+  type SigningIdentity,
+  signingRequest,
+  signingSteps,
+} from "./signing.js";
 import type { TansyPackage } from "./tansy-package.js";
 import { bundleForProduction } from "./update-build.js";
+import { MAX_FILES, MAX_MANIFEST_BYTES } from "./update-limits.js";
 import {
   ASSETS_DIR,
   BUNDLE_PATH,
@@ -70,10 +82,12 @@ import {
   type PackageFile,
   writeContents,
 } from "./update-package.js";
+import { zipHasEntry } from "./zip-entries.js";
 
-// `tansy package`: the app as `<out>/<Name>.app`, ad-hoc signed. The app is made and
-// signed in a staging directory beside its final place and only then moved there, so a
-// failure at any step leaves an earlier app as it was.
+// `tansy package`: the app as `<out>/<Name>.app`, signed ad hoc or with a Developer ID,
+// and with `--zip` `<out>/<Name>.zip` of it. The app is made, signed and zipped in a
+// staging directory beside its final place and only then moved there, so a failure at any
+// step leaves an earlier app and zip as they were.
 
 /** Where `tansy package` writes `<Name>.app`, relative to the app, without `--out`. */
 export const DEFAULT_PACKAGE_OUT = "dist";
@@ -87,6 +101,48 @@ export type Run = (program: string, args: readonly string[]) => string;
 /** Runs the program with its output captured. */
 export const runProgram: Run = (program, args) =>
   execFileSync(program, [...args], { encoding: "utf8", stdio: "pipe" });
+
+/** What a program wrote to its stdout and its stderr. */
+export interface Output {
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/**
+ * Runs one program to its end and returns both its outputs, for a tool that writes what
+ * is asked of it to stderr (`codesign -dv`); throws as {@link Run} does.
+ */
+export type RunOutput = (program: string, args: readonly string[]) => Output;
+
+/** Runs the program with both its outputs captured. */
+export const runProgramOutput: RunOutput = (program, args) => {
+  const result = spawnSync(program, [...args], { encoding: "utf8" });
+  if (result.error !== undefined) throw result.error;
+  if (result.status !== 0)
+    throw Object.assign(
+      new Error(
+        `${program} exited with ${result.status ?? `signal ${result.signal}`}`,
+      ),
+      { stderr: result.stderr },
+    );
+  return { stdout: result.stdout, stderr: result.stderr };
+};
+
+/**
+ * The largest central directory of a `<Name>.zip` this command is taken to have written;
+ * a zip with a larger one is not replaced. It bounds what is read, whatever the zip's
+ * size. ditto writes one record per path in the app: at most {@link MAX_FILES} assets, 8
+ * other files and 8 fixed directories, counted again for asset directories and doubled
+ * for the AppleDouble `._` record of a path with extended attributes. A record is 46
+ * bytes, ditto's 12-byte timestamp field and its name: the prefix
+ * `<Name>.app/Contents/Resources/tansy/package/` (with `._`) and the asset path, whose
+ * bytes the manifest bounds. An app whose asset tree is deeper than this counts can make
+ * a larger one, and its `--zip` run then fails when the new zip is read back, before
+ * anything is renamed, so the old app and zip stay in place.
+ */
+export const MAX_ZIP_DIRECTORY_BYTES =
+  4 * (MAX_FILES + 16) * (46 + 12 + MAX_APP_NAME_BYTES + 40) +
+  4 * MAX_MANIFEST_BYTES;
 
 /** Renames a file or directory, as `rename(2)` does. */
 export type Rename = (from: string, to: string) => void;
@@ -103,6 +159,13 @@ export interface PackageRequest {
    * `"tansy".updates`, and refused without it.
    */
   readonly embed?: string;
+  /**
+   * `--sign`: a Developer ID Application identity's full name or SHA-1, or `-` for ad
+   * hoc; it wins over `"tansy".signing.identity`. With neither, the app is signed ad hoc.
+   */
+  readonly sign?: string;
+  /** `--zip`: also write `<out>/<Name>.zip` of the signed app. */
+  readonly zip?: boolean;
   /** The `tansy` the app resolves; `null` if none, which is then not checked. */
   readonly tansy: TansyPackage | null;
   /** The directory `<Name>.app` goes in, absolute. */
@@ -114,6 +177,8 @@ export interface PackageRequest {
   /** Finds the runner binary; called once the app's settings and `out` are checked. */
   readonly runner: () => Promise<string>;
   readonly run: Run;
+  /** Runs `codesign -dv`, whose answer is on stderr. */
+  readonly runOutput: RunOutput;
   readonly rename?: Rename;
 }
 
@@ -128,6 +193,10 @@ export type PackageResult =
       readonly build: string;
       /** With `--embed`, the embedded package's sequence. */
       readonly embedded?: number;
+      /** The Developer ID identity it is signed with; absent when signed ad hoc. */
+      readonly identity?: SigningIdentity;
+      /** With `--zip`, `<out>/<Name>.zip`. */
+      readonly zip?: string;
       readonly warnings: readonly MappedError[];
     }
   | { readonly type: "failed"; readonly errors: readonly MappedError[] };
@@ -144,14 +213,19 @@ interface Bundle {
  * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`,
  * `Resources/tansy/launch.json`, in `Resources/tansy/package/` the production bundle with
  * its assets or, with `"tansy".updates`, the signed package `--embed` names byte for byte,
- * and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed ad hoc and verified.
- * Everything that can be checked before work is: the app's id, name and version, that
- * `"tansy".updates` and `--embed` come together, its launch.json, the platform, the icon
- * file (inside the app, and its bytes), that `out` resolves inside the app, that an
- * existing `<Name>.app` is one `tansy package` wrote (it holds
- * `Contents/Resources/tansy/launch.json`), and the embedded package as the runner checks
- * it. Only then is the runner found, read and asked its versions, which must be those of
- * the embedded package or, without one, of the app's `tansy`.
+ * and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed and verified: ad hoc, or
+ * with a Developer ID identity, the hardened runtime and a timestamp, and then the
+ * signature must show the runtime flag. With `--zip`, ditto zips the signed app into
+ * `<Name>.zip`, which must then hold the marker. Everything that can be checked before
+ * work is: the app's id, name and version, that `"tansy".updates` and `--embed` come
+ * together, its launch.json, the platform, the icon file (inside the app, and its bytes),
+ * that `out` resolves inside the app, that an existing `<Name>.app` is one `tansy package`
+ * wrote (it holds `Contents/Resources/tansy/launch.json`) and, with `--zip`, that an
+ * existing `<Name>.zip` is too (an entry `<Name>.app/Contents/Resources/tansy/launch.json`), the
+ * embedded package as the runner checks it, and that a Developer ID identity is the one
+ * valid Developer ID Application identity in the keychain it names. Only then is the
+ * runner found, read and asked its versions, which must be those of the embedded package
+ * or, without one, of the app's `tansy`.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -173,6 +247,12 @@ export async function packageApp(
   );
   const target = join(out, `${bundle.name}.app`);
   const replaces = onDisk(`reading ${target}`, () => existingApp(target));
+  const zipTarget =
+    request.zip === true ? join(out, `${bundle.name}.zip`) : undefined;
+  if (zipTarget !== undefined)
+    onDisk(`reading ${zipTarget}`, () =>
+      checkExistingZip(zipTarget, bundle.name),
+    );
   const embedded =
     embedding === undefined
       ? undefined
@@ -185,6 +265,7 @@ export async function packageApp(
             embedding.updates,
           ),
         };
+  const identity = signingIdentity(request);
   const runnerPath = await request.runner();
   const runner = onDisk(`reading the runner ${runnerPath}`, () =>
     readFileSync(runnerPath),
@@ -234,24 +315,56 @@ export async function packageApp(
     });
     if (icon?.kind === "png")
       makeIcns(run, icon, staging, join(staged, "Contents", "Resources"));
-    sign(run, staged);
+    sign(request, staged, identity);
+    const stagedZip = join(staging, `${bundle.name}.zip`);
+    if (zipTarget !== undefined) zip(run, staged, stagedZip, bundle.name);
     // A leading "." keeps it apart from `staged`: the name rule refuses one.
     const previous = join(staging, ".previous.app");
-    if (replaces)
-      onDisk(`moving ${target} aside`, () => rename(target, previous));
-    try {
-      onDisk(`moving the new app to ${target}`, () => rename(staged, target));
-    } catch (error) {
-      if (replaces)
-        try {
-          rename(previous, target);
-        } catch {
-          keepStaging = true;
-          throw new PackageError(
-            `the new app could not be moved to ${target}, and the app that was there could not be moved back; it is at ${previous}`,
-          );
-        }
-      throw error;
+    const moves: Move[] = [
+      ...(replaces
+        ? [
+            {
+              from: target,
+              to: previous,
+              doing: `moving ${target} aside`,
+              failure: `${target} could not be moved aside`,
+              stranded: `the app that was there could not be moved back; it is at ${previous}`,
+            },
+          ]
+        : []),
+      {
+        from: staged,
+        to: target,
+        doing: `moving the new app to ${target}`,
+        failure: `the new app could not be moved to ${target}`,
+        stranded: `the new app could not be moved back out of ${target}`,
+      },
+      // Last, and over the old zip at once: if it fails, nothing else is left to undo.
+      ...(zipTarget === undefined
+        ? []
+        : [
+            {
+              from: stagedZip,
+              to: zipTarget,
+              doing: `moving the new zip to ${zipTarget}`,
+              failure: `the new zip could not be moved to ${zipTarget}`,
+              stranded: `the new zip could not be moved back out of ${zipTarget}`,
+            },
+          ]),
+    ];
+    const done: Move[] = [];
+    for (const move of moves) {
+      try {
+        onDisk(move.doing, () => rename(move.from, move.to));
+      } catch (error) {
+        const stranded = undoMoves(rename, done);
+        if (stranded.length === 0) throw error;
+        keepStaging = true;
+        throw new PackageError(
+          `${move.failure}, and ${stranded.join(", and ")}`,
+        );
+      }
+      done.push(move);
     }
   } finally {
     if (!keepStaging) rmSync(staging, { recursive: true, force: true });
@@ -261,6 +374,8 @@ export async function packageApp(
     ...bundle,
     app: target,
     ...(embedded === undefined ? {} : { embedded: embedded.manifest.sequence }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(zipTarget === undefined ? {} : { zip: zipTarget }),
     warnings: [...files.warnings, ...iconWarnings(icon)],
   };
 }
@@ -575,25 +690,125 @@ function existingApp(target: string): boolean {
   return true;
 }
 
-/** Signs `app` ad hoc, which also seals its resources, then has codesign verify it. */
-function sign(run: Run, app: string): void {
-  const subject = basename(app);
-  for (const flags of [
-    ["--force", "--sign", "-"],
-    ["--verify", "--strict"],
-  ])
-    runStep(run, {
-      program: "codesign",
-      args: [...flags, app],
-      flags: flags.join(" "),
-      subject,
-    });
+/**
+ * The Developer ID identity the app is signed with, or `undefined` for ad hoc. A
+ * requested identity must be the one valid identity `security find-identity` lists by
+ * that name or SHA-1, and a Developer ID Application one.
+ */
+function signingIdentity({
+  sign,
+  settings,
+  run,
+}: PackageRequest): SigningIdentity | undefined {
+  const wanted = signingRequest(sign, settings.signing?.identity);
+  if (wanted.type === "ad hoc") return undefined;
+  return chooseIdentity(listedIdentities(runStep(run, FIND_IDENTITY)), wanted);
 }
 
-/** Runs `step`; a failure becomes a {@link PackageError} that names the step. */
-function runStep(run: Run, { program, args, flags, subject }: ToolStep): void {
+/**
+ * Signs `app`, which also seals its resources, then has codesign verify it; signed with a
+ * Developer ID, its signature must also show the hardened runtime.
+ */
+function sign(
+  { run, runOutput }: PackageRequest,
+  app: string,
+  identity: SigningIdentity | undefined,
+): void {
+  const subject = basename(app);
+  for (const step of signingSteps(app, subject, identity)) runStep(run, step);
+  if (identity === undefined) return;
+  const { program, args, flags } = describeStep(app, subject);
+  let description: string;
   try {
-    run(program, args);
+    description = runOutput(program, args).stderr;
+  } catch (error) {
+    throw new PackageError(
+      `${program} ${flags} failed for ${subject}: ${reason(error)}`,
+    );
+  }
+  if (!hasHardenedRuntime(description))
+    throw new PackageError(
+      `codesign signed ${subject} without the hardened runtime (codesign -dv shows no runtime flag), which a Developer ID app needs to be notarized`,
+    );
+}
+
+/**
+ * Zips the signed `app` into `output` with ditto, keeping `<name>.app/` as the top
+ * entry, then checks the zip holds the marker, since ditto can exit with 0 having made
+ * less.
+ */
+function zip(run: Run, app: string, output: string, name: string): void {
+  const subject = `${name}.zip`;
+  runStep(run, {
+    program: "ditto",
+    args: ["-c", "-k", "--keepParent", app, output],
+    flags: "-c -k --keepParent",
+    subject,
+  });
+  const marked = onDisk(`reading the ${subject} ditto made`, () =>
+    zipHasEntry(output, zipMarker(name), MAX_ZIP_DIRECTORY_BYTES),
+  );
+  if (!marked)
+    throw new PackageError(
+      `the ${subject} ditto made has no ${zipMarker(name)}, so it is not a zip of the app`,
+    );
+}
+
+/** The entry that marks a `<name>.zip` tansy package wrote: the app's launch.json. */
+function zipMarker(name: string): string {
+  return `${name}.app/Contents/Resources/tansy/${LAUNCH_SETTINGS_FILE}`;
+}
+
+/**
+ * Refuses an existing `target` unless it is a regular file and a zip with the entry
+ * {@link zipMarker}: the CLI replaces only what it wrote.
+ */
+function checkExistingZip(target: string, name: string): void {
+  const stats = lstatOrNull(target);
+  if (stats === null) return;
+  if (
+    !stats.isFile() ||
+    !zipHasEntry(target, zipMarker(name), MAX_ZIP_DIRECTORY_BYTES)
+  )
+    throw new PackageError(
+      `${target} exists, but tansy package did not write it (it is not a zip with ${zipMarker(name)}); remove it yourself or pass another --out`,
+    );
+}
+
+/** One rename of the replace step, with what to say if it fails or cannot be undone. */
+interface Move {
+  readonly from: string;
+  readonly to: string;
+  /** What the rename does, for the error when it fails. */
+  readonly doing: string;
+  /** What failed, for the error when it fails and an earlier move cannot be undone. */
+  readonly failure: string;
+  /** Where things are left when this move cannot be undone. */
+  readonly stranded: string;
+}
+
+/** Undoes `done`, last first; says what could not be moved back, if anything. */
+function undoMoves(rename: Rename, done: readonly Move[]): string[] {
+  const stranded: string[] = [];
+  for (const move of [...done].reverse())
+    try {
+      rename(move.to, move.from);
+    } catch {
+      stranded.push(move.stranded);
+    }
+  return stranded;
+}
+
+/**
+ * Runs `step` and returns its stdout; a failure becomes a {@link PackageError} that names
+ * the step.
+ */
+function runStep(
+  run: Run,
+  { program, args, flags, subject }: ToolStep,
+): string {
+  try {
+    return run(program, args);
   } catch (error) {
     throw new PackageError(
       `${program} ${flags} failed for ${subject}: ${reason(error)}`,

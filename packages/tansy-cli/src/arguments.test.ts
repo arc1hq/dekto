@@ -33,6 +33,24 @@ test.each([
     ["package", "--embed", "../updates/12"],
     { type: "package", flags: { embed: "../updates/12" } },
   ],
+  [
+    ["package", "--sign", "Developer ID Application: Jane Doe (ABCDE12345)"],
+    {
+      type: "package",
+      flags: { sign: "Developer ID Application: Jane Doe (ABCDE12345)" },
+    },
+  ],
+  // codesign's name for ad hoc, which overrides "tansy".signing.
+  [["package", "--sign", "-"], { type: "package", flags: { sign: "-" } }],
+  [["package", "--sign=-"], { type: "package", flags: { sign: "-" } }],
+  [["package", "--zip"], { type: "package", flags: { zip: true } }],
+  [
+    ["package", "--zip", "--sign", "1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D"],
+    {
+      type: "package",
+      flags: { zip: true, sign: "1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D" },
+    },
+  ],
   [["dev"], { type: "dev", flags: {} }],
   [["dev", "src/app.tsx"], { type: "dev", flags: { entry: "src/app.tsx" } }],
   [
@@ -79,8 +97,12 @@ test.each([
   [["package", "--build", "1.0-beta"], "--build must be one to three"],
   [["package", "--build", ""], "--build must be one to three"],
   [["package", "--build", "1.2.3.4"], "--build must be one to three"],
-  [["package", "--sign", "Developer ID"], "'--sign'"],
-  [["package", "--zip"], "'--zip'"],
+  [["package", "--sign", ""], "--sign must not be empty"],
+  [["package", "--sign"], "--sign"],
+  [["package", "--sign", "-x"], "'--sign' argument is ambiguous"],
+  [["package", "--sign", "a", "--sign", "b"], "--sign is given twice"],
+  [["package", "--zip=yes"], "'--zip' does not take an argument"],
+  [["package", "--zip", "--zip"], "--zip is given twice"],
   [["package", "--embed", ""], "--embed must not be empty"],
   [["package", "--embed"], "--embed"],
   [["package", "--embed", "a", "--embed", "b"], "--embed is given twice"],
@@ -101,6 +123,8 @@ test("package's help names every flag that parses", () => {
     ["out", "d"],
     ["runner", "r"],
     ["build", "1"],
+    ["embed", "e"],
+    ["sign", "s"],
   ] as const) {
     expect(PACKAGE_HELP).toContain(`--${flag} <`);
     expect(parseCommand(["package", `--${flag}`, value])).toEqual({
@@ -108,6 +132,14 @@ test("package's help names every flag that parses", () => {
       flags: { [flag]: value },
     });
   }
+});
+
+test("package's help names --zip, which takes no value", () => {
+  expect(PACKAGE_HELP).toMatch(/^ {2}--zip {2}/m);
+  expect(parseCommand(["package", "--zip"])).toEqual({
+    type: "package",
+    flags: { zip: true },
+  });
 });
 
 test("the help names every flag that parses", () => {

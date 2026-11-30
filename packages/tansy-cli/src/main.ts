@@ -19,7 +19,13 @@ import {
 import { dev } from "./dev.js";
 import { formatError } from "./error-text.js";
 import { PackageError } from "./macos-bundle.js";
-import { DEFAULT_PACKAGE_OUT, packageApp, runProgram } from "./package.js";
+import {
+  DEFAULT_PACKAGE_OUT,
+  type PackageResult,
+  packageApp,
+  runProgram,
+  runProgramOutput,
+} from "./package.js";
 import { RunnerError, resolveRunner, runCargo } from "./runner.js";
 import { findTansy } from "./tansy-package.js";
 import { printable, styleFor, usesColor } from "./terminal.js";
@@ -141,6 +147,8 @@ async function packageCommand(
     version,
     ...(flags.build === undefined ? {} : { build: flags.build }),
     ...(flags.embed === undefined ? {} : { embed: resolve(cwd, flags.embed) }),
+    ...(flags.sign === undefined ? {} : { sign: flags.sign }),
+    ...(flags.zip === undefined ? {} : { zip: true }),
     tansy: await findTansy(settings),
     out:
       flags.out === undefined
@@ -151,6 +159,7 @@ async function packageCommand(
     platform: process.platform,
     runner: () => findRunner(cwd, flags.runner, packageRoot),
     run: runProgram,
+    runOutput: runProgramOutput,
   });
   const style = styleFor(
     usesColor(process.stderr, process.stdout, process.env),
@@ -158,14 +167,32 @@ async function packageCommand(
   const problems = result.type === "packaged" ? result.warnings : result.errors;
   for (const problem of problems) console.error(formatError(problem, style));
   if (result.type === "failed") return 1;
+  for (const line of packagedLines(cwd, result)) console.log(line);
+  return 0;
+}
+
+/**
+ * What a packaged app prints: the app, how it is signed and what that means for handing it
+ * out, then with `--zip` where the zip is.
+ */
+export function packagedLines(
+  cwd: string,
+  result: Extract<PackageResult, { readonly type: "packaged" }>,
+): string[] {
   const embedded =
     result.embedded === undefined
       ? ""
       : ` with update ${result.embedded} embedded`;
-  console.log(
-    `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}${embedded}, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.`,
-  );
-  return 0;
+  const signed =
+    result.identity === undefined
+      ? "signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper"
+      : `signed by ${printable(result.identity.name)} with the hardened runtime: notarize it before you hand it out, or Gatekeeper blocks a downloaded copy (tansy does not notarize yet)`;
+  return [
+    `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}${embedded}, ${signed}.`,
+    ...(result.zip === undefined
+      ? []
+      : [`Zipped it as ${shown(cwd, result.zip)}.`]),
+  ];
 }
 
 function findRunner(

@@ -69,12 +69,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -194,6 +194,47 @@ describe("parseConfig", () => {
       new ConfigError(
         `package.json "tansy".updates${message.startsWith(".") ? "" : " "}${message}`,
       ),
+    );
+  });
+
+  test("signing takes an identity's name or SHA-1, and the runner is not told of it", () => {
+    for (const identity of [
+      "Developer ID Application: Jane Doe (ABCDE12345)",
+      "1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D",
+      "Jane",
+    ])
+      expect(parseConfig({ signing: { identity } })).toEqual({
+        signing: { identity },
+      });
+    const config = parseConfig({ title: "Notes", signing: { identity: "x" } });
+    expect(runnerArguments(settings(config, {}))).toEqual(
+      runnerArguments(settings({ title: "Notes" }, {})),
+    );
+  });
+
+  const signingShape = ` must be an object: { "identity": <a Developer ID Application identity's full name or SHA-1> }`;
+  const identityRule =
+    ".identity must be a non-empty string without NUL characters: a Developer ID Application identity's full name or SHA-1";
+  test.each<[unknown, string]>([
+    [null, signingShape],
+    ["Developer ID Application: Jane Doe (ABCDE12345)", signingShape],
+    [["Jane"], signingShape],
+    [{}, signingShape],
+    [
+      { identity: "Jane", keychain: "login" },
+      ".keychain is not a known key (identity)",
+    ],
+    [{ identity: "" }, identityRule],
+    [{ identity: 7 }, identityRule],
+    [{ identity: null }, identityRule],
+    [{ identity: "Jane\0" }, identityRule],
+    [
+      { identity: "-" },
+      '.identity is "-", which signs ad hoc, as an app without "tansy".signing is signed; leave "tansy".signing out',
+    ],
+  ])("signing %j is refused by name", (signing, message) => {
+    expect(() => parseConfig({ signing })).toThrow(
+      new ConfigError(`package.json "tansy".signing${message}`),
     );
   });
 

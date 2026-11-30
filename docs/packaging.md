@@ -15,11 +15,15 @@ tansy package --out dist/release      # dist/release/<Name>.app
 tansy package --runner <path>         # a runner binary of your own (also TANSY_RUNNER)
 tansy package --build 42              # CFBundleVersion 42 instead of the version
 tansy package --embed ../updates/12   # an app that updates: embed a package tansy publish signed
+tansy package --sign "Developer ID Application: Jane Doe (ABCDE12345)"   # Developer ID
+tansy package --sign -                # ad hoc, even when "tansy".signing names an identity
+tansy package --zip                   # also dist/<Name>.zip of the signed app
 ```
 
 The command bundles the app for production, the same build `tansy build` makes. It writes
-`<Name>.app`, signs it ad hoc, and has `codesign` verify the signature. It runs on macOS
-only, because it signs with macOS's `codesign`. An app with `"tansy".updates` is not
+`<Name>.app`, signs it (ad hoc unless an identity is given, see [Signing](#signing)), and
+has `codesign` verify the signature. With `--zip` it also writes `<Name>.zip`. It runs on
+macOS only, because it signs with macOS's `codesign`. An app with `"tansy".updates` is not
 bundled: it embeds the package `--embed` names instead
 ([Updates over the air](#updates-over-the-air)).
 
@@ -31,6 +35,7 @@ bundled: it embeds the package `--embed` names instead
 | package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name and `CFBundleName`. Defaults to `title`            |
 | package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
 | package.json `"tansy"` | `updates`                              | launch.json `updates`; optional, and then `--embed` is required                           |
+| package.json `"tansy"` | `signing`                              | the identity the app is signed with, unless `--sign` is given; optional                   |
 | package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
 | package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
 | the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
@@ -79,6 +84,11 @@ Rules:
   to 65535; RFC 3986 path characters only). A relative directory is refused, because a
   packaged app's working directory is wherever it was started from (`/` from Finder).
   These are config errors for every command; only `tansy package` uses the key.
+- **Signing:** `"tansy".signing` is `{ "identity": <identity> }`, with no other member.
+  `identity` is a non-empty string without NUL: a Developer ID Application identity's full
+  name or its SHA-1, as for `--sign`. `"-"` is refused, because ad hoc is what an app without
+  `"tansy".signing` gets. These are config errors for every command; only `tansy package`
+  uses the identity, and `--sign` overrides it.
 
 ### What it writes
 
@@ -97,6 +107,13 @@ Rules:
         manifest.json            only with --embed
         manifest.sig             only with --embed
 ```
+
+With `--zip`, `<out>/<Name>.zip` sits beside the app. It is
+`ditto -c -k --keepParent <Name>.app <Name>.zip` of the signed app, so its top entry is
+`<Name>.app/`. ditto also stores each file's extended attributes as an AppleDouble `._`
+entry beside it; macOS adds `com.apple.provenance` to files some processes write, so such
+entries are usual (seen on macOS 26). ditto puts them back as extended attributes when it
+unpacks the zip, and the unpacked app verifies with `codesign --verify --strict`.
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
@@ -135,24 +152,103 @@ as it was.
   check resolves symlinks in the nearest existing ancestor, so a symlinked `dist` or
   `--out` that leads out of the app is refused before any work. Missing directories are
   made.
-- The app is made in `<out>/.package-<random>/`, then signed and verified there. Only after
-  that is it moved to `<out>/<Name>.app`.
+- The app is made in `<out>/.package-<random>/`, then signed and verified there, and with
+  `--zip` zipped there. Only after that is it moved to `<out>/<Name>.app`.
 - If `<out>/<Name>.app` already exists, it must hold
   `Contents/Resources/tansy/launch.json`, the file that marks an app `tansy package` wrote.
   Otherwise the command refuses with "remove it yourself or pass another --out". A marked
   app is replaced as a whole: the old one is moved into the staging directory, the new one
   into place, and then the staging directory is deleted.
-- If any step fails, the old app stays as it was and the staging directory is removed. In
-  one case the staging directory is kept: the new app could not be moved into place, and
-  the old app could not be moved back. The message then says where the old app is.
+- With `--zip`, an existing `<out>/<Name>.zip` must be a regular file and a zip with the
+  entry `<Name>.app/Contents/Resources/tansy/launch.json`, compared byte for byte.
+  Otherwise the command refuses with "remove it yourself or pass another --out", before any
+  work. To tell, it reads only the zip's end record (the last 22 bytes plus at most a 64 KiB
+  comment) and its central directory, up to `MAX_ZIP_DIRECTORY_BYTES` (about 7.5 MiB,
+  derived from the update caps in `package.ts`). A zip64, multi-disk or malformed zip, or a
+  larger directory, is not one it wrote. Without `--zip`, an existing zip is neither read
+  nor replaced.
+- The zip is checked too after ditto made it: it must hold that entry, because ditto can
+  exit with status 0 having made less.
+- The replacement renames, in order: the old app into the staging directory, the new app
+  into place, then the new zip over the old one, which replaces it in one step. If a rename
+  fails, the ones before it are undone, last first, so the old app and zip are as they were.
+- If any step fails, the old app and zip stay as they were and the staging directory is
+  removed. In one case the staging directory is kept: a rename failed and an earlier one
+  could not be undone. The message then says what is where, for example where the old app
+  is.
 
 ### Signing
 
+The identity comes from `--sign <identity>`, else from `"tansy".signing.identity`. With
+neither, or with `--sign -`, the app is signed ad hoc. `--sign -` lets a developer sign ad
+hoc on their own Mac when the app's package.json names an identity.
+
+#### Ad hoc
+
 The app is signed ad hoc with `codesign --force --sign - <app>`, then checked with
-`codesign --verify --strict <app>`. An ad-hoc signed app runs on this Mac. A copy
-downloaded onto another Mac gets a quarantine attribute, and Gatekeeper then blocks it
-until the user allows it in System Settings. Ad hoc means "runs on your Mac", not "ready to
-hand out"; Developer ID signing and notarization are separate, later steps.
+`codesign --verify --strict <app>`. Nothing else runs: the keychain is not read. An ad-hoc
+signed app runs on this Mac. A copy downloaded onto another Mac gets a quarantine
+attribute, and Gatekeeper then blocks it until the user allows it in System Settings. Ad
+hoc means "runs on your Mac", not "ready to hand out".
+
+#### Developer ID
+
+To hand an app out, sign it with a Developer ID Application certificate from your Apple
+Developer account, installed in your keychain:
+
+```sh
+security find-identity -v -p codesigning     # lists your valid identities: SHA-1 and name
+tansy package --sign "Developer ID Application: Jane Doe (ABCDE12345)"
+```
+
+Before it bundles or writes anything, the command runs
+`security find-identity -v -p codesigning`, which lists the valid code-signing identities
+by SHA-1 and name (never their keys), and checks the identity against it:
+
+- It must match exactly one listed identity, by its full name (exactly, not part of it) or
+  by its 40-digit SHA-1 in either case. The same certificate in two keychains counts once.
+  A line the command does not recognise is skipped, including an identity listed with a
+  status after its name.
+- An identity not listed is refused, with the command that lists them. A name listed for
+  two certificates is refused; give the SHA-1 of the one to use.
+- The identity's name must start with `Developer ID Application: `. Any other identity,
+  such as `Apple Development: …`, is refused: a Developer ID Application identity is what
+  an app needs to be handed out and notarized. Ad hoc stays the default for this Mac.
+- If `security` fails, the command stops with its first line of standard error.
+
+The app is then signed with the identity's SHA-1, which names exactly the certificate that
+was checked, whatever else the keychain holds:
+
+```sh
+codesign --force --sign <SHA-1> --options runtime --timestamp <app>
+codesign --verify --strict <app>
+codesign -dv <app>
+```
+
+`--options runtime` turns on the hardened runtime, which notarization requires.
+`--timestamp` asks Apple's timestamp server to countersign the signature, so this step
+needs the network. `codesign -dv` describes the signature on standard error; its
+`CodeDirectory` line must state flags with the runtime bit (`0x10000`, shown as
+`runtime`), or the command refuses. The app gets no entitlements: QuickJS-NG, the JS
+engine, compiles nothing to machine code. GPUI compiles its Metal shaders when the app
+starts; if a Developer ID signed app fails to start under the hardened runtime, report it.
+
+A Developer ID signature alone does not let a downloaded copy past Gatekeeper: Apple must
+also notarize the app ([Not yet](#not-yet)).
+
+#### What it prints
+
+On success the command prints one line for the app, then with `--zip` one for the zip:
+
+```text
+Packaged Notes 1.2.0 (build 1.2.0) as dist/Notes.app, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.
+Zipped it as dist/Notes.zip.
+```
+
+Signed with a Developer ID, the first line ends `signed by Developer ID Application: Jane
+Doe (ABCDE12345) with the hardened runtime: notarize it before you hand it out, or
+Gatekeeper blocks a downloaded copy (tansy does not notarize yet).` Warnings and errors go
+to standard error.
 
 ### Updates over the air
 
@@ -194,7 +290,10 @@ the package is checked with.
 
 ### Not yet
 
-The `--sign` and `--zip` flags do not exist yet. Each is refused as an unknown option.
+Notarization. `tansy notarize` does not exist yet; until it does, notarize a Developer ID
+signed app yourself: `xcrun notarytool submit <Name>.zip --keychain-profile <profile>
+--wait` with credentials you stored once with `xcrun notarytool store-credentials`, then
+`xcrun stapler staple <Name>.app`, and zip the stapled app again to hand it out.
 
 ## How a packaged app starts
 

@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -14,9 +15,11 @@ import {
   installCli,
   tansyFiles,
 } from "./dev-run.test-helper.js";
+import { MAX_ZIP_DIRECTORY_BYTES } from "./package.js";
 import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
+import { zipHasEntry } from "./zip-entries.js";
 
 // The installed CLI packages an app with the runner `cargo test` built, the real sips and
 // iconutil for its PNG icon and the real codesign, and the packaged executable, started with no arguments as Finder starts it,
@@ -236,4 +239,67 @@ test("an app packaged with --embed starts its embedded package, with its store u
       join(home, "Library/Application Support/dev.tansy.test/updates/lock"),
     ),
   ).toBe(true);
+}, 120_000);
+
+test("--zip writes <Name>.zip of the signed app with the real ditto, and a second run replaces it", ({
+  skip,
+}) => {
+  skip(process.platform !== "darwin", "codesign and ditto are macOS only");
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const cwd = realpathSync(temporaryDirectory());
+  const hello = fileURLToPath(
+    new URL("../../../fixtures/updates/hello", import.meta.url),
+  );
+  const key = readFileSync(
+    new URL("../../../fixtures/updates/test-key.pub", import.meta.url),
+    "utf8",
+  );
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({
+      version: "1.0.0",
+      // ✎ has no decomposed form: codesign --verify --strict refuses a bundle whose
+      // executable name holds a precomposed character such as "é" (seen on macOS 26).
+      tansy: { app: "dev.tansy.test", name: "Hello ✎", updates: { key } },
+    }),
+    "src/index.tsx": 'import "tansy";\n',
+    ...tansyFiles(),
+  });
+  const { TANSY_RUNNER: _inherited, ...environment } = process.env;
+  const packaged = () =>
+    spawnSync(
+      process.execPath,
+      [
+        cli?.bin ?? "",
+        "package",
+        "--runner",
+        RUNNER,
+        "--embed",
+        hello,
+        "--zip",
+      ],
+      { cwd, encoding: "utf8", env: { ...environment, NODE_PATH: "" } },
+    );
+  const stdout =
+    "Packaged Hello ✎ 1.0.0 (build 1.0.0) as dist/Hello ✎.app with update 1 embedded, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.\nZipped it as dist/Hello ✎.zip.\n";
+  expect(packaged()).toMatchObject({ status: 0, stderr: "", stdout });
+  const zip = join(cwd, "dist/Hello ✎.zip");
+  const marker = "Hello ✎.app/Contents/Resources/tansy/launch.json";
+  expect(zipHasEntry(zip, marker, MAX_ZIP_DIRECTORY_BYTES)).toBe(true);
+  expect(readdirSync(join(cwd, "dist")).sort()).toEqual([
+    "Hello ✎.app",
+    "Hello ✎.zip",
+  ]);
+  // The zip unpacks to an app codesign verifies.
+  const unpacked = realpathSync(temporaryDirectory());
+  execFileSync("ditto", ["-x", "-k", zip, unpacked], { stdio: "pipe" });
+  execFileSync(
+    "codesign",
+    ["--verify", "--strict", join(unpacked, "Hello ✎.app")],
+    { stdio: "pipe" },
+  );
+  // Its own zip is replaced: a new file renamed over it.
+  const first = statSync(zip).ino;
+  expect(packaged()).toMatchObject({ status: 0, stderr: "", stdout });
+  expect(statSync(zip).ino).not.toBe(first);
+  expect(zipHasEntry(zip, marker, MAX_ZIP_DIRECTORY_BYTES)).toBe(true);
 }, 120_000);

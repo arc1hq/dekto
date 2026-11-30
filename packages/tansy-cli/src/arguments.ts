@@ -82,8 +82,9 @@ export const PACKAGE_HELP = `Usage: tansy package [options]
 
 Bundles the app for production and makes it a macOS app, <Name>.app: the
 runner, the bundle with the files of its assets directory, Info.plist and
-launch.json, signed ad hoc. An ad-hoc signed app runs on this Mac; a copy
-downloaded onto another Mac is blocked by Gatekeeper.
+launch.json, signed ad hoc unless an identity is given. An ad-hoc signed
+app runs on this Mac; a copy downloaded onto another Mac is blocked by
+Gatekeeper.
 
 Options
   --out <dir>           where to write <Name>.app (default: dist in the
@@ -93,6 +94,12 @@ Options
                         version): one to three dot-separated numbers
   --embed <dir>         a package tansy publish signed, to embed instead
                         of a new bundle; needed with "tansy".updates
+  --sign <identity>     sign with this Developer ID Application identity,
+                        its full name or SHA-1, with the hardened runtime
+                        and a timestamp from Apple (default:
+                        "tansy".signing.identity, else ad hoc); --sign -
+                        signs ad hoc
+  --zip                 also write <Name>.zip of the signed app, beside it
   --help                print this text
 
 The app's name comes from "tansy".name in the app's package.json, else
@@ -101,7 +108,10 @@ its icon, if any, from "tansy".icon (a .png or .icns file in the app).
 With "tansy".updates (its key and an optional source) the app updates
 over the air, and --embed names the package it starts with; packaging
 never needs the private key.
-An existing <Name>.app is replaced only if tansy package wrote it.`;
+A Developer ID signed app still needs notarizing before Gatekeeper lets
+a downloaded copy run; tansy does not notarize yet.
+An existing <Name>.app or <Name>.zip is replaced only if tansy package
+wrote it.`;
 
 /** The flags of `tansy dev`, as typed. */
 export interface DevFlags {
@@ -128,6 +138,10 @@ export interface PackageFlags {
   readonly build?: string;
   /** The directory of a signed update package to embed. */
   readonly embed?: string;
+  /** The identity to sign with, as given; `-` is ad hoc. */
+  readonly sign?: string;
+  /** `--zip`: also write `<Name>.zip`. */
+  readonly zip?: true;
 }
 
 /** One parsed command line. */
@@ -177,6 +191,8 @@ const COMMANDS = {
       runner: { type: "string" },
       build: { type: "string" },
       embed: { type: "string" },
+      sign: { type: "string" },
+      zip: { type: "boolean" },
     },
   },
   publish: {
@@ -236,10 +252,11 @@ export function parseCommand(argv: readonly string[]): Command {
       return { type: "keygen", out: required(flags, "out") };
     case "package": {
       noPositionals(positionals);
-      const { out, runner, build, embed } = flags;
+      const { out, runner, build, embed, sign } = flags;
       if (build !== undefined && !isBundleVersion(build))
         throw new UsageError(`--build must be ${VERSION_RULE}`);
       if (embed === "") throw new UsageError("--embed must not be empty");
+      if (sign === "") throw new UsageError("--sign must not be empty");
       return {
         type: "package",
         flags: {
@@ -247,6 +264,8 @@ export function parseCommand(argv: readonly string[]): Command {
           ...(runner === undefined ? {} : { runner }),
           ...(build === undefined ? {} : { build }),
           ...(embed === undefined ? {} : { embed }),
+          ...(sign === undefined ? {} : { sign }),
+          ...(values.zip === true ? { zip: true } : {}),
         },
       };
     }

@@ -24,6 +24,12 @@ export interface UpdateSettings {
   readonly source?: string;
 }
 
+/** How a packaged app is signed when `--sign` is not given. */
+export interface SigningSettings {
+  /** A Developer ID Application identity's full name or SHA-1, never `-`. */
+  readonly identity: string;
+}
+
 /** The `"tansy"` object of an app's package.json, validated. */
 export interface AppConfig {
   /** The app id an update's manifest names (key `app`); `tansy build` needs it. */
@@ -41,6 +47,11 @@ export interface AppConfig {
    * and then it needs `--embed`.
    */
   readonly updates?: UpdateSettings;
+  /**
+   * The packaged app's signing identity (key `signing`). Only `tansy package` reads it,
+   * and `--sign` overrides it.
+   */
+  readonly signing?: SigningSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -61,6 +72,8 @@ export interface DevSettings {
   readonly icon?: string;
   /** See {@link AppConfig.updates}. */
   readonly updates?: UpdateSettings;
+  /** See {@link AppConfig.signing}. */
+  readonly signing?: SigningSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -124,6 +137,9 @@ export function parseConfig(value: unknown): AppConfig {
       case "updates":
         config = { ...config, updates: updates(member, name) };
         break;
+      case "signing":
+        config = { ...config, signing: signing(member, name) };
+        break;
       case "title":
         config = { ...config, title: text(member, name) };
         break;
@@ -136,7 +152,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)`,
         );
     }
   }
@@ -245,6 +261,29 @@ function updates(value: unknown, name: string): UpdateSettings {
       `${name}.source ${problem}; it must be ${UPDATE_SOURCE_RULE}`,
     );
   return { key, source };
+}
+
+function signing(value: unknown, name: string): SigningSettings {
+  const shape = `${name} must be an object: { "identity": <a Developer ID Application identity's full name or SHA-1> }`;
+  if (!isObject(value)) throw new ConfigError(shape);
+  const unknown = Object.keys(value).find((key) => key !== "identity");
+  if (unknown !== undefined)
+    throw new ConfigError(`${name}.${unknown} is not a known key (identity)`);
+  const { identity } = value;
+  if (identity === undefined) throw new ConfigError(shape);
+  if (
+    typeof identity !== "string" ||
+    identity === "" ||
+    identity.includes("\0")
+  )
+    throw new ConfigError(
+      `${name}.identity must be a non-empty string without NUL characters: a Developer ID Application identity's full name or SHA-1`,
+    );
+  if (identity === "-")
+    throw new ConfigError(
+      `${name}.identity is "-", which signs ad hoc, as an app without "tansy".signing is signed; leave "tansy".signing out`,
+    );
+  return { identity };
 }
 
 function nonEmpty(value: string, name: string): string {

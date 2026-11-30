@@ -16,183 +16,36 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { ConfigError, type DevSettings, parseConfig } from "./config.js";
-import { tansyFiles } from "./dev-run.test-helper.js";
+import { ConfigError } from "./config.js";
 import { ICONSET_ENTRIES, MAX_PNG_ICON_BYTES } from "./icon.js";
 import { infoPlist } from "./info-plist.js";
 import { launchSettingsBytes } from "./launch-settings.js";
 import { PackageError } from "./macos-bundle.js";
+import type { Rename, Run } from "./package.js";
 import {
-  type PackageRequest,
-  type PackageResult,
-  packageApp,
-  type Rename,
-  type Run,
-} from "./package.js";
+  app,
+  CONFIG,
+  fakeRun,
+  LAYOUT,
+  MADE_ICNS,
+  type Options,
+  packageAt,
+  packagedOnce,
+  RUNNER,
+  refusedBeforeWork,
+  snapshot,
+  TANSY_RUNNER,
+  tree,
+  versionsJson,
+} from "./package.test-helper.js";
 import { png } from "./png.test-helper.js";
-import type { TansyPackage } from "./tansy-package.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 import { publicKeyText } from "./update-keys.js";
 
-// `tansy package` with a fake `Run` in place of codesign, so it runs on any platform; the
-// darwin-only test with the real codesign is in package-real.test.ts.
-
-/** A release runner's header and load commands: a runner for the Mach-O reader. */
-const RUNNER = readFileSync(
-  new URL("../fixtures/macho/tansy-runner-head.bin", import.meta.url),
-);
-
-const ENTRY = `import "tansy";
-if (process.env.NODE_ENV !== "production") globalThis.developmentOnly = true;
-globalThis.greeting = "hello from the app";
-`;
-
-const CONFIG = {
-  app: "com.example.notes",
-  title: "Notes",
-  width: 640,
-  titlebar: "transparent:40",
-};
-
-/** An app with a runner file beside it, in a fresh directory. */
-function app(files: Readonly<Record<string, string | Uint8Array>> = {}): {
-  root: string;
-  runner: string;
-} {
-  const root = realpathSync(temporaryDirectory());
-  writeFiles(root, {
-    "src/index.tsx": ENTRY,
-    "assets/logo.png": "logo",
-    "assets/icons/a.png": "a",
-    ...tansyFiles(),
-    ...files,
-  });
-  const runner = join(realpathSync(temporaryDirectory()), "tansy-runner");
-  writeFileSync(runner, RUNNER);
-  return { root, runner };
-}
-
-/** The smallest `.icns`: its header and one entry header with 4 bytes of data. */
-const MADE_ICNS = Buffer.from("icns\0\0\0\x14ic10\0\0\0\x0cdata", "latin1");
-
-/** The versions the repository's `tansy` needs, which a matching runner states. */
-const TANSY_RUNNER: { protocol: number; hostInterface: number } = JSON.parse(
-  readFileSync(new URL("../../tansy/package.json", import.meta.url), "utf8"),
-).tansyRunner;
-
-/** What `tansy-runner --version --json` prints for a runner of `versions`. */
-function versionsJson(versions = TANSY_RUNNER): string {
-  return `${JSON.stringify({ runner: "0.0.0", protocol: versions.protocol, host_interface: versions.hostInterface })}\n`;
-}
-
-/**
- * What `tansy` runs, recorded; `fails` throws for the matching call. Its iconutil writes
- * `made` at its `-o` path, unless `made` is `null`. The runner, asked its versions with
- * `--version --json`, prints `versions`; those calls are kept apart in `asked`, so `calls`
- * holds the tools only.
- */
-function fakeRun(
-  fails?: (args: readonly string[], program: string) => boolean,
-  made: Uint8Array | null = MADE_ICNS,
-  versions = versionsJson(),
-): {
-  run: Run;
-  calls: (readonly [string, readonly string[]])[];
-  asked: (readonly [string, readonly string[]])[];
-} {
-  const calls: (readonly [string, readonly string[]])[] = [];
-  const asked: (readonly [string, readonly string[]])[] = [];
-  const run: Run = (program, args) => {
-    if (args[0] === "--version") {
-      asked.push([program, [...args]]);
-      return versions;
-    }
-    calls.push([program, [...args]]);
-    if (fails?.(args, program) === true)
-      throw Object.assign(new Error("Command failed"), {
-        stderr: "\nNotes.app: a sealed resource is missing or invalid\nmore\n",
-      });
-    if (program === "iconutil" && made !== null)
-      writeFileSync(args.at(-1) ?? "", made);
-    return "";
-  };
-  return { run, calls, asked };
-}
-
-interface Options {
-  readonly tansy?: object;
-  /** The `tansy` the app resolves; else the repository's, in the app. */
-  readonly tansyPackage?: TansyPackage | null;
-  readonly version?: unknown;
-  readonly build?: string;
-  readonly embed?: string;
-  readonly out?: string;
-  readonly platform?: string;
-  readonly run?: Run;
-  readonly rename?: Rename;
-  readonly runner?: () => Promise<string>;
-}
-
-/** Packages the app at `root` with the runner at `runner`, as main does. */
-function packageAt(
-  { root, runner }: { root: string; runner: string },
-  options: Options = {},
-): Promise<PackageResult> {
-  const config = parseConfig(options.tansy ?? CONFIG);
-  const settings: DevSettings = {
-    ...config,
-    app: root,
-    entry: join(root, "src/index.tsx"),
-  };
-  const request: PackageRequest = {
-    settings,
-    version: "version" in options ? options.version : "1.2.0",
-    ...(options.build === undefined ? {} : { build: options.build }),
-    ...(options.embed === undefined ? {} : { embed: options.embed }),
-    tansy:
-      options.tansyPackage === undefined
-        ? {
-            directory: join(root, "node_modules/tansy"),
-            version: "0.0.0",
-            ...TANSY_RUNNER,
-          }
-        : options.tansyPackage,
-    out: options.out ?? join(root, "dist"),
-    outName: options.out === undefined ? "dist" : `--out ${options.out}`,
-    platform: options.platform ?? "darwin",
-    runner: options.runner ?? (async () => runner),
-    run: options.run ?? fakeRun().run,
-    ...(options.rename === undefined ? {} : { rename: options.rename }),
-  };
-  return packageApp(request);
-}
-
-/** Every path below `directory`, sorted, directories with a final slash. */
-function tree(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, encoding: "utf8" })
-    .map((path) =>
-      lstatSync(join(directory, path)).isDirectory() ? `${path}/` : path,
-    )
-    .sort();
-}
-
-const LAYOUT = [
-  "Notes.app/",
-  "Notes.app/Contents/",
-  "Notes.app/Contents/Info.plist",
-  "Notes.app/Contents/MacOS/",
-  "Notes.app/Contents/MacOS/Notes",
-  "Notes.app/Contents/Resources/",
-  "Notes.app/Contents/Resources/tansy/",
-  "Notes.app/Contents/Resources/tansy/launch.json",
-  "Notes.app/Contents/Resources/tansy/package/",
-  "Notes.app/Contents/Resources/tansy/package/assets/",
-  "Notes.app/Contents/Resources/tansy/package/assets/icons/",
-  "Notes.app/Contents/Resources/tansy/package/assets/icons/a.png",
-  "Notes.app/Contents/Resources/tansy/package/assets/logo.png",
-  "Notes.app/Contents/Resources/tansy/package/bundle.js",
-];
+// `tansy package` with fake tools (package.test-helper.ts), so it runs on any platform;
+// the darwin-only test with the real codesign is in package-real.test.ts, and Developer
+// ID signing and --zip are in package-signing.test.ts.
 
 // As in update-build.test.ts: pnpm's shims put this repository's packages in NODE_PATH.
 beforeAll(() => void vi.stubEnv("NODE_PATH", ""));
@@ -290,26 +143,6 @@ test("launch.json holds only the window members the config sets", async () => {
     ),
   ).toEqual(launchSettingsBytes("com.example.notes", {}));
 });
-
-/** Packages and expects `error` before any work: no runner asked for, nothing written. */
-async function refusedBeforeWork(
-  paths: { root: string; runner: string },
-  options: Options,
-  error: Error,
-) {
-  let asked = false;
-  await expect(
-    packageAt(paths, {
-      ...options,
-      runner: async () => {
-        asked = true;
-        return paths.runner;
-      },
-    }),
-  ).rejects.toThrow(error);
-  expect(asked).toBe(false);
-  expect(existsSync(join(paths.root, "dist"))).toBe(false);
-}
 
 test.each<[string, Options, Error]>([
   [
@@ -517,22 +350,6 @@ test("an app tansy package wrote is replaced as a whole", async () => {
     "<string>1.3</string>",
   );
 });
-
-/** Every path below `directory` with the bytes of each file. */
-function snapshot(directory: string): string[] {
-  return tree(directory).map((path) =>
-    path.endsWith("/")
-      ? path
-      : `${path}=${readFileSync(join(directory, path))}`,
-  );
-}
-
-/** A packaged app, then a snapshot of it and a way to take another. */
-async function packagedOnce(paths: { root: string; runner: string }) {
-  await packageAt(paths);
-  const target = join(paths.root, "dist/Notes.app");
-  return { target, before: snapshot(target), files: () => snapshot(target) };
-}
 
 test.each([
   ["signing", ["--force", "--sign", "-"], "codesign --force --sign - failed"],
