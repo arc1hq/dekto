@@ -6,6 +6,9 @@ import { blockJs } from "../stall.js";
 /** How long card 39's stall button blocks the JS thread. */
 const STEPPER_STALL_MS = 3_000;
 
+/** A caption after a row's stepper wraps rather than run past a narrow card. */
+const rowCaption = { minWidth: 0 } as const;
+
 /** Card 39's minutes field text for a value, as the stepper reports it. */
 function minutesText(value: number): string {
   return String(value).padStart(2, "0");
@@ -45,7 +48,9 @@ export function StepperSection(): ReactNode {
           wraps={false}
           accessibilityLabel="Copies"
         />
-        <Text style={styles.caption}>1 to 99, stops at the ends</Text>
+        <Text style={[styles.caption, rowCaption]}>
+          1 to 99, stops at the ends
+        </Text>
       </View>
       <View style={styles.row}>
         <Text style={styles.stepperValue}>Minutes:</Text>
@@ -64,7 +69,7 @@ export function StepperSection(): ReactNode {
           wraps
           accessibilityLabel="Minutes"
         />
-        <Text style={styles.caption}>0 to 59, wraps 59 → 0</Text>
+        <Text style={[styles.caption, rowCaption]}>0 to 59, wraps 59 → 0</Text>
       </View>
       <View style={styles.row}>
         <Text style={styles.stepperValue}>Disabled: 5</Text>

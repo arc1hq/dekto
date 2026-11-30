@@ -3,6 +3,7 @@ import {
   List,
   type ListHandle,
   Button as NativeButton,
+  ScrollView,
   type Section,
   SectionList,
   type SectionListHandle,
@@ -125,7 +126,9 @@ export function ListScrollingSection(): ReactNode {
       <Text style={styles.caption}>
         Pick a section · first item clears the sticky header.
       </Text>
-      <View style={styles.row}>
+      {/* Three buttons that cannot shrink, in a row that cannot wrap: a narrow
+          card scrolls them sideways. */}
+      <ScrollView horizontal contentContainerStyle={styles.row}>
         {scrollSections.map((section, sectionIndex) => (
           <NativeButton
             key={section.key}
@@ -139,7 +142,7 @@ export function ListScrollingSection(): ReactNode {
             }}
           />
         ))}
-      </View>
+      </ScrollView>
       <SectionList
         ref={sectionList}
         sections={scrollSections}

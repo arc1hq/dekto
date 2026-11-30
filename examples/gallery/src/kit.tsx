@@ -1,10 +1,18 @@
 /**
- * What every gallery card builds on: the Light and Dark sheets, the accent table, and
- * the Card, Button, Chips and MenuTrigger components. Only helpers two or more cards
- * share live here; a card's own constants stay in its file under `cards/`.
+ * What every gallery card builds on: the Light and Dark sheets, the accent table, the
+ * page's stacking breakpoint, and the Card, Button, Chips and MenuTrigger components.
+ * Only helpers two or more cards (or the page and a card) share live here; a card's
+ * own constants stay in its file under `cards/`.
  */
-import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, useColorScheme, View } from "tansy";
+import { type ReactNode, useSyncExternalStore } from "react";
+import {
+  Dimensions,
+  Pressable,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from "tansy";
 
 /** Line height, padding and border of every multiline field. */
 export const FIELD_LINE = 18;
@@ -33,6 +41,9 @@ export const lightStyles = StyleSheet.create({
   subtitle: { fontSize: 12, color: "#5d584c" },
   columns: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
   column: { flexGrow: 1, flexBasis: 0, minWidth: 0, gap: 10 },
+  // Below the page's breakpoint: the columns stack, each the page's full width.
+  stackedColumns: { gap: 10 },
+  stackedColumn: { gap: 10 },
   card: {
     padding: 10,
     gap: 6,
@@ -189,6 +200,34 @@ export const darkStyles = StyleSheet.create({
 /** The gallery sheet for the window's appearance; no scheme reads as Light. */
 export function useStyles(): typeof lightStyles | typeof darkStyles {
   return useColorScheme() === "dark" ? darkStyles : lightStyles;
+}
+
+/**
+ * Below this window width the page's three card columns stack into one. Side by side,
+ * a card's content box is (width - 44) / 3 - 22 pt, 283 pt at 960 pt. Rows that cannot
+ * shrink need most of that: the 240 pt ProgressBar and ComboBox, and card 17's two
+ * stall buttons, which reach their card's padding at about 840 pt with the system
+ * font. It stays clear of card 27's own 900 pt breakpoint, so resizing across that
+ * demo changes only card 27. Stacked, each card is the window's width less 46 pt, so
+ * at 300 pt every card keeps 254 pt.
+ */
+const STACK_BELOW = 960;
+
+function subscribeToResize(onChange: () => void): () => void {
+  const subscription = Dimensions.addEventListener("change", onChange);
+  return () => subscription.remove();
+}
+
+function stackedNow(): boolean {
+  return Dimensions.get("window").width < STACK_BELOW;
+}
+
+/**
+ * Whether the page's card columns are stacked. Reads the window size as this one
+ * boolean, so a resize rerenders the caller only when it crosses the breakpoint.
+ */
+export function useStacked(): boolean {
+  return useSyncExternalStore(subscribeToResize, stackedNow);
 }
 
 export const accents = {

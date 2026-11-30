@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import {
   Pressable,
   RadioGroup,
+  ScrollView,
   SegmentedControl,
   StyleSheet,
   Text,
@@ -81,17 +82,21 @@ export function SegmentsSection(): ReactNode {
         <RadioGroup.Item value="Express" label="Express" />
         <RadioGroup.Item value="Overnight" label="Overnight" />
       </RadioGroup>
-      <RadioGroup
-        accessibilityLabel="Alignment"
-        orientation="horizontal"
-        value={alignment}
-        onValueChange={setAlignment}
-      >
-        <RadioGroup.Item value="Left" label="Left" />
-        <RadioGroup.Item value="Center" label="Center" />
-        <RadioGroup.Item value="Right" label="Right" />
-        <RadioGroup.Item value="Justify" label="Justify" enabled={false} />
-      </RadioGroup>
+      {/* The four radios need about 284 pt in one row, which cannot wrap: where
+          the card is narrower, the row scrolls sideways instead of running past it. */}
+      <ScrollView horizontal>
+        <RadioGroup
+          accessibilityLabel="Alignment"
+          orientation="horizontal"
+          value={alignment}
+          onValueChange={setAlignment}
+        >
+          <RadioGroup.Item value="Left" label="Left" />
+          <RadioGroup.Item value="Center" label="Center" />
+          <RadioGroup.Item value="Right" label="Right" />
+          <RadioGroup.Item value="Justify" label="Justify" enabled={false} />
+        </RadioGroup>
+      </ScrollView>
       <Text style={styles.caption}>
         {`Shipping: ${shipping} · Alignment: ${alignment}`}
       </Text>

@@ -88,7 +88,7 @@ with "Draft", "Preview" and "Settings" (42, 59 and 68 pt whole, 229 pt of bar), 
   220 pt, 61 and 159 pt for the long pair; 62 and 158 with all 8 pt as padding, 60 and
   160 with all of it as margin, tz-4). The less of it margin, the closer the share is
   to the label's own proportion, which leaves a short label more room: tz-4's all-margin
-  split left the selected "Draft" in desk-10's 150 pt bar (a 560 pt window) 20.36 pt of
+  split left the selected "Draft" in desk-10's 150 pt bar (a 560 pt window, before gal-1 stacked the gallery's columns) 20.36 pt of
   room, under the 20.52 pt "D…" needs; the 4 + 4 split leaves it 20.85 pt (CoreText
   widths, tz-5; not seen on screen), where a fresh cut now keeps "D…".
 

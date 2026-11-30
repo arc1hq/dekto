@@ -43,7 +43,30 @@ import { TabsSection } from "./cards/tabs.js";
 import { TextSection } from "./cards/text.js";
 import { TooltipsSection } from "./cards/tooltips.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
-import { useStyles } from "./kit.js";
+import { useStacked, useStyles } from "./kit.js";
+
+/**
+ * The page's card columns, side by side or stacked (`useStacked`). A resize rerenders
+ * the columns only when it crosses the breakpoint, and crossing it restyles four
+ * Views: the cards are the same elements under the same parents, so none remounts or
+ * loses its state.
+ */
+function Columns(props: {
+  left: ReactNode;
+  middle: ReactNode;
+  right: ReactNode;
+}): ReactNode {
+  const styles = useStyles();
+  const narrow = useStacked();
+  const column = narrow ? styles.stackedColumn : styles.column;
+  return (
+    <View style={narrow ? styles.stackedColumns : styles.columns}>
+      <View style={column}>{props.left}</View>
+      <View style={column}>{props.middle}</View>
+      <View style={column}>{props.right}</View>
+    </View>
+  );
+}
 
 // No hook here: a colour scheme change rerenders the bar, never the card page.
 function Gallery(): ReactNode {
@@ -67,56 +90,62 @@ function GalleryPage(): ReactNode {
           cursor styles. The page scrolls too.
         </Text>
       </View>
-      <View style={styles.columns}>
-        <View style={styles.column}>
-          <FlexSection />
-          <BoxSection />
-          <SizingSection />
-          <HoverSection />
-          <MultilineSection />
-          <SelectableTextSection />
-          <SegmentsSection />
-          <FileDropSection />
-          <PopoverSection />
-          <DisclosureSection />
-          <TabsSection />
-        </View>
-        <View style={styles.column}>
-          <PaintSection />
-          <OpacitySection />
-          <TextSection />
-          <ScrollSection />
-          <ControlsSection />
-          <ActivitySection />
-          <ProgressSection />
-          <AlertSection />
-          <SheetSection />
-          <ButtonSection />
-          <HostApisSection />
-          <ReorderSection />
-          <StepperSection />
-          <ComboBoxSection />
-          <DatePickerSection />
-        </View>
-        <View style={styles.column}>
-          <PressSection />
-          <HiddenSection />
-          <ListSection />
-          <FocusSection />
-          <NativeListSection />
-          <SectionListSection />
-          <ListScrollingSection />
-          <MenusSection />
-          <PickersSection />
-          <MenuBarSection />
-          <TooltipsSection />
-          <SelectionSection />
-          <SearchSection />
-          <SplitViewSection />
-          <OutlineSection />
-          <TableSection />
-        </View>
-      </View>
+      <Columns
+        left={
+          <>
+            <FlexSection />
+            <BoxSection />
+            <SizingSection />
+            <HoverSection />
+            <MultilineSection />
+            <SelectableTextSection />
+            <SegmentsSection />
+            <FileDropSection />
+            <PopoverSection />
+            <DisclosureSection />
+            <TabsSection />
+          </>
+        }
+        middle={
+          <>
+            <PaintSection />
+            <OpacitySection />
+            <TextSection />
+            <ScrollSection />
+            <ControlsSection />
+            <ActivitySection />
+            <ProgressSection />
+            <AlertSection />
+            <SheetSection />
+            <ButtonSection />
+            <HostApisSection />
+            <ReorderSection />
+            <StepperSection />
+            <ComboBoxSection />
+            <DatePickerSection />
+          </>
+        }
+        right={
+          <>
+            <PressSection />
+            <HiddenSection />
+            <ListSection />
+            <FocusSection />
+            <NativeListSection />
+            <SectionListSection />
+            <ListScrollingSection />
+            <MenusSection />
+            <PickersSection />
+            <MenuBarSection />
+            <TooltipsSection />
+            <SelectionSection />
+            <SearchSection />
+            <SplitViewSection />
+            <OutlineSection />
+            <TableSection />
+          </>
+        }
+      />
     </ScrollView>
   );
 }
