@@ -1,18 +1,25 @@
 //! A packaged app's launch: started with no arguments from inside `<X>.app`, as Finder
 //! starts it, the runner takes its native launch settings from
 //! `<X>.app/Contents/Resources/tansy/launch.json`, which the code signature seals with the
-//! executable, and runs `Resources/tansy/package/bundle.js`.
+//! executable, and runs `Resources/tansy/package/bundle.js`. With an `updates` member,
+//! `Resources/tansy/package` is the embedded update package instead, and the update store
+//! is `$HOME/Library/Application Support/<app id>/updates`, outside the bundle the
+//! signature seals. An update therefore never changes the key or the source it is checked
+//! against.
 //!
 //! The file is decoded strictly, with the rules of an update source's `latest.json`: an
 //! unknown, missing or duplicate key is refused, every type is checked, `format` is checked
 //! first, and errors name the field without echoing the file's text.
 
-use crate::args::{Dimension, UsageError, parse_dimension, parse_titlebar};
+use crate::args::{
+    Dimension, HomeError, SourceError, StoreLocation, UpdateSettings, UpdateSource, UsageError,
+    parse_dimension, parse_titlebar, parse_update_key, parse_update_source,
+};
 use crate::{Arguments, app_bundle};
 use json::{Json, Keys};
 use rustix::fs::{Mode, OFlags};
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fmt,
     fs::File,
     io::{self, Read},
@@ -22,7 +29,9 @@ use std::{
 mod json;
 
 /// The only `launch.json` format this runner reads. A file states it first, so one written
-/// by a newer `tansy` reports itself as that rather than as an unknown key.
+/// by a newer `tansy` reports itself as that rather than as an unknown key. A new optional
+/// member keeps the format: a runner that does not know it refuses the file as having an
+/// unknown key, so it never runs without what the member says.
 pub const LAUNCH_SETTINGS_FORMAT: u64 = 1;
 
 /// Largest `launch.json` accepted, in bytes (16 KiB): the runner reads at most one byte
@@ -57,21 +66,67 @@ impl Packaged {
         Some(Self { resources })
     }
 
-    /// The run `launch.json` describes: its bundle is `package/bundle.js` beside it, its
-    /// window has the settings' title, size and titlebar, and everything else is as a run
-    /// with no flags.
+    /// The run `launch.json` describes: its window has the settings' title, size and
+    /// titlebar, and everything else is as a run with no flags. Without `updates` the bundle
+    /// is `package/bundle.js` beside it. With `updates`, `package` is the embedded update
+    /// package, trusted for the settings' app and key, and the store is
+    /// [`store_location`]'s under `home`, the process's `HOME`.
     ///
     /// # Errors
-    /// Returns why `launch.json` could not be read or decoded.
-    pub fn arguments(&self) -> Result<Arguments, LaunchError> {
-        let settings = LaunchSettings::read(&self.resources.join(LAUNCH_SETTINGS_FILE))?;
+    /// Returns why `launch.json` could not be read or decoded. A `home` that names no
+    /// store is not an error here: the launch reports it and runs the embedded package.
+    pub fn arguments(&self, home: Option<&OsStr>) -> Result<Arguments, LaunchError> {
+        let LaunchSettings {
+            app,
+            window,
+            updates,
+        } = LaunchSettings::read(&self.resources.join(LAUNCH_SETTINGS_FILE))?;
+        let package = self.resources.join("package");
+        let (bundle, updates) = match updates {
+            None => (package.join("bundle.js"), None),
+            Some(LaunchUpdates { key, source }) => {
+                let store = store_location(home, &app);
+                let settings = UpdateSettings {
+                    app,
+                    key,
+                    store,
+                    source,
+                };
+                (package, Some(Box::new(settings)))
+            }
+        };
         Ok(Arguments {
-            bundle: self.resources.join("package").join("bundle.js"),
-            window: settings.window,
+            bundle,
+            window,
             timings: false,
             development: false,
-            updates: None,
+            updates,
         })
+    }
+}
+
+/// A packaged app's update store: `<home>/Library/Application Support/<app>/updates`, where
+/// macOS keeps an app's own data. A `home` that is missing, empty, not UTF-8 or not
+/// absolute names no store, so none is guessed: a relative one would put it wherever the
+/// process was started.
+fn store_location(home: Option<&OsStr>, app: &tansy_updates::AppId) -> StoreLocation {
+    let home = match home {
+        None => Err(HomeError::Unset),
+        Some(home) if home.is_empty() => Err(HomeError::Empty),
+        Some(home) => match home.to_str() {
+            None => Err(HomeError::NotUtf8),
+            Some(home) if !Path::new(home).is_absolute() => Err(HomeError::Relative),
+            Some(home) => Ok(Path::new(home)),
+        },
+    };
+    match home {
+        Ok(home) => StoreLocation::Directory(
+            home.join("Library")
+                .join("Application Support")
+                .join(app.as_str())
+                .join("updates"),
+        ),
+        Err(error) => StoreLocation::Unavailable(error),
     }
 }
 
@@ -83,6 +138,19 @@ pub struct LaunchSettings {
     /// The window: the defaults, with each member `window` states, validated as the
     /// `--title`, `--width`, `--height` and `--titlebar` flags are.
     pub window: tansy_gpui::Options,
+    /// What `updates` says, if it is present.
+    pub updates: Option<LaunchUpdates>,
+}
+
+/// A format 1 `launch.json`'s `updates`: the app has update settings, with its `app` as
+/// their app id.
+#[derive(Debug)]
+pub struct LaunchUpdates {
+    /// `updates.key`, by the rule of `--update-key`.
+    pub key: tansy_updates::PublicKey,
+    /// `updates.source`, by the rule of `--update-source`, and a directory must be
+    /// absolute; `None` installs nothing.
+    pub source: Option<UpdateSource>,
 }
 
 /// A `launch.json` object, named the way it is spelled there.
@@ -92,14 +160,17 @@ pub enum LaunchObject {
     Root,
     /// `window`.
     Window,
+    /// `updates`.
+    Updates,
 }
 
 impl LaunchObject {
     /// The keys format 1 defines in this object, for an error message.
     fn keys(self) -> &'static str {
         match self {
-            Self::Root => "format, app and window",
+            Self::Root => "format, app, window and updates",
             Self::Window => "title, width, height and titlebar",
+            Self::Updates => "key and source",
         }
     }
 }
@@ -109,6 +180,7 @@ impl fmt::Display for LaunchObject {
         formatter.write_str(match self {
             Self::Root => "the object",
             Self::Window => "window",
+            Self::Updates => "updates",
         })
     }
 }
@@ -132,6 +204,12 @@ pub enum LaunchField {
     Height,
     /// `window.titlebar`.
     Titlebar,
+    /// `updates`.
+    Updates,
+    /// `updates.key`.
+    UpdatesKey,
+    /// `updates.source`.
+    UpdatesSource,
 }
 
 impl fmt::Display for LaunchField {
@@ -145,6 +223,9 @@ impl fmt::Display for LaunchField {
             Self::Width => "window.width",
             Self::Height => "window.height",
             Self::Titlebar => "window.titlebar",
+            Self::Updates => "updates",
+            Self::UpdatesKey => "updates.key",
+            Self::UpdatesSource => "updates.source",
         })
     }
 }
@@ -250,6 +331,29 @@ pub enum LaunchError {
         /// The flag's error.
         error: UsageError,
     },
+    /// `updates.key` is not a usable Ed25519 public key, by the rule of `--update-key`.
+    #[error("{LAUNCH_SETTINGS_FILE}: updates.key: {0}")]
+    Key(tansy_updates::KeyError),
+    /// `updates.source` is empty.
+    #[error(
+        "{LAUNCH_SETTINGS_FILE}: updates.source is empty; it needs an absolute directory or an https:// URL"
+    )]
+    EmptySource,
+    /// `updates.source` names a relative directory, which would depend on where the process
+    /// was started.
+    #[error(
+        "{LAUNCH_SETTINGS_FILE}: updates.source must be an absolute directory or an https:// URL"
+    )]
+    RelativeSource,
+    /// `updates.source` is a URL whose scheme is not `https`.
+    #[error(
+        "{LAUNCH_SETTINGS_FILE}: updates.source takes an absolute directory or an https:// URL; no other URL scheme is supported"
+    )]
+    SourceScheme,
+    /// `updates.source` is an `https://` URL that breaks a rule of
+    /// [`tansy_updates::HttpsSource::new`].
+    #[error("{LAUNCH_SETTINGS_FILE}: updates.source: {0}")]
+    SourceUrl(tansy_updates::UrlError),
 }
 
 impl LaunchSettings {
@@ -292,9 +396,13 @@ impl LaunchSettings {
             });
         };
         let Keys {
-            values: [format, app, window],
+            values: [format, app, window, updates],
             unknown,
-        } = json::keys(root, ["format", "app", "window"], LaunchObject::Root)?;
+        } = json::keys(
+            root,
+            ["format", "app", "window", "updates"],
+            LaunchObject::Root,
+        )?;
         // Format first, so a newer format with new keys reports itself rather than a key.
         let format = unsigned(
             format.ok_or(LaunchError::Missing {
@@ -324,7 +432,59 @@ impl LaunchSettings {
             None => tansy_gpui::Options::default(),
             Some(window) => decode_window(window)?,
         };
-        Ok(Self { app, window })
+        let updates = updates.map(decode_updates).transpose()?;
+        Ok(Self {
+            app,
+            window,
+            updates,
+        })
+    }
+}
+
+fn decode_updates(updates: Json) -> Result<LaunchUpdates, LaunchError> {
+    let Json::Object(entries) = updates else {
+        return Err(LaunchError::WrongType {
+            field: LaunchField::Updates,
+            expected: JsonType::Object,
+        });
+    };
+    let Keys {
+        values: [key, source],
+        unknown,
+    } = json::keys(entries, ["key", "source"], LaunchObject::Updates)?;
+    if unknown {
+        return Err(LaunchError::UnknownKey {
+            object: LaunchObject::Updates,
+        });
+    }
+    let key = string(
+        key.ok_or(LaunchError::Missing {
+            field: LaunchField::UpdatesKey,
+        })?,
+        LaunchField::UpdatesKey,
+    )?;
+    let key = parse_update_key(&key).map_err(LaunchError::Key)?;
+    let source = match source {
+        None => None,
+        Some(source) => Some(decode_source(string(source, LaunchField::UpdatesSource)?)?),
+    };
+    Ok(LaunchUpdates { key, source })
+}
+
+/// `updates.source`, read as `--update-source` reads its value, except that a directory
+/// must be absolute: a packaged app started from Finder has `/` as its working directory,
+/// and from a terminal any other, so a relative one names no fixed place.
+fn decode_source(text: String) -> Result<UpdateSource, LaunchError> {
+    let source = parse_update_source(text.into()).map_err(|error| match error {
+        SourceError::Empty => LaunchError::EmptySource,
+        SourceError::Scheme => LaunchError::SourceScheme,
+        SourceError::Url(error) => LaunchError::SourceUrl(error),
+    })?;
+    match &source {
+        UpdateSource::Directory(directory) if !directory.is_absolute() => {
+            Err(LaunchError::RelativeSource)
+        }
+        UpdateSource::Directory(_) | UpdateSource::Https(_) => Ok(source),
     }
 }
 

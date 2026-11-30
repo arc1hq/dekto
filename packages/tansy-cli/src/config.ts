@@ -4,11 +4,25 @@ import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
 import { ICON_RULE, iconKind } from "./icon.js";
 import { APP_NAME_RULE, appNameProblem } from "./macos-bundle.js";
+import {
+  isUpdateKey,
+  UPDATE_KEY_RULE,
+  UPDATE_SOURCE_RULE,
+  updateSourceProblem,
+} from "./update-settings.js";
 
 /** Reserved heights the runner accepts for a transparent titlebar, in points. */
 export const TITLEBAR_HEIGHT = { min: 28, max: 96 } as const;
 
 const DEFAULT_ENTRY = "src/index.tsx";
+
+/** A packaged app's update settings, as the runner reads them from launch.json. */
+export interface UpdateSettings {
+  /** The public key every update must be signed with, as `tansy keygen` printed it. */
+  readonly key: string;
+  /** Where to install newer packages from: an absolute directory or an `https://` URL. */
+  readonly source?: string;
+}
 
 /** The `"tansy"` object of an app's package.json, validated. */
 export interface AppConfig {
@@ -22,6 +36,11 @@ export interface AppConfig {
    * `.icns`. Only `tansy package` reads the file.
    */
   readonly icon?: string;
+  /**
+   * The packaged app's update settings (key `updates`). Only `tansy package` reads them,
+   * and then it needs `--embed`.
+   */
+  readonly updates?: UpdateSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -40,6 +59,8 @@ export interface DevSettings {
   readonly name?: string;
   /** See {@link AppConfig.icon}. */
   readonly icon?: string;
+  /** See {@link AppConfig.updates}. */
+  readonly updates?: UpdateSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -100,6 +121,9 @@ export function parseConfig(value: unknown): AppConfig {
       case "icon":
         config = { ...config, icon: icon(member, name) };
         break;
+      case "updates":
+        config = { ...config, updates: updates(member, name) };
+        break;
       case "title":
         config = { ...config, title: text(member, name) };
         break;
@@ -112,7 +136,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)`,
         );
     }
   }
@@ -195,6 +219,32 @@ function icon(value: unknown, name: string): string {
   )
     throw new ConfigError(`${name} must be ${ICON_RULE}`);
   return value;
+}
+
+function updates(value: unknown, name: string): UpdateSettings {
+  if (!isObject(value))
+    throw new ConfigError(
+      `${name} must be an object: { "key": <public key>, "source"?: <directory or URL> }`,
+    );
+  const unknown = Object.keys(value).find(
+    (key) => key !== "key" && key !== "source",
+  );
+  if (unknown !== undefined)
+    throw new ConfigError(
+      `${name}.${unknown} is not a known key (key, source)`,
+    );
+  const { key, source } = value;
+  if (typeof key !== "string" || !isUpdateKey(key))
+    throw new ConfigError(`${name}.key must be ${UPDATE_KEY_RULE}`);
+  if (source === undefined) return { key };
+  if (typeof source !== "string")
+    throw new ConfigError(`${name}.source must be ${UPDATE_SOURCE_RULE}`);
+  const problem = updateSourceProblem(source);
+  if (problem !== null)
+    throw new ConfigError(
+      `${name}.source ${problem}; it must be ${UPDATE_SOURCE_RULE}`,
+    );
+  return { key, source };
 }
 
 function nonEmpty(value: string, name: string): string {

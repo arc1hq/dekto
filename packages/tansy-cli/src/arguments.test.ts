@@ -29,6 +29,10 @@ test.each([
     ["package", "--build=1.2.3"],
     { type: "package", flags: { build: "1.2.3" } },
   ],
+  [
+    ["package", "--embed", "../updates/12"],
+    { type: "package", flags: { embed: "../updates/12" } },
+  ],
   [["dev"], { type: "dev", flags: {} }],
   [["dev", "src/app.tsx"], { type: "dev", flags: { entry: "src/app.tsx" } }],
   [
@@ -77,7 +81,9 @@ test.each([
   [["package", "--build", "1.2.3.4"], "--build must be one to three"],
   [["package", "--sign", "Developer ID"], "'--sign'"],
   [["package", "--zip"], "'--zip'"],
-  [["package", "--embed", "updates/12"], "'--embed'"],
+  [["package", "--embed", ""], "--embed must not be empty"],
+  [["package", "--embed"], "--embed"],
+  [["package", "--embed", "a", "--embed", "b"], "--embed is given twice"],
   [["package", "--title", "Notes"], "'--title'"],
   [["package", "--out", "a", "--out", "b"], "--out is given twice"],
 ])("%j is refused by name", (argv, message) => {

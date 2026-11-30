@@ -1,3 +1,4 @@
+import type { UpdateSettings } from "./config.js";
 import { PackageError } from "./macos-bundle.js";
 
 // A packaged app's native launch settings, `Contents/Resources/tansy/launch.json`. The
@@ -23,14 +24,19 @@ export interface LaunchWindow {
 }
 
 /**
- * The bytes of a format 1 `launch.json` for the app `app`: `format`, `app` and, when any
- * member is set, `window` with the set members only, as two-space indented JSON with a
- * final newline. The values must already obey the config rules (`app` the app id rule,
- * the window members those of `--width` and the others). Refuses a title that is not
- * well-formed Unicode, whose escapes the runner's JSON decoder refuses, and a file over
- * {@link MAX_LAUNCH_SETTINGS_BYTES}.
+ * The bytes of a format 1 `launch.json` for the app `app`: `format`, `app`, when any
+ * member is set `window` with the set members only, and with `updates` its `key` and, if
+ * set, its `source`, as two-space indented JSON with a final newline. The values must
+ * already obey the config rules (`app` the app id rule, the window members those of
+ * `--width` and the others, `updates` those of the runner's update key and source).
+ * Refuses a title that is not well-formed Unicode, whose escapes the runner's JSON decoder
+ * refuses, and a file over {@link MAX_LAUNCH_SETTINGS_BYTES}.
  */
-export function launchSettingsBytes(app: string, window: LaunchWindow): Buffer {
+export function launchSettingsBytes(
+  app: string,
+  window: LaunchWindow,
+  updates?: UpdateSettings,
+): Buffer {
   const { title, width, height, titlebar } = window;
   if (title !== undefined && !title.isWellFormed())
     throw new PackageError(
@@ -46,11 +52,19 @@ export function launchSettingsBytes(app: string, window: LaunchWindow): Buffer {
     format: LAUNCH_SETTINGS_FORMAT,
     app,
     ...(Object.keys(members).length === 0 ? {} : { window: members }),
+    ...(updates === undefined
+      ? {}
+      : {
+          updates: {
+            key: updates.key,
+            ...(updates.source === undefined ? {} : { source: updates.source }),
+          },
+        }),
   };
   const bytes = Buffer.from(`${JSON.stringify(settings, null, 2)}\n`, "utf8");
   if (bytes.byteLength > MAX_LAUNCH_SETTINGS_BYTES)
     throw new PackageError(
-      `${LAUNCH_SETTINGS_FILE} would be ${bytes.byteLength} bytes, more than the runner reads (${MAX_LAUNCH_SETTINGS_BYTES}); shorten package.json "tansy".title`,
+      `${LAUNCH_SETTINGS_FILE} would be ${bytes.byteLength} bytes, more than the runner reads (${MAX_LAUNCH_SETTINGS_BYTES}); shorten package.json "tansy".title${updates?.source === undefined ? "" : ' or "tansy".updates.source'}`,
     );
   return bytes;
 }

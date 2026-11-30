@@ -35,10 +35,16 @@ fn command(arguments: Vec<OsString>) -> Result<Command, ExitCode> {
     if let Some(packaged) =
         tansy_runner::Packaged::find(&arguments, std::env::current_exe().ok().as_deref())
     {
-        return packaged.arguments().map(Command::Run).map_err(|error| {
-            eprintln!("[fatal] {error}");
-            ExitCode::FAILURE
-        });
+        // Only the variable: the user database's home would give a store to a process whose
+        // environment names none, which the launch instead reports as unavailable.
+        let home = std::env::var_os("HOME");
+        return packaged
+            .arguments(home.as_deref())
+            .map(Command::Run)
+            .map_err(|error| {
+                eprintln!("[fatal] {error}");
+                ExitCode::FAILURE
+            });
     }
     match Command::parse(arguments) {
         Ok(command) => Ok(command),

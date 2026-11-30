@@ -14,11 +14,14 @@ tansy package                         # dist/<Name>.app
 tansy package --out dist/release      # dist/release/<Name>.app
 tansy package --runner <path>         # a runner binary of your own (also TANSY_RUNNER)
 tansy package --build 42              # CFBundleVersion 42 instead of the version
+tansy package --embed ../updates/12   # an app that updates: embed a package tansy publish signed
 ```
 
 The command bundles the app for production, the same build `tansy build` makes. It writes
 `<Name>.app`, signs it ad hoc, and has `codesign` verify the signature. It runs on macOS
-only, because it signs with macOS's `codesign`.
+only, because it signs with macOS's `codesign`. An app with `"tansy".updates` is not
+bundled: it embeds the package `--embed` names instead
+([Updates over the air](#updates-over-the-air)).
 
 ### What it reads
 
@@ -27,9 +30,11 @@ only, because it signs with macOS's `codesign`.
 | package.json `"tansy"` | `app`                                  | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md) |
 | package.json `"tansy"` | `name`                                 | the `.app` name, its executable's name and `CFBundleName`. Defaults to `title`            |
 | package.json `"tansy"` | `icon`                                 | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                        |
+| package.json `"tansy"` | `updates`                              | launch.json `updates`; optional, and then `--embed` is required                           |
 | package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
 | package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
 | the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
+| the runner binary      | `--version --json`                     | nothing; its protocol and host interface are checked (below)                              |
 
 Rules:
 
@@ -59,7 +64,21 @@ Rules:
   `tansy-runner-darwin-arm64` package (its hash checked), or in this repository
   `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
   macOS in one LC_BUILD_VERSION. A universal binary, another CPU type, or a file that is not
-  a Mach-O is refused by name.
+  a Mach-O is refused by name. Only then is it run, as `<runner> --version --json`. The
+  protocol and host interface it states must equal those of the app's `tansy` (its
+  package.json `tansyRunner`) or, with `--embed`, those of the embedded package's
+  manifest; otherwise the app would stop at its first batch or refuse its package at
+  launch, so the command refuses before it writes anything. An app that resolves no
+  `tansy` is not checked, as under `tansy dev`.
+- **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
+  other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
+  base64 with padding, canonical, as the runner's `--update-key` takes it. `source` is
+  optional, and is where the app installs newer packages from: an absolute directory, or an
+  `https://` URL by the rules of `--update-source` in [ota.md](ota.md#running-with-updates)
+  (no user, query or fragment; a host name, IPv4 or bracketed IPv6 address; a port from 1
+  to 65535; RFC 3986 path characters only). A relative directory is refused, because a
+  packaged app's working directory is wherever it was started from (`/` from Finder).
+  These are config errors for every command; only `tansy package` uses the key.
 
 ### What it writes
 
@@ -70,16 +89,20 @@ Rules:
     MacOS/<Name>                 the runner binary, written as new bytes, mode 0755
     Resources/AppIcon.icns       only with "tansy".icon
     Resources/tansy/
-      launch.json                format 1: format, app, window
+      launch.json                format 1: format, app, window, updates
       package/
-        bundle.js                the production bundle
-        assets/...               the files of the app's assets/ directory
+        bundle.js                the production bundle, or the embedded package's
+        assets/...               the files of the app's assets/ directory, or the
+                                 embedded package's
+        manifest.json            only with --embed
+        manifest.sig             only with --embed
 ```
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
 is refused by name. No source map is written. launch.json is at most 16 KiB, which is
-`MAX_LAUNCH_SETTINGS_BYTES`; a title that would make it larger is refused.
+`MAX_LAUNCH_SETTINGS_BYTES`; a title (or update source) that would make it larger is
+refused.
 
 Info.plist has these keys: `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`,
 `CFBundleExecutable` (the last three are the name), `CFBundlePackageType` `APPL`,
@@ -131,11 +154,47 @@ downloaded onto another Mac gets a quarantine attribute, and Gatekeeper then blo
 until the user allows it in System Settings. Ad hoc means "runs on your Mac", not "ready to
 hand out"; Developer ID signing and notarization are separate, later steps.
 
+### Updates over the air
+
+An app with `"tansy".updates` checks every update against the key the app itself carries,
+and starts from an embedded package that must verify under that key too. Publish first,
+then package that exact signed package:
+
+```sh
+tansy keygen --out update.pem          # once; prints the public key for "tansy".updates.key
+tansy build --sequence 12
+tansy publish dist/update --key update.pem --to ../updates
+tansy package --embed ../updates/12
+```
+
+Packaging never needs the private key: `--embed` takes a package `tansy publish` already
+signed, usually `<source>/<sequence>/`, and copies it byte for byte into
+`Resources/tansy/package/` (`manifest.json`, `manifest.sig`, `bundle.js`, `assets/`). The
+app is not bundled again, so its own entry need not build. The embedded package is the
+same bytes as on the update source, so an app with sequence 12 embedded finds nothing
+newer at 12, and its sequence is the floor no stored package may be at or below
+([ota.md](ota.md#running-with-updates)). A new `.app` with a higher embedded sequence
+runs its own package instead of an older stored one, so shipping a new app also moves its
+users forward.
+
+Before it writes anything, the command checks the package as the runner will when it
+starts, and refuses it by name: the directory holds only `manifest.json`, `manifest.sig`,
+`bundle.js` and `assets/`; `manifest.sig` is there (the package `tansy build` wrote has
+none) and is one base64 line of 88 characters with at most one newline; the signature
+verifies the exact manifest bytes with `"tansy".updates.key` (Node's Ed25519), before the
+manifest is read; the manifest is exactly in the form `tansy build` writes (the check
+`tansy publish` makes); its `app` is `"tansy".app`; it lists exactly the files under
+`assets/`, and every listed file has the size and sha256 it states; and its `protocol` and
+`hostInterface` are those the runner states. launch.json then gets `updates` with the key
+and, if set, the source, exactly as the runner decodes it.
+
+`"tansy".updates` without `--embed` is refused: the app would have no package that
+verifies. `--embed` without `"tansy".updates` is refused too: nothing would say which key
+the package is checked with.
+
 ### Not yet
 
-The `updates` key and the `--embed`, `--sign` and `--zip` flags do not exist yet. Each is
-refused as unknown: `"tansy".updates` is not a known key, and `--sign` is an unknown
-option.
+The `--sign` and `--zip` flags do not exist yet. Each is refused as an unknown option.
 
 ## How a packaged app starts
 
@@ -165,10 +224,42 @@ arguments, the runner prints its usage.
 
 ### What it runs
 
-The runner runs `<Name>.app/Contents/Resources/tansy/package/bundle.js`. Its images come
-from `package/assets/`, as for any bundle. The window takes its title, size and titlebar
-from `launch.json`. Everything else is as a run with no flags: no `--timings`, no
-`--development`, and no update settings.
+Without `updates`, the runner runs `<Name>.app/Contents/Resources/tansy/package/bundle.js`.
+Its images come from `package/assets/`, as for any bundle. The window takes its title, size
+and titlebar from `launch.json`. Everything else is as a run with no flags: no
+`--timings`, no `--development`, and no update settings.
+
+With `updates`, the run is the one the `--update-*` flags make
+([ota.md](ota.md#running-with-updates)): the bundle argument is the embedded package's
+directory, `<Name>.app/Contents/Resources/tansy/package`; the app id is launch.json `app`;
+the key and the source are `updates.key` and `updates.source`; and the update store is
+
+```
+$HOME/Library/Application Support/<app id>/updates
+```
+
+created when missing, as `--update-store`'s is. The embedded package must verify under
+that trust, or the runner reports `[fatal] the embedded update package: …` and exits with
+status 1 before any window opens. Everything else, the window included, is as without
+`updates`.
+
+The store is read from the `HOME` environment variable only, never from the user
+database. If `HOME` is not set, is empty, is not UTF-8 or is not an absolute path, the store
+counts as unavailable, by the rule for a store that cannot be opened: the embedded package
+runs, nothing is recorded or installed this launch, and the reason is on standard error:
+
+```text
+[update] the update store is unavailable, so the embedded package runs: HOME is not set
+```
+
+(or `HOME is empty`, `HOME is not UTF-8`, `HOME is not an absolute path`).
+
+The store is outside the `.app` because the code signature seals the bundle: a write into
+`Contents/` would break it, and `/Applications` may not be writable by the user. Nothing
+the runner does writes into `Contents/`, so launch.json, the native launch settings, sits
+next to the binary under the same seal, and an update cannot change the key or the source
+it is checked against. A local process running as the user can edit the file, but it can
+edit the binary too, which is the threat the store already accepts.
 
 ### `launch.json`, format 1
 
@@ -181,6 +272,10 @@ from `launch.json`. Everything else is as a run with no flags: no `--timings`, n
     "width": 1280,
     "height": 860,
     "titlebar": "standard"
+  },
+  "updates": {
+    "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+    "source": "https://updates.example.com/notes"
   }
 }
 ```
@@ -194,6 +289,9 @@ from `launch.json`. Everything else is as a run with no flags: no `--timings`, n
 | `window.width`    | number           | no       | as `--width`: finite, positive points                                            |
 | `window.height`   | number           | no       | as `--height`                                                                    |
 | `window.titlebar` | string           | no       | as `--titlebar`: `standard`, `transparent` or `transparent:<points>` (28 to 96)  |
+| `updates`         | object           | no       | the app has update settings; its members below                                   |
+| `updates.key`     | string           | yes      | as `--update-key`: the public key `tansy keygen` printed                         |
+| `updates.source`  | string           | no       | as `--update-source`, and a directory must be absolute; absent installs nothing  |
 
 The file is decoded as strictly as an update source's `latest.json`:
 
@@ -202,8 +300,10 @@ The file is decoded as strictly as an update source's `latest.json`:
   member.
 - `format` is checked before the other keys. A file of a newer format reports itself as
   that, even if it has keys format 1 does not know.
-- `updates` is not part of format 1 yet, so a file that has it is refused as having an
-  unknown key.
+- `updates` is an optional member of format 1, added after the first runner that read
+  format 1. That runner refuses a file with `updates` as having an unknown key, so it never
+  runs an app that updates as one that does not: a file it cannot read in full fails
+  loudly, which is why the format stayed 1.
 - A width or height is checked by the same function as the `--width` and `--height`
   flags, on the number's JSON text. A value too large for the window's 32-bit points
   becomes infinite and is refused.
@@ -224,8 +324,15 @@ text:
 ```text
 [fatal] launch.json: window.width: width must be finite positive points
 [fatal] launch.json: app: the app id needs two or more dot-separated labels, such as com.example.notes
-[fatal] launch.json: the object has an unknown key; format 1 defines format, app and window
+[fatal] launch.json: the object has an unknown key; format 1 defines format, app, window and updates
 [fatal] launch.json: window has an unknown key; format 1 defines title, width, height and titlebar
+[fatal] launch.json: updates has an unknown key; format 1 defines key and source
+[fatal] launch.json: updates.key is missing
+[fatal] launch.json: updates.key: the update key is not the base64 of 32 bytes
+[fatal] launch.json: updates.source must be an absolute directory or an https:// URL
+[fatal] launch.json: updates.source is empty; it needs an absolute directory or an https:// URL
+[fatal] launch.json: updates.source takes an absolute directory or an https:// URL; no other URL scheme is supported
+[fatal] launch.json: updates.source: an update source URL must not name a user
 [fatal] launch.json: window.title must be a string
 [fatal] launch.json: app is missing
 [fatal] launch.json: the object has a duplicate key

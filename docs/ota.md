@@ -682,6 +682,13 @@ named limits.
 The window flags, `--timings` and `--development` work as without them. Without the three
 flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
 
+A packaged macOS app takes the same settings from its `launch.json` instead of flags: the
+app id from `app`, the key and source from `updates`, the embedded package from
+`Contents/Resources/tansy/package`, and the store at
+`$HOME/Library/Application Support/<app id>/updates`, which is unavailable (and the
+embedded package runs) when `HOME` cannot name it. `tansy package --embed` puts a package
+`tansy publish` signed into the app. See [packaging.md](packaging.md#updates-over-the-air).
+
 With them, the bundle argument names the **embedded package**: a package directory as
 `tansy build` and `tansy publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
 `assets/`), signed for the same app, key, protocol and host interface. Its signed sequence

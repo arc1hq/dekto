@@ -176,3 +176,64 @@ test("tansy package makes an app that codesign verifies and that runs its own bu
     readFileSync(join(app, "Contents/Resources/tansy/launch.json"), "utf8"),
   ).toContain('"width": 480');
 }, 120_000);
+
+test("an app packaged with --embed starts its embedded package, with its store under HOME", ({
+  skip,
+}) => {
+  skip(
+    process.platform !== "darwin",
+    "codesign and the runner's .app trigger are macOS only",
+  );
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const cwd = realpathSync(temporaryDirectory());
+  const hello = fileURLToPath(
+    new URL("../../../fixtures/updates/hello", import.meta.url),
+  );
+  const key = readFileSync(
+    new URL("../../../fixtures/updates/test-key.pub", import.meta.url),
+    "utf8",
+  );
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({
+      version: "1.0.0",
+      tansy: { app: "dev.tansy.test", name: "Hello", updates: { key } },
+    }),
+    "src/index.tsx": 'import "tansy";\n',
+    ...tansyFiles(),
+  });
+  const { TANSY_RUNNER: _inherited, ...environment } = process.env;
+  const packaged = spawnSync(
+    process.execPath,
+    [cli?.bin ?? "", "package", "--runner", RUNNER, "--embed", hello],
+    { cwd, encoding: "utf8", env: { ...environment, NODE_PATH: "" } },
+  );
+  expect(packaged).toMatchObject({
+    status: 0,
+    stderr: "",
+    stdout:
+      "Packaged Hello 1.0.0 (build 1.0.0) as dist/Hello.app with update 1 embedded, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.\n",
+  });
+  const app = join(cwd, "dist/Hello.app");
+  execFileSync("codesign", ["--verify", "--strict", app], { stdio: "pipe" });
+  // A changed bundle byte stops the runner at the embedded package's check, before any
+  // window: that it gets there shows it decoded the updates the CLI wrote. HOME is a
+  // temporary directory, so the store it opens is not the user's.
+  const bundle = join(app, "Contents/Resources/tansy/package/bundle.js");
+  const bytes = readFileSync(bundle);
+  bytes[0] = 0xff;
+  writeFileSync(bundle, bytes);
+  const home = realpathSync(temporaryDirectory());
+  const started = spawnSync(join(app, "Contents/MacOS/Hello"), [], {
+    encoding: "utf8",
+    env: { ...environment, HOME: home },
+  });
+  expect(started.status).toBe(1);
+  expect(started.stderr).toMatch(
+    /^\[update\] running the embedded package 1\n\[fatal\] the embedded update package: [^\n]+\n$/,
+  );
+  expect(
+    existsSync(
+      join(home, "Library/Application Support/dev.tansy.test/updates/lock"),
+    ),
+  ).toBe(true);
+}, 120_000);

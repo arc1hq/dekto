@@ -16,8 +16,15 @@ import {
 import { ICON_RULE } from "./icon.js";
 import { APP_NAME_RULE } from "./macos-bundle.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+import { UPDATE_KEY_RULE, UPDATE_SOURCE_RULE } from "./update-settings.js";
 
 const APP = resolve("/app");
+
+/** The test-only update key, as tansy keygen prints it. */
+const KEY = readFileSync(
+  new URL("../../../fixtures/updates/test-key.pub", import.meta.url),
+  "utf8",
+);
 
 const settings = (config: AppConfig, flags: DevFlags) =>
   resolveSettings(APP, join(APP, "below"), config, flags);
@@ -62,12 +69,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, title, width, height, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -118,6 +125,127 @@ describe("parseConfig", () => {
     expect(runnerArguments(withIcon)).toEqual(
       runnerArguments(settings({ title: "Notes" }, {})),
     );
+  });
+
+  test("updates take the key tansy keygen prints and a source the runner takes, and the runner is not told of them", () => {
+    for (const updates of [
+      { key: KEY },
+      { key: KEY, source: "/Volumes/Updates/notes" },
+      { key: KEY, source: "https://updates.example.com/notes" },
+      { key: KEY, source: "HTTPS://[::1]:8443/a%2Fb/~x" },
+    ])
+      expect(parseConfig({ updates })).toEqual({ updates });
+    const config = parseConfig({ title: "Notes", updates: { key: KEY } });
+    expect(runnerArguments(settings(config, {}))).toEqual(
+      runnerArguments(settings({ title: "Notes" }, {})),
+    );
+  });
+
+  test.each<[unknown, string]>([
+    [
+      null,
+      `must be an object: { "key": <public key>, "source"?: <directory or URL> }`,
+    ],
+    [
+      [KEY],
+      `must be an object: { "key": <public key>, "source"?: <directory or URL> }`,
+    ],
+    [{}, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: KEY, store: "/tmp" }, ".store is not a known key (key, source)"],
+    [{ key: 7 }, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: KEY.slice(0, -1) }, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: ` ${KEY}` }, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: `${KEY}\n` }, `.key must be ${UPDATE_KEY_RULE}`],
+    // The base64url alphabet, and padding bits that are not zero: Node decodes both.
+    [{ key: KEY.replace("+", "-") }, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: KEY.replace("A=", "B=") }, `.key must be ${UPDATE_KEY_RULE}`],
+    [{ key: KEY, source: 7 }, `.source must be ${UPDATE_SOURCE_RULE}`],
+    [
+      { key: KEY, source: "" },
+      `.source is empty; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    [
+      { key: KEY, source: "/a\0b" },
+      `.source holds a NUL character; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    [
+      { key: KEY, source: "/Volumes/Notes\ud800" },
+      `.source is not well-formed Unicode, so the runner cannot read it; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    [
+      { key: KEY, source: "updates" },
+      `.source is a relative directory; a packaged app's working directory is wherever it was started from; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    // As the runner reads it: not a URL, so a relative directory.
+    [
+      { key: KEY, source: "./https://x" },
+      `.source is a relative directory; a packaged app's working directory is wherever it was started from; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    [
+      { key: KEY, source: "http://example.com" },
+      `.source is a URL that is not https://; no other URL scheme is supported; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+    [
+      { key: KEY, source: "file:///srv" },
+      `.source is a URL that is not https://; no other URL scheme is supported; it must be ${UPDATE_SOURCE_RULE}`,
+    ],
+  ])("updates %j is refused by name", (updates, message) => {
+    expect(() => parseConfig({ updates })).toThrow(
+      new ConfigError(
+        `package.json "tansy".updates${message.startsWith(".") ? "" : " "}${message}`,
+      ),
+    );
+  });
+
+  // The cases of HttpsSource::new's tests in crates/tansy-updates/src/https/tests.rs.
+  test.each<[string, string]>([
+    ["https://user@example.com/", "must not name a user"],
+    ["https://user:pass@example.com/", "must not name a user"],
+    ["https://example.com/?a=1", "must not have a query"],
+    ["https://example.com?x", "must not have a query"],
+    ["https://example.com/#top", "must not have a fragment"],
+    ["https://example.com/u/?a#b", "must not have a fragment"],
+    ["https://exa_mple.com/", "must name a host"],
+    ["https://exa%6dple.com/", "must name a host"],
+    ["https://[::1]:x/", "must have a port from 1 to 65535"],
+    ['https://example.com/a"b/', "has a path character that is not allowed"],
+    ["https://", "must name a host"],
+    ["https:///path", "must name a host"],
+    ["https://exa mple.com/", "must name a host"],
+    ["https://exämple.com/", "must name a host"],
+    ["https://[::1/", "must name a host"],
+    ["https://[]/", "must name a host"],
+    ["https://[::1]x/", "must name a host"],
+    ["https://[fe80::1%25en0]/", "must name a host"],
+    ["https://example.com:/", "must have a port from 1 to 65535"],
+    ["https://example.com:0/", "must have a port from 1 to 65535"],
+    ["https://example.com:65536/", "must have a port from 1 to 65535"],
+    ["https://example.com:+443/", "must have a port from 1 to 65535"],
+    ["https://example.com:44a/", "must have a port from 1 to 65535"],
+    ["https://example.com/a b", "has a path character that is not allowed"],
+    ["https://example.com/a%2", "has a path character that is not allowed"],
+    ["https://example.com/a%zz", "has a path character that is not allowed"],
+    ["https://example.com/ä", "has a path character that is not allowed"],
+    ["https://example.com/a\\b", "has a path character that is not allowed"],
+  ])("the source %s is refused as the runner refuses it", (source, problem) => {
+    expect(() => parseConfig({ updates: { key: KEY, source } })).toThrow(
+      new ConfigError(
+        `package.json "tansy".updates.source ${problem}; it must be ${UPDATE_SOURCE_RULE}`,
+      ),
+    );
+  });
+
+  test.each([
+    "https://example.com",
+    "https://example.com:1/",
+    "https://example.com:65535/a/b/",
+    "https://127.0.0.1/updates",
+    "https://[2001:db8::1]:443/",
+    "https://example.com/a-b_c.d~e!$&'()*+,;=:@%2F",
+  ])("the source %s is accepted as the runner accepts it", (source) => {
+    expect(parseConfig({ updates: { key: KEY, source } })).toEqual({
+      updates: { key: KEY, source },
+    });
   });
 
   test("the titlebar range is the runner's", () => {

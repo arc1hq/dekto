@@ -63,11 +63,40 @@ pub struct UpdateSettings {
     pub app: tansy_updates::AppId,
     /// The Ed25519 public key every package must be signed with.
     pub key: tansy_updates::PublicKey,
-    /// The update store's directory, created when missing.
-    pub store: PathBuf,
+    /// Where the update store is.
+    pub store: StoreLocation,
     /// Where to install newer packages from, checked once per launch that is not a trial;
     /// `None` installs nothing.
     pub source: Option<UpdateSource>,
+}
+
+/// Where a launch's update store is.
+#[derive(Debug, Clone)]
+pub enum StoreLocation {
+    /// This directory, created when missing: `--update-store`'s, or a packaged app's under
+    /// `HOME`.
+    Directory(PathBuf),
+    /// Nowhere: a packaged app's store is under `HOME`, which cannot name it. The launch
+    /// treats it as a store that cannot be opened: the embedded package runs, and the
+    /// reason is reported.
+    Unavailable(HomeError),
+}
+
+/// Why `HOME` cannot name a packaged app's update store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HomeError {
+    /// `HOME` is not in the environment.
+    #[error("HOME is not set")]
+    Unset,
+    /// `HOME` is the empty string.
+    #[error("HOME is empty")]
+    Empty,
+    /// `HOME` is not UTF-8.
+    #[error("HOME is not UTF-8")]
+    NotUtf8,
+    /// `HOME` does not start with `/`.
+    #[error("HOME is not an absolute path")]
+    Relative,
 }
 
 /// An update source: a local directory, or an `https://` URL serving the same layout.
@@ -170,7 +199,7 @@ impl Arguments {
             (Some(app), Some(key), Some(store)) => Some(Box::new(UpdateSettings {
                 app,
                 key,
-                store,
+                store: StoreLocation::Directory(store),
                 source: flags.update_source,
             })),
             _ => return Err(UsageError::PartialUpdates),
@@ -239,10 +268,8 @@ impl Flags {
                     let text = value
                         .to_str()
                         .ok_or(UsageError::UpdateKey(tansy_updates::KeyError::Encoding))?;
-                    result.update_key = Some(
-                        tansy_updates::PublicKey::from_base64(text)
-                            .map_err(UsageError::UpdateKey)?,
-                    );
+                    result.update_key =
+                        Some(parse_update_key(text).map_err(UsageError::UpdateKey)?);
                 }
                 "--update-store" => {
                     let value = arguments.next().ok_or(UsageError::Syntax)?;
@@ -253,10 +280,12 @@ impl Flags {
                 }
                 "--update-source" => {
                     let value = arguments.next().ok_or(UsageError::Syntax)?;
-                    if value.is_empty() {
-                        return Err(UsageError::UpdateSource);
-                    }
-                    result.update_source = Some(update_source(value)?);
+                    result.update_source =
+                        Some(parse_update_source(value).map_err(|error| match error {
+                            SourceError::Empty => UsageError::UpdateSource,
+                            SourceError::Scheme => UsageError::SourceScheme,
+                            SourceError::Url(error) => UsageError::SourceUrl(error),
+                        })?);
                 }
                 "--title" => {
                     result.window.title = arguments
@@ -310,9 +339,34 @@ impl std::fmt::Display for Dimension {
     }
 }
 
-/// The source `value` names: a URL when it starts like one, parsed as an HTTPS source with
-/// the production configuration, and otherwise a local directory.
-fn update_source(value: OsString) -> Result<UpdateSource, UsageError> {
+/// Why an update source value names no source; `--update-source` and a packaged app's
+/// `updates.source` each say it in their own words.
+#[derive(Debug)]
+pub(crate) enum SourceError {
+    /// The value is empty.
+    Empty,
+    /// The value is a URL whose scheme is not `https`.
+    Scheme,
+    /// The value is an `https://` URL that breaks a rule of
+    /// [`tansy_updates::HttpsSource::new`].
+    Url(tansy_updates::UrlError),
+}
+
+/// The update key `text` names, as `--update-key` and a packaged app's `updates.key` take
+/// it: an Ed25519 public key in canonical padded standard base64.
+pub(crate) fn parse_update_key(
+    text: &str,
+) -> Result<tansy_updates::PublicKey, tansy_updates::KeyError> {
+    tansy_updates::PublicKey::from_base64(text)
+}
+
+/// The source `value` names, as `--update-source` and a packaged app's `updates.source`
+/// take it: a URL when it starts like one, parsed as an HTTPS source with the production
+/// configuration, and otherwise a local directory. An empty value names none.
+pub(crate) fn parse_update_source(value: OsString) -> Result<UpdateSource, SourceError> {
+    if value.is_empty() {
+        return Err(SourceError::Empty);
+    }
     if !is_url(&value) {
         return Ok(UpdateSource::Directory(value.into()));
     }
@@ -324,8 +378,8 @@ fn update_source(value: OsString) -> Result<UpdateSource, UsageError> {
     )
     .map(UpdateSource::Https)
     .map_err(|error| match error {
-        tansy_updates::UrlError::Scheme => UsageError::SourceScheme,
-        other => UsageError::SourceUrl(other),
+        tansy_updates::UrlError::Scheme => SourceError::Scheme,
+        other => SourceError::Url(other),
     })
 }
 

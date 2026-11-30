@@ -7,7 +7,8 @@ use super::{
     uncaught::MOUNT,
 };
 use crate::{
-    Error, Observation, Observer, Outcome, Running, Update, UpdateSettings, UpdateSource,
+    Error, Observation, Observer, Outcome, Running, StoreLocation, Update, UpdateSettings,
+    UpdateSource,
     observer::Line,
     updates::{Clock, Launched, launch},
 };
@@ -88,7 +89,7 @@ impl Launcher {
         UpdateSettings {
             app: AppId::new(TEST_APP).unwrap(),
             key: test_key().unwrap(),
-            store: self.store(),
+            store: StoreLocation::Directory(self.store()),
             source: self.source.clone(),
         }
     }

@@ -22,7 +22,7 @@ fn a_packaged_app_runs_the_bundle_in_its_package() -> TestResult {
     std::fs::write(&bundle, format!("{HELLO}console.log('packaged');"))?;
     let arguments = Packaged::find(&[], Some(&executable))
         .ok_or("not packaged")?
-        .arguments()?;
+        .arguments(None)?;
     let process =
         watched(|output| matches!(output, Output::Console { text, .. } if text == "packaged"));
     let mut single = Single::open(

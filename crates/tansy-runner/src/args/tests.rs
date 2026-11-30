@@ -184,7 +184,11 @@ fn update_settings_come_all_together() {
     let updates = arguments.updates.expect("update settings");
     assert_eq!(updates.app.as_str(), "dev.tansy.test");
     assert_eq!(updates.key, tansy_updates::testing::test_key().unwrap());
-    assert_eq!(updates.store, std::path::Path::new("/tmp/store"));
+    assert!(
+        matches!(&updates.store, StoreLocation::Directory(store) if store == std::path::Path::new("/tmp/store")),
+        "{:?}",
+        updates.store
+    );
     assert_eq!(arguments.bundle, std::path::Path::new("app"));
     assert!(arguments.timings);
     // Without them the bundle runs as before.

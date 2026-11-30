@@ -1,5 +1,7 @@
+import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -28,8 +30,10 @@ import {
   type Run,
 } from "./package.js";
 import { png } from "./png.test-helper.js";
+import type { TansyPackage } from "./tansy-package.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
+import { publicKeyText } from "./update-keys.js";
 
 // `tansy package` with a fake `Run` in place of codesign, so it runs on any platform; the
 // darwin-only test with the real codesign is in package-real.test.ts.
@@ -72,19 +76,38 @@ function app(files: Readonly<Record<string, string | Uint8Array>> = {}): {
 /** The smallest `.icns`: its header and one entry header with 4 bytes of data. */
 const MADE_ICNS = Buffer.from("icns\0\0\0\x14ic10\0\0\0\x0cdata", "latin1");
 
+/** The versions the repository's `tansy` needs, which a matching runner states. */
+const TANSY_RUNNER: { protocol: number; hostInterface: number } = JSON.parse(
+  readFileSync(new URL("../../tansy/package.json", import.meta.url), "utf8"),
+).tansyRunner;
+
+/** What `tansy-runner --version --json` prints for a runner of `versions`. */
+function versionsJson(versions = TANSY_RUNNER): string {
+  return `${JSON.stringify({ runner: "0.0.0", protocol: versions.protocol, host_interface: versions.hostInterface })}\n`;
+}
+
 /**
  * What `tansy` runs, recorded; `fails` throws for the matching call. Its iconutil writes
- * `made` at its `-o` path, unless `made` is `null`.
+ * `made` at its `-o` path, unless `made` is `null`. The runner, asked its versions with
+ * `--version --json`, prints `versions`; those calls are kept apart in `asked`, so `calls`
+ * holds the tools only.
  */
 function fakeRun(
   fails?: (args: readonly string[], program: string) => boolean,
   made: Uint8Array | null = MADE_ICNS,
+  versions = versionsJson(),
 ): {
   run: Run;
   calls: (readonly [string, readonly string[]])[];
+  asked: (readonly [string, readonly string[]])[];
 } {
   const calls: (readonly [string, readonly string[]])[] = [];
+  const asked: (readonly [string, readonly string[]])[] = [];
   const run: Run = (program, args) => {
+    if (args[0] === "--version") {
+      asked.push([program, [...args]]);
+      return versions;
+    }
     calls.push([program, [...args]]);
     if (fails?.(args, program) === true)
       throw Object.assign(new Error("Command failed"), {
@@ -94,13 +117,16 @@ function fakeRun(
       writeFileSync(args.at(-1) ?? "", made);
     return "";
   };
-  return { run, calls };
+  return { run, calls, asked };
 }
 
 interface Options {
   readonly tansy?: object;
+  /** The `tansy` the app resolves; else the repository's, in the app. */
+  readonly tansyPackage?: TansyPackage | null;
   readonly version?: unknown;
   readonly build?: string;
+  readonly embed?: string;
   readonly out?: string;
   readonly platform?: string;
   readonly run?: Run;
@@ -123,6 +149,15 @@ function packageAt(
     settings,
     version: "version" in options ? options.version : "1.2.0",
     ...(options.build === undefined ? {} : { build: options.build }),
+    ...(options.embed === undefined ? {} : { embed: options.embed }),
+    tansy:
+      options.tansyPackage === undefined
+        ? {
+            directory: join(root, "node_modules/tansy"),
+            version: "0.0.0",
+            ...TANSY_RUNNER,
+          }
+        : options.tansyPackage,
     out: options.out ?? join(root, "dist"),
     outName: options.out === undefined ? "dist" : `--out ${options.out}`,
     platform: options.platform ?? "darwin",
@@ -166,7 +201,7 @@ afterAll(() => void vi.unstubAllEnvs());
 
 test("makes <Name>.app in dist, signs it ad hoc and verifies it, and leaves nothing else", async () => {
   const paths = app();
-  const { run, calls } = fakeRun();
+  const { run, calls, asked } = fakeRun();
   const result = await packageAt(paths, { run });
   const target = join(paths.root, "dist/Notes.app");
   expect(result).toEqual({
@@ -190,6 +225,8 @@ test("makes <Name>.app in dist, signs it ad hoc and verifies it, and leaves noth
     ["codesign", ["--verify", "--strict", staged]],
   ]);
   expect(verify).toBeDefined();
+  // The runner was asked its versions once, before anything was made.
+  expect(asked).toEqual([[paths.runner, ["--version", "--json"]]]);
   const contents = join(target, "Contents");
   expect(readFileSync(join(contents, "Info.plist"), "utf8")).toBe(
     infoPlist({
@@ -872,5 +909,280 @@ test.each<[string, Uint8Array | null, string]>([
     expect(calls.at(-1)?.[0]).toBe("iconutil");
     expect(files()).toEqual(before);
     expect(readdirSync(join(paths.root, "dist"))).toEqual(["Notes.app"]);
+  },
+);
+
+/** fixtures/updates/hello: a package tansy publish signed with the test-only key. */
+const HELLO = realpathSync(
+  new URL("../../../fixtures/updates/hello", import.meta.url),
+);
+
+/** The test-only update key, as tansy keygen prints it. */
+const TEST_KEY = readFileSync(
+  new URL("../../../fixtures/updates/test-key.pub", import.meta.url),
+  "utf8",
+);
+
+/** The config of an app that updates: the fixture's app id and key, and a source. */
+const UPDATING = {
+  app: "dev.tansy.test",
+  name: "Notes",
+  updates: { key: TEST_KEY, source: "https://updates.example.com/notes" },
+};
+
+const HELLO_FILES = [
+  "manifest.json",
+  "manifest.sig",
+  "bundle.js",
+  "assets/pixel.png",
+];
+
+/** A copy of the fixture package that a test may change. */
+function helloCopy(): string {
+  const copy = join(realpathSync(temporaryDirectory()), "12");
+  cpSync(HELLO, copy, { recursive: true });
+  return copy;
+}
+
+test("with updates, --embed puts the signed package in byte for byte, builds nothing and writes the updates into launch.json", async () => {
+  // An entry that does not build: the embedded package is the bundle.
+  const paths = app({ "src/index.tsx": 'import "tansy";\nconst = 1;\n' });
+  const { run, calls, asked } = fakeRun();
+  const result = await packageAt(paths, {
+    tansy: UPDATING,
+    embed: HELLO,
+    run,
+  });
+  const target = join(paths.root, "dist/Notes.app");
+  expect(result).toEqual({
+    type: "packaged",
+    app: target,
+    name: "Notes",
+    version: "1.2.0",
+    build: "1.2.0",
+    embedded: 1,
+    warnings: [],
+  });
+  const embedded = join(target, "Contents/Resources/tansy/package");
+  expect(tree(embedded)).toEqual([
+    "assets/",
+    "assets/pixel.png",
+    "bundle.js",
+    "manifest.json",
+    "manifest.sig",
+  ]);
+  for (const file of HELLO_FILES)
+    expect(readFileSync(join(embedded, file))).toEqual(
+      readFileSync(join(HELLO, file)),
+    );
+  expect(
+    readFileSync(join(target, "Contents/Resources/tansy/launch.json")),
+  ).toEqual(launchSettingsBytes("dev.tansy.test", {}, UPDATING.updates));
+  expect(calls.map(([program]) => program)).toEqual(["codesign", "codesign"]);
+  expect(asked).toEqual([[paths.runner, ["--version", "--json"]]]);
+});
+
+test("a source is optional, and launch.json then has the key only", async () => {
+  const paths = app();
+  const updates = { key: TEST_KEY };
+  await packageAt(paths, {
+    tansy: { ...UPDATING, updates },
+    embed: HELLO,
+  });
+  expect(
+    readFileSync(
+      join(paths.root, "dist/Notes.app/Contents/Resources/tansy/launch.json"),
+    ),
+  ).toEqual(launchSettingsBytes("dev.tansy.test", {}, updates));
+});
+
+/** The public key of a key pair made now, which signed nothing. */
+function otherKey(): string {
+  return publicKeyText(generateKeyPairSync("ed25519").privateKey);
+}
+
+/** A copy of the fixture package with `change` made to it, for `UPDATING`. */
+function changed(change: (copy: string) => void): Options {
+  const copy = helloCopy();
+  change(copy);
+  return { tansy: UPDATING, embed: copy };
+}
+
+test.each<[string, () => Options, (embed: string) => Error]>([
+  [
+    "updates without --embed",
+    () => ({ tansy: UPDATING }),
+    () =>
+      new ConfigError(
+        'package.json "tansy".updates is set, so the app runs only an embedded package signed with its key: pass --embed <dir>, a package tansy publish wrote, such as --embed <source>/<sequence>',
+      ),
+  ],
+  [
+    "--embed without updates",
+    () => ({ tansy: { app: "dev.tansy.test", name: "Notes" }, embed: HELLO }),
+    () =>
+      new ConfigError(
+        '--embed needs package.json "tansy".updates: the public key the embedded package, and every update after it, is checked with',
+      ),
+  ],
+  [
+    "a package signed with another key",
+    () => ({
+      tansy: { ...UPDATING, updates: { key: otherKey() } },
+      embed: HELLO,
+    }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: manifest.sig does not verify with package.json "tansy".updates.key; embed a package tansy publish signed with that key's private key`,
+      ),
+  ],
+  [
+    "a package with a changed bundle byte",
+    () =>
+      changed((copy) => {
+        const bundle = readFileSync(join(copy, "bundle.js"));
+        bundle[0] = (bundle[0] ?? 0) ^ 1;
+        writeFileSync(join(copy, "bundle.js"), bundle);
+      }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: bundle.js does not have the sha256 the manifest states; embed the directory tansy publish wrote`,
+      ),
+  ],
+  [
+    "a package of another app",
+    () => ({
+      tansy: { ...UPDATING, app: "com.example.notes" },
+      embed: HELLO,
+    }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: the package is for the app dev.tansy.test, not com.example.notes (package.json "tansy".app); embed a package of this app`,
+      ),
+  ],
+  [
+    "a package without manifest.sig, as tansy build wrote it",
+    () => changed((copy) => unlinkSync(join(copy, "manifest.sig"))),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: ${embed} has no manifest.sig, so it is not signed; embed the directory tansy publish wrote, not the one tansy build wrote`,
+      ),
+  ],
+  [
+    "a signature line that ends in a space",
+    () =>
+      changed((copy) => {
+        const signature = readFileSync(join(copy, "manifest.sig"), "utf8");
+        writeFileSync(join(copy, "manifest.sig"), signature.replace("\n", " "));
+      }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: manifest.sig is not one base64 signature line, as tansy publish writes it`,
+      ),
+  ],
+  [
+    "a package with a file its manifest does not list",
+    () => changed((copy) => writeFileSync(join(copy, "assets/extra.png"), "x")),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: assets/extra.png is in the package but not in its manifest; embed the directory tansy publish wrote`,
+      ),
+  ],
+  [
+    "a signature longer than one line",
+    () =>
+      changed((copy) => {
+        const signature = readFileSync(join(copy, "manifest.sig"), "utf8");
+        writeFileSync(join(copy, "manifest.sig"), `${signature}\n`);
+      }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: manifest.sig is more than 89 bytes, more than a signature`,
+      ),
+  ],
+  [
+    "a directory that is not a package",
+    () => ({ tansy: UPDATING, embed: join(HELLO, "assets") }),
+    (embed) =>
+      new PackageError(
+        `--embed ${embed}: ${join(embed, "pixel.png")} is not part of an update package; embed the directory tansy publish wrote`,
+      ),
+  ],
+])("%s is refused before any work", async (_, options, error) => {
+  const made = options();
+  await refusedBeforeWork(app(), made, error(made.embed ?? ""));
+});
+
+test("an embedded package for another protocol or host interface than the runner's is refused before anything is written", async () => {
+  for (const versions of [
+    { ...TANSY_RUNNER, protocol: TANSY_RUNNER.protocol + 1 },
+    { ...TANSY_RUNNER, hostInterface: TANSY_RUNNER.hostInterface + 1 },
+  ]) {
+    const paths = app();
+    const { run, calls, asked } = fakeRun(
+      undefined,
+      undefined,
+      versionsJson(versions),
+    );
+    await expect(
+      packageAt(paths, { tansy: UPDATING, embed: HELLO, run }),
+    ).rejects.toThrow(
+      new PackageError(
+        `--embed ${HELLO}: the package is for protocol ${TANSY_RUNNER.protocol} with host interface ${TANSY_RUNNER.hostInterface}, but the runner 0.0.0 at ${paths.runner} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}, so the app would not start; embed a package built with the tansy of this runner's release, or pass a matching runner with --runner <path>`,
+      ),
+    );
+    expect(asked).toHaveLength(1);
+    expect(calls).toEqual([]);
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  }
+});
+
+test("without updates, a runner for another protocol than the app's tansy is refused before anything is written", async () => {
+  const paths = app();
+  const versions = { ...TANSY_RUNNER, protocol: TANSY_RUNNER.protocol - 1 };
+  const { run, calls } = fakeRun(undefined, undefined, versionsJson(versions));
+  await expect(packageAt(paths, { run })).rejects.toThrow(
+    new PackageError(
+      `the runner 0.0.0 at ${paths.runner} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}, but tansy 0.0.0 in ${join(paths.root, "node_modules/tansy")} needs protocol ${TANSY_RUNNER.protocol} with host interface ${TANSY_RUNNER.hostInterface}; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>`,
+    ),
+  );
+  expect(calls).toEqual([]);
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  // An app that resolves no tansy is not checked, as under tansy dev.
+  const unchecked = await packageAt(paths, { run, tansyPackage: null });
+  expect(unchecked.type).toBe("packaged");
+});
+
+test.each<[string, Run, string]>([
+  [
+    "fails",
+    (_, args) => {
+      if (args[0] === "--version")
+        throw Object.assign(new Error("Command failed"), {
+          stderr: "dyld: Library not loaded\n",
+        });
+      return "";
+    },
+    "--version --json failed: dyld: Library not loaded",
+  ],
+  [
+    "prints no versions",
+    (_, args) => (args[0] === "--version" ? "tansy-runner 0.0.0\n" : ""),
+    "does not say which protocol it speaks (--version --json); pass a tansy-runner of this release",
+  ],
+  [
+    "prints versions without the host interface",
+    (_, args) =>
+      args[0] === "--version" ? '{"runner":"0.0.0","protocol":54}\n' : "",
+    "does not say which protocol it speaks (--version --json); pass a tansy-runner of this release",
+  ],
+])(
+  "a runner that %s when asked its versions is refused before anything is written",
+  async (_, run, message) => {
+    const paths = app();
+    await expect(packageAt(paths, { run })).rejects.toThrow(
+      new PackageError(`the runner ${paths.runner} ${message}`),
+    );
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
   },
 );

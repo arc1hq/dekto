@@ -140,6 +140,8 @@ async function packageCommand(
     settings,
     version,
     ...(flags.build === undefined ? {} : { build: flags.build }),
+    ...(flags.embed === undefined ? {} : { embed: resolve(cwd, flags.embed) }),
+    tansy: await findTansy(settings),
     out:
       flags.out === undefined
         ? resolve(settings.app, DEFAULT_PACKAGE_OUT)
@@ -156,8 +158,12 @@ async function packageCommand(
   const problems = result.type === "packaged" ? result.warnings : result.errors;
   for (const problem of problems) console.error(formatError(problem, style));
   if (result.type === "failed") return 1;
+  const embedded =
+    result.embedded === undefined
+      ? ""
+      : ` with update ${result.embedded} embedded`;
   console.log(
-    `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.`,
+    `Packaged ${printable(result.name)} ${result.version} (build ${result.build}) as ${shown(cwd, result.app)}${embedded}, signed ad hoc: it runs on this Mac, and a copy downloaded onto another Mac is blocked by Gatekeeper.`,
   );
   return 0;
 }

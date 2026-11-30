@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "app": "com.example.notes",
+  "window": {
+    "title": "Notes"
+  },
+  "updates": {
+    "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+    "source": "https://updates.example.com/notes"
+  }
+}

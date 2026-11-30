@@ -13,7 +13,10 @@ mod timings;
 // The update store needs a no-replace rename, which macOS and Linux have.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod updates;
-pub use args::{Arguments, Command, Dimension, UpdateSettings, UpdateSource, UsageError};
+pub use args::{
+    Arguments, Command, Dimension, HomeError, StoreLocation, UpdateSettings, UpdateSource,
+    UsageError,
+};
 #[cfg(feature = "test-support")]
 pub use dev::headless;
 pub use dev::{LINE_PROTOCOL, dev, version};
@@ -28,7 +31,7 @@ use sessions::{Bundle, Wiring, exit_process};
 pub use sessions::{Config, Host, Load, LoadError, Loader, host};
 use std::{io::Read, sync::Arc, time::Instant};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-pub use updates::{Running, Unapplied, Unusable, Update};
+pub use updates::{Running, Unapplied, UnavailableStore, Unusable, Update};
 
 /// Maximum UTF-8 bundle size (32 MiB), checked again while reading growing files.
 pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;

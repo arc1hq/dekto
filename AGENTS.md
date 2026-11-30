@@ -51,7 +51,7 @@ docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
-docs/packaging.md     packaged macOS apps: the .app layout and the launch.json the runner reads
+docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, and --embed for apps that update
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs
@@ -59,7 +59,7 @@ fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
 fixtures/updates/     an update package tansy build + publish wrote, signed with a test-only key; both suites check it
-fixtures/packaging/   the launch.json tansy package writes for a fixed config; both suites check it
+fixtures/packaging/   the launch.json files tansy package writes for fixed configs, without and with updates; both suites check them
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
 packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
 ```

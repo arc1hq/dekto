@@ -25,6 +25,35 @@ test("the fixed config writes the shared fixture byte for byte", () => {
   ).toEqual(SHARED);
 });
 
+/** The file with `updates` both suites read, as the shared fixture above. */
+const SHARED_UPDATES = readFileSync(
+  new URL("../../../fixtures/packaging/launch-updates.json", import.meta.url),
+);
+
+/** The test-only update key, as tansy keygen prints it. */
+const KEY = readFileSync(
+  new URL("../../../fixtures/updates/test-key.pub", import.meta.url),
+  "utf8",
+);
+
+test("the fixed config with updates writes the shared fixture byte for byte", () => {
+  expect(
+    launchSettingsBytes(
+      "com.example.notes",
+      { title: "Notes" },
+      { key: KEY, source: "https://updates.example.com/notes" },
+    ),
+  ).toEqual(SHARED_UPDATES);
+});
+
+test("updates hold the key, and the source only when it is set", () => {
+  expect(
+    launchSettingsBytes("com.example.notes", {}, { key: KEY }).toString(),
+  ).toBe(
+    `{\n  "format": 1,\n  "app": "com.example.notes",\n  "updates": {\n    "key": "${KEY}"\n  }\n}\n`,
+  );
+});
+
 test("only the members that are set are written, and no window without one", () => {
   expect(launchSettingsBytes("com.example.notes", {}).toString()).toBe(
     '{\n  "format": 1,\n  "app": "com.example.notes"\n}\n',

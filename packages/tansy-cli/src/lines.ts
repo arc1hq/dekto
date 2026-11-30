@@ -157,7 +157,11 @@ export function parseRunnerLine(line: string): RunnerLine | null {
   }
 }
 
-function runnerVersions(
+/**
+ * The versions a runner states as `hello` and `tansy-runner --version --json` state them
+ * (`runner`, `protocol`, `host_interface`), or `null` if one is missing or mistyped.
+ */
+export function runnerVersions(
   members: Partial<Record<string, unknown>>,
 ): RunnerVersions | null {
   const { runner, protocol, host_interface: hostInterface } = members;

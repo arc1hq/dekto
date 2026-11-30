@@ -21,7 +21,13 @@ import {
   resolve,
   sep,
 } from "node:path";
-import { ConfigError, type DevSettings } from "./config.js";
+import {
+  ConfigError,
+  type DevSettings,
+  isObject,
+  type UpdateSettings,
+} from "./config.js";
+import { readEmbedded } from "./embed.js";
 import {
   type CheckedIcon,
   checkIcon,
@@ -40,6 +46,7 @@ import {
   LAUNCH_SETTINGS_FILE,
   launchSettingsBytes,
 } from "./launch-settings.js";
+import { type RunnerVersions, runnerVersions } from "./lines.js";
 import { minimumMacos } from "./macho.js";
 import {
   APP_NAME_RULE,
@@ -49,14 +56,20 @@ import {
   VERSION_RULE,
 } from "./macos-bundle.js";
 import type { MappedError } from "./mapped-error.js";
+import type { TansyPackage } from "./tansy-package.js";
 import { bundleForProduction } from "./update-build.js";
 import {
   ASSETS_DIR,
   BUNDLE_PATH,
   errorCode,
+  type Manifest,
   UpdateError,
 } from "./update-manifest.js";
-import { checkContents, writeContents } from "./update-package.js";
+import {
+  checkContents,
+  type PackageFile,
+  writeContents,
+} from "./update-package.js";
 
 // `tansy package`: the app as `<out>/<Name>.app`, ad-hoc signed. The app is made and
 // signed in a staging directory beside its final place and only then moved there, so a
@@ -85,6 +98,13 @@ export interface PackageRequest {
   readonly version: unknown;
   /** `--build`, already checked by the version rule; else the version. */
   readonly build?: string;
+  /**
+   * `--embed`: the directory of a package `tansy publish` signed, absolute. Required with
+   * `"tansy".updates`, and refused without it.
+   */
+  readonly embed?: string;
+  /** The `tansy` the app resolves; `null` if none, which is then not checked. */
+  readonly tansy: TansyPackage | null;
   /** The directory `<Name>.app` goes in, absolute. */
   readonly out: string;
   /** Says what `out` is in messages: `--out <dir>` or the default. */
@@ -106,6 +126,8 @@ export type PackageResult =
       readonly name: string;
       readonly version: string;
       readonly build: string;
+      /** With `--embed`, the embedded package's sequence. */
+      readonly embedded?: number;
       readonly warnings: readonly MappedError[];
     }
   | { readonly type: "failed"; readonly errors: readonly MappedError[] };
@@ -120,20 +142,24 @@ interface Bundle {
 
 /**
  * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`,
- * `Resources/tansy/launch.json`, the production bundle with its assets in
- * `Resources/tansy/package/` and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed
- * ad hoc and verified. Everything that can be checked before work is: the app's id, name
- * and version, its launch.json, the platform, the icon file (inside the app, and its
- * bytes), that `out` resolves inside the app, and that an existing `<Name>.app` is one
- * `tansy package` wrote (it holds `Contents/Resources/tansy/launch.json`). Only then is
- * the runner found and read.
+ * `Resources/tansy/launch.json`, in `Resources/tansy/package/` the production bundle with
+ * its assets or, with `"tansy".updates`, the signed package `--embed` names byte for byte,
+ * and, with `"tansy".icon`, `Resources/AppIcon.icns`, signed ad hoc and verified.
+ * Everything that can be checked before work is: the app's id, name and version, that
+ * `"tansy".updates` and `--embed` come together, its launch.json, the platform, the icon
+ * file (inside the app, and its bytes), that `out` resolves inside the app, that an
+ * existing `<Name>.app` is one `tansy package` wrote (it holds
+ * `Contents/Resources/tansy/launch.json`), and the embedded package as the runner checks
+ * it. Only then is the runner found, read and asked its versions, which must be those of
+ * the embedded package or, without one, of the app's `tansy`.
  */
 export async function packageApp(
   request: PackageRequest,
 ): Promise<PackageResult> {
   const { settings, run, rename = renameSync } = request;
   const bundle = bundleSettings(request);
-  const launch = launchSettingsBytes(bundle.app, settings);
+  const embedding = embedSettings(request);
+  const launch = launchSettingsBytes(bundle.app, settings, embedding?.updates);
   if (request.platform !== "darwin")
     throw new PackageError(
       `tansy package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not ${request.platform}`,
@@ -147,19 +173,35 @@ export async function packageApp(
   );
   const target = join(out, `${bundle.name}.app`);
   const replaces = onDisk(`reading ${target}`, () => existingApp(target));
+  const embedded =
+    embedding === undefined
+      ? undefined
+      : {
+          directory: embedding.directory,
+          ...readEmbedded(
+            embedding.directory,
+            `--embed ${embedding.directory}`,
+            bundle.app,
+            embedding.updates,
+          ),
+        };
   const runnerPath = await request.runner();
   const runner = onDisk(`reading the runner ${runnerPath}`, () =>
     readFileSync(runnerPath),
   );
+  // Read before the runner runs: only an arm64 Mach-O is executed.
   const minimumSystemVersion = minimumMacos(runner, runnerPath);
+  const versions = askVersions(run, runnerPath);
+  if (embedded === undefined) checkTansy(versions, runnerPath, request.tansy);
+  else checkEmbedded(versions, runnerPath, embedded);
   const resources = join("Contents", "Resources", "tansy");
   const packageDirectory = join(target, resources, "package");
-  const bundled = await bundleForProduction(
+  const files = await packageContents(
     settings,
-    join(packageDirectory, BUNDLE_PATH),
+    packageDirectory,
+    embedded?.files,
   );
-  if (bundled.type === "failed") return bundled;
-  const found = checkContents(bundled.script, join(settings.app, ASSETS_DIR));
+  if (files.type === "failed") return files;
   const plist = infoPlist({
     identifier: bundle.app,
     name: bundle.name,
@@ -186,7 +228,7 @@ export async function packageApp(
       writeFileSync(executable, runner);
       chmodSync(executable, 0o755);
       writeFileSync(join(staged, resources, LAUNCH_SETTINGS_FILE), launch);
-      writeContents(join(staged, resources, "package"), bundled.script, found);
+      files.write(join(staged, resources, "package"));
       if (icon?.kind === "icns")
         writeFileSync(join(contents, "Resources", ICNS_FILE), icon.bytes);
     });
@@ -218,7 +260,146 @@ export async function packageApp(
     type: "packaged",
     ...bundle,
     app: target,
-    warnings: [...bundled.warnings, ...iconWarnings(icon)],
+    ...(embedded === undefined ? {} : { embedded: embedded.manifest.sequence }),
+    warnings: [...files.warnings, ...iconWarnings(icon)],
+  };
+}
+
+/** The package `--embed` names and the update settings it is checked with. */
+interface Embedding {
+  /** Absolute. */
+  readonly directory: string;
+  readonly updates: UpdateSettings;
+}
+
+/** `--embed` with `"tansy".updates`, each refused without the other. */
+function embedSettings({
+  settings,
+  embed,
+}: PackageRequest): Embedding | undefined {
+  const { updates } = settings;
+  if (updates === undefined && embed === undefined) return undefined;
+  if (updates === undefined)
+    throw new ConfigError(
+      '--embed needs package.json "tansy".updates: the public key the embedded package, and every update after it, is checked with',
+    );
+  if (embed === undefined)
+    throw new ConfigError(
+      'package.json "tansy".updates is set, so the app runs only an embedded package signed with its key: pass --embed <dir>, a package tansy publish wrote, such as --embed <source>/<sequence>',
+    );
+  return { directory: embed, updates };
+}
+
+/**
+ * The versions the runner at `path` says it has, by `--version --json`; refused when it
+ * cannot run or does not say them.
+ */
+function askVersions(run: Run, path: string): RunnerVersions {
+  let output: string;
+  try {
+    output = run(path, ["--version", "--json"]);
+  } catch (error) {
+    throw new PackageError(
+      `the runner ${path} --version --json failed: ${reason(error)}`,
+    );
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    value = null;
+  }
+  const versions = isObject(value) ? runnerVersions(value) : null;
+  if (versions === null)
+    throw new PackageError(
+      `the runner ${path} does not say which protocol it speaks (--version --json); pass a tansy-runner of this release`,
+    );
+  return versions;
+}
+
+/** How a runner is named in a message. */
+function speaks(versions: RunnerVersions, path: string): string {
+  return `the runner ${versions.runner} at ${path} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}`;
+}
+
+/** Refuses a runner that cannot run bundles of the app's `tansy`; `null` is not checked. */
+function checkTansy(
+  versions: RunnerVersions,
+  path: string,
+  tansy: TansyPackage | null,
+): void {
+  if (
+    tansy === null ||
+    (versions.protocol === tansy.protocol &&
+      versions.hostInterface === tansy.hostInterface)
+  )
+    return;
+  throw new PackageError(
+    `${speaks(versions, path)}, but tansy ${tansy.version} in ${tansy.directory} needs protocol ${tansy.protocol} with host interface ${tansy.hostInterface}; install tansy and tansy-cli of the same release, or pass a matching runner with --runner <path>`,
+  );
+}
+
+/** Refuses a runner that would refuse the embedded package at launch. */
+function checkEmbedded(
+  versions: RunnerVersions,
+  path: string,
+  {
+    directory,
+    manifest,
+  }: { readonly directory: string; readonly manifest: Manifest },
+): void {
+  if (
+    versions.protocol === manifest.protocol &&
+    versions.hostInterface === manifest.hostInterface
+  )
+    return;
+  throw new PackageError(
+    `--embed ${directory}: the package is for protocol ${manifest.protocol} with host interface ${manifest.hostInterface}, but ${speaks(versions, path)}, so the app would not start; embed a package built with the tansy of this runner's release, or pass a matching runner with --runner <path>`,
+  );
+}
+
+/** What goes in `Resources/tansy/package/`, checked and in memory, or why there is none. */
+type Contents =
+  | {
+      readonly type: "ready";
+      /** Writes it into the existing directory. */
+      readonly write: (directory: string) => void;
+      readonly warnings: readonly MappedError[];
+    }
+  | { readonly type: "failed"; readonly errors: readonly MappedError[] };
+
+/**
+ * The embedded package's files, or else the app's production bundle with its assets
+ * within an update's caps. `packageDirectory` is where they go, for the source map's
+ * paths.
+ */
+async function packageContents(
+  settings: DevSettings,
+  packageDirectory: string,
+  embedded: readonly PackageFile[] | undefined,
+): Promise<Contents> {
+  if (embedded !== undefined)
+    return {
+      type: "ready",
+      write: (directory) => {
+        for (const { path, bytes } of embedded) {
+          const target = join(directory, path);
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, bytes);
+        }
+      },
+      warnings: [],
+    };
+  const bundled = await bundleForProduction(
+    settings,
+    join(packageDirectory, BUNDLE_PATH),
+  );
+  if (bundled.type === "failed") return bundled;
+  const found = checkContents(bundled.script, join(settings.app, ASSETS_DIR));
+  return {
+    type: "ready",
+    write: (directory) => void writeContents(directory, bundled.script, found),
+    warnings: bundled.warnings,
   };
 }
 

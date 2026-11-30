@@ -1,3 +1,4 @@
+import type { KeyObject } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -15,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { MAX_SIGNATURE_BYTES, signatureVerifies } from "./update-keys.js";
 import {
   MAX_ASSET_BYTES,
   MAX_BUNDLE_BYTES,
@@ -249,22 +251,128 @@ function open(directory: string): CheckedPackage {
     "more than an update may hold",
   );
   const manifest = parseManifest(manifestBytes);
+  checkListed(directory, manifest, "build the package again");
+  return { directory, manifestBytes, manifest };
+}
+
+/** Refuses a package whose `assets/` holds other files than `manifest` lists. */
+function checkListed(directory: string, manifest: Manifest, fix: string): void {
   const listed = new Set(manifest.files.map(({ path }) => path));
   const found = findAssets(join(directory, ASSETS_DIR));
   for (const { path } of found)
     if (!listed.delete(path))
       throw new UpdateError(
-        `${path} is in the package but not in its manifest; build the package again`,
+        `${path} is in the package but not in its manifest; ${fix}`,
       );
   for (const path of listed)
     throw new UpdateError(
-      `${path} is in the manifest but not in the package; build the package again`,
+      `${path} is in the manifest but not in the package; ${fix}`,
     );
-  return { directory, manifestBytes, manifest };
 }
 
-/** The bytes of one listed file, refused unless they are exactly what `entry` states. */
-export function readListed(directory: string, entry: Entry): Buffer {
+/** One file of a package and the bytes that were checked. */
+export interface PackageFile {
+  /** Its package path. */
+  readonly path: string;
+  readonly bytes: Buffer;
+}
+
+/** A signed package whose every byte has been checked, read into memory. */
+export interface SignedPackage {
+  readonly manifest: Manifest;
+  /**
+   * Every file of the package with the bytes that were checked: `manifest.json`,
+   * `manifest.sig`, then the bundle and each asset in manifest order.
+   */
+  readonly files: readonly PackageFile[];
+}
+
+/**
+ * Reads the package `tansy publish` wrote at `directory` and checks it as the runner does
+ * before it runs one (docs/ota.md "Verification order"): only `manifest.json`,
+ * `manifest.sig`, `bundle.js` and `assets/`; a signature in its one form that verifies the
+ * exact manifest bytes under `key`, before the manifest is parsed; the manifest by every
+ * rule, in the form `tansy build` writes; exactly the files it lists; and each file's size
+ * and sha256. The manifest's app and versions are the caller's to check.
+ */
+export function openSignedPackage(
+  directory: string,
+  key: KeyObject,
+): SignedPackage {
+  return onDisk(`reading the package ${directory}`, () =>
+    openSigned(directory, key),
+  );
+}
+
+function openSigned(directory: string, key: KeyObject): SignedPackage {
+  const stats = statOrNull(directory);
+  if (stats === null || !stats.isDirectory())
+    throw new UpdateError(`${directory} is not a directory`);
+  const names = readdirSync(directory);
+  for (const name of names)
+    if (
+      name !== MANIFEST_FILE &&
+      name !== SIGNATURE_FILE &&
+      name !== BUNDLE_PATH &&
+      name !== ASSETS_DIR
+    )
+      throw new UpdateError(
+        `${join(directory, name)} is not part of an update package; embed the directory tansy publish wrote`,
+      );
+  if (!names.includes(SIGNATURE_FILE))
+    throw new UpdateError(
+      `${directory} has no ${SIGNATURE_FILE}, so it is not signed; embed the directory tansy publish wrote, not the one tansy build wrote`,
+    );
+  const manifestBytes = readRegularFile(
+    join(directory, MANIFEST_FILE),
+    MANIFEST_FILE,
+    MAX_MANIFEST_BYTES,
+    "more than an update may hold",
+  );
+  const signatureBytes = readRegularFile(
+    join(directory, SIGNATURE_FILE),
+    SIGNATURE_FILE,
+    MAX_SIGNATURE_BYTES,
+    "more than a signature",
+  );
+  switch (signatureVerifies(manifestBytes, signatureBytes, key)) {
+    case "malformed":
+      throw new UpdateError(
+        `${SIGNATURE_FILE} is not one base64 signature line, as tansy publish writes it`,
+      );
+    case "does not verify":
+      throw new UpdateError(
+        `${SIGNATURE_FILE} does not verify with package.json "tansy".updates.key; embed a package tansy publish signed with that key's private key`,
+      );
+    case "verifies":
+      break;
+  }
+  const manifest = parseManifest(manifestBytes);
+  const fix = "embed the directory tansy publish wrote";
+  checkListed(directory, manifest, fix);
+  const files = [manifest.bundle, ...manifest.files].map((entry) => ({
+    path: entry.path,
+    bytes: readListed(directory, entry, fix),
+  }));
+  return {
+    manifest,
+    files: [
+      { path: MANIFEST_FILE, bytes: manifestBytes },
+      { path: SIGNATURE_FILE, bytes: signatureBytes },
+      ...files,
+    ],
+  };
+}
+
+/**
+ * The bytes of one listed file, refused unless they are exactly what `entry` states; `fix`
+ * says what to do then.
+ */
+export function readListed(
+  directory: string,
+  entry: Entry,
+  fix = "build the package again",
+): Buffer {
   const bytes = readRegularFile(
     join(directory, entry.path),
     entry.path,
@@ -274,11 +382,11 @@ export function readListed(directory: string, entry: Entry): Buffer {
   const found = entryFor(entry.path, bytes);
   if (found.bytes !== entry.bytes)
     throw new UpdateError(
-      `${entry.path} is ${found.bytes} bytes, but the manifest says ${entry.bytes}; build the package again`,
+      `${entry.path} is ${found.bytes} bytes, but the manifest says ${entry.bytes}; ${fix}`,
     );
   if (found.sha256 !== entry.sha256)
     throw new UpdateError(
-      `${entry.path} does not have the sha256 the manifest states; build the package again`,
+      `${entry.path} does not have the sha256 the manifest states; ${fix}`,
     );
   return bytes;
 }

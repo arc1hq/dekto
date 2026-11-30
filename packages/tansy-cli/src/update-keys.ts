@@ -8,6 +8,7 @@ import {
 } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { errorCode, UpdateError } from "./update-manifest.js";
+import { isUpdateKey } from "./update-settings.js";
 
 // Ed25519 keys and signatures with Node's own crypto. The private key lives only in its
 // file and in this process; nothing here prints it.
@@ -79,4 +80,50 @@ export function signatureText(manifest: Uint8Array, key: KeyObject): string {
       "the new signature does not verify; nothing was written",
     );
   return `${signature.toString("base64")}\n`;
+}
+
+/** The most bytes `manifest.sig` holds: 88 base64 characters and one `\n`. */
+export const MAX_SIGNATURE_BYTES = 89;
+
+/**
+ * The public key `text` names, in the form {@link publicKeyText} writes and the runner
+ * takes; refused unless it is exactly that form.
+ */
+export function publicKeyFromText(text: string): KeyObject {
+  if (!isUpdateKey(text))
+    throw new UpdateError(
+      "the update key is not the base64 of 32 bytes that tansy keygen prints",
+    );
+  const x = Buffer.from(text, "base64").toString("base64url");
+  try {
+    return createPublicKey({
+      key: { kty: "OKP", crv: "Ed25519", x },
+      format: "jwk",
+    });
+  } catch {
+    throw new UpdateError("the update key is not an Ed25519 public key");
+  }
+}
+
+/**
+ * Whether `signature`, the bytes of a `manifest.sig`, is in the one form the runner reads
+ * (the 64-byte signature as padded standard base64, 88 characters, and at most one `\n`)
+ * and verifies `manifest`'s exact bytes under `key`. Node decodes base64 leniently, so the
+ * text must also be what the decoded bytes encode to.
+ */
+export function signatureVerifies(
+  manifest: Uint8Array,
+  signature: Uint8Array,
+  key: KeyObject,
+): "verifies" | "malformed" | "does not verify" {
+  const text = Buffer.from(signature).toString("latin1");
+  const line = text.endsWith("\n") ? text.slice(0, -1) : text;
+  const bytes = Buffer.from(line, "base64");
+  if (
+    !/^[A-Za-z0-9+/]{86}==$/.test(line) ||
+    bytes.byteLength !== 64 ||
+    bytes.toString("base64") !== line
+  )
+    return "malformed";
+  return verify(null, manifest, key, bytes) ? "verifies" : "does not verify";
 }

@@ -4,6 +4,12 @@ use crate::{Command, UsageError};
 
 const LAUNCH: &str = r#"{"format":1,"app":"com.example.notes","window":{"title":"Notes","width":640.5,"height":480,"titlebar":"transparent:40"}}"#;
 
+/// The test-only update key, as `tansy keygen` prints it.
+const TEST_KEY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/updates/test-key.pub"
+));
+
 /// `<directory>/Notes.app/Contents/MacOS/Notes`, the executable of a bundle whose
 /// `Resources/tansy` has `launch` as `launch.json` if given; the executable is not written.
 pub(crate) fn app(directory: &Path, launch: Option<&str>) -> PathBuf {
@@ -96,10 +102,41 @@ fn a_missing_unknown_or_duplicate_key_is_refused_by_name() {
             "Missing { field: Format }",
         ),
         (r#"{"format":1}"#, "Missing { field: App }"),
-        // `updates` is not part of format 1 yet.
+        (
+            r#"{"format":1,"app":"com.example.notes","icon":"x"}"#,
+            "UnknownKey { object: Root }",
+        ),
         (
             r#"{"format":1,"app":"com.example.notes","updates":{}}"#,
-            "UnknownKey { object: Root }",
+            "Missing { field: UpdatesKey }",
+        ),
+        (
+            r#"{"format":1,"app":"com.example.notes","updates":{"source":"/srv/updates"}}"#,
+            "Missing { field: UpdatesKey }",
+        ),
+        (
+            format!(
+                r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}","store":"/tmp"}}}}"#
+            ).as_str(),
+            "UnknownKey { object: Updates }",
+        ),
+        (
+            format!(
+                r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}"}},"updates":{{"key":"{TEST_KEY}"}}}}"#
+            ).as_str(),
+            "DuplicateKey { object: Root }",
+        ),
+        (
+            format!(
+                r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}","key":"{TEST_KEY}"}}}}"#
+            ).as_str(),
+            "DuplicateKey { object: Updates }",
+        ),
+        (
+            format!(
+                r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}","source":"/a","source":"/a"}}}}"#
+            ).as_str(),
+            "DuplicateKey { object: Updates }",
         ),
         (
             r#"{"format":1,"app":"com.example.notes","window":{"size":1}}"#,
@@ -193,6 +230,32 @@ fn a_value_of_the_wrong_type_is_refused_by_name() {
             r#"{"format":1,"app":"a.b","window":{"titlebar":52}}"#,
             wrong("Titlebar", "String"),
         ),
+        (
+            r#"{"format":1,"app":"a.b","updates":[]}"#,
+            wrong("Updates", "Object"),
+        ),
+        (
+            r#"{"format":1,"app":"a.b","updates":null}"#,
+            wrong("Updates", "Object"),
+        ),
+        (
+            r#"{"format":1,"app":"a.b","updates":{"key":1}}"#,
+            wrong("UpdatesKey", "String"),
+        ),
+        (
+            r#"{"format":1,"app":"a.b","updates":{"key":null}}"#,
+            wrong("UpdatesKey", "String"),
+        ),
+        (
+            format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{TEST_KEY}","source":1}}}}"#)
+                .as_str(),
+            wrong("UpdatesSource", "String"),
+        ),
+        (
+            format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{TEST_KEY}","source":null}}}}"#)
+                .as_str(),
+            wrong("UpdatesSource", "String"),
+        ),
     ] {
         assert_eq!(refused(text), error, "{text}");
     }
@@ -202,8 +265,28 @@ fn a_value_of_the_wrong_type_is_refused_by_name() {
 fn the_messages_name_the_field_and_never_echo_the_file() {
     for (text, message) in [
         (
+            r#"{"format":1,"app":"com.example.notes","secret":1}"#,
+            "launch.json: the object has an unknown key; format 1 defines format, app, window and updates",
+        ),
+        (
             r#"{"format":1,"app":"com.example.notes","updates":{"key":"secret"}}"#,
-            "launch.json: the object has an unknown key; format 1 defines format, app and window",
+            "launch.json: updates.key: the update key is not the base64 of 32 bytes",
+        ),
+        (
+            format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{TEST_KEY}","secret":1}}}}"#).as_str(),
+            "launch.json: updates has an unknown key; format 1 defines key and source",
+        ),
+        (
+            format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{TEST_KEY}","source":"secret"}}}}"#).as_str(),
+            "launch.json: updates.source must be an absolute directory or an https:// URL",
+        ),
+        (
+            format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{TEST_KEY}","source":"https://secret@h"}}}}"#).as_str(),
+            "launch.json: updates.source: an update source URL must not name a user",
+        ),
+        (
+            r#"{"format":1,"app":"a.b","updates":{}}"#,
+            "launch.json: updates.key is missing",
         ),
         (
             r#"{"format":1,"app":"com.example.notes","window":{"secret":1}}"#,
@@ -396,7 +479,7 @@ fn an_executable_inside_a_bundle_with_launch_settings_and_no_arguments_is_packag
     let packaged = Packaged::find(&[], Some(&executable)).unwrap();
     let resources = directory.0.join("Notes.app/Contents/Resources/tansy");
     assert_eq!(packaged.resources, resources);
-    let arguments = packaged.arguments().unwrap();
+    let arguments = packaged.arguments(None).unwrap();
     assert_eq!(arguments.bundle, resources.join("package/bundle.js"));
     assert_eq!(arguments.window.title, "Notes");
     assert_eq!(arguments.window.width.to_bits(), 640.5_f32.to_bits());
@@ -428,7 +511,7 @@ fn a_decode_failure_comes_from_the_packaged_app_s_arguments() {
     );
     let packaged = Packaged::find(&[], Some(&executable)).unwrap();
     assert!(matches!(
-        packaged.arguments(),
+        packaged.arguments(None),
         Err(LaunchError::Window {
             field: LaunchField::Width,
             error: UsageError::Dimension(Dimension::Width)
@@ -477,16 +560,218 @@ fn outside_a_bundle_or_without_launch_settings_nothing_is_packaged() {
         .join("Notes.app/Contents/Resources/tansy/launch.json");
     std::fs::create_dir(&settings).unwrap();
     let packaged = Packaged::find(&[], Some(&executable)).expect("a directory is found");
-    assert!(matches!(packaged.arguments(), Err(LaunchError::NotAFile)));
+    assert!(matches!(
+        packaged.arguments(None),
+        Err(LaunchError::NotAFile)
+    ));
     std::fs::remove_dir(&settings).unwrap();
     let real = directory.0.join("real.json");
     std::fs::write(&real, LAUNCH).unwrap();
     std::os::unix::fs::symlink(&real, &settings).unwrap();
     let packaged = Packaged::find(&[], Some(&executable)).expect("a symlink is found");
-    assert!(matches!(packaged.arguments(), Err(LaunchError::NotAFile)));
+    assert!(matches!(
+        packaged.arguments(None),
+        Err(LaunchError::NotAFile)
+    ));
     // With nothing packaged, no arguments is the usage error it always was.
     assert_eq!(
         Command::parse(std::iter::empty()).err(),
         Some(UsageError::Syntax)
     );
+}
+
+/// `launch.json` for `com.example.notes` with `updates` holding `members` after the key.
+fn with_updates(members: &str) -> String {
+    format!(r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}"{members}}}}}"#)
+}
+
+#[test]
+fn updates_take_the_key_and_source_by_the_rules_of_their_flags() {
+    let key = tansy_updates::testing::test_key().unwrap();
+    let settings = decode(&with_updates("")).unwrap();
+    let updates = settings.updates.expect("updates");
+    assert_eq!(updates.key, key);
+    assert_eq!(updates.source, None);
+    let source = |members: &str| {
+        decode(&with_updates(members))
+            .unwrap()
+            .updates
+            .unwrap()
+            .source
+    };
+    assert_eq!(
+        source(r#","source":"/srv/notes updates""#),
+        Some(UpdateSource::Directory("/srv/notes updates".into()))
+    );
+    let Some(UpdateSource::Https(https)) =
+        source(r#","source":"https://updates.example.com/notes""#)
+    else {
+        panic!("an https:// source")
+    };
+    assert_eq!(https.base(), "https://updates.example.com/notes/");
+    assert_eq!(https.config(), &tansy_updates::HttpsConfig::default());
+    // Without `updates` there are none.
+    assert!(decode(LAUNCH).unwrap().updates.is_none());
+}
+
+#[test]
+fn an_update_key_or_source_that_its_flag_refuses_is_refused_by_name() {
+    // The identity point, of small order.
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let weak = tansy_updates::testing::base64(&identity);
+    for (members, error) in [
+        (r#","source":"""#.to_owned(), "EmptySource"),
+        (r#","source":"updates""#.to_owned(), "RelativeSource"),
+        (r#","source":"./updates""#.to_owned(), "RelativeSource"),
+        // Not a URL, so a directory, and a relative one.
+        (r#","source":"./https://x""#.to_owned(), "RelativeSource"),
+        (
+            r#","source":"http://example.com""#.to_owned(),
+            "SourceScheme",
+        ),
+        (r#","source":"file:///srv""#.to_owned(), "SourceScheme"),
+        (
+            r#","source":"https://user@example.com""#.to_owned(),
+            "SourceUrl(Userinfo)",
+        ),
+        (
+            r#","source":"https://example.com/?a""#.to_owned(),
+            "SourceUrl(Query)",
+        ),
+        (
+            r#","source":"https://example.com:0""#.to_owned(),
+            "SourceUrl(Port)",
+        ),
+    ] {
+        assert_eq!(refused(&with_updates(&members)), error, "{members}");
+    }
+    for (key, error) in [
+        ("", "Key(Encoding)"),
+        // Not canonical: 43 characters, and unpadded.
+        (TEST_KEY.trim_end_matches('='), "Key(Encoding)"),
+        (weak.as_str(), "Key(Weak)"),
+    ] {
+        let text = format!(r#"{{"format":1,"app":"a.b","updates":{{"key":"{key}"}}}}"#);
+        assert_eq!(refused(&text), error, "{key}");
+    }
+    assert_eq!(
+        decode(&with_updates(r#","source":"http://example.com""#))
+            .unwrap_err()
+            .to_string(),
+        "launch.json: updates.source takes an absolute directory or an https:// URL; no other URL scheme is supported"
+    );
+    assert_eq!(
+        decode(&with_updates(r#","source":"""#))
+            .unwrap_err()
+            .to_string(),
+        "launch.json: updates.source is empty; it needs an absolute directory or an https:// URL"
+    );
+}
+
+/// What `tansy package` writes with `"tansy".updates`; the CLI's suite asserts it writes
+/// these exact bytes (`packages/tansy-cli/src/launch-settings.test.ts`).
+const CLI_LAUNCH_UPDATES: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/packaging/launch-updates.json"
+));
+
+#[test]
+fn the_launch_settings_tansy_package_writes_with_updates_decode_to_its_config() {
+    let settings = LaunchSettings::decode(CLI_LAUNCH_UPDATES).unwrap();
+    assert_eq!(settings.app.as_str(), "com.example.notes");
+    assert_eq!(settings.window.title, "Notes");
+    let updates = settings.updates.unwrap();
+    assert_eq!(updates.key, tansy_updates::testing::test_key().unwrap());
+    let Some(UpdateSource::Https(https)) = updates.source else {
+        panic!("an https:// source")
+    };
+    assert_eq!(https.base(), "https://updates.example.com/notes/");
+}
+
+#[test]
+fn the_store_is_under_home_only_when_home_is_absolute_utf8() {
+    let app = tansy_updates::AppId::new("com.example.notes").unwrap();
+    let location = |home: Option<&OsStr>| match store_location(home, &app) {
+        StoreLocation::Directory(directory) => Ok(directory),
+        StoreLocation::Unavailable(error) => Err(error),
+    };
+    assert_eq!(
+        location(Some(OsStr::new("/Users/someone"))),
+        Ok(PathBuf::from(
+            "/Users/someone/Library/Application Support/com.example.notes/updates"
+        ))
+    );
+    assert_eq!(
+        location(Some(OsStr::new("/"))),
+        Ok(PathBuf::from(
+            "/Library/Application Support/com.example.notes/updates"
+        ))
+    );
+    assert_eq!(location(None), Err(HomeError::Unset));
+    assert_eq!(location(Some(OsStr::new(""))), Err(HomeError::Empty));
+    assert_eq!(
+        location(Some(OsStr::new("Users/someone"))),
+        Err(HomeError::Relative)
+    );
+    assert_eq!(location(Some(OsStr::new("~"))), Err(HomeError::Relative));
+    {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            location(Some(OsStr::from_bytes(b"/Users/\xff"))),
+            Err(HomeError::NotUtf8)
+        );
+    }
+    assert_eq!(HomeError::Unset.to_string(), "HOME is not set");
+    assert_eq!(
+        HomeError::Relative.to_string(),
+        "HOME is not an absolute path"
+    );
+}
+
+#[test]
+fn with_updates_the_package_is_the_embedded_package_and_the_store_is_under_home() {
+    let directory = ImageTestDirectory::new().unwrap();
+    let launch = format!(
+        r#"{{"format":1,"app":"com.example.notes","window":{{"title":"Notes"}},"updates":{{"key":"{TEST_KEY}","source":"/srv/updates"}}}}"#
+    );
+    let executable = app(&directory.0, Some(&launch));
+    let packaged = Packaged::find(&[], Some(&executable)).unwrap();
+    let resources = directory.0.join("Notes.app/Contents/Resources/tansy");
+    let arguments = packaged
+        .arguments(Some(OsStr::new("/Users/someone")))
+        .unwrap();
+    // The package directory, as `--update-*` takes it, not its bundle.js.
+    assert_eq!(arguments.bundle, resources.join("package"));
+    assert_eq!(arguments.window.title, "Notes");
+    let updates = arguments.updates.expect("update settings");
+    assert_eq!(updates.app.as_str(), "com.example.notes");
+    assert_eq!(updates.key, tansy_updates::testing::test_key().unwrap());
+    assert_eq!(
+        updates.source,
+        Some(UpdateSource::Directory("/srv/updates".into()))
+    );
+    assert!(
+        matches!(
+            &updates.store,
+            StoreLocation::Directory(store)
+                if store == Path::new("/Users/someone/Library/Application Support/com.example.notes/updates")
+        ),
+        "{:?}",
+        updates.store
+    );
+    // A HOME that names no store still launches: the launch reports it.
+    let arguments = packaged.arguments(None).unwrap();
+    assert!(matches!(
+        arguments.updates.expect("update settings").store,
+        StoreLocation::Unavailable(HomeError::Unset)
+    ));
+    // Without `updates`, HOME is not read.
+    let plain = app(&directory.0, Some(LAUNCH));
+    let arguments = Packaged::find(&[], Some(&plain))
+        .unwrap()
+        .arguments(Some(OsStr::new("/Users/someone")))
+        .unwrap();
+    assert_eq!(arguments.bundle, resources.join("package/bundle.js"));
+    assert!(arguments.updates.is_none());
 }

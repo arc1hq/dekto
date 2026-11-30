@@ -91,11 +91,16 @@ Options
   --runner <path>       runner binary (also TANSY_RUNNER)
   --build <n>           the build number, CFBundleVersion (default: the
                         version): one to three dot-separated numbers
+  --embed <dir>         a package tansy publish signed, to embed instead
+                        of a new bundle; needed with "tansy".updates
   --help                print this text
 
 The app's name comes from "tansy".name in the app's package.json, else
 "tansy".title; its id from "tansy".app, its version from "version" and
 its icon, if any, from "tansy".icon (a .png or .icns file in the app).
+With "tansy".updates (its key and an optional source) the app updates
+over the air, and --embed names the package it starts with; packaging
+never needs the private key.
 An existing <Name>.app is replaced only if tansy package wrote it.`;
 
 /** The flags of `tansy dev`, as typed. */
@@ -121,6 +126,8 @@ export interface PackageFlags {
   readonly runner?: string;
   /** `CFBundleVersion`, by the version rule. */
   readonly build?: string;
+  /** The directory of a signed update package to embed. */
+  readonly embed?: string;
 }
 
 /** One parsed command line. */
@@ -169,6 +176,7 @@ const COMMANDS = {
       out: { type: "string" },
       runner: { type: "string" },
       build: { type: "string" },
+      embed: { type: "string" },
     },
   },
   publish: {
@@ -228,15 +236,17 @@ export function parseCommand(argv: readonly string[]): Command {
       return { type: "keygen", out: required(flags, "out") };
     case "package": {
       noPositionals(positionals);
-      const { out, runner, build } = flags;
+      const { out, runner, build, embed } = flags;
       if (build !== undefined && !isBundleVersion(build))
         throw new UsageError(`--build must be ${VERSION_RULE}`);
+      if (embed === "") throw new UsageError("--embed must not be empty");
       return {
         type: "package",
         flags: {
           ...(out === undefined ? {} : { out }),
           ...(runner === undefined ? {} : { runner }),
           ...(build === undefined ? {} : { build }),
+          ...(embed === undefined ? {} : { embed }),
         },
       };
     }

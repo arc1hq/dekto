@@ -30,7 +30,7 @@
 //! launched trial. At most one apply and one fallback happen per process.
 use crate::{
     Error, Loader, Observation, Observer, Outcome, Report, SessionNumber,
-    args::{UpdateSettings, UpdateSource},
+    args::{HomeError, StoreLocation, UpdateSettings, UpdateSource},
     notice::HeldNotice,
     sessions::{Bundle, Replaceable},
 };
@@ -60,6 +60,17 @@ const FALLBACK: SessionNumber = SessionNumber::new(NonZeroU64::MIN.saturating_ad
 // A package that verifies is never one `read_bundle` refuses for its size.
 const _: () = assert!(tansy_updates::MAX_BUNDLE_BYTES == crate::MAX_BUNDLE_BYTES);
 
+/// Why a launch has no update store.
+#[derive(Debug, thiserror::Error)]
+pub enum UnavailableStore {
+    /// Opening it failed.
+    #[error(transparent)]
+    Open(StoreError),
+    /// It is a packaged app's, under `HOME`, and `HOME` names no place for it.
+    #[error(transparent)]
+    Home(HomeError),
+}
+
 /// The time since the launch began, read by the runner: the library reads no clock.
 pub(crate) type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
 
@@ -73,9 +84,10 @@ pub(crate) fn monotonic() -> Clock {
 /// [`Observation::Update`], never under `--dev`.
 #[derive(Debug)]
 pub enum Update {
-    /// The store could not be opened: another instance holds its lock, or a filesystem
-    /// failure. The embedded package runs, and nothing is recorded this launch.
-    StoreUnavailable(StoreError),
+    /// The store could not be opened: another instance holds its lock, a filesystem
+    /// failure, or a packaged app's `HOME` names no place for it. The embedded package
+    /// runs, and nothing is recorded this launch.
+    StoreUnavailable(UnavailableStore),
     /// Something choosing the launch did or found.
     Launch(LaunchEvent),
     /// What this launch runs.
@@ -551,13 +563,7 @@ pub(crate) fn launch(
         .and_then(|directory| directory.read_manifest(&trust))
         .map_err(Error::Embedded)?
         .sequence();
-    let mut store = match Store::open(&settings.store) {
-        Ok(store) => Some(store),
-        Err(error) => {
-            report(Update::StoreUnavailable(error));
-            None
-        }
-    };
+    let mut store = open_store(&settings.store, &*observer);
     let chosen = match &mut store {
         Some(store) => {
             let choice = store.choose_launch(embedded, &trust);
@@ -638,6 +644,22 @@ pub(crate) fn launch(
             }
         }
     })
+}
+
+/// The store at `location`, or `None` once why there is none is reported to `observer`:
+/// the launch then runs the embedded package and records nothing.
+fn open_store(location: &StoreLocation, observer: &dyn Observer) -> Option<Store> {
+    let opened = match location {
+        StoreLocation::Directory(root) => Store::open(root).map_err(UnavailableStore::Open),
+        StoreLocation::Unavailable(error) => Err(UnavailableStore::Home(*error)),
+    };
+    match opened {
+        Ok(store) => Some(store),
+        Err(error) => {
+            observer.observe(Observation::Update(Update::StoreUnavailable(error)));
+            None
+        }
+    }
 }
 
 /// What the check of the update source needs besides the store.
