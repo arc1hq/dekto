@@ -69,12 +69,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)",
     ],
     ["app", 7, appId],
     ["app", "", appId],

@@ -4,6 +4,14 @@ import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
 import { ICON_RULE, iconKind } from "./icon.js";
 import { APP_NAME_RULE, appNameProblem } from "./macos-bundle.js";
+import { MAX_MODULES } from "./module-limits.js";
+import {
+  isMinimumVersion,
+  isModuleName,
+  MAX_MODULE_VERSION,
+  MODULE_NAME_RULE,
+  type NativeConfig,
+} from "./native-modules.js";
 import {
   isUpdateKey,
   UPDATE_KEY_RULE,
@@ -52,6 +60,11 @@ export interface AppConfig {
    * and `--sign` overrides it.
    */
   readonly signing?: SigningSettings;
+  /**
+   * The app's own runner and the native modules its bundle needs (key `native`). `tansy
+   * build` states the modules in every update it writes.
+   */
+  readonly native?: NativeConfig;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -74,6 +87,8 @@ export interface DevSettings {
   readonly updates?: UpdateSettings;
   /** See {@link AppConfig.signing}. */
   readonly signing?: SigningSettings;
+  /** See {@link AppConfig.native}. */
+  readonly native?: NativeConfig;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -140,6 +155,9 @@ export function parseConfig(value: unknown): AppConfig {
       case "signing":
         config = { ...config, signing: signing(member, name) };
         break;
+      case "native":
+        config = { ...config, native: native(member, name) };
+        break;
       case "title":
         config = { ...config, title: text(member, name) };
         break;
@@ -152,7 +170,7 @@ export function parseConfig(value: unknown): AppConfig {
         break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, updates, signing, title, width, height, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, titlebar)`,
         );
     }
   }
@@ -284,6 +302,52 @@ function signing(value: unknown, name: string): SigningSettings {
       `${name}.identity is "-", which signs ad hoc, as an app without "tansy".signing is signed; leave "tansy".signing out`,
     );
   return { identity };
+}
+
+function native(value: unknown, name: string): NativeConfig {
+  if (!isObject(value))
+    throw new ConfigError(
+      `${name} must be an object: { "crate": <directory of the app's runner crate>, "modules": { <module name>: <minimum version> } }`,
+    );
+  const unknown = Object.keys(value).find(
+    (key) => key !== "crate" && key !== "modules",
+  );
+  if (unknown !== undefined)
+    throw new ConfigError(
+      `${name}.${unknown} is not a known key (crate, modules)`,
+    );
+  const { crate, modules } = value;
+  if (
+    typeof crate !== "string" ||
+    crate === "" ||
+    crate.includes("\0") ||
+    isAbsolute(crate)
+  )
+    throw new ConfigError(
+      `${name}.crate must be the directory of the app's runner crate, relative to the app`,
+    );
+  if (!isObject(modules))
+    throw new ConfigError(
+      `${name}.modules must be an object of each module the bundle needs and its minimum version`,
+    );
+  const entries = Object.entries(modules);
+  if (entries.length > MAX_MODULES)
+    throw new ConfigError(
+      `${name}.modules names ${entries.length} modules, more than a runner registers (${MAX_MODULES})`,
+    );
+  const needs = new Map<string, number>();
+  for (const [module, version] of entries) {
+    if (!isModuleName(module))
+      throw new ConfigError(
+        `${name}.modules names ${JSON.stringify(module)}, which is not a module name: ${MODULE_NAME_RULE}`,
+      );
+    if (!isMinimumVersion(version))
+      throw new ConfigError(
+        `${name}.modules.${module} must be a whole number from 1 to ${MAX_MODULE_VERSION}: the oldest version of the module the bundle works with`,
+      );
+    needs.set(module, version);
+  }
+  return { crate, modules: needs };
 }
 
 function nonEmpty(value: string, name: string): string {

@@ -120,6 +120,9 @@ export async function buildUpdate(
     runner: tansy,
     bundle: script,
     assets: join(settings.app, ASSETS_DIR),
+    ...(settings.native === undefined
+      ? {}
+      : { modules: settings.native.modules }),
   });
   const mapFile = mapPath(out);
   try {

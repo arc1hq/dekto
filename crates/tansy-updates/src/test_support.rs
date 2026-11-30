@@ -1,6 +1,7 @@
 //! Builds signed packages in temp directories with a fixed test key, so every fixture is
 //! reproducible. The seed is public and test-only; no real key exists in the repository.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,6 +34,18 @@ pub(crate) fn trust() -> Trust {
         key: test_key().unwrap(),
         protocol: PROTOCOL,
         host_interface: HOST_INTERFACE,
+        modules: BTreeMap::new(),
+    }
+}
+
+/// [`trust`] for a runner whose native modules are `modules`, each name with its version.
+pub(crate) fn trust_with(modules: &[(&str, u32)]) -> Trust {
+    Trust {
+        modules: modules
+            .iter()
+            .map(|(name, version)| ((*name).to_owned(), *version))
+            .collect(),
+        ..trust()
     }
 }
 
@@ -54,6 +67,7 @@ pub(crate) fn manifest_with_sequence(
         host_interface: HOST_INTERFACE,
         bundle,
         assets,
+        modules: &[],
     }
     .manifest()
 }

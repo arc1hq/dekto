@@ -160,6 +160,7 @@ fn a_package_for_host_interface_3_in_the_store_is_dropped_and_the_embedded_packa
         host_interface: old,
         bundle: mounting("package 5").as_bytes(),
         assets: &[],
+        modules: &[],
     }
     .write(&source)
     .unwrap();

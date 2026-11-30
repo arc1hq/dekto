@@ -31,6 +31,7 @@
 use crate::{
     Error, Loader, Observation, Observer, Outcome, Report, SessionNumber,
     args::{HomeError, StoreLocation, UpdateSettings, UpdateSource},
+    modules::ModuleVersions,
     notice::HeldNotice,
     sessions::{Bundle, Replaceable},
 };
@@ -538,8 +539,9 @@ pub(crate) struct Launched {
 
 /// Chooses and reads what a launch with `settings` runs. `package` is the embedded update
 /// package's directory: its signed sequence is the floor no stored package may be at or
-/// below, and it runs when nothing stored is usable. `clock` reads the time since the
-/// launch began.
+/// below, and it runs when nothing stored is usable. `modules` are the runner's native
+/// modules, which every package that runs or installs must find at the versions it needs.
+/// `clock` reads the time since the launch began.
 ///
 /// # Errors
 /// Returns why the embedded package does not verify, or cannot be read, when its sequence
@@ -548,14 +550,21 @@ pub(crate) struct Launched {
 pub(crate) fn launch(
     package: &Path,
     settings: &UpdateSettings,
+    modules: &ModuleVersions,
     observer: Arc<dyn Observer>,
     clock: Clock,
 ) -> Result<Launched, Error> {
+    // The one trust of this launch: the floor, the store's choice, the source's install and
+    // applying a pending package now all check with a clone of it.
     let trust = Trust {
         app: settings.app.clone(),
         key: settings.key,
         protocol: tansy_core::PROTOCOL_VERSION,
         host_interface: tansy_js::HOST_INTERFACE_VERSION,
+        modules: modules
+            .iter()
+            .map(|(name, version)| (name.to_owned(), version))
+            .collect(),
     };
     let report = |update| observer.observe(Observation::Update(update));
     // The signature and manifest only: the rest is checked when it runs.

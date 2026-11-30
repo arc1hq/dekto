@@ -204,8 +204,13 @@ fn run(
         ),
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         Some(settings) => {
-            let launched =
-                updates::launch(&arguments.bundle, &settings, observer, updates::monotonic())?;
+            let launched = updates::launch(
+                &arguments.bundle,
+                &settings,
+                registered.versions(),
+                observer,
+                updates::monotonic(),
+            )?;
             (
                 launched.bundle,
                 launched.observer,

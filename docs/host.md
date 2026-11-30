@@ -424,6 +424,12 @@ runs.
   inside a call is left to end with the process, and its module is not dropped.
 - `--version --json` and the dev `hello` line state the registry as `modules`, an object
   `{ "<name>": <version> }` in registration order, `{}` for the stock runner.
+- The runner's update trust holds the registry's versions (`Trust::modules`), so an update
+  package whose signed manifest needs a module this runner lacks, or has at an older
+  version, never runs ([ota.md](ota.md#the-manifest), format 2): the embedded package is a
+  `[fatal]` startup error, a stored one is dropped, and the update source's is not
+  installed. A module registered at version 0 serves no package (every minimum is at
+  least 1).
 
 ## Heap exhaustion
 

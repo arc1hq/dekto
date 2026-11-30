@@ -55,6 +55,15 @@ impl Modules {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ModuleVersions(Arc<[(&'static str, u32)]>);
 
+// Its one user, the update trust, exists where the update store does.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+impl ModuleVersions {
+    /// Each module's name and version, in registration order; the names are distinct.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, u32)> {
+        self.0.iter().copied()
+    }
+}
+
 #[cfg(test)]
 impl ModuleVersions {
     /// `modules`, whose names must be distinct, in this order.

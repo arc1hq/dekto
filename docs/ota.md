@@ -11,9 +11,9 @@ that serves the same layout. Only `tansy-updates` has network code; the runner's
 
 ## Where trust comes from
 
-What a package must match (the app id, the Ed25519 public key, the protocol version and the
-host interface version) is a `tansy_updates::Trust` built from the native launch settings,
-never from a bundle. A bundle that could choose its own key or source could pin itself
+What a package must match (the app id, the Ed25519 public key, the protocol version, the
+host interface version and the runner's native modules) is a `tansy_updates::Trust` built
+from the native launch settings and the runner's own module registry, never from a bundle. A bundle that could choose its own key or source could pin itself
 forever or grant itself authority. Everything read from a package is untrusted: every
 failure is a typed error, never a panic or a hang.
 
@@ -56,13 +56,31 @@ Format 1, for example:
 
 | Field           | Rule                                                                        |
 | --------------- | --------------------------------------------------------------------------- |
-| `format`        | `1`. Checked before anything else, so a newer format reports itself.        |
+| `format`        | `1`, or `2` (below). Checked first, so a newer format reports itself.       |
 | `app`           | A string equal to the trusted app id, byte for byte.                        |
 | `sequence`      | An unsigned 64-bit integer chosen by the publisher, strictly increasing.    |
 | `protocol`      | Equal to the runner's protocol version (`PROTOCOL_VERSION`), at most `u32`. |
 | `hostInterface` | Equal to the runner's host interface version, at most `u32`.                |
 | `bundle`        | An entry whose `path` is exactly `bundle.js`.                               |
 | `files`         | An array of entries, every `path` under `assets/`; may be empty.            |
+
+Format 2 is format 1 with `"format": 2` and one more required key, last:
+
+```json
+  "modules": { "echo": 1, "files": 3 }
+```
+
+`modules` names the native modules the package needs: an object of 1 to
+`tansy_module::MAX_MODULES` (64) members. Each name follows the module name rule
+(`tansy_module::validate_name`: an ASCII letter, then ASCII letters, digits and `_`, at most
+64 bytes) and appears once, compared byte for byte; each value is the oldest version of the
+module that serves the package, an integer from 1 to `u32::MAX`. A format 1 manifest needs no module and may not have `modules`; a format 2 manifest with an
+empty `modules` is refused (a package that needs none is format 1). Members may come in
+any order; the decoded requirements are sorted by name. Errors name a member by its
+position (`modules member 2`), never by its text, since a name is untrusted until it
+passes the rule. A runner older than format 2 reports such a package as `manifest format 2
+is not supported`. OTA packages cannot add, remove or configure modules: they only state
+what they need, which can only make a runner refuse them.
 
 An entry is `{ "path": string, "bytes": integer, "sha256": string }`: the package-relative
 path, the exact size and the sha256 of exactly those bytes as 64 lowercase hex digits.
@@ -120,7 +138,12 @@ equal when it starts using this crate.
    `VerifyingKey::verify_strict`, which also rejects a non-canonical `S`, a small-order
    `R` and a small-order key. Nothing in the manifest is parsed before this succeeds.
 4. Decode the manifest (every rule above, the total size from the declared sizes).
-5. Check `app`, `protocol` and `hostInterface` against the trust.
+5. Check `app`, `protocol` and `hostInterface` against the trust, then each module a format
+   2 manifest needs, in name order: the trust's `modules` must have it at its minimum
+   version or newer, or the package is refused with `VerifyError::Module { name, needed,
+   present }` (`present` is `None` when the runner has no such module). Modules the
+   package does not name are fine. The stock runner has no modules, so it refuses every
+   format 2 package this way. A module a runner registers at version 0 serves no package.
 6. For the bundle and then each file in manifest order: open it relative to the package
    directory one segment at a time, never following a symlink (inside or outside the
    package) and refusing a directory, FIFO or other non-regular file; stream it through a
@@ -330,11 +353,20 @@ bundle, total or manifest over its cap. Every file of `assets` ships, `.DS_Store
 the build adds nothing it does not find and skips nothing it finds. Assets are listed in
 byte order of their paths, so a build of the same files writes the same manifest.
 
-`manifest.json` is two-space-indented JSON with its keys in the order of the example above
-and a final newline. That form is part of the contract between the two commands:
+An app that declares native modules in package.json `"tansy".native` (`{ "crate": <the
+runner crate's directory, relative to the app>, "modules": { <name>: <minimum version> } }`,
+each name by the module name rule, each version an integer from 1 to `u32::MAX`, at most
+`MAX_MODULES` of them, which the CLI checks when it reads package.json) gets a format 2
+manifest whose `modules` are those, so every update states what it needs. With no
+`"tansy".native`, or an empty `modules`, the build writes format 1, byte for byte what it
+wrote before format 2 existed.
 
-`tansy publish <package> --key <file> --to <dir>` signs only what `tansy build` wrote. It
-refuses a manifest that is not exactly in that form (which also refuses duplicate keys and
+`manifest.json` is two-space-indented JSON with its keys in the order of the example above
+(`modules` last, its members sorted by name in byte order) and a final newline. That form
+is part of the contract between the two commands:
+
+`tansy publish <package> --key <file> --to <dir>` signs only what `tansy build` wrote, in
+either format. It refuses a manifest that is not exactly in that form (which also refuses duplicate keys and
 other number spellings that a JSON parser would hide), a manifest that breaks any rule
 above, a package with a file its manifest does not list or without one it lists, a package
 that already has `manifest.sig`, and a listed file whose size or sha256 differs or that is
@@ -352,8 +384,9 @@ at a time: two publishes into one source at once are not guarded against.
 characters. It never prints the private key. Keep the private key out of the app's
 repository; anyone who has it can sign updates the runner trusts.
 
-`fixtures/updates/hello` is a package these commands wrote with a test-only key; both
-suites check it (`fixtures/updates/README.md`).
+`fixtures/updates/hello` is a package these commands wrote with a test-only key, and
+`fixtures/updates/hello-modules` the same package needing the module `echo` at version 1
+(format 2); both suites check them (`fixtures/updates/README.md`).
 
 ## Try it
 
@@ -572,12 +605,14 @@ every failure is an event.
    One power loss or force quit therefore does not reject a good update.
 3. Otherwise the trial, then `current`, then `previous`, runs if its sequence is above
    `embedded_sequence` and `Store::package_for_launch` checks it (signature, the app,
-   protocol and host interface, the bundle's bytes, and every asset's presence and size).
+   protocol and host interface, the native modules it needs, the bundle's bytes, and every
+   asset's presence and size).
    A package that fails is dropped (`Dropped`, with the role, sequence and reason) and the
    next is tried. So a new runner binary with a different protocol or host interface, or a
    newer embedded bundle, runs its own bundle instead of a stale store: a host interface 5
    runner drops every stored package signed for host interface 4 and, with nothing else
-   usable, runs the embedded package.
+   usable, runs the embedded package. A stored package that needs a native module the
+   runner lacks, or has at an older version, is dropped the same way.
    Packages behind the chosen one are checked for presence and the embedded floor but
    not verified, since they do not run. A dropped `current` is replaced by `previous`, so
    the next commit keeps it as the fallback.
@@ -692,7 +727,13 @@ embedded package runs) when `HOME` cannot name it. `tansy package --embed` puts 
 With them, the bundle argument names the **embedded package**: a package directory as
 `tansy build` and `tansy publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
 `assets/`), signed for the same app, key, protocol and host interface. Its signed sequence
-is the floor no stored package may be at or below. A launch:
+is the floor no stored package may be at or below. The trust of the launch also holds the
+runner's native modules, each name with its version from the registry the runner was
+built with (`tansy_runner::main(Modules)`; the stock runner has none). That one trust
+checks the embedded package, the store's choice, the install from the update source and
+applying the pending package now, so a package that needs a module this runner lacks, or
+has at an older version, never runs: as the embedded package it is a `[fatal]` startup
+error, in the store it is dropped, and from the source it is not installed. A launch:
 
 1. Verifies the embedded package's signature and manifest, for its sequence. If that
    fails, the floor is unknown: the runner reports `[fatal] the embedded update package:

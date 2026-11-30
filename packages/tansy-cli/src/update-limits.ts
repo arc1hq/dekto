@@ -2,8 +2,11 @@
 // crates/tansy-updates/src/lib.rs (pinned by packages/tansy/src/rust-constants.test.ts), so
 // that `tansy build` and `tansy publish` refuse what the runner's verifier would refuse.
 
-/** The manifest format `tansy build` writes and `tansy publish` signs. */
+/** The manifest format of an update that needs no native module. */
 export const MANIFEST_FORMAT = 1;
+
+/** The manifest format of an update that needs native modules: format 1 plus `modules`. */
+export const MODULES_MANIFEST_FORMAT = 2;
 
 /** Largest `manifest.json`. */
 export const MAX_MANIFEST_BYTES = 1024 * 1024;

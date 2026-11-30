@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { APP_ID_RULE, isAppId } from "./app-id.js";
 import { isObject } from "./config.js";
+import { MAX_MODULES } from "./module-limits.js";
+import {
+  isMinimumVersion,
+  isModuleName,
+  type ModuleVersions,
+  sortedModules,
+} from "./native-modules.js";
 import {
   MANIFEST_FORMAT,
   MAX_ASSET_BYTES,
@@ -8,6 +15,7 @@ import {
   MAX_FILES,
   MAX_MANIFEST_BYTES,
   MAX_TOTAL_BYTES,
+  MODULES_MANIFEST_FORMAT,
 } from "./update-limits.js";
 
 // The pure half of update packages: the path rule, the manifest and its one text form.
@@ -63,12 +71,20 @@ export interface RunnerVersions {
   readonly hostInterface: number;
 }
 
-/** A format 1 manifest. */
+/**
+ * A manifest: format 1, or with `modules` format 2. Its text states the modules sorted by
+ * name, whatever order the map holds them in.
+ */
 export interface Manifest extends RunnerVersions {
   readonly app: string;
   readonly sequence: number;
   readonly bundle: Entry;
   readonly files: readonly Entry[];
+  /**
+   * The native modules the update needs, each with its minimum version; absent or empty
+   * for an update that needs none, which is format 1.
+   */
+  readonly modules?: ModuleVersions;
 }
 
 const SEGMENT = /^[A-Za-z0-9._@+-]+$/;
@@ -140,18 +156,23 @@ export function checkTotal(sizes: readonly number[]): void {
 
 /**
  * The one text form of a manifest: two-space JSON with its keys in the order of
- * docs/ota.md, and a final newline. `tansy publish` signs only a manifest in this form.
+ * docs/ota.md, and a final newline. An update that needs native modules is format 2, with
+ * `modules` last and its members sorted by name; any other is format 1, without `modules`.
+ * `tansy publish` signs only a manifest in this form.
  */
 export function manifestText(manifest: Manifest): string {
   const entry = ({ path, bytes, sha256 }: Entry) => ({ path, bytes, sha256 });
+  const modules = sortedModules(manifest.modules ?? new Map());
   const ordered = {
-    format: MANIFEST_FORMAT,
+    format: modules.length === 0 ? MANIFEST_FORMAT : MODULES_MANIFEST_FORMAT,
     app: manifest.app,
     sequence: manifest.sequence,
     protocol: manifest.protocol,
     hostInterface: manifest.hostInterface,
     bundle: entry(manifest.bundle),
     files: manifest.files.map(entry),
+    // A name starts with a letter, so no member is an index JSON.stringify would reorder.
+    ...(modules.length === 0 ? {} : { modules: Object.fromEntries(modules) }),
   };
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }
@@ -183,7 +204,15 @@ export function parseManifest(bytes: Uint8Array): Manifest {
   } catch {
     throw new UpdateError("manifest.json is not JSON");
   }
-  const root = object(value, "the manifest", [
+  if (!isObject(value))
+    throw new UpdateError("manifest.json the manifest must be an object");
+  // Format first: which keys the manifest may have depends on it.
+  const { format } = value;
+  if (format !== MANIFEST_FORMAT && format !== MODULES_MANIFEST_FORMAT)
+    throw new UpdateError(
+      `manifest.json is not format ${MANIFEST_FORMAT} or ${MODULES_MANIFEST_FORMAT}, the ones this tansy writes`,
+    );
+  const root = object(value, "the manifest", format, [
     "format",
     "app",
     "sequence",
@@ -191,18 +220,15 @@ export function parseManifest(bytes: Uint8Array): Manifest {
     "hostInterface",
     "bundle",
     "files",
+    ...(format === MODULES_MANIFEST_FORMAT ? ["modules"] : []),
   ]);
-  if (root.format !== MANIFEST_FORMAT)
-    throw new UpdateError(
-      `manifest.json is not format ${MANIFEST_FORMAT}, the one this tansy writes`,
-    );
   if (typeof root.app !== "string" || !isAppId(root.app))
     throw new UpdateError(`manifest.json app must be ${APP_ID_RULE}`);
   if (!isSequence(root.sequence))
     throw new UpdateError(
       "manifest.json sequence must be a positive whole number below 2^53",
     );
-  const bundle = entry(root.bundle, "bundle", MAX_BUNDLE_BYTES);
+  const bundle = entry(root.bundle, "bundle", format, MAX_BUNDLE_BYTES);
   if (bundle.path !== BUNDLE_PATH)
     throw new UpdateError(`manifest.json bundle.path must be ${BUNDLE_PATH}`);
   if (!Array.isArray(root.files))
@@ -213,7 +239,7 @@ export function parseManifest(bytes: Uint8Array): Manifest {
     );
   const files = root.files.map((file: unknown, index) => {
     const name = `files[${index}]`;
-    const listed = entry(file, name, MAX_ASSET_BYTES);
+    const listed = entry(file, name, format, MAX_ASSET_BYTES);
     const [first, ...rest] = listed.path.split("/");
     if (first !== ASSETS_DIR || rest.length === 0)
       throw new UpdateError(
@@ -230,6 +256,9 @@ export function parseManifest(bytes: Uint8Array): Manifest {
     hostInterface: version(root.hostInterface, "hostInterface"),
     bundle,
     files,
+    ...(format === MODULES_MANIFEST_FORMAT
+      ? { modules: requirements(root.modules) }
+      : {}),
   };
   if (manifestText(manifest) !== text)
     throw new UpdateError(
@@ -250,8 +279,41 @@ function version(value: unknown, name: string): number {
   return value;
 }
 
-function entry(value: unknown, name: string, limit: number): Entry {
-  const member = object(value, name, ["path", "bytes", "sha256"]);
+/** Format 2's `modules`: from 1 to {@link MAX_MODULES} names, each with a minimum version. */
+function requirements(value: unknown): ModuleVersions {
+  if (!isObject(value))
+    throw new UpdateError("manifest.json modules must be an object");
+  const members = Object.entries(value);
+  if (members.length === 0)
+    throw new UpdateError(
+      `manifest.json modules is empty; an update that needs no module is format ${MANIFEST_FORMAT}`,
+    );
+  if (members.length > MAX_MODULES)
+    throw new UpdateError(
+      `manifest.json modules names more than ${MAX_MODULES} modules, more than a runner registers`,
+    );
+  const modules = new Map<string, number>();
+  for (const [index, [name, version]] of members.entries()) {
+    if (!isModuleName(name))
+      throw new UpdateError(
+        `manifest.json modules member ${index} is not a module name`,
+      );
+    if (!isMinimumVersion(version))
+      throw new UpdateError(
+        `manifest.json modules.${name} must be a whole number from 1 to ${MAX_U32}`,
+      );
+    modules.set(name, version);
+  }
+  return modules;
+}
+
+function entry(
+  value: unknown,
+  name: string,
+  format: number,
+  limit: number,
+): Entry {
+  const member = object(value, name, format, ["path", "bytes", "sha256"]);
   const { path, bytes, sha256: digest } = member;
   if (typeof path !== "string" || !isPackagePath(path))
     throw new UpdateError(`manifest.json ${name}.path breaks the path rule`);
@@ -273,6 +335,7 @@ function entry(value: unknown, name: string, limit: number): Entry {
 function object(
   value: unknown,
   name: string,
+  format: number,
   keys: readonly string[],
 ): Record<string, unknown> {
   if (!isObject(value))
@@ -281,7 +344,7 @@ function object(
   const unknown = present.find((key) => !keys.includes(key));
   if (unknown !== undefined)
     throw new UpdateError(
-      `manifest.json ${name} has a key format ${MANIFEST_FORMAT} does not define`,
+      `manifest.json ${name} has a key format ${format} does not define`,
     );
   const missing = keys.find((key) => !present.includes(key));
   if (missing !== undefined)

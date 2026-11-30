@@ -147,12 +147,12 @@ fn rejects_unknown_keys_at_every_level() {
 #[test]
 fn a_newer_format_reports_its_format_before_its_new_keys() {
     let result = with(|value| {
-        value["format"] = json!(2);
+        value["format"] = json!(3);
         value["signedAt"] = json!("2026-11-29");
     });
     assert!(matches!(
         result,
-        Err(ManifestError::UnsupportedFormat { found: 2 })
+        Err(ManifestError::UnsupportedFormat { found: 3 })
     ));
     assert!(matches!(
         with(|value| value["format"] = json!(0)),

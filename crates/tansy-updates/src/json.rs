@@ -118,6 +118,17 @@ impl<F: Copy> Slot<F> {
         self.value.ok_or(KeyProblem::Missing { field })
     }
 
+    /// Fails as an unknown key of the slot's object when the key is present: for a key that
+    /// only another format of the object defines.
+    pub(crate) fn refuse(&self) -> Result<(), KeyProblem<F>> {
+        if self.value.is_some() {
+            return Err(KeyProblem::Unknown {
+                object: self.object,
+            });
+        }
+        Ok(())
+    }
+
     /// Fails when the slot's object had a key that is not expected.
     pub(crate) fn check_known(&self) -> Result<(), KeyProblem<F>> {
         if self.object_has_unknown {

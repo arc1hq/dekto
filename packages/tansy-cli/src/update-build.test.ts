@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { ConfigError } from "./config.js";
 import { tansyFiles } from "./dev-run.test-helper.js";
+import type { NativeConfig } from "./native-modules.js";
 import { findTansy } from "./tansy-package.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { testSigningKey, writeFiles } from "./update.test-helper.js";
@@ -32,11 +33,13 @@ function app(files: Readonly<Record<string, string>> = {}): string {
 async function buildApp(
   root: string,
   appId: string | null = "com.example.notes",
+  native?: NativeConfig,
 ) {
   const settings = {
     app: root,
     entry: join(root, "src/index.tsx"),
     ...(appId === null ? {} : { appId }),
+    ...(native === undefined ? {} : { native }),
   };
   return buildUpdate(settings, await findTansy(settings), {
     sequence: 7,
@@ -132,4 +135,39 @@ test("an asset the package cannot carry fails the build by name", async () => {
     "assets/my logo.png cannot ship in an update",
   );
   expect(existsSync(join(root, "dist/update"))).toBe(false);
+});
+
+test("an app that needs native modules gets a format 2 manifest stating them sorted, and one that needs none format 1 as before", async () => {
+  const manifestOf = async (native?: NativeConfig) => {
+    const root = app();
+    await buildApp(root, "com.example.notes", native);
+    const out = join(root, "dist/update");
+    return {
+      text: readFileSync(join(out, "manifest.json"), "utf8"),
+      published: () => publish(out, testSigningKey(), join(root, "source")),
+    };
+  };
+  const without = await manifestOf();
+  expect(JSON.parse(without.text)).toMatchObject({ format: 1 });
+  expect(without.text).not.toContain("modules");
+  const none = await manifestOf({ crate: "native", modules: new Map() });
+  expect(none.text).toBe(without.text);
+  const needing = await manifestOf({
+    crate: "native",
+    modules: new Map([
+      ["zip", 3],
+      ["echo", 1],
+    ]),
+  });
+  expect(needing.text).toBe(
+    without.text
+      .replace('"format": 1', '"format": 2')
+      .replace(
+        /\n {2}\]\n\}\n$/,
+        '\n  ],\n  "modules": {\n    "echo": 1,\n    "zip": 3\n  }\n}\n',
+      ),
+  );
+  // tansy publish signs either format.
+  expect(without.published().sequence).toBe(7);
+  expect(needing.published().sequence).toBe(7);
 });

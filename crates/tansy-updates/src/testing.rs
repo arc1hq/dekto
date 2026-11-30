@@ -9,10 +9,13 @@ use std::io;
 use std::path::Path;
 
 use ed25519_dalek::{Signer, SigningKey};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{ASSETS_DIR, BUNDLE_PATH, MANIFEST_FILE, MANIFEST_FORMAT, PublicKey, SIGNATURE_FILE};
+use crate::{
+    ASSETS_DIR, BUNDLE_PATH, MANIFEST_FILE, MANIFEST_FORMAT, MODULES_MANIFEST_FORMAT, PublicKey,
+    SIGNATURE_FILE,
+};
 
 pub mod tls;
 
@@ -123,25 +126,43 @@ pub struct TestPackage<'contents> {
     pub bundle: &'contents [u8],
     /// Each listed file, its path under `assets/`.
     pub assets: &'contents [(&'contents str, &'contents [u8])],
+    /// The native modules the package needs, each name with its minimum version: none
+    /// writes format 1, any writes format 2 with them as `modules`.
+    pub modules: &'contents [(&'contents str, u32)],
 }
 
 impl TestPackage<'_> {
-    /// The format 1 manifest describing these contents exactly.
+    /// The manifest describing these contents exactly: format 1, or format 2 when the
+    /// package needs modules.
     #[must_use]
     pub fn manifest(&self) -> Value {
-        json!({
-            "format": MANIFEST_FORMAT,
-            "app": self.app,
-            "sequence": self.sequence,
-            "protocol": self.protocol,
-            "hostInterface": self.host_interface,
-            "bundle": entry(BUNDLE_PATH, self.bundle),
-            "files": self
-                .assets
+        let mut manifest = Map::new();
+        let format = if self.modules.is_empty() {
+            MANIFEST_FORMAT
+        } else {
+            MODULES_MANIFEST_FORMAT
+        };
+        manifest.insert("format".to_owned(), json!(format));
+        manifest.insert("app".to_owned(), json!(self.app));
+        manifest.insert("sequence".to_owned(), json!(self.sequence));
+        manifest.insert("protocol".to_owned(), json!(self.protocol));
+        manifest.insert("hostInterface".to_owned(), json!(self.host_interface));
+        manifest.insert("bundle".to_owned(), entry(BUNDLE_PATH, self.bundle));
+        let files: Vec<Value> = self
+            .assets
+            .iter()
+            .map(|(path, contents)| entry(path, contents))
+            .collect();
+        manifest.insert("files".to_owned(), Value::Array(files));
+        if !self.modules.is_empty() {
+            let modules: Map<String, Value> = self
+                .modules
                 .iter()
-                .map(|(path, contents)| entry(path, contents))
-                .collect::<Vec<_>>(),
-        })
+                .map(|(name, minimum)| ((*name).to_owned(), json!(minimum)))
+                .collect();
+            manifest.insert("modules".to_owned(), Value::Object(modules));
+        }
+        Value::Object(manifest)
     }
 
     /// Writes the package into `directory`, creating it and the directories its files

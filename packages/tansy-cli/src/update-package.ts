@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import type { ModuleVersions } from "./native-modules.js";
 import { MAX_SIGNATURE_BYTES, signatureVerifies } from "./update-keys.js";
 import {
   MAX_ASSET_BYTES,
@@ -121,6 +122,11 @@ export interface PackageContents {
   readonly bundle: Uint8Array;
   /** The app's assets directory; it need not exist. */
   readonly assets: string;
+  /**
+   * The native modules the bundle needs, each with its minimum version: with any, the
+   * manifest is format 2 and states them; with none, format 1.
+   */
+  readonly modules?: ModuleVersions;
 }
 
 /**
@@ -153,6 +159,9 @@ function write(out: string, contents: PackageContents): Manifest {
       hostInterface: contents.runner.hostInterface,
       bundle,
       files,
+      ...(contents.modules === undefined || contents.modules.size === 0
+        ? {}
+        : { modules: contents.modules }),
     };
     const bytes = manifestBytes(manifest);
     // What publish reads back, so a build never writes a package publish refuses.

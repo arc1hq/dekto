@@ -41,7 +41,7 @@ crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
 crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app; `tansy_runner::main(Modules)` is that binary's whole entry, which an app's own runner calls with its native modules (one worker thread per module)
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
-crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
+crates/tansy-updates  signed update packages (app id, manifest formats 1 and 2, the native modules a format 2 manifest needs, checked against the runner's by the module name rule and MAX_MODULES of tansy-module, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 crates/tansy-module   engine-neutral values, the Module trait, the Context and Emitter a call gets (events go through an EventSink the host supplies) and the limits native modules are held to; no engine, GPUI or tansy-core dependency
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, and `tansy package` for macOS apps; `pnpm build` writes its dist/
@@ -58,7 +58,7 @@ scripts/              example bundler, benchmark, and the repository checks `pnp
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
-fixtures/updates/     an update package tansy build + publish wrote, signed with a test-only key; both suites check it
+fixtures/updates/     update packages tansy build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them
 fixtures/packaging/   the launch.json files tansy package writes for fixed configs, without and with updates; both suites check them
 packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
 packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command

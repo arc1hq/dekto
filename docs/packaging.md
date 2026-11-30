@@ -39,7 +39,7 @@ bundled: it embeds the package `--embed` names instead
 | package.json `"tansy"` | `title`, `width`, `height`, `titlebar` | launch.json `window`, each only when it is set                                            |
 | package.json           | `version`                              | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given             |
 | the runner binary      | LC_BUILD_VERSION `minos`               | `LSMinimumSystemVersion` (11.0 today)                                                     |
-| the runner binary      | `--version --json`                     | nothing; its protocol and host interface are checked (below)                              |
+| the runner binary      | `--version --json`                     | nothing; its protocol, host interface and native modules are checked (below)              |
 
 Rules:
 
@@ -74,7 +74,13 @@ Rules:
   package.json `tansyRunner`) or, with `--embed`, those of the embedded package's
   manifest; otherwise the app would stop at its first batch or refuse its package at
   launch, so the command refuses before it writes anything. An app that resolves no
-  `tansy` is not checked, as under `tansy dev`.
+  `tansy` is not checked, as under `tansy dev`. With `--embed`, a format 2 package's
+  native modules ([ota.md](ota.md#the-manifest)) must each be among the `modules` the
+  runner states, at the package's minimum version or newer; a module the runner lacks or
+  has older is refused by name (`--embed <dir>: the package needs native module echo 2 or
+  newer, but the runner … has echo 1, so the app would not start; …`), as is a runner
+  whose `modules` is not an object of names and versions. A runner that states no
+  `modules` has none.
 - **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
   other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
   base64 with padding, canonical, as the runner's `--update-key` takes it. `source` is

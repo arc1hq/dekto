@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "app": "dev.tansy.test",
+  "sequence": 1,
+  "protocol": 54,
+  "hostInterface": 5,
+  "bundle": {
+    "path": "bundle.js",
+    "bytes": 30,
+    "sha256": "bbb0662c1ca11ab803d6440a2b72419635f7fad1fcedb4e1605297b20776c995"
+  },
+  "files": [
+    {
+      "path": "assets/pixel.png",
+      "bytes": 70,
+      "sha256": "6b7fa434f92a8b80aab02d9bf1a12e49ffcae424e4013a1c4f68b67e3d2bbcd0"
+    }
+  ],
+  "modules": {
+    "echo": 1
+  }
+}

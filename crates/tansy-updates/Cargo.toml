@@ -18,6 +18,8 @@ rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# The module name rule and MAX_MODULES, which a format 2 manifest's requirements follow.
+tansy-module = { path = "../tansy-module" }
 thiserror.workspace = true
 ureq.workspace = true
 

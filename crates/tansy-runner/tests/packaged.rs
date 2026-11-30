@@ -155,6 +155,7 @@ fn updating_app(directory: &Directory, bundle: &[u8]) -> PathBuf {
         host_interface: tansy_js::HOST_INTERFACE_VERSION,
         bundle,
         assets: &[],
+        modules: &[],
     }
     .write(
         &directory

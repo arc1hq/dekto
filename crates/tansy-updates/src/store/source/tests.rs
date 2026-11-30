@@ -34,6 +34,7 @@ impl Source {
             host_interface: HOST_INTERFACE,
             bundle: BUNDLE,
             assets: &assets(),
+            modules: &[],
         }
         .write(&directory)
         .unwrap();

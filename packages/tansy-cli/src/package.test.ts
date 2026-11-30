@@ -1003,3 +1003,73 @@ test.each<[string, Run, string]>([
     expect(existsSync(join(paths.root, "dist"))).toBe(false);
   },
 );
+
+const HELLO_MODULES = realpathSync(
+  new URL("../../../fixtures/updates/hello-modules", import.meta.url),
+);
+
+/** What `--version --json` prints for a runner of this release with `modules`. */
+function versionsWithModules(modules: unknown): string {
+  return `${JSON.stringify({ runner: "0.0.0", protocol: TANSY_RUNNER.protocol, host_interface: TANSY_RUNNER.hostInterface, modules })}\n`;
+}
+
+test("an embedded package that needs native modules is packaged with a runner that has them", async () => {
+  for (const modules of [{ echo: 1 }, { audio: 3, echo: 2 }]) {
+    const paths = app();
+    const { run } = fakeRun(undefined, undefined, versionsWithModules(modules));
+    const result = await packageAt(paths, {
+      tansy: UPDATING,
+      embed: HELLO_MODULES,
+      run,
+    });
+    expect(result).toMatchObject({ type: "packaged", embedded: 1 });
+  }
+});
+
+test.each<[string, unknown, string]>([
+  ["has no modules", {}, "no module echo"],
+  ["has other modules", { Echo: 1, files: 4 }, "no module echo"],
+  ["has an older echo", { echo: 0 }, "echo 0"],
+  ["states no modules", undefined, "no module echo"],
+])(
+  "an embedded package needing echo 1 on a runner that %s is refused by name before anything is written",
+  async (_, modules, has) => {
+    const paths = app();
+    const { run, calls } = fakeRun(
+      undefined,
+      undefined,
+      versionsWithModules(modules),
+    );
+    await expect(
+      packageAt(paths, { tansy: UPDATING, embed: HELLO_MODULES, run }),
+    ).rejects.toThrow(
+      new PackageError(
+        `--embed ${HELLO_MODULES}: the package needs native module echo 1 or newer, but the runner 0.0.0 at ${paths.runner} has ${has}, so the app would not start; pass a runner built with echo 1 or newer with --runner <path>, or embed a package that does not need it`,
+      ),
+    );
+    expect(calls).toEqual([]);
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  },
+);
+
+test("an embedded package that needs native modules is refused by a runner whose modules cannot be read, and a package that needs none is not", async () => {
+  const unreadable = versionsWithModules({ echo: "1" });
+  const paths = app();
+  await expect(
+    packageAt(paths, {
+      tansy: UPDATING,
+      embed: HELLO_MODULES,
+      run: fakeRun(undefined, undefined, unreadable).run,
+    }),
+  ).rejects.toThrow(
+    new PackageError(
+      `--embed ${HELLO_MODULES}: the package needs native modules, but the runner 0.0.0 at ${paths.runner} does not say which it has (--version --json); pass a runner of this release with --runner <path>`,
+    ),
+  );
+  const plain = await packageAt(app(), {
+    tansy: UPDATING,
+    embed: HELLO,
+    run: fakeRun(undefined, undefined, unreadable).run,
+  });
+  expect(plain.type).toBe("packaged");
+});

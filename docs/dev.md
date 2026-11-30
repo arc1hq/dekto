@@ -48,15 +48,18 @@ package.json holds it under `"tansy"`; every key is optional:
 }
 ```
 
-| Key               | Value                                                                        |
-| ----------------- | ---------------------------------------------------------------------------- |
-| `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it |
-| `entry`           | The module to start from, relative to the app                                |
-| `name`            | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))  |
-| `icon`            | The packaged app's icon: a `.png` or `.icns` file in the app                 |
-| `title`           | A string                                                                     |
-| `width`, `height` | Points, above 0                                                              |
-| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points    |
+| Key               | Value                                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`             | The app id updates name, such as `com.example.notes`; `tansy build` needs it                                                                                                                            |
+| `entry`           | The module to start from, relative to the app                                                                                                                                                           |
+| `name`            | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                             |
+| `icon`            | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                            |
+| `updates`         | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                    |
+| `signing`         | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                        |
+| `native`          | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the native modules the bundle needs; `tansy build` states them in every update ([ota.md](ota.md#the-manifest)) |
+| `title`           | A string                                                                                                                                                                                                |
+| `width`, `height` | Points, above 0                                                                                                                                                                                         |
+| `titlebar`        | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                               |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is

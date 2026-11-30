@@ -27,7 +27,7 @@ import {
   isObject,
   type UpdateSettings,
 } from "./config.js";
-import { readEmbedded } from "./embed.js";
+import { checkEmbeddedModules, readEmbedded } from "./embed.js";
 import {
   type CheckedIcon,
   checkIcon,
@@ -57,6 +57,7 @@ import {
   VERSION_RULE,
 } from "./macos-bundle.js";
 import type { MappedError } from "./mapped-error.js";
+import { type ModuleVersions, runnerModules } from "./native-modules.js";
 import {
   chooseIdentity,
   describeStep,
@@ -405,11 +406,17 @@ function embedSettings({
   return { directory: embed, updates };
 }
 
+/** What a runner says it is by `--version --json`. */
+interface RunnerReport extends RunnerVersions {
+  /** Its native modules; `null` when it states them in a shape this CLI does not read. */
+  readonly modules: ModuleVersions | null;
+}
+
 /**
- * The versions the runner at `path` says it has, by `--version --json`; refused when it
- * cannot run or does not say them.
+ * The versions the runner at `path` says it has, by `--version --json`, and its native
+ * modules; refused when it cannot run or does not say its versions.
  */
-function askVersions(run: Run, path: string): RunnerVersions {
+function askVersions(run: Run, path: string): RunnerReport {
   let output: string;
   try {
     output = run(path, ["--version", "--json"]);
@@ -425,11 +432,11 @@ function askVersions(run: Run, path: string): RunnerVersions {
     value = null;
   }
   const versions = isObject(value) ? runnerVersions(value) : null;
-  if (versions === null)
+  if (versions === null || !isObject(value))
     throw new PackageError(
       `the runner ${path} does not say which protocol it speaks (--version --json); pass a tansy-runner of this release`,
     );
-  return versions;
+  return { ...versions, modules: runnerModules(value.modules) };
 }
 
 /** How a runner is named in a message. */
@@ -456,7 +463,7 @@ function checkTansy(
 
 /** Refuses a runner that would refuse the embedded package at launch. */
 function checkEmbedded(
-  versions: RunnerVersions,
+  versions: RunnerReport,
   path: string,
   {
     directory,
@@ -464,12 +471,17 @@ function checkEmbedded(
   }: { readonly directory: string; readonly manifest: Manifest },
 ): void {
   if (
-    versions.protocol === manifest.protocol &&
-    versions.hostInterface === manifest.hostInterface
+    versions.protocol !== manifest.protocol ||
+    versions.hostInterface !== manifest.hostInterface
   )
-    return;
-  throw new PackageError(
-    `--embed ${directory}: the package is for protocol ${manifest.protocol} with host interface ${manifest.hostInterface}, but ${speaks(versions, path)}, so the app would not start; embed a package built with the tansy of this runner's release, or pass a matching runner with --runner <path>`,
+    throw new PackageError(
+      `--embed ${directory}: the package is for protocol ${manifest.protocol} with host interface ${manifest.hostInterface}, but ${speaks(versions, path)}, so the app would not start; embed a package built with the tansy of this runner's release, or pass a matching runner with --runner <path>`,
+    );
+  checkEmbeddedModules(
+    `--embed ${directory}`,
+    manifest,
+    `the runner ${versions.runner} at ${path}`,
+    versions.modules,
   );
 }
 

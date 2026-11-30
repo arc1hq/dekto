@@ -9,6 +9,7 @@ use super::{
 use crate::{
     Error, Observation, Observer, Outcome, Running, StoreLocation, Update, UpdateSettings,
     UpdateSource,
+    modules::ModuleVersions,
     observer::Line,
     updates::{Clock, Launched, launch},
 };
@@ -34,6 +35,9 @@ pub(super) struct Launcher {
     directory: ImageTestDirectory,
     now: Arc<Mutex<Duration>>,
     source: Option<UpdateSource>,
+    /// The runner's native modules; none, as the stock runner has, unless
+    /// [`Launcher::registering`] says otherwise.
+    modules: ModuleVersions,
 }
 
 /// A bundle that logs `name` and commits one node.
@@ -49,6 +53,7 @@ impl Launcher {
             directory: ImageTestDirectory::new().unwrap(),
             now: Arc::default(),
             source: None,
+            modules: ModuleVersions::default(),
         };
         launcher.write(
             "embedded",
@@ -63,6 +68,12 @@ impl Launcher {
     /// Launches with the update source directory [`Self::source`].
     pub(super) fn checking(mut self) -> Self {
         self.source = Some(UpdateSource::Directory(self.source()));
+        self
+    }
+
+    /// Launches as a runner whose registry holds `modules`, each name with its version.
+    pub(super) fn registering(mut self, modules: &[(&'static str, u32)]) -> Self {
+        self.modules = ModuleVersions::listing(modules);
         self
     }
 
@@ -101,6 +112,7 @@ impl Launcher {
             key: test_key().unwrap(),
             protocol: tansy_core::PROTOCOL_VERSION,
             host_interface: tansy_js::HOST_INTERFACE_VERSION,
+            modules: std::collections::BTreeMap::new(),
         }
     }
 
@@ -113,17 +125,24 @@ impl Launcher {
         assets: Assets<'_>,
         protocol: u32,
     ) -> PathBuf {
+        self.write_package(
+            name,
+            &TestPackage {
+                app: TEST_APP,
+                sequence,
+                protocol,
+                host_interface: tansy_js::HOST_INTERFACE_VERSION,
+                bundle,
+                assets,
+                modules: &[],
+            },
+        )
+    }
+
+    /// Writes `package` at `name`.
+    pub(super) fn write_package(&self, name: &str, package: &TestPackage<'_>) -> PathBuf {
         let directory = self.path(name);
-        TestPackage {
-            app: TEST_APP,
-            sequence,
-            protocol,
-            host_interface: tansy_js::HOST_INTERFACE_VERSION,
-            bundle,
-            assets,
-        }
-        .write(&directory)
-        .unwrap();
+        package.write(&directory).unwrap();
         directory
     }
 
@@ -195,7 +214,13 @@ impl Launcher {
         settings: &UpdateSettings,
         observer: Arc<dyn Observer>,
     ) -> Result<Launched, Error> {
-        launch(&self.path("embedded"), settings, observer, self.clock())
+        launch(
+            &self.path("embedded"),
+            settings,
+            &self.modules,
+            observer,
+            self.clock(),
+        )
     }
 
     /// A process launched as `run` launches it, its window open.
@@ -526,6 +551,7 @@ fn an_embedded_package_that_does_not_verify_is_a_startup_error() -> TestResult {
         host_interface: tansy_js::HOST_INTERFACE_VERSION,
         bundle: HELLO.as_bytes(),
         assets: &[],
+        modules: &[],
     }
     .write(&elsewhere.path("embedded"))
     .unwrap();

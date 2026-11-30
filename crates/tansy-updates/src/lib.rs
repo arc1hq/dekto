@@ -4,7 +4,8 @@
 //! Everything read from a package is untrusted (AGENTS.md invariant 6): every failure is
 //! a typed error, never a panic or a hang, and nothing in the manifest is acted on before
 //! its signature verifies. Which app, key and versions a package must match comes only
-//! from [`Trust`], which the native launch settings build; a bundle cannot supply it.
+//! from [`Trust`], which the native launch settings and the runner's native modules build;
+//! a bundle cannot supply it.
 //! [`VerifiedPackage`] hashes every file; a launch makes the cheaper [`LaunchPackage`]
 //! check, which hashes the bundle it keeps in memory and only sizes the assets.
 //!
@@ -44,7 +45,7 @@ pub use https::{
     CHECK_DEADLINE, CONNECT_TIMEOUT, FetchError, HttpsConfig, HttpsSource, READ_TIMEOUT, Timeout,
     TransportError, USER_AGENT, UrlError,
 };
-pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Sha256};
+pub use manifest::{Entry, Expected, Field, Manifest, ManifestError, Requirement, Sha256};
 pub use monitor::{RejectReason, SETTLE, STARTUP_DEADLINE, TrialMonitor, Verdict};
 pub use package::{
     LaunchPackage, OpenError, PackageDir, PackageError, PackageFile, VerifiedPackage,
@@ -61,8 +62,14 @@ pub use store::{
 };
 pub use trust::{KeyError, PublicKey, Trust, VerifyError, verify_manifest};
 
-/// The only manifest format this crate reads; any other value rejects.
+/// The manifest format of a package that needs no native module. This crate reads it and
+/// [`MODULES_MANIFEST_FORMAT`]; any other value rejects.
 pub const MANIFEST_FORMAT: u64 = 1;
+
+/// The manifest format of a package that needs native modules: [`MANIFEST_FORMAT`] plus a
+/// `modules` object of each module's name and minimum version, which the trusted runner
+/// must have ([`Trust::modules`]).
+pub const MODULES_MANIFEST_FORMAT: u64 = 2;
 
 /// Largest `manifest.json` accepted, checked while reading even when metadata is stale.
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;

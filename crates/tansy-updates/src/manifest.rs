@@ -1,15 +1,17 @@
-//! Manifest format 1: strict decoding into typed values with errors that name the field.
+//! Manifest formats 1 and 2: strict decoding into typed values with errors that name the
+//! field. Format 2 is format 1 plus the native modules the package needs.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use tansy_module::{MAX_MODULES, NameError, validate_name};
 use thiserror::Error;
 
 use crate::json::{self, Json, KeyProblem, keys};
 use crate::path::{PackagePath, PathError};
 use crate::{
     ASSETS_DIR, BUNDLE_PATH, MANIFEST_FORMAT, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_FILES,
-    MAX_TOTAL_BYTES, codec,
+    MAX_TOTAL_BYTES, MODULES_MANIFEST_FORMAT, codec,
 };
 
 /// A manifest field, named the way it is spelled in `manifest.json`.
@@ -37,6 +39,13 @@ pub enum Field {
         index: usize,
         /// The key inside the entry, or none for the entry itself.
         key: Option<EntryKey>,
+    },
+    /// `modules`, format 2's object of required native modules.
+    Modules,
+    /// One member of `modules`, named by its position because its name is untrusted text.
+    Module {
+        /// Position among the members of `modules`, in document order, from 0.
+        index: usize,
     },
 }
 
@@ -69,6 +78,8 @@ impl fmt::Display for Field {
             Self::Bundle(entry) => write!(formatter, "bundle{}", key(entry)),
             Self::Files => formatter.write_str("files"),
             Self::File { index, key: entry } => write!(formatter, "files[{index}]{}", key(entry)),
+            Self::Modules => formatter.write_str("modules"),
+            Self::Module { index } => write!(formatter, "modules member {index}"),
         }
     }
 }
@@ -103,7 +114,7 @@ impl fmt::Display for Expected {
     }
 }
 
-/// Why a manifest's bytes are not a valid format 1 manifest. Untrusted text is never echoed.
+/// Why a manifest's bytes are not a valid manifest. Untrusted text is never echoed.
 #[derive(Debug, Error)]
 pub enum ManifestError {
     /// The bytes are not one UTF-8 JSON document.
@@ -115,7 +126,7 @@ pub enum ManifestError {
         /// The object with the duplicate.
         object: Field,
     },
-    /// An object has a key format 1 does not define.
+    /// An object has a key its format does not define (`modules` in format 1).
     #[error("{object} has an unknown key")]
     UnknownKey {
         /// The object with the unknown key.
@@ -135,13 +146,14 @@ pub enum ManifestError {
         /// The type it must have.
         expected: Expected,
     },
-    /// `format` is not [`MANIFEST_FORMAT`].
+    /// `format` is neither [`MANIFEST_FORMAT`] nor [`MODULES_MANIFEST_FORMAT`].
     #[error("manifest format {found} is not supported")]
     UnsupportedFormat {
         /// The format the manifest states.
         found: u64,
     },
-    /// A number does not fit its field (`protocol` and `hostInterface` are `u32`).
+    /// A number does not fit its field (`protocol`, `hostInterface` and a module's version
+    /// are `u32`).
     #[error("{field} is out of range")]
     OutOfRange {
         /// The field.
@@ -204,6 +216,26 @@ pub enum ManifestError {
     /// The declared sizes add up to more than [`MAX_TOTAL_BYTES`].
     #[error("the package exceeds {MAX_TOTAL_BYTES} bytes in total")]
     TotalTooLarge,
+    /// A format 2 manifest's `modules` is empty; a package that needs no module is format 1.
+    #[error("modules is empty")]
+    NoModules,
+    /// `modules` has more than [`MAX_MODULES`] members, more than one runner registers.
+    #[error("modules has more than {MAX_MODULES} members")]
+    TooManyModules,
+    /// A member of `modules` is not named by the module name rule.
+    #[error("{field} is not a module name: {error}")]
+    ModuleName {
+        /// The member.
+        field: Field,
+        /// The rule its name breaks.
+        error: NameError,
+    },
+    /// A member of `modules` needs version 0, which is no minimum: versions start at 1.
+    #[error("{field} must be at least 1")]
+    ModuleVersionZero {
+        /// The member.
+        field: Field,
+    },
 }
 
 impl From<KeyProblem<Field>> for ManifestError {
@@ -231,8 +263,17 @@ pub struct Entry {
     pub sha256: Sha256,
 }
 
-/// A manifest whose signature verified against a [`crate::Trust`] whose app, protocol and
-/// host interface it matches. Only [`crate::verify_manifest`] makes one.
+/// A native module a package needs: a module of this name, at this version or newer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Requirement {
+    /// The module's name, which follows [`tansy_module::validate_name`].
+    pub name: String,
+    /// The oldest version of the module that serves the package; at least 1.
+    pub minimum: u32,
+}
+
+/// A manifest whose signature verified against a [`crate::Trust`] whose app, protocol,
+/// host interface and native modules it matches. Only [`crate::verify_manifest`] makes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub(crate) app: String,
@@ -241,6 +282,7 @@ pub struct Manifest {
     pub(crate) host_interface: u32,
     pub(crate) bundle: Entry,
     pub(crate) files: Vec<Entry>,
+    pub(crate) modules: Vec<Requirement>,
 }
 
 impl Manifest {
@@ -281,6 +323,14 @@ impl Manifest {
         &self.files
     }
 
+    /// The native modules the package needs, sorted by name, each named once: empty for
+    /// format 1, at most [`MAX_MODULES`] for format 2. The trusted runner has every one of
+    /// them at its minimum version or newer.
+    #[must_use]
+    pub fn modules(&self) -> &[Requirement] {
+        &self.modules
+    }
+
     /// Decodes manifest bytes, enforcing every format rule but not the signature or trust.
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
         let root = object(json::parse(bytes)?, Field::Root)?;
@@ -292,6 +342,7 @@ impl Manifest {
             host_interface,
             bundle,
             files,
+            modules,
         ] = keys(
             root,
             [
@@ -302,14 +353,21 @@ impl Manifest {
                 "hostInterface",
                 "bundle",
                 "files",
+                "modules",
             ],
             Field::Root,
         )?;
         // Format first, so a newer format with new keys reports itself rather than a key.
         let format = unsigned(&format.take(Field::Format)?, Field::Format)?;
-        if format != MANIFEST_FORMAT {
-            return Err(ManifestError::UnsupportedFormat { found: format });
-        }
+        let needs_modules = match format {
+            MANIFEST_FORMAT => {
+                // Listed above for format 2 only: in format 1 it is an unknown key.
+                modules.refuse()?;
+                false
+            }
+            MODULES_MANIFEST_FORMAT => true,
+            found => return Err(ManifestError::UnsupportedFormat { found }),
+        };
         app.check_known()?;
         let app = string(app.value(Field::App)?, Field::App)?;
         let sequence = unsigned(&sequence.value(Field::Sequence)?, Field::Sequence)?;
@@ -349,6 +407,11 @@ impl Manifest {
         if total.is_none_or(|total| total > MAX_TOTAL_BYTES) {
             return Err(ManifestError::TotalTooLarge);
         }
+        let modules = if needs_modules {
+            requirements(modules.value(Field::Modules)?)?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             app,
             sequence,
@@ -356,6 +419,7 @@ impl Manifest {
             host_interface,
             bundle,
             files,
+            modules,
         })
     }
 }
@@ -444,6 +508,44 @@ fn asset(value: Json, index: usize) -> Result<Entry, ManifestError> {
     Ok(file)
 }
 
+/// Decodes format 2's `modules`: from 1 to [`MAX_MODULES`] members, each named by the module
+/// name rule and once, each a version from 1 to `u32::MAX`. Every name is checked, and a
+/// repeated one refused, before any version, as other objects refuse a duplicate key before
+/// reading a value. Sorted by name, so the trust check reports the same module first however
+/// the manifest orders them.
+fn requirements(value: Json) -> Result<Vec<Requirement>, ManifestError> {
+    let members = object(value, Field::Modules)?;
+    if members.is_empty() {
+        return Err(ManifestError::NoModules);
+    }
+    if members.len() > MAX_MODULES {
+        return Err(ManifestError::TooManyModules);
+    }
+    let mut names = HashSet::with_capacity(members.len());
+    for (index, (name, _)) in members.iter().enumerate() {
+        let field = Field::Module { index };
+        validate_name(name).map_err(|error| ManifestError::ModuleName { field, error })?;
+        if !names.insert(name.as_str()) {
+            return Err(ManifestError::DuplicateKey {
+                object: Field::Modules,
+            });
+        }
+    }
+    let mut requirements = members
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, value))| {
+            let field = Field::Module { index };
+            match version(&value, field)? {
+                0 => Err(ManifestError::ModuleVersionZero { field }),
+                minimum => Ok(Requirement { name, minimum }),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    requirements.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    Ok(requirements)
+}
+
 /// Rejects two entries that one case-insensitive filesystem would store as one file, and an
 /// entry whose path another entry uses as a directory. Linear in the manifest's size.
 fn check_unique(files: &[Entry]) -> Result<(), ManifestError> {
@@ -481,3 +583,6 @@ fn check_unique(files: &[Entry]) -> Result<(), ManifestError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod modules_tests;

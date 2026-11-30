@@ -535,6 +535,9 @@ mod uncaught;
 mod updates;
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod update_modules;
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod update_source;
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]

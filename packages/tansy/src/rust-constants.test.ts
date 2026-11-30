@@ -265,6 +265,7 @@ const UPDATES_LIB = "crates/tansy-updates/src/lib.rs";
 /** The update package caps `tansy build` and `tansy publish` enforce, read as text. */
 const UPDATE_PINS: readonly Pin[] = [
   "MANIFEST_FORMAT",
+  "MODULES_MANIFEST_FORMAT",
   "MAX_MANIFEST_BYTES",
   "MAX_FILES",
   "MAX_BUNDLE_BYTES",
@@ -280,6 +281,24 @@ const UPDATE_PINS: readonly Pin[] = [
     ),
   rust: { file: UPDATES_LIB, name },
 }));
+
+const CLI_MODULE_LIMITS = "packages/tansy-cli/src/module-limits.ts";
+
+const MODULE_LIMITS = "crates/tansy-module/src/limits.rs";
+
+/** The native module limits `"tansy".native` and an update's requirements obey, as text. */
+const MODULE_PINS: readonly Pin[] = ["MAX_MODULES", "MAX_NAME_BYTES"].map(
+  (name) => ({
+    typescript: `${CLI_MODULE_LIMITS} ${name}`,
+    value: () =>
+      typescriptConstant(
+        readRepoFile(CLI_MODULE_LIMITS),
+        name,
+        CLI_MODULE_LIMITS,
+      ),
+    rust: { file: MODULE_LIMITS, name },
+  }),
+);
 
 const CLI_APP_ID = "packages/tansy-cli/src/app-id.ts";
 
@@ -381,6 +400,15 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     );
   });
 
+  test("every constant of the CLI's module limits has a pin", () => {
+    const declared = [
+      ...readRepoFile(CLI_MODULE_LIMITS).matchAll(/^export const (\w+)/gm),
+    ].map(([, name]) => `${CLI_MODULE_LIMITS} ${name}`);
+    expect(MODULE_PINS.map(({ typescript }) => typescript).sort()).toEqual(
+      declared.sort(),
+    );
+  });
+
   test("every numeric constant of the CLI's launch settings has a pin", () => {
     const declared = [
       ...readRepoFile(CLI_LAUNCH_SETTINGS).matchAll(
@@ -398,6 +426,7 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...PACKAGE_PINS,
     ...RUNNER_PINS,
     ...UPDATE_PINS,
+    ...MODULE_PINS,
     ...APP_ID_PINS,
     ...SOURCE_PINS,
     ...LAUNCH_PINS,

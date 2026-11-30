@@ -582,3 +582,6 @@ mod crash_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod modules_tests;

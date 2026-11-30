@@ -49,7 +49,7 @@ pub enum DropReason {
     },
     /// It is missing, a symlink, fails the launch check (a changed bundle, a missing or
     /// resized asset), or is not for this runner's trust (another app, key, protocol or
-    /// host interface).
+    /// host interface, or a native module the runner lacks or has at an older version).
     Invalid(InstalledError),
 }
 

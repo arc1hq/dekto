@@ -3,6 +3,8 @@
 #![cfg(test)]
 use std::process::{Command, Output};
 
+mod support;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn runner(modules: &str, arguments: &[&str]) -> std::io::Result<Output> {
@@ -55,5 +57,81 @@ fn the_versions_name_the_modules_in_registration_order() -> TestResult {
     );
     let output = runner("none", &["--version", "--json"])?;
     assert!(String::from_utf8(output.stdout)?.ends_with(",\"modules\":{}}\n"));
+    Ok(())
+}
+
+/// Runs the modules runner registering `modules` with `package` embedded and the test
+/// update trust, its store in `directory`.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+fn updating(
+    modules: &str,
+    package: &std::path::Path,
+    directory: &support::Directory,
+) -> std::io::Result<Output> {
+    use tansy_updates::testing::{TEST_APP, base64, test_key};
+    let key = base64(&test_key().map_err(std::io::Error::other)?.to_bytes());
+    let package = package.to_str().unwrap();
+    let store = directory.0.join("store");
+    runner(
+        modules,
+        &[
+            package,
+            "--update-app",
+            TEST_APP,
+            "--update-key",
+            &key,
+            "--update-store",
+            store.to_str().unwrap(),
+        ],
+    )
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[test]
+fn the_update_trust_holds_the_registry_s_module_versions() -> TestResult {
+    use tansy_updates::testing::{TEST_APP, TestPackage};
+    let directory = support::Directory::new()?;
+    let package = |name: &str, minimum: u32| -> std::io::Result<std::path::PathBuf> {
+        let path = directory.0.join(name);
+        TestPackage {
+            app: TEST_APP,
+            sequence: 1,
+            protocol: tansy_core::PROTOCOL_VERSION,
+            host_interface: tansy_js::HOST_INTERFACE_VERSION,
+            // Not UTF-8: a package the trust accepts ends where its bundle is read, before
+            // any window.
+            bundle: b"\xff",
+            assets: &[],
+            modules: &[("files", minimum)],
+        }
+        .write(&path)?;
+        Ok(path)
+    };
+    let needs_files_2 = package("files-2", 2)?;
+    // `listed` registers files 1: the error states the registry's version, so the trust
+    // was built from it.
+    for (modules, has) in [
+        ("listed", "the runner has version 1"),
+        ("none", "the runner has no such module"),
+    ] {
+        let output = updating(modules, &needs_files_2, &directory)?;
+        assert_eq!(output.status.code(), Some(1), "{modules}");
+        assert_eq!(
+            String::from_utf8(output.stderr)?,
+            format!(
+                "[fatal] the embedded update package: the update needs native module files \
+                 version 2 or newer, {has}\n"
+            ),
+            "{modules}"
+        );
+    }
+    // files 1 serves a package that needs files 1: it passes the trust and runs.
+    let output = updating("listed", &package("files-1", 1)?, &directory)?;
+    let text = String::from_utf8(output.stderr)?;
+    assert!(
+        text.starts_with("[update] running the embedded package 1\n"),
+        "{text}"
+    );
+    assert!(!text.contains("native module"), "{text}");
     Ok(())
 }

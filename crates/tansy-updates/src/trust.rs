@@ -1,5 +1,7 @@
 //! What a package must match, and the signature check that comes before reading anything.
 
+use std::collections::BTreeMap;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use thiserror::Error;
 
@@ -60,7 +62,8 @@ impl PublicKey {
     }
 }
 
-/// What a package must match, supplied by native launch settings and never by a bundle.
+/// What a package must match, supplied by native launch settings and the runner's own
+/// native modules, never by a bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trust {
     /// The app id the manifest's `app` must equal exactly; an [`AppId`], so a trust never
@@ -72,6 +75,10 @@ pub struct Trust {
     pub protocol: u32,
     /// The runner's host interface version; the manifest's `hostInterface` must equal it.
     pub host_interface: u32,
+    /// The runner's native modules, each name with its version (a runner without modules,
+    /// such as the stock one, has none). Every module a format 2 manifest needs must be
+    /// here at its minimum version or newer; modules no manifest names are fine.
+    pub modules: BTreeMap<String, u32>,
 }
 
 /// Why manifest bytes and their signature are not a trusted manifest.
@@ -86,7 +93,7 @@ pub enum VerifyError {
     /// The signature does not verify under the trusted key.
     #[error("the manifest signature does not verify")]
     Signature,
-    /// The signed manifest is not a valid format 1 manifest.
+    /// The signed manifest is not a valid manifest.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
     /// The manifest is for another app.
@@ -108,10 +115,32 @@ pub enum VerifyError {
         /// [`Trust::host_interface`].
         expected: u32,
     },
+    /// The manifest needs a native module the runner lacks or has at an older version.
+    #[error(
+        "the update needs native module {name} version {needed} or newer, {}",
+        present_text(*present)
+    )]
+    Module {
+        /// The module's name, which the manifest's decoding checked by the name rule.
+        name: String,
+        /// The minimum version the manifest needs.
+        needed: u32,
+        /// The runner's version of the module, or `None` when it has no such module.
+        present: Option<u32>,
+    },
+}
+
+/// What [`VerifyError::Module`] says the runner has.
+fn present_text(present: Option<u32>) -> String {
+    match present {
+        None => "the runner has no such module".to_owned(),
+        Some(version) => format!("the runner has version {version}"),
+    }
 }
 
 /// Verifies the signature over the exact manifest bytes, then decodes the manifest, then
-/// checks it against `trust`. Nothing in the manifest is read before the signature verifies.
+/// checks it against `trust`: the app, protocol and host interface, then each native module
+/// it needs. Nothing in the manifest is read before the signature verifies.
 ///
 /// The signature check is ed25519-dalek's `VerifyingKey::verify_strict`: it rejects a
 /// non-canonical `S`, a small-order or non-canonically encoded `R`, and a small-order key.
@@ -150,8 +179,22 @@ pub fn verify_manifest(
             expected: trust.host_interface,
         });
     }
+    // Names are sorted, so of several unmet requirements the first by name is reported.
+    for requirement in manifest.modules() {
+        let present = trust.modules.get(&requirement.name).copied();
+        if present.is_none_or(|version| version < requirement.minimum) {
+            return Err(VerifyError::Module {
+                name: requirement.name.clone(),
+                needed: requirement.minimum,
+                present,
+            });
+        }
+    }
     Ok(manifest)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod modules_tests;

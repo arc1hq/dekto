@@ -3,6 +3,7 @@
 //! test-only key, verified by this crate: the TypeScript tooling and the Rust verifier agree
 //! on the format byte for byte. `packages/tansy-cli/src/update-fixture.test.ts` writes it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,7 @@ fn trust() -> Trust {
         key: PublicKey::from_base64(&public_key_text()).unwrap(),
         protocol,
         host_interface,
+        modules: BTreeMap::new(),
     }
 }
 
@@ -222,4 +224,57 @@ fn the_fixture_installs_from_an_update_source() {
     let trial = opened.state().unwrap().trial.unwrap();
     assert_eq!((trial.sequence, trial.launches), (1, 0));
     assert_eq!(opened.package(1, &trust()).unwrap().sequence(), 1);
+}
+
+/// [`trust`] for a runner whose native modules are `modules`.
+fn trust_with(modules: &[(&str, u32)]) -> Trust {
+    Trust {
+        modules: modules
+            .iter()
+            .map(|(name, version)| ((*name).to_owned(), *version))
+            .collect(),
+        ..trust()
+    }
+}
+
+#[test]
+fn the_published_modules_fixture_verifies_on_a_runner_with_echo_1_or_newer() {
+    let fixture = fixtures().join("hello-modules");
+    for runner in [
+        trust_with(&[("echo", 1)]),
+        trust_with(&[("echo", 7), ("files", 1)]),
+    ] {
+        let package = VerifiedPackage::verify(&fixture, &runner).unwrap();
+        let modules: Vec<(&str, u32)> = package
+            .manifest()
+            .modules()
+            .iter()
+            .map(|requirement| (requirement.name.as_str(), requirement.minimum))
+            .collect();
+        assert_eq!(modules, [("echo", 1)]);
+        assert_eq!(package.sequence(), 1);
+    }
+    // Every format 1 package needs nothing.
+    let plain = VerifiedPackage::verify(&fixtures().join("hello"), &trust()).unwrap();
+    assert!(plain.manifest().modules().is_empty());
+}
+
+#[test]
+fn the_modules_fixture_is_refused_by_a_runner_without_echo_or_with_an_older_one() {
+    let fixture = fixtures().join("hello-modules");
+    for (runner, expected) in [
+        (trust(), None),
+        (trust_with(&[("files", 1)]), None),
+        (trust_with(&[("echo", 0)]), Some(0)),
+    ] {
+        let result = VerifiedPackage::verify(&fixture, &runner);
+        assert!(
+            matches!(
+                &result,
+                Err(PackageError::Verify(VerifyError::Module { name, needed: 1, present }))
+                    if name == "echo" && *present == expected
+            ),
+            "{result:?}"
+        );
+    }
 }

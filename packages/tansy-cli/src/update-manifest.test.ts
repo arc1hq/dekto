@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { isAppId } from "./app-id.js";
+import { MAX_MODULES } from "./module-limits.js";
 import {
   MAX_ASSET_BYTES,
   MAX_BUNDLE_BYTES,
@@ -171,7 +172,18 @@ describe("the manifest", () => {
   test.each([
     ["not JSON", "{", "manifest.json is not JSON"],
     ["an array", "[]\n", "the manifest must be an object"],
-    ["format 2", edited({ format: 2 }), "is not format 1"],
+    ["format 3", edited({ format: 3 }), "is not format 1 or 2"],
+    ["format 0", edited({ format: 0 }), "is not format 1 or 2"],
+    [
+      "format 2 without modules",
+      edited({ format: 2 }),
+      "the manifest has no modules",
+    ],
+    [
+      "format 1 with modules",
+      edited({ modules: { echo: 1 } }),
+      "the manifest has a key format 1 does not define",
+    ],
     [
       "an unknown key",
       edited({ extra: 1 }),
@@ -334,5 +346,99 @@ describe("the manifest", () => {
       sha256: DIGEST,
     }));
     expect(() => manifestBytes({ ...MANIFEST, files })).not.toThrow();
+  });
+});
+
+describe("a manifest that needs native modules", () => {
+  const NEEDING: Manifest = {
+    ...MANIFEST,
+    modules: new Map([
+      ["zip", 3],
+      ["echo", 1],
+      ["Files", 4294967295],
+    ]),
+  };
+
+  /** NEEDING's text with `modules` replaced by `modules`, as written. */
+  const needing = (modules: string) =>
+    manifestText(NEEDING).replace(
+      /"modules": \{[^}]*\}/,
+      `"modules": ${modules}`,
+    );
+
+  test("is format 2, with modules last and sorted by name, and reads back as itself", () => {
+    const text = manifestText(NEEDING);
+    expect(text).toBe(
+      manifestText(MANIFEST)
+        .replace('"format": 1', '"format": 2')
+        .replace(
+          /\n {2}\]\n\}\n$/,
+          `\n  ],
+  "modules": {
+    "Files": 4294967295,
+    "echo": 1,
+    "zip": 3
+  }
+}
+`,
+        ),
+    );
+    expect(parse(text)).toEqual(NEEDING);
+    expect(
+      [...(parse(text).modules ?? new Map()).keys()],
+      "in the order the text states them",
+    ).toEqual(["Files", "echo", "zip"]);
+  });
+
+  test("with no module is format 1, byte for byte", () => {
+    expect(manifestText({ ...MANIFEST, modules: new Map() })).toBe(
+      manifestText(MANIFEST),
+    );
+    expect(parse(manifestText(MANIFEST)).modules).toBeUndefined();
+  });
+
+  test(`states at most ${MAX_MODULES} modules`, () => {
+    const modules = (count: number) =>
+      new Map(Array.from({ length: count }, (_, index) => [`m${index}`, 1]));
+    const most = { ...MANIFEST, modules: modules(MAX_MODULES) };
+    expect(parse(manifestText(most))).toEqual(most);
+    expect(() =>
+      parse(manifestText({ ...MANIFEST, modules: modules(MAX_MODULES + 1) })),
+    ).toThrow(`modules names more than ${MAX_MODULES} modules`);
+  });
+
+  test.each([
+    ["an empty modules", needing("{}"), "modules is empty"],
+    ["an array", needing("[]"), "modules must be an object"],
+    [
+      "a bad name",
+      needing('{ "echo": 1, "a-b": 1 }'),
+      "modules member 1 is not a module name",
+    ],
+    ["version 0", needing('{ "echo": 0 }'), "modules.echo must be a whole"],
+    [
+      "a version over u32",
+      needing('{ "echo": 4294967296 }'),
+      "modules.echo must be a whole number from 1 to 4294967295",
+    ],
+    ["a string version", needing('{ "echo": "1" }'), "modules.echo must be"],
+    [
+      "names out of order",
+      needing('{\n    "zip": 3,\n    "echo": 1\n  }'),
+      "is not in the form tansy build writes",
+    ],
+    [
+      "a name twice",
+      needing('{\n    "echo": 2,\n    "echo": 1\n  }'),
+      "is not in the form tansy build writes",
+    ],
+    [
+      "an unknown key",
+      edited({ format: 2, modules: { echo: 1 }, extra: 1 }),
+      "has a key format 2 does not define",
+    ],
+  ])("%s is refused", (_, text, message) => {
+    expect(() => parse(text)).toThrow(UpdateError);
+    expect(() => parse(text)).toThrow(message);
   });
 });

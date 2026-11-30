@@ -15,14 +15,20 @@ import { writePackage } from "./update-package.js";
 import { publish } from "./update-source.js";
 
 // fixtures/updates/hello is a package as `tansy build` and `tansy publish` write it, signed
-// with the test-only key; crates/tansy-updates/tests/fixture.rs verifies it with the Rust
-// verifier. TANSY_UPDATE_GOLDENS=1 writes it again, as after a tansyRunner bump.
+// with the test-only key, and fixtures/updates/hello-modules the same package needing the
+// native module echo at version 1 or newer (format 2); crates/tansy-updates/tests/fixture.rs
+// verifies both with the Rust verifier. TANSY_UPDATE_GOLDENS=1 writes them again, as after
+// a tansyRunner bump.
 
 const FIXTURES = fileURLToPath(
   new URL("../../../fixtures/updates/", import.meta.url),
 );
 const FIXTURE = join(FIXTURES, "hello");
+const MODULES_FIXTURE = join(FIXTURES, "hello-modules");
 const PUBLIC_KEY = join(FIXTURES, "test-key.pub");
+
+/** The modules hello-modules needs. */
+const MODULES: ReadonlyMap<string, number> = new Map([["echo", 1]]);
 
 const APP_ID = "dev.tansy.test";
 
@@ -51,7 +57,8 @@ function tree(directory: string): Record<string, string> {
   return Object.fromEntries(Object.entries(files).sort());
 }
 
-function publishFixture(): string {
+/** The fixture as `tansy build` and `tansy publish` write it, needing `modules` if any. */
+function publishFixture(modules?: ReadonlyMap<string, number>): string {
   const root = temporaryDirectory();
   writeFiles(root, { "app/assets/pixel.png": PIXEL_PNG });
   writePackage(join(root, "package"), {
@@ -60,6 +67,7 @@ function publishFixture(): string {
     runner: tansyRunner(),
     bundle: Buffer.from(BUNDLE),
     assets: join(root, "app/assets"),
+    ...(modules === undefined ? {} : { modules }),
   });
   const { directory } = publish(
     join(root, "package"),
@@ -82,15 +90,35 @@ test("fixtures/updates/hello is what tansy build and tansy publish write with th
   expect(readFileSync(PUBLIC_KEY, "utf8")).toBe(publicKey);
 });
 
-test("the fixture is built for the runner packages/tansy needs, so a bump regenerates it", () => {
-  const manifest = JSON.parse(
-    readFileSync(join(FIXTURE, "manifest.json"), "utf8"),
+test("fixtures/updates/hello-modules is the same package needing echo 1, which tansy build writes as format 2", () => {
+  const published = publishFixture(MODULES);
+  if (process.env.TANSY_UPDATE_GOLDENS === "1") {
+    rmSync(MODULES_FIXTURE, { recursive: true, force: true });
+    cpSync(published, MODULES_FIXTURE, { recursive: true });
+  }
+  expect(tree(MODULES_FIXTURE)).toEqual(tree(published));
+  const plain = readFileSync(join(FIXTURE, "manifest.json"), "utf8");
+  expect(readFileSync(join(MODULES_FIXTURE, "manifest.json"), "utf8")).toBe(
+    plain
+      .replace('"format": 1', '"format": 2')
+      .replace(
+        /\n {2}\]\n\}\n$/,
+        '\n  ],\n  "modules": {\n    "echo": 1\n  }\n}\n',
+      ),
   );
-  expect(
-    {
-      protocol: manifest.protocol,
-      hostInterface: manifest.hostInterface,
-    },
-    "run this test with TANSY_UPDATE_GOLDENS=1 to write fixtures/updates again",
-  ).toEqual(tansyRunner());
+});
+
+test("the fixtures are built for the runner packages/tansy needs, so a bump regenerates them", () => {
+  for (const fixture of [FIXTURE, MODULES_FIXTURE]) {
+    const manifest = JSON.parse(
+      readFileSync(join(fixture, "manifest.json"), "utf8"),
+    );
+    expect(
+      {
+        protocol: manifest.protocol,
+        hostInterface: manifest.hostInterface,
+      },
+      "run this test with TANSY_UPDATE_GOLDENS=1 to write fixtures/updates again",
+    ).toEqual(tansyRunner());
+  }
 });
