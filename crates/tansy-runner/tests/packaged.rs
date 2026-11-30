@@ -7,13 +7,34 @@
 #![cfg(unix)]
 #![cfg(test)]
 use std::{
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::Output,
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 use support::Directory;
 use tansy_updates::testing::{TEST_APP, TestPackage, base64, test_key};
 
 mod support;
+
+/// Taken first by every test and released after its directories are removed, so the tests
+/// of this file run one at a time.
+///
+/// Every executable here is a hard link to the built runner, so all of them are one file.
+/// Before a new executable runs, macOS (syspolicyd) checks it by a path the kernel hands
+/// it for that file. With tests in parallel that path was seen to name another test's
+/// link, already removed, or to join one link's directory to another link's name, which
+/// names no file. The check then fails and the process is killed (SIGKILL) before its
+/// first line. One test at a time leaves no other link being made, run or removed while a
+/// runner starts. A copy instead of a link would avoid this too, but it is a new file that
+/// macOS scans in full before it first runs: seconds for each debug runner. This relies on
+/// cargo running one test binary at a time, so no other process reaches the built file by
+/// another name meanwhile.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    // A failed test must not fail the rest.
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 const LAUNCH: &str = r#"{"format":1,"app":"com.example.notes","window":{"title":"Notes","width":640,"height":480,"titlebar":"standard"}}"#;
 
@@ -49,8 +70,23 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
+/// The runner's exit code. A run that a signal ended has none, so the test fails here and
+/// names the signal, which tells a kill by the system from a crash.
+#[track_caller]
+fn code(output: &Output) -> i32 {
+    let Some(code) = output.status.code() else {
+        panic!(
+            "the runner was ended by signal {:?}, stderr: {:?}",
+            output.status.signal(),
+            stderr(output)
+        );
+    };
+    code
+}
+
 #[test]
 fn with_no_arguments_a_packaged_app_runs_the_bundle_its_package_holds() {
+    let _one_at_a_time = one_at_a_time();
     let directory = Directory::new().unwrap();
     let executable = app(&directory, Some(LAUNCH));
     let bundle = directory
@@ -59,7 +95,7 @@ fn with_no_arguments_a_packaged_app_runs_the_bundle_its_package_holds() {
     // Not UTF-8, so the run ends where it reads the bundle, before any window.
     std::fs::write(&bundle, b"\xff").unwrap();
     let output = run(&executable, &[]);
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     assert!(
         stderr(&output).starts_with("[fatal] bundle is not UTF-8"),
         "{}",
@@ -67,7 +103,7 @@ fn with_no_arguments_a_packaged_app_runs_the_bundle_its_package_holds() {
     );
     std::fs::remove_file(&bundle).unwrap();
     let output = run(&executable, &[]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(code(&output), 1);
     assert!(
         stderr(&output).starts_with("[fatal] could not read bundle"),
         "{}",
@@ -78,6 +114,7 @@ fn with_no_arguments_a_packaged_app_runs_the_bundle_its_package_holds() {
 
 #[test]
 fn launch_settings_that_do_not_decode_are_fatal_and_name_the_field() {
+    let _one_at_a_time = one_at_a_time();
     for (launch, message) in [
         (
             r#"{"format":1,"app":"com.example.notes","window":{"width":-1}}"#,
@@ -109,7 +146,7 @@ fn launch_settings_that_do_not_decode_are_fatal_and_name_the_field() {
             .env("HOME", directory.0.join("home"))
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{launch}");
+        assert_eq!(code(&output), 1, "{launch}");
         assert_eq!(stderr(&output), message, "{launch}");
         assert!(output.stdout.is_empty());
     }
@@ -117,28 +154,30 @@ fn launch_settings_that_do_not_decode_are_fatal_and_name_the_field() {
 
 #[test]
 fn without_launch_settings_no_arguments_is_still_the_usage_error() {
+    let _one_at_a_time = one_at_a_time();
     let directory = Directory::new().unwrap();
     let output = run(&app(&directory, None), &[]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(code(&output), 2);
     assert!(stderr(&output).starts_with("usage:"), "{}", stderr(&output));
 }
 
 #[test]
 fn arguments_given_to_a_packaged_executable_parse_as_always() {
+    let _one_at_a_time = one_at_a_time();
     let directory = Directory::new().unwrap();
     let executable = app(&directory, Some(LAUNCH));
     let version = run(&executable, &["--version"]);
-    assert_eq!(version.status.code(), Some(0));
+    assert_eq!(code(&version), 0);
     assert!(
         String::from_utf8(version.stdout)
             .unwrap()
             .starts_with("tansy-runner ")
     );
     let usage = run(&executable, &["--bad"]);
-    assert_eq!(usage.status.code(), Some(2));
+    assert_eq!(code(&usage), 2);
     assert!(stderr(&usage).starts_with("usage:"));
     let missing = run(&executable, &["/nonexistent/tansy-test-bundle.js"]);
-    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(code(&missing), 1);
     assert!(stderr(&missing).starts_with("[fatal] could not read bundle"));
 }
 
@@ -182,6 +221,7 @@ const NOT_UTF8: &str =
 
 #[test]
 fn with_updates_the_store_is_made_under_home_and_the_embedded_package_runs() {
+    let _one_at_a_time = one_at_a_time();
     let directory = Directory::new().unwrap();
     // Not UTF-8, but signed: the package verifies, and the run ends where its bundle is
     // read as a script, before any window.
@@ -192,7 +232,7 @@ fn with_updates_the_store_is_made_under_home_and_the_embedded_package_runs() {
         .env("HOME", &home)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     assert_eq!(
         stderr(&output),
         format!("[update] running the embedded package {EMBEDDED}\n{NOT_UTF8}")
@@ -216,6 +256,7 @@ fn with_updates_the_store_is_made_under_home_and_the_embedded_package_runs() {
 
 #[test]
 fn a_home_that_names_no_store_runs_the_embedded_package_and_says_why() {
+    let _one_at_a_time = one_at_a_time();
     for (home, reason) in [
         (None, "HOME is not set"),
         (Some(""), "HOME is empty"),
@@ -231,12 +272,7 @@ fn a_home_that_names_no_store_runs_the_embedded_package_and_says_why() {
             Some(home) => command.env("HOME", home),
         };
         let output = command.output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{home:?}: {}",
-            stderr(&output)
-        );
+        assert_eq!(code(&output), 1, "{home:?}: {}", stderr(&output));
         assert_eq!(
             stderr(&output),
             format!(
@@ -251,6 +287,7 @@ fn a_home_that_names_no_store_runs_the_embedded_package_and_says_why() {
 
 #[test]
 fn an_embedded_package_that_does_not_verify_is_fatal_before_any_window() {
+    let _one_at_a_time = one_at_a_time();
     let directory = Directory::new().unwrap();
     let executable = updating_app(&directory, b"console.log(1);");
     // One byte changed after signing; the byte is not UTF-8, so a run that missed the
@@ -264,7 +301,7 @@ fn an_embedded_package_that_does_not_verify_is_fatal_before_any_window() {
         .env("HOME", &home)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     let text = stderr(&output);
     let (running, fatal) = text.split_once('\n').unwrap();
     assert_eq!(
@@ -287,7 +324,7 @@ fn an_embedded_package_that_does_not_verify_is_fatal_before_any_window() {
         .env("HOME", &unsigned.0)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     assert!(
         stderr(&output).starts_with("[fatal] the embedded update package: "),
         "{}",
