@@ -3,6 +3,9 @@ mod args;
 mod dev;
 mod notice;
 mod observer;
+// Reading launch settings without following a symlink uses rustix, which is unix only.
+#[cfg(unix)]
+mod packaged;
 mod session;
 mod sessions;
 mod stack;
@@ -15,6 +18,11 @@ pub use args::{Arguments, Command, Dimension, UpdateSettings, UpdateSource, Usag
 pub use dev::headless;
 pub use dev::{LINE_PROTOCOL, dev, version};
 pub use observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop, Terminal};
+#[cfg(unix)]
+pub use packaged::{
+    JsonType, LAUNCH_SETTINGS_FORMAT, LaunchError, LaunchField, LaunchObject, LaunchSettings,
+    MAX_LAUNCH_SETTINGS_BYTES, Packaged,
+};
 use session::{Scope, Settings};
 use sessions::{Bundle, Wiring, exit_process};
 pub use sessions::{Config, Host, Load, LoadError, Loader, host};
@@ -143,18 +151,21 @@ fn app_name(executable: Option<&std::path::Path>, title: &str) -> String {
 
 /// `<Name>` when `executable` is `…/<Name>.app/Contents/MacOS/<file>`.
 fn bundle_name(executable: &std::path::Path) -> Option<&str> {
+    app_bundle(executable).map(|(_, name)| name)
+}
+
+/// The `<Name>.app` directory and its `<Name>` when `executable` is
+/// `…/<Name>.app/Contents/MacOS/<file>` and `<Name>` is UTF-8 and not blank.
+fn app_bundle(executable: &std::path::Path) -> Option<(&std::path::Path, &str)> {
     executable.file_name()?;
     let macos = executable.parent()?;
     let contents = macos.parent()?;
     if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
         return None;
     }
-    let name = contents
-        .parent()?
-        .file_name()?
-        .to_str()?
-        .strip_suffix(".app")?;
-    (!name.trim().is_empty()).then_some(name)
+    let bundle = contents.parent()?;
+    let name = bundle.file_name()?.to_str()?.strip_suffix(".app")?;
+    (!name.trim().is_empty()).then_some((bundle, name))
 }
 
 /// Runs a desktop session, preserving the last published frame after failure.

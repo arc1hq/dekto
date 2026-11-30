@@ -270,22 +270,19 @@ impl Flags {
                         parse_titlebar(value.to_str().ok_or(UsageError::Titlebar)?)?;
                 }
                 "--width" | "--height" => {
+                    let dimension = if flag == "--width" {
+                        Dimension::Width
+                    } else {
+                        Dimension::Height
+                    };
                     let value = arguments
                         .next()
                         .and_then(|value| value.into_string().ok())
-                        .and_then(|value| value.parse::<f32>().ok())
-                        .filter(|value| value.is_finite() && *value > 0.0)
-                        .ok_or_else(|| {
-                            UsageError::Dimension(if flag == "--width" {
-                                Dimension::Width
-                            } else {
-                                Dimension::Height
-                            })
-                        })?;
-                    if flag == "--width" {
-                        result.window.width = value;
-                    } else {
-                        result.window.height = value;
+                        .ok_or(UsageError::Dimension(dimension))?;
+                    let value = parse_dimension(&value, dimension)?;
+                    match dimension {
+                        Dimension::Width => result.window.width = value,
+                        Dimension::Height => result.window.height = value,
                     }
                 }
                 _ => return Err(UsageError::Syntax),
@@ -347,7 +344,17 @@ fn is_url(value: &std::ffi::OsStr) -> bool {
             .is_some_and(|rest| rest.starts_with(b"://"))
 }
 
-fn parse_titlebar(value: &str) -> Result<tansy_gpui::Titlebar, UsageError> {
+/// A window dimension as `--width` and `--height` take it, and a packaged app's launch
+/// settings too: text that parses as finite positive points.
+pub(crate) fn parse_dimension(text: &str, dimension: Dimension) -> Result<f32, UsageError> {
+    text.parse::<f32>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or(UsageError::Dimension(dimension))
+}
+
+/// A titlebar as `--titlebar` takes it, and a packaged app's launch settings too.
+pub(crate) fn parse_titlebar(value: &str) -> Result<tansy_gpui::Titlebar, UsageError> {
     let titlebar = match value {
         "standard" => tansy_gpui::Titlebar::Standard,
         "transparent" => tansy_gpui::Titlebar::Transparent { height: 52.0 },

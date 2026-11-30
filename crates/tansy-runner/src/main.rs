@@ -1,18 +1,11 @@
 //! Native classic-script runner command-line entry point.
-use std::process::ExitCode;
+use std::{ffi::OsString, process::ExitCode};
 use tansy_runner::{Command, Outcome, UsageError};
 
 fn main() -> ExitCode {
-    let command = match Command::parse(std::env::args_os().skip(1)) {
+    let command = match command(std::env::args_os().skip(1).collect()) {
         Ok(command) => command,
-        Err(UsageError::Help) => {
-            println!("{}", UsageError::Syntax);
-            return ExitCode::SUCCESS;
-        }
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::from(2);
-        }
+        Err(code) => return code,
     };
     let result = match command {
         Command::Run(arguments) => {
@@ -31,6 +24,31 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("[fatal] {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// What to run: a packaged app's launch settings when it was started with no arguments,
+/// otherwise the command line. `Err` is the status to exit with, once reported.
+fn command(arguments: Vec<OsString>) -> Result<Command, ExitCode> {
+    #[cfg(unix)]
+    if let Some(packaged) =
+        tansy_runner::Packaged::find(&arguments, std::env::current_exe().ok().as_deref())
+    {
+        return packaged.arguments().map(Command::Run).map_err(|error| {
+            eprintln!("[fatal] {error}");
+            ExitCode::FAILURE
+        });
+    }
+    match Command::parse(arguments) {
+        Ok(command) => Ok(command),
+        Err(UsageError::Help) => {
+            println!("{}", UsageError::Syntax);
+            Err(ExitCode::SUCCESS)
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            Err(ExitCode::from(2))
         }
     }
 }

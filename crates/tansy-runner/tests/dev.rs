@@ -9,12 +9,12 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    },
+    sync::mpsc,
     time::Duration,
 };
+use support::Directory;
+
+mod support;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -25,29 +25,6 @@ const WATCHDOG: Duration = Duration::from_secs(120);
 const HELLO: &str = "__tansy.acknowledge({version:__tansy.startup.version});";
 
 const EMPTY_COMMIT: &str = "__tansy.commit({version:__tansy.startup.version,ops:[]});";
-
-static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
-/// A directory that is removed with its files.
-struct Directory(PathBuf);
-
-impl Directory {
-    fn new() -> Result<Self, std::io::Error> {
-        let path = std::env::temp_dir().join(format!(
-            "tansy-dev-{}-{}",
-            std::process::id(),
-            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// The CLI's side of one runner process.
 struct Runner {

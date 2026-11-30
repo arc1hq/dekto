@@ -39,7 +39,7 @@ working around it.
 crates/tansy-core     node arena, style and prop schema, op protocol, events
 crates/tansy-gpui     the only crate that depends on gpui
 crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
-crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL)
+crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app
 crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
 crates/tansy-updates  signed update packages (app id, manifest, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
 packages/tansy        npm package: components, React reconciler host config
@@ -50,6 +50,7 @@ docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
+docs/packaging.md     packaged macOS apps: the .app layout and the launch.json the runner reads
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs

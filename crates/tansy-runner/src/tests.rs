@@ -509,6 +509,9 @@ mod fallback;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod https_source;
 
+#[cfg(unix)]
+mod packaged;
+
 mod reports;
 
 mod sessions;

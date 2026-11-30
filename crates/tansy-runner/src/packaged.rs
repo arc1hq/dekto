@@ -1,0 +1,405 @@
+//! A packaged app's launch: started with no arguments from inside `<X>.app`, as Finder
+//! starts it, the runner takes its native launch settings from
+//! `<X>.app/Contents/Resources/tansy/launch.json`, which the code signature seals with the
+//! executable, and runs `Resources/tansy/package/bundle.js`.
+//!
+//! The file is decoded strictly, with the rules of an update source's `latest.json`: an
+//! unknown, missing or duplicate key is refused, every type is checked, `format` is checked
+//! first, and errors name the field without echoing the file's text.
+
+use crate::args::{Dimension, UsageError, parse_dimension, parse_titlebar};
+use crate::{Arguments, app_bundle};
+use json::{Json, Keys};
+use rustix::fs::{Mode, OFlags};
+use std::{
+    ffi::OsString,
+    fmt,
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+mod json;
+
+/// The only `launch.json` format this runner reads. A file states it first, so one written
+/// by a newer `tansy` reports itself as that rather than as an unknown key.
+pub const LAUNCH_SETTINGS_FORMAT: u64 = 1;
+
+/// Largest `launch.json` accepted, in bytes (16 KiB): the runner reads at most one byte
+/// more, so a larger file is refused without being read in full.
+pub const MAX_LAUNCH_SETTINGS_BYTES: u64 = 16 * 1024;
+
+/// The launch settings' name in a packaged app's `Resources/tansy`.
+const LAUNCH_SETTINGS_FILE: &str = "launch.json";
+
+/// A packaged app found from its executable: `<X>.app/Contents/Resources/tansy`, which holds
+/// `launch.json` and `package/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packaged {
+    resources: PathBuf,
+}
+
+impl Packaged {
+    /// The packaged app to run when `arguments` (without the executable's name) are empty,
+    /// `executable` is `<X>.app/Contents/MacOS/<file>`, and
+    /// `<X>.app/Contents/Resources/tansy/launch.json` exists in any form, not followed if a
+    /// symlink: one that is not a regular file is then refused by [`Self::arguments`], so a
+    /// broken bundle reports itself instead of printing the usage. Otherwise `None`: the
+    /// arguments are parsed as they always are.
+    #[must_use]
+    pub fn find(arguments: &[OsString], executable: Option<&Path>) -> Option<Self> {
+        if !arguments.is_empty() {
+            return None;
+        }
+        let (bundle, _) = app_bundle(executable?)?;
+        let resources = bundle.join("Contents").join("Resources").join("tansy");
+        std::fs::symlink_metadata(resources.join(LAUNCH_SETTINGS_FILE)).ok()?;
+        Some(Self { resources })
+    }
+
+    /// The run `launch.json` describes: its bundle is `package/bundle.js` beside it, its
+    /// window has the settings' title, size and titlebar, and everything else is as a run
+    /// with no flags.
+    ///
+    /// # Errors
+    /// Returns why `launch.json` could not be read or decoded.
+    pub fn arguments(&self) -> Result<Arguments, LaunchError> {
+        let settings = LaunchSettings::read(&self.resources.join(LAUNCH_SETTINGS_FILE))?;
+        Ok(Arguments {
+            bundle: self.resources.join("package").join("bundle.js"),
+            window: settings.window,
+            timings: false,
+            development: false,
+            updates: None,
+        })
+    }
+}
+
+/// What a format 1 `launch.json` says.
+#[derive(Debug)]
+pub struct LaunchSettings {
+    /// The app's id, by the rule of `--update-app`.
+    pub app: tansy_updates::AppId,
+    /// The window: the defaults, with each member `window` states, validated as the
+    /// `--title`, `--width`, `--height` and `--titlebar` flags are.
+    pub window: tansy_gpui::Options,
+}
+
+/// A `launch.json` object, named the way it is spelled there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchObject {
+    /// The top-level object.
+    Root,
+    /// `window`.
+    Window,
+}
+
+impl LaunchObject {
+    /// The keys format 1 defines in this object, for an error message.
+    fn keys(self) -> &'static str {
+        match self {
+            Self::Root => "format, app and window",
+            Self::Window => "title, width, height and titlebar",
+        }
+    }
+}
+
+impl fmt::Display for LaunchObject {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Root => "the object",
+            Self::Window => "window",
+        })
+    }
+}
+
+/// A `launch.json` value, named the way it is spelled there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchField {
+    /// The whole document.
+    Root,
+    /// `format`.
+    Format,
+    /// `app`.
+    App,
+    /// `window`.
+    Window,
+    /// `window.title`.
+    Title,
+    /// `window.width`.
+    Width,
+    /// `window.height`.
+    Height,
+    /// `window.titlebar`.
+    Titlebar,
+}
+
+impl fmt::Display for LaunchField {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Root => "the document",
+            Self::Format => "format",
+            Self::App => "app",
+            Self::Window => "window",
+            Self::Title => "window.title",
+            Self::Width => "window.width",
+            Self::Height => "window.height",
+            Self::Titlebar => "window.titlebar",
+        })
+    }
+}
+
+/// The JSON type a `launch.json` value must have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonType {
+    /// An object.
+    Object,
+    /// A string.
+    String,
+    /// A non-negative integer.
+    UnsignedInteger,
+    /// A number.
+    Number,
+}
+
+impl fmt::Display for JsonType {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Object => "an object",
+            Self::String => "a string",
+            Self::UnsignedInteger => "a non-negative integer",
+            Self::Number => "a number",
+        })
+    }
+}
+
+/// Why `launch.json` could not be used. File text is never echoed.
+#[derive(Debug, thiserror::Error)]
+pub enum LaunchError {
+    /// Opening `launch.json` failed.
+    #[error("{LAUNCH_SETTINGS_FILE} could not be opened: {0}")]
+    Open(io::Error),
+    /// `launch.json` is a symlink, a directory, a FIFO or another file that is not regular.
+    #[error("{LAUNCH_SETTINGS_FILE} is not a regular file")]
+    NotAFile,
+    /// Reading `launch.json` failed.
+    #[error("{LAUNCH_SETTINGS_FILE} could not be read: {0}")]
+    Read(io::Error),
+    /// `launch.json` exceeds [`MAX_LAUNCH_SETTINGS_BYTES`].
+    #[error("{LAUNCH_SETTINGS_FILE} exceeds {MAX_LAUNCH_SETTINGS_BYTES} bytes")]
+    TooLarge,
+    /// The bytes are not UTF-8.
+    #[error("{LAUNCH_SETTINGS_FILE} is not UTF-8")]
+    Utf8,
+    /// The text is not one JSON document.
+    #[error("{LAUNCH_SETTINGS_FILE} is not valid JSON: {0}")]
+    Json(serde_json::Error),
+    /// An object names the same key twice.
+    #[error("{LAUNCH_SETTINGS_FILE}: {object} has a duplicate key")]
+    DuplicateKey {
+        /// The object with the duplicate.
+        object: LaunchObject,
+    },
+    /// An object has a key format 1 does not define.
+    #[error(
+        "{LAUNCH_SETTINGS_FILE}: {object} has an unknown key; format 1 defines {}",
+        .object.keys()
+    )]
+    UnknownKey {
+        /// The object with the unknown key.
+        object: LaunchObject,
+    },
+    /// A required key is absent.
+    #[error("{LAUNCH_SETTINGS_FILE}: {field} is missing")]
+    Missing {
+        /// The absent field.
+        field: LaunchField,
+    },
+    /// A value has the wrong JSON type.
+    #[error("{LAUNCH_SETTINGS_FILE}: {field} must be {expected}")]
+    WrongType {
+        /// The mistyped field.
+        field: LaunchField,
+        /// The type it must have.
+        expected: JsonType,
+    },
+    /// `format` is above [`LAUNCH_SETTINGS_FORMAT`].
+    #[error(
+        "{LAUNCH_SETTINGS_FILE} format {found} was written by a newer tansy; this runner reads format {LAUNCH_SETTINGS_FORMAT}"
+    )]
+    NewerFormat {
+        /// The format the file states.
+        found: u64,
+    },
+    /// `format` is below [`LAUNCH_SETTINGS_FORMAT`].
+    #[error(
+        "{LAUNCH_SETTINGS_FILE} format {found} is not supported; this runner reads format {LAUNCH_SETTINGS_FORMAT}"
+    )]
+    UnsupportedFormat {
+        /// The format the file states.
+        found: u64,
+    },
+    /// `app` breaks the app id rule.
+    #[error("{LAUNCH_SETTINGS_FILE}: app: {0}")]
+    App(tansy_updates::AppIdError),
+    /// A `window` member breaks the rule of its command-line flag.
+    #[error("{LAUNCH_SETTINGS_FILE}: {field}: {error}")]
+    Window {
+        /// The member.
+        field: LaunchField,
+        /// The flag's error.
+        error: UsageError,
+    },
+}
+
+impl LaunchSettings {
+    /// Reads `path` within [`MAX_LAUNCH_SETTINGS_BYTES`], without following a symlink or
+    /// blocking on a FIFO, and decodes it.
+    ///
+    /// # Errors
+    /// Returns why the file could not be opened, read or decoded.
+    pub fn read(path: &Path) -> Result<Self, LaunchError> {
+        // NONBLOCK keeps a FIFO from blocking the open; it is then refused as not regular.
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let file = match rustix::fs::open(path, flags, Mode::empty()) {
+            Ok(descriptor) => File::from(descriptor),
+            Err(rustix::io::Errno::LOOP) => return Err(LaunchError::NotAFile),
+            Err(error) => return Err(LaunchError::Open(error.into())),
+        };
+        if !file.metadata().map_err(LaunchError::Open)?.is_file() {
+            return Err(LaunchError::NotAFile);
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_LAUNCH_SETTINGS_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(LaunchError::Read)?;
+        Self::decode(&bytes)
+    }
+
+    /// Decodes `launch.json` bytes, enforcing every format 1 rule.
+    ///
+    /// # Errors
+    /// Returns the first rule the bytes break.
+    pub fn decode(bytes: &[u8]) -> Result<Self, LaunchError> {
+        if bytes.len() as u64 > MAX_LAUNCH_SETTINGS_BYTES {
+            return Err(LaunchError::TooLarge);
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| LaunchError::Utf8)?;
+        let Json::Object(root) = json::parse(text).map_err(LaunchError::Json)? else {
+            return Err(LaunchError::WrongType {
+                field: LaunchField::Root,
+                expected: JsonType::Object,
+            });
+        };
+        let Keys {
+            values: [format, app, window],
+            unknown,
+        } = json::keys(root, ["format", "app", "window"], LaunchObject::Root)?;
+        // Format first, so a newer format with new keys reports itself rather than a key.
+        let format = unsigned(
+            format.ok_or(LaunchError::Missing {
+                field: LaunchField::Format,
+            })?,
+            LaunchField::Format,
+        )?;
+        if format > LAUNCH_SETTINGS_FORMAT {
+            return Err(LaunchError::NewerFormat { found: format });
+        }
+        if format < LAUNCH_SETTINGS_FORMAT {
+            return Err(LaunchError::UnsupportedFormat { found: format });
+        }
+        if unknown {
+            return Err(LaunchError::UnknownKey {
+                object: LaunchObject::Root,
+            });
+        }
+        let app = string(
+            app.ok_or(LaunchError::Missing {
+                field: LaunchField::App,
+            })?,
+            LaunchField::App,
+        )?;
+        let app = tansy_updates::AppId::new(&app).map_err(LaunchError::App)?;
+        let window = match window {
+            None => tansy_gpui::Options::default(),
+            Some(window) => decode_window(window)?,
+        };
+        Ok(Self { app, window })
+    }
+}
+
+fn decode_window(window: Json) -> Result<tansy_gpui::Options, LaunchError> {
+    let Json::Object(entries) = window else {
+        return Err(LaunchError::WrongType {
+            field: LaunchField::Window,
+            expected: JsonType::Object,
+        });
+    };
+    let Keys {
+        values: [title, width, height, titlebar],
+        unknown,
+    } = json::keys(
+        entries,
+        ["title", "width", "height", "titlebar"],
+        LaunchObject::Window,
+    )?;
+    if unknown {
+        return Err(LaunchError::UnknownKey {
+            object: LaunchObject::Window,
+        });
+    }
+    let mut options = tansy_gpui::Options::default();
+    if let Some(title) = title {
+        options.title = string(title, LaunchField::Title)?;
+    }
+    if let Some(width) = width {
+        options.width = dimension(width, LaunchField::Width, Dimension::Width)?;
+    }
+    if let Some(height) = height {
+        options.height = dimension(height, LaunchField::Height, Dimension::Height)?;
+    }
+    if let Some(titlebar) = titlebar {
+        let titlebar = string(titlebar, LaunchField::Titlebar)?;
+        options.titlebar = parse_titlebar(&titlebar).map_err(|error| LaunchError::Window {
+            field: LaunchField::Titlebar,
+            error,
+        })?;
+    }
+    Ok(options)
+}
+
+fn unsigned(value: Json, field: LaunchField) -> Result<u64, LaunchError> {
+    match value {
+        Json::Number(number) => number.as_u64(),
+        _ => None,
+    }
+    .ok_or(LaunchError::WrongType {
+        field,
+        expected: JsonType::UnsignedInteger,
+    })
+}
+
+fn string(value: Json, field: LaunchField) -> Result<String, LaunchError> {
+    match value {
+        Json::String(text) => Ok(text),
+        _ => Err(LaunchError::WrongType {
+            field,
+            expected: JsonType::String,
+        }),
+    }
+}
+
+/// A number, given to the `--width` / `--height` rule as the text the flag would take.
+fn dimension(value: Json, field: LaunchField, dimension: Dimension) -> Result<f32, LaunchError> {
+    let Json::Number(number) = value else {
+        return Err(LaunchError::WrongType {
+            field,
+            expected: JsonType::Number,
+        });
+    };
+    parse_dimension(&number.to_string(), dimension)
+        .map_err(|error| LaunchError::Window { field, error })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
