@@ -517,6 +517,8 @@ fn an_unchanged_frame_neither_reshapes_nor_rescrolls() -> TestResult {
         ],
     )?;
     let cx = &mut cx;
+    // Only the focus target follows its caret, so only its offset is ever recomputed.
+    cx.simulate_keystrokes("tab");
     let before = counters(cx, &entity);
     assert_eq!(before.shapes, 2);
     for _ in 0..3 {
@@ -622,5 +624,261 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
         painted_input(cx, &entity, LIST + 1 + 100)?.text.as_ref(),
         "row 100"
     );
+    Ok(())
+}
+
+/// 36 test glyphs of 8.4 points: a line 302.4 points wide.
+const LONG: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/// The painted horizontal offset of input `node`.
+fn offset(
+    cx: &mut VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    node: u64,
+) -> Result<Pixels, Box<dyn Error>> {
+    Ok(painted_input(cx, entity, node)?.scroll)
+}
+
+/// The offset that shows a caret at the end of [`LONG`] in a content box `width` wide.
+fn end_offset(width: f32) -> Pixels {
+    px(36.0 * 8.4 + 1.0 - width)
+}
+
+/// A window holding one unfocused controlled input of `value`, half the window wide.
+fn half_width_controlled(
+    app: &mut TestAppContext,
+    value: &str,
+    window_width: f32,
+) -> Result<Window, Box<dyn Error>> {
+    let mut props = input_props("", "", Style::default());
+    props.value = Some(value.into());
+    props.props.style.width = Some(tansy_core::Length::Percent(NonNegative::new(50.0)?));
+    props.props.style.height = Some(points(30.0));
+    let (entity, cx) = mounted(
+        app,
+        vec![
+            Op::Create {
+                id: id(INPUT),
+                kind: Kind::TextInput(props),
+            },
+            append(0, INPUT),
+        ],
+    )?;
+    cx.simulate_resize(size(px(window_width), px(400.0)));
+    cx.run_until_parked();
+    Ok((entity, cx))
+}
+
+#[::core::prelude::v1::test]
+fn an_unfocused_input_shows_the_start_of_its_text_at_every_width() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, mut cx) = half_width_controlled(&mut app, LONG, 1_000.0)?;
+    let cx = &mut cx;
+    // The caret sits at the end of the initial value, but the field is not focused.
+    assert_eq!(selection(cx, &entity, INPUT), (LONG.len(), LONG.len()));
+    assert_eq!(
+        painted_input(cx, &entity, INPUT)?.clip.size.width,
+        px(500.0)
+    );
+    assert_eq!(offset(cx, &entity, INPUT)?, px(0.0));
+    // Narrowing the window narrows the field below its line: `NSTextField` still draws
+    // an unfocused field from the start of its text.
+    let reveals = counters(cx, &entity).input_reveals;
+    cx.simulate_resize(size(px(200.0), px(400.0)));
+    cx.run_until_parked();
+    let narrowed = painted_input(cx, &entity, INPUT)?;
+    assert_eq!(narrowed.clip.size.width, px(100.0));
+    assert_eq!(narrowed.caret, None);
+    assert_eq!(
+        narrowed.scroll,
+        px(0.0),
+        "an unfocused field shows its start"
+    );
+    assert_eq!(narrowed.origin.x, narrowed.clip.origin.x);
+    // A caret moved to the end natively while unfocused scrolls nothing either.
+    select(cx, &entity, INPUT, LONG.len(), LONG.len())?;
+    assert_eq!(offset(cx, &entity, INPUT)?, px(0.0));
+    // None of it recomputed the offset of a field that does not follow its caret.
+    assert_eq!(counters(cx, &entity).input_reveals, reveals);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_value_set_while_unfocused_shows_its_start() -> TestResult {
+    let mut app = TestAppContext::single();
+    // The initial value fits the 150-point field.
+    let (entity, mut cx) = half_width_controlled(&mut app, "short", 300.0)?;
+    let cx = &mut cx;
+    assert_eq!(
+        painted_input(cx, &entity, INPUT)?.clip.size.width,
+        px(150.0)
+    );
+    assert_eq!(offset(cx, &entity, INPUT)?, px(0.0));
+    let reveals = counters(cx, &entity).input_reveals;
+    // JS sets a value wider than the field, caret at its end.
+    let longer = format!("{LONG}{LONG}");
+    commit(
+        cx,
+        &entity,
+        vec![Op::SetInputState(tansy_core::InputStateRequest::new(
+            id(INPUT),
+            0,
+            Some(longer.clone()),
+            None,
+        )?)],
+    )?;
+    assert_eq!(painted_input(cx, &entity, INPUT)?.text.as_ref(), longer);
+    assert_eq!(selection(cx, &entity, INPUT).1, longer.len());
+    assert_eq!(
+        offset(cx, &entity, INPUT)?,
+        px(0.0),
+        "an unfocused field shows its start"
+    );
+    assert_eq!(counters(cx, &entity).input_reveals, reveals);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn focus_reveals_the_caret_and_losing_it_returns_to_the_start() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, mut cx) = mounted(
+        &mut app,
+        vec![
+            input(INPUT, LONG, "", sized(60.0, 30.0)),
+            append(0, INPUT),
+            input(OTHER, "other", "", sized(60.0, 30.0)),
+            append(0, OTHER),
+        ],
+    )?;
+    let cx = &mut cx;
+    assert_eq!(offset(cx, &entity, INPUT)?, px(0.0));
+    // Tab focuses the field with its caret at the end: the smallest scroll shows it.
+    cx.simulate_keystrokes("tab");
+    let focused = painted_input(cx, &entity, INPUT)?;
+    assert!(focused.caret.is_some());
+    assert!(
+        close(focused.scroll, end_offset(60.0)),
+        "{:?}",
+        focused.scroll
+    );
+    // A focused field keeps its offset over idle frames and recomputes nothing.
+    let before = counters(cx, &entity).input_reveals;
+    for _ in 0..3 {
+        redraw(cx);
+    }
+    assert_eq!(counters(cx, &entity).input_reveals, before);
+    assert!(close(offset(cx, &entity, INPUT)?, end_offset(60.0)));
+    // Focus moves on: the field shows its start again, its caret kept for refocus.
+    cx.simulate_keystrokes("tab");
+    assert!(painted_input(cx, &entity, OTHER)?.caret.is_some());
+    let left = painted_input(cx, &entity, INPUT)?;
+    assert_eq!(left.caret, None);
+    assert_eq!(left.scroll, px(0.0));
+    assert_eq!(selection(cx, &entity, INPUT), (LONG.len(), LONG.len()));
+    // One recompute for the field that lost focus and one for the field that gained
+    // it, and idle frames after them recompute nothing.
+    let blurred = counters(cx, &entity).input_reveals;
+    assert_eq!(blurred - before, 2);
+    for _ in 0..3 {
+        redraw(cx);
+    }
+    assert_eq!(counters(cx, &entity).input_reveals, blurred);
+    // Back again: the kept caret is revealed as on the first focus.
+    cx.simulate_keystrokes("shift-tab");
+    assert!(close(offset(cx, &entity, INPUT)?, end_offset(60.0)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn window_deactivation_keeps_the_focused_input_scrolled_to_its_caret() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, mut cx) = mounted(
+        &mut app,
+        vec![input(INPUT, LONG, "", sized(60.0, 30.0)), append(0, INPUT)],
+    )?;
+    let cx = &mut cx;
+    cx.simulate_keystrokes("tab");
+    let active = painted_input(cx, &entity, INPUT)?;
+    assert!(active.caret.is_some());
+    assert!(close(active.scroll, end_offset(60.0)));
+    let before = counters(cx, &entity).input_reveals;
+    // `AppKit` keeps the field editor, and so its scroll, while the window is inactive.
+    cx.deactivate_window();
+    cx.run_until_parked();
+    redraw(cx);
+    let inactive = painted_input(cx, &entity, INPUT)?;
+    assert_eq!(inactive.caret, None, "an inactive window draws no caret");
+    assert_eq!(inactive.scroll, active.scroll);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    redraw(cx);
+    let reactivated = painted_input(cx, &entity, INPUT)?;
+    assert!(reactivated.caret.is_some());
+    assert_eq!(reactivated.scroll, active.scroll);
+    assert_eq!(counters(cx, &entity).input_reveals, before);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_multiline_input_keeps_its_scroll_across_focus_changes() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut props = input_props(
+        &(0..12)
+            .map(|line| format!("l{line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "",
+        Style {
+            width: Some(points(200.0)),
+            line_height: Some(NonNegative::new(20.0)?),
+            ..Style::default()
+        },
+    );
+    props.multiline = Some(tansy_core::Multiline::new(
+        tansy_core::InputEnter::Newline,
+        1,
+        Some(3),
+    )?);
+    let (entity, mut cx) = mounted(
+        &mut app,
+        vec![
+            Op::Create {
+                id: id(INPUT),
+                kind: Kind::TextInput(props),
+            },
+            append(0, INPUT),
+            input(OTHER, "other", "", sized(60.0, 30.0)),
+            append(0, OTHER),
+        ],
+    )?;
+    let cx = &mut cx;
+    let scrolled = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(INPUT)))
+            .map(|offset| f32::from(offset.y))
+    };
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("cmd-down");
+    redraw(cx);
+    // Twelve 20-point rows in a three-row viewport, caret on the last row.
+    let bottom = scrolled(cx).ok_or("multiline scroll")?;
+    assert!((bottom - 180.0).abs() < 1e-3, "{bottom}");
+    // A wheel scrolls the caret row out of view.
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(20.0), px(20.0)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(100.0))),
+        ..Default::default()
+    });
+    let wheeled = scrolled(cx).ok_or("multiline scroll")?;
+    assert!((wheeled - 80.0).abs() < 1e-3, "{wheeled}");
+    // `NSTextView` keeps its scroll position when it resigns first responder, and
+    // regaining it, with no edit or caret move, scrolls nothing either.
+    cx.simulate_keystrokes("tab");
+    assert!(painted_input(cx, &entity, OTHER)?.caret.is_some());
+    redraw(cx);
+    assert_eq!(scrolled(cx), Some(wheeled));
+    cx.simulate_keystrokes("shift-tab");
+    assert!(painted_input(cx, &entity, OTHER)?.caret.is_none());
+    redraw(cx);
+    assert_eq!(scrolled(cx), Some(wheeled));
     Ok(())
 }

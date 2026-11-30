@@ -5,8 +5,8 @@
 //! The live text comes from core's `EditState`, never from props. A shaping is reused
 //! while the edit revision is unchanged, and also when a newer revision kept the text
 //! (a selection-only change): only a text or look change shapes again. The horizontal
-//! scroll offset is recomputed only when the revision, content width or shaping
-//! changes, so an unchanged frame does no text work and allocates nothing here.
+//! offset (zero off the focus target) is recomputed only when focus, the revision, content
+//! width or shaping changes, so an unchanged frame does no text work and allocates nothing.
 //!
 //! Recording a frame stores the line's placement (content box, clip, scrolled line
 //! origin). Paint and every coordinate conversion read that placement, so a click maps
@@ -340,8 +340,9 @@ impl InputState {
         content
     }
 
-    /// Shapes if needed, updates the scroll offset if its inputs changed, and stores
-    /// the placement this frame paints and hit-tests with.
+    /// Shapes if needed, updates the scroll offset if its inputs changed (only the focus
+    /// target follows its caret; `NSTextField` draws any other field from its start), and
+    /// stores the placement this frame paints and hit-tests with.
     // Large and called once per input from the paint loop: never inlined, so that loop
     // compiles the same whichever codegen unit this module shares with paint.
     #[inline(never)]
@@ -360,23 +361,22 @@ impl InputState {
         let Some(shaped) = &self.shaped else {
             unreachable!("ensure_shaped stores a shaping");
         };
-        let width = frame.content.size.width;
-        let key = ScrollKey {
+        let key = frame.focus_target.then(|| ScrollKey {
             revision: edit.revision(),
-            width: f32::from(width).to_bits(),
+            width: f32::from(frame.content.size.width).to_bits(),
             generation: shaped.generation,
-        };
-        if self.scroll_key != Some(key) {
+        });
+        if self.scroll_key != key {
             counters.input_reveals += 1;
-            self.scroll_key = Some(key);
-            self.scroll = if shaped.placeholder {
+            self.scroll_key = key;
+            self.scroll = if shaped.placeholder || key.is_none() {
                 Pixels::ZERO
             } else {
                 reveal(
                     self.scroll,
                     shaped.line.x_for_index(edit.selection().head.0),
                     shaped.line.width(),
-                    width,
+                    frame.content.size.width,
                 )
             };
         }

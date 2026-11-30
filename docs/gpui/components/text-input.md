@@ -8,7 +8,8 @@ commands live in `tansy_core::editing`. Shaping, look and paint are `retained::i
 grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
 row kept flush with the content box bottom), keys and their benchmarks are in
 [workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the
-field's look: inks, selection emphasis, focus ring and caret.
+field's look: inks, selection emphasis, single-line horizontal scroll, focus ring and
+caret.
 
 ## Value and placeholder inks
 
@@ -42,6 +43,35 @@ else the inactive one. A single-line input hides its highlight when it is not th
 target, as `NSTextField` does, keeping the range for refocus. A multiline input keeps
 drawing its unfocused range in the inactive colour, as `NSTextView` does. The caret,
 input-method coordinates and edit routing follow focus, not emphasis.
+
+## Horizontal scroll
+
+A single-line input wider than its content box scrolls horizontally only while it is the
+focus target. `NSTextField` draws an unfocused field from the start of its text: the
+field editor, which scrolls, exists only while the field is first responder.
+
+- **Unfocused.** The offset is zero at every width, after a value JS sets and after a
+  caret moved natively, whatever the caret. The caret and selection are kept for refocus.
+- **Focus in.** The offset is the smallest scroll that shows the caret (`reveal`), so a
+  field focused by Tab with its caret at the end shows the end. A click places the caret
+  on the field as drawn from its start, so focus in scrolls at most the few points that
+  show a caret placed past the clip's right edge.
+- **Focused.** Each change of the text, selection, content width or shaping reveals the
+  caret again; nothing else moves the offset.
+- **Focus out.** The offset returns to zero.
+- **Window deactivation** keeps the focused field's offset. The retained focus target is
+  unchanged while the window is inactive (Window deactivation under protocol
+  [Focus and keyboard](../../protocol.md#focus-and-keyboard)), as AppKit keeps the field
+  editor of an inactive window.
+- **Multiline inputs** keep their own vertical offset when they lose focus, as
+  `NSTextView` does, and regaining focus with no edit or caret move scrolls nothing.
+
+`InputState::record` keys the offset on (revision, content width, shaping generation)
+only while the frame's `focus_target` is set, and on nothing otherwise, so a stable
+field, focused or not, recomputes nothing per frame (`input_reveals`). The added paint
+work is one bool read on a path that already compares the key. Accessibility publishes no
+single-line scroll, caret or visible range, and input-method geometry is answered only
+for the focused field, whose offset is unchanged.
 
 ## Focus ring
 
