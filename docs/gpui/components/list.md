@@ -118,6 +118,18 @@ testing and accessibility consume those relative placements. Indicator ratios al
 f64 until their viewport-relative geometry is narrowed. Ordinary ScrollView geometry keeps
 its Taffy f32 content limit.
 
+## Row growth
+
+A row's percentage growth bound ([protocol](../../protocol.md#style-values)) starts from
+its list's. A fixed list's row passes that growth to its subtree unchanged, since its
+extent and cross size are declared and none of its own factors sizes it. A measured
+list's row counts its own factors as any node does (`style::bounded_percentages`, the same
+call its own layout makes), so its ratio, which derives its extent, multiplies its
+subtree's growth; its overridden percentages and insets count too, conservatively.
+`Lists::fixed` reads the mode from `Lists::estimated`, the mode the rows are laid out in.
+A mode change is a `list` change, which releases the list's rows
+(`release_former_children`); each takes its growth again when it is realized.
+
 ## Logical-row store
 
 A windowed list's logical rows (`retained::list_logical`) are run-length chunks on the

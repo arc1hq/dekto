@@ -9,8 +9,8 @@ use super::{fixtures::*, *};
 use crate::headless::{Headless, PaintedBounds};
 use tansy_core::{
     AspectRatio, Direction, Edges, EstimatedItemExtent, Finite, ItemExtent, Layer, ListAxis,
-    ListConfig, ListExtent, MAX_ASPECT_RATIO, MIN_ASPECT_RATIO, ModalLayer, Overlay, Split,
-    SplitPane, SplitThickness, Table, TableCell, ViewDeclarations,
+    ListConfig, ListExtent, MAX_ASPECT_RATIO, MIN_ASPECT_RATIO, ModalLayer, Overlay, PropsPatch,
+    Split, SplitPane, SplitThickness, Table, TableCell, ViewDeclarations,
 };
 
 /// Test node numbers are offsets into the JS identity range; 0 is the root.
@@ -847,6 +847,171 @@ fn a_ratio_on_a_stretched_absolute_box_stays_within_the_growth_bound() -> TestRe
     assert_eq!(
         levels.get(1),
         Some(&(-640.0 * 4095.5, 0.0, 640.0 * 8192.0, 10.0))
+    );
+    Ok(())
+}
+
+/// Mounts a list of `extent` whose row (11) derives its height from the list's 200pt
+/// width through a 2^-12 ratio, and whose row child (12) takes a height of 2^12 × the
+/// row's and derives a width 2^12 times that.
+fn ratio_row_ops(extent: ListExtent) -> Vec<Op> {
+    vec![
+        create(10, list(extent)),
+        attach(0, 10),
+        create(
+            11,
+            styled(Style {
+                align: Some(tansy_core::Align::Start),
+                ..ratio_style(TWO_POW_12.recip())
+            }),
+        ),
+        attach(10, 11),
+        create(
+            12,
+            styled(Style {
+                height: Some(percent(TWO_POW_12 * 100.0)),
+                aspect_ratio: Some(ratio(TWO_POW_12)),
+                shrink: Some(NonNegative::ZERO),
+                ..Style::default()
+            }),
+        ),
+        attach(11, 12),
+    ]
+}
+
+fn estimated() -> Result<ListExtent, Box<dyn Error>> {
+    Ok(ListExtent::Estimated(EstimatedItemExtent::new(20.0)?))
+}
+
+fn fixed() -> Result<ListExtent, Box<dyn Error>> {
+    Ok(ListExtent::Fixed(ItemExtent::new(20.0)?))
+}
+
+/// Bounds of the row (11) and its child (12).
+fn row_and_child(native: &mut Headless) -> Result<Vec<Placed>, Box<dyn Error>> {
+    Ok(vec![bounds(native, 11)?, bounds(native, 12)?])
+}
+
+#[test]
+fn a_measured_rows_ratio_counts_toward_its_subtrees_growth_bound() -> TestResult {
+    let mut native = Headless::new()?;
+    apply(&mut native, ratio_row_ops(estimated()?))?;
+    let levels = row_and_child(&mut native)?;
+    assert!(within_the_bound(&levels), "{levels:?}");
+    // The row spends 2^12 and the child's ratio the other 2^12, so the child's
+    // percentage becomes 100%: its height is the row's, its width 2^12 times that.
+    assert_eq!(
+        levels,
+        [
+            (0.0, 0.0, 200.0, 200.0 * 4096.0),
+            (0.0, 0.0, 200.0 * 16_777_216.0, 200.0 * 4096.0)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_measured_rows_own_percentage_counts_though_the_list_overrides_it() -> TestResult {
+    // The row's 2^12 width is overridden by the list's 200pt cross size, but the bound
+    // is conservative and counts it like any node's, so the child's 2^13 width, past
+    // 2^24 with it, becomes 100%.
+    let mut native = Headless::new()?;
+    apply(
+        &mut native,
+        vec![
+            create(10, list(estimated()?)),
+            attach(0, 10),
+            create(
+                11,
+                styled(Style {
+                    width: Some(percent(TWO_POW_12 * 100.0)),
+                    ..Style::default()
+                }),
+            ),
+            attach(10, 11),
+            create(
+                12,
+                styled(Style {
+                    width: Some(percent(TWO_POW_13 * 100.0)),
+                    height: Some(points(10.0)),
+                    ..Style::default()
+                }),
+            ),
+            attach(11, 12),
+        ],
+    )?;
+    assert_eq!(
+        row_and_child(&mut native)?,
+        [(0.0, 0.0, 200.0, 10.0), (0.0, 0.0, 200.0, 10.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_fixed_rows_ignored_ratio_leaves_its_subtrees_growth_alone() -> TestResult {
+    let mut native = Headless::new()?;
+    apply(&mut native, ratio_row_ops(fixed()?))?;
+    // The 20pt row ignores its ratio, so the child keeps both factors: 2^12 × 20pt
+    // tall and 2^12 times that wide.
+    assert_eq!(
+        row_and_child(&mut native)?,
+        [
+            (0.0, 0.0, 200.0, 20.0),
+            (0.0, 0.0, 20.0 * 16_777_216.0, 20.0 * 4096.0)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rows_growth_follows_its_list_mode_and_ratio_across_commits() -> TestResult {
+    let patch_list = |extent: ListExtent| Op::Patch {
+        id: node(10),
+        props: PropsPatch {
+            list: Some(Box::new(tansy_core::Patch::Set(ListConfig {
+                extent,
+                ..*list(extent).list.expect("list config")
+            }))),
+            ..PropsPatch::default()
+        },
+    };
+    let fresh = |extent: ListExtent| -> Result<Vec<Placed>, Box<dyn Error>> {
+        let mut native = Headless::new()?;
+        apply(&mut native, ratio_row_ops(extent))?;
+        row_and_child(&mut native)
+    };
+    let mut native = Headless::new()?;
+    apply(&mut native, ratio_row_ops(fixed()?))?;
+    // Fixed to measured and back: the row's own factors start and stop counting.
+    apply(&mut native, vec![patch_list(estimated()?)])?;
+    assert_eq!(row_and_child(&mut native)?, fresh(estimated()?)?);
+    apply(&mut native, vec![patch_list(fixed()?)])?;
+    assert_eq!(row_and_child(&mut native)?, fresh(fixed()?)?);
+    // A measured row whose ratio becomes square passes its child the list's growth
+    // again: the child's 2^12 share is admitted, 2^12 × the row's 200pt.
+    apply(&mut native, vec![patch_list(estimated()?)])?;
+    apply(
+        &mut native,
+        vec![Op::Patch {
+            id: node(11),
+            props: PropsPatch {
+                style: tansy_core::Patch::Set(
+                    Style {
+                        align: Some(tansy_core::Align::Start),
+                        ..ratio_style(1.0)
+                    }
+                    .into(),
+                ),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        row_and_child(&mut native)?,
+        [
+            (0.0, 0.0, 200.0, 200.0),
+            (0.0, 0.0, 200.0 * 16_777_216.0, 200.0 * 4096.0)
+        ]
     );
     Ok(())
 }

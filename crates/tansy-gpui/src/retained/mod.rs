@@ -1564,15 +1564,14 @@ impl Renderer {
             while let Some(slot) = stack.pop() {
                 self.counters.growth += 1;
                 let state = self.nodes.get(slot);
-                let incoming = state
-                    .parent
-                    .map_or(1.0, |parent| self.nodes.get(parent).child_growth);
+                let parent = state.parent.map(|parent| self.nodes.get(parent));
+                let incoming = parent.map_or(1.0, |parent| parent.child_growth);
                 let node = live(tree, state.id);
                 let outgoing = match (&state.content, props(node)) {
                     (Content::View, Some(props)) if props.layer.is_some() => incoming,
+                    // A fixed list row's declared extent overrides every factor of its own.
                     (Content::View | Content::Image(_), Some(_))
-                        if !self.lists.is_empty()
-                            && state.parent.is_some_and(|parent| self.is_list(parent)) =>
+                        if parent.is_some_and(|list| self.lists.fixed(list.id)) =>
                     {
                         incoming
                     }

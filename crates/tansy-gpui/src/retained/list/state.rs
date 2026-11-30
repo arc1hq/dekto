@@ -158,6 +158,14 @@ impl Lists {
         self.declared.contains(&id)
     }
 
+    /// Whether live node `id` declares a list whose rows take a fixed extent. Such a row's
+    /// size is declared in both axes, so none of its own percentages, insets or ratio
+    /// sizes it and it passes its subtree the list's growth unchanged; a measured row's
+    /// ratio derives its extent, so its factors count as any node's do.
+    pub(in crate::retained) fn fixed(&self, id: NodeId) -> bool {
+        !self.declared.is_empty() && self.declared.contains(&id) && !self.estimated.contains(&id)
+    }
+
     /// Forgets list `id`, whose declaration was dropped or which was destroyed: its
     /// membership, windowed state, mode, estimate, presented geometry and restore.
     /// Pending scroll requests, placements and row work are released elsewhere.
