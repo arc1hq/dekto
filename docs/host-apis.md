@@ -250,7 +250,8 @@ if (files !== null && files.version >= 1) {
 A native module is Rust code compiled into the app's own runner, which registers it with
 `tansy_runner::main(Modules::new().with(module))`
 ([host.md](host.md#native-modules-host-interface-5)); package.json `"tansy".native`
-names that runner's crate and the modules the bundle needs ([dev.md](dev.md)). The stock
+names that runner's crate and the modules the bundle needs ([dev.md](dev.md)), and
+[native-modules.md](native-modules.md) is the guide to writing them. The stock
 runner has none, so there `get` is `null` for every name and `list()` is empty, as they are
 on a runner older than host interface 5. An app that does not import `NativeModules` pays
 nothing for it in its bundle.

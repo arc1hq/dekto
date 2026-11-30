@@ -56,6 +56,22 @@ importers:
         specifier: workspace:*
         version: link:../../packages/tansy-cli
 
+  examples/native:
+    dependencies:
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      tansy:
+        specifier: workspace:*
+        version: link:../../packages/tansy
+    devDependencies:
+      '@types/react':
+        specifier: 19.2.7
+        version: 19.2.7
+      tansy-cli:
+        specifier: workspace:*
+        version: link:../../packages/tansy-cli
+
   examples/stall:
     dependencies:
       react:

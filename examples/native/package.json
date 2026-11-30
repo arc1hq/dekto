@@ -1,0 +1,30 @@
+{
+  "name": "@tansy/native",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "tansy": {
+    "title": "Native modules",
+    "app": "dev.tansy.example.native",
+    "native": {
+      "crate": "native",
+      "modules": {
+        "greeting": 1,
+        "ticker": 1
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tansy dev",
+    "package": "tansy package"
+  },
+  "dependencies": {
+    "tansy": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "tansy-cli": "workspace:*"
+  }
+}

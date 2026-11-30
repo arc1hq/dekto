@@ -37,6 +37,7 @@ function search(
     platform: "darwin-arm64",
     packageRoot: at.packageRoot,
     runCargo: () => Promise.reject(new Error("cargo must not run")),
+    cargoEnvironment: {},
     report: () => {},
     ...more,
   };
@@ -280,6 +281,84 @@ test.each([
   ).rejects.toThrow(new RunnerError(message));
 });
 
+/** Environments that replace the rustflags of .cargo/config.toml, and what the warning names. */
+const REPLACING_FLAGS = [
+  [{ RUSTFLAGS: "-C opt-level=1" }, "RUSTFLAGS replaces"],
+  // Cargo takes an empty value too, as no flags at all.
+  [{ RUSTFLAGS: "" }, "RUSTFLAGS replaces"],
+  [
+    { CARGO_ENCODED_RUSTFLAGS: "-Copt-level=1" },
+    "CARGO_ENCODED_RUSTFLAGS replaces",
+  ],
+  [{ CARGO_ENCODED_RUSTFLAGS: "" }, "CARGO_ENCODED_RUSTFLAGS replaces"],
+  [
+    { RUSTFLAGS: "-C x", CARGO_ENCODED_RUSTFLAGS: "-Cx", HOME: "/home" },
+    "RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace",
+  ],
+] as const;
+
+/** Environments that leave them, or that this warning does not read. */
+const KEEPING_FLAGS = [
+  {},
+  { HOME: "/home", MY_RUSTFLAGS: "-C x", RUSTDOCFLAGS: "-C x" },
+  // Cargo adds this one to the config's list instead of replacing it.
+  { CARGO_BUILD_RUSTFLAGS: "-C x" },
+] as const;
+
+const flagsWarning = (config: string, replacing: string) =>
+  `${replacing} the rustflags of ${config}, which align every function to 64 bytes (PF-5), so the runner may paint slower; building with your flags.`;
+
+test.each(REPLACING_FLAGS)(
+  "in the repository, cargo builds the runner after one line saying that %j replaces PF-5's flags",
+  async (cargoEnvironment, replacing) => {
+    const at = checkout();
+    const reports: string[] = [];
+    const calls: (readonly string[])[] = [];
+    const path = await resolveRunner(
+      search(at, {
+        environment: "",
+        cargoEnvironment,
+        runCargo: async (args) => {
+          calls.push(args);
+          return {
+            code: 0,
+            stdout: artifact("tansy-runner", "/r/tansy-runner"),
+          };
+        },
+        report: (text) => reports.push(text),
+      }),
+    );
+    expect(path).toBe("/r/tansy-runner");
+    expect(calls).toHaveLength(1);
+    expect(reports).toEqual([
+      "Building the runner (cargo build --release -p tansy-runner).",
+      flagsWarning(join(at.root, ".cargo/config.toml"), replacing),
+    ]);
+  },
+);
+
+test.each(KEEPING_FLAGS)(
+  "in the repository, cargo builds the runner without a word of rustflags with %j",
+  async (cargoEnvironment) => {
+    const at = checkout();
+    const reports: string[] = [];
+    await resolveRunner(
+      search(at, {
+        environment: "",
+        cargoEnvironment,
+        runCargo: async () => ({
+          code: 0,
+          stdout: artifact("tansy-runner", "/r/tansy-runner"),
+        }),
+        report: (text) => reports.push(text),
+      }),
+    );
+    expect(reports).toEqual([
+      "Building the runner (cargo build --release -p tansy-runner).",
+    ]);
+  },
+);
+
 test("an installed CLI without its platform's package says what to install", async () => {
   await expect(resolveRunner(search(installation()))).rejects.toThrow(
     new RunnerError(
@@ -386,6 +465,54 @@ describe("an app with its own runner crate", () => {
       `Building the app's runner (cargo build --release --manifest-path ${at.manifest}).`,
     ]);
   });
+
+  test.each(REPLACING_FLAGS)(
+    "cargo builds it after one line saying that %j replaces the crate's PF-5 flags",
+    async (cargoEnvironment, replacing) => {
+      const at = appWithCrate();
+      const { calls, runCargo } = cargo([
+        binary(at.manifest, "app-runner", "/target/release/app-runner"),
+      ]);
+      const reports: string[] = [];
+      expect(
+        await resolveRunner(
+          search(at, {
+            native: { app: at.app, crate: "native" },
+            runCargo,
+            cargoEnvironment,
+            report: (text) => reports.push(text),
+          }),
+        ),
+      ).toBe("/target/release/app-runner");
+      expect(calls).toHaveLength(1);
+      expect(reports).toEqual([
+        `Building the app's runner (cargo build --release --manifest-path ${at.manifest}).`,
+        flagsWarning(join(at.app, "native/.cargo/config.toml"), replacing),
+      ]);
+    },
+  );
+
+  test.each(KEEPING_FLAGS)(
+    "cargo builds it without a word of rustflags with %j",
+    async (cargoEnvironment) => {
+      const at = appWithCrate();
+      const { runCargo } = cargo([
+        binary(at.manifest, "app-runner", "/target/release/app-runner"),
+      ]);
+      const reports: string[] = [];
+      await resolveRunner(
+        search(at, {
+          native: { app: at.app, crate: "native" },
+          runCargo,
+          cargoEnvironment,
+          report: (text) => reports.push(text),
+        }),
+      );
+      expect(reports).toEqual([
+        `Building the app's runner (cargo build --release --manifest-path ${at.manifest}).`,
+      ]);
+    },
+  );
 
   test("an installed CLI builds it too, on any platform", async () => {
     const at = installation();

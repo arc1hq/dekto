@@ -1,13 +1,16 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   readConfig,
   readManifest,
   resolveSettings,
   runnerArguments,
 } from "./config.js";
+import { findTansy } from "./tansy-package.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+import { buildUpdate } from "./update-build.js";
 
 // The examples run with `tansy dev` in their directories and from the root.
 
@@ -63,4 +66,64 @@ test("updates runs with tansy dev, and its production script sets up the update 
     // Its production run is a signed package with update settings, not dist/updates.js.
     updates: "pnpm build && node examples/updates/demo.mjs run",
   });
+});
+
+test("native runs with tansy dev, which builds its own runner crate, and declares both modules that crate registers", () => {
+  const app = join(ROOT, "examples/native");
+  expect(scriptsOf(app)).toMatchObject({
+    dev: "tansy dev",
+    package: "tansy package",
+  });
+  expect(existsSync(join(app, "node_modules/.bin/tansy"))).toBe(true);
+  const settings = resolveSettings(app, app, readConfig(app), {});
+  expect(existsSync(settings.entry)).toBe(true);
+  expect(settings.appId).toBe("dev.tansy.example.native");
+  expect(settings.native?.crate).toBe("native");
+  expect(existsSync(join(app, "native/Cargo.toml"))).toBe(true);
+  expect(existsSync(join(app, "native/Cargo.lock"))).toBe(true);
+  expect([...(settings.native?.modules ?? [])]).toEqual([
+    ["greeting", 1],
+    ["ticker", 1],
+  ]);
+  // The crate registers what package.json declares: each module's name and version.
+  const sources = ["main.rs", "ticker.rs"]
+    .map((file) => readFileSync(join(app, "native/src", file), "utf8"))
+    .join("\n");
+  for (const [name, version] of settings.native?.modules ?? [])
+    expect(sources).toMatch(
+      new RegExp(
+        `fn name\\(&self\\) -> &'static str \\{\\s*"${name}"\\s*\\}\\s*fn version\\(&self\\) -> u32 \\{\\s*${version}\\s*\\}`,
+      ),
+    );
+  expect(runnerArguments(settings)).toEqual([
+    "--dev",
+    "--title",
+    "Native modules",
+  ]);
+  expect(scriptsOf(ROOT)).toMatchObject({
+    "dev:native":
+      "pnpm --filter tansy-cli build && pnpm --dir examples/native dev",
+  });
+});
+
+test("tansy build makes native a format 2 update that needs both modules", async () => {
+  // As in update-build.test.ts: pnpm's shims put this repository's packages in NODE_PATH.
+  vi.stubEnv("NODE_PATH", "");
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const app = join(ROOT, "examples/native");
+  const settings = resolveSettings(app, app, readConfig(app), {});
+  const out = join(temporaryDirectory(), "update");
+  const result = await buildUpdate(settings, await findTansy(settings), {
+    sequence: 1,
+    out,
+  });
+  expect(result.type).toBe("built");
+  const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+  expect(manifest).toMatchObject({
+    format: 2,
+    app: "dev.tansy.example.native",
+    sequence: 1,
+    modules: { greeting: 1, ticker: 1 },
+  });
+  expect(Object.keys(manifest.modules)).toEqual(["greeting", "ticker"]);
 });

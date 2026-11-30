@@ -46,12 +46,13 @@ crates/tansy-module   engine-neutral values, the Module trait, the Context and E
 packages/tansy        npm package: components, React reconciler host config
 packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, `tansy package` for macOS apps, `tansy notarize` to have Apple notarize one, and `tansy native init`, which writes an app's own runner crate (with `"tansy".native`, `tansy dev` and `tansy package` build that crate with cargo and check its modules); `pnpm build` writes its dist/, with byte copies of the root rust-toolchain.toml, .cargo/config.toml and Cargo.toml in dist/build-settings/ for `tansy native init` outside a checkout
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
-examples/             runnable example apps
+examples/             runnable example apps; examples/native has its own runner crate (native/, a Cargo workspace of its own, committed Cargo.lock)
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `tansy`
 docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, --embed for apps that update, signing and notarizing
+docs/native-modules.md  native modules: the tansy-module crate, calls, events, errors, updates and the app's own runner's build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs
@@ -69,8 +70,10 @@ packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md
 The bar is strict. Work that does not meet it is sent back.
 
 - `pnpm check` at the repo root must pass before you report. It runs formatting, lints,
-  type checks and every test for both languages. Paste its real final output in your
-  report. Never report a check you did not run.
+  type checks and every test for both languages. It also formats, lints (clippy defaults,
+  `-D warnings`) and tests `examples/native/native`, an app's own runner crate with a
+  workspace of its own, which the workspace's `cargo` commands do not reach. Paste its real
+  final output in your report. Never report a check you did not run.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
   docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
   `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only

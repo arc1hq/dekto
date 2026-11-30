@@ -271,6 +271,7 @@ function findRunner(
     platform: `${process.platform}-${process.arch}`,
     packageRoot,
     runCargo,
+    cargoEnvironment: process.env,
     report: (text) => console.log(text),
   });
 }

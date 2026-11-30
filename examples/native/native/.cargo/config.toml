@@ -1,0 +1,5 @@
+[build]
+# 64-byte function alignment (PF-5): paint::drain starts on a cache-line boundary in every
+# build, so an unrelated edit cannot move its hot branches into the slower fetch layout.
+# A RUSTFLAGS environment variable replaces this list; the repository's scripts set none.
+rustflags = ["-C", "llvm-args=-align-all-functions=6"]

@@ -123,6 +123,8 @@ async function main() {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const executable = await buildRunner(root, {
     runCargo,
+    // After dropRustFlags, so the build says nothing of the flags it removed.
+    cargoEnvironment: process.env,
     report: console.log,
   });
   const { manifest, treatment } = packageRunner(

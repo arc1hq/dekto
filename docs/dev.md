@@ -231,6 +231,12 @@ build from source again. Before every start the package's binary is hashed and c
 only `scripts/build-runner.mjs` writes. That finds a damaged or mixed-up installation, not an
 attacker: the manifest lies beside the binary.
 
+Before either cargo build (steps 3 and 5) the command says in one line when `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS` is set, even to an empty value: cargo then uses it instead of the
+rustflags of the crate's or the checkout's `.cargo/config.toml`, which align every function
+to 64 bytes ([PF-5](decisions/PF-5.md)), so the runner may paint slower. The build goes on
+with those flags. `pnpm build:runner` removes them before it builds, so it says nothing.
+
 The runner's `hello` is compared with the `tansyRunner` versions in the package.json of the
 `tansy` the app resolves, before the first load. esbuild says which one that is, as it does for
 the bundle: from the entry's real path, with tsconfig paths, symbolic links, `NODE_PATH` and
@@ -270,7 +276,8 @@ Cargo.lock it starts from so that it builds with the versions Tansy is tested wi
 "modules": { "greeting": 1 } }` to package.json's `"tansy"`, keeping the order of its keys,
 unless package.json has a `"tansy".native`, which it leaves as it is and prints what it
 would be. A CLI installed outside a checkout copies the build settings its build took from
-the checkout it was built in.
+the checkout it was built in. [native-modules.md](native-modules.md) covers writing the
+modules, their limits and their errors.
 
 ## Line protocol 1
 

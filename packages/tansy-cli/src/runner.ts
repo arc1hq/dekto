@@ -55,12 +55,43 @@ export interface RunnerSearch {
   /** The directory of the `tansy-cli` package. */
   readonly packageRoot: string;
   readonly runCargo: RunCargo;
+  /** The environment cargo runs in, which {@link rustFlagsWarning} reads. */
+  readonly cargoEnvironment: CargoEnvironment;
   /** Says which runner this repository's checkout is about to build or use. */
   readonly report: (text: string) => void;
 }
 
+/** Environment variables by name, as `process.env` holds them. */
+export type CargoEnvironment = Readonly<Record<string, string | undefined>>;
+
 /** What {@link buildRunner} needs of the world. */
-export type CargoBuild = Pick<RunnerSearch, "runCargo" | "report">;
+export type CargoBuild = Pick<
+  RunnerSearch,
+  "runCargo" | "cargoEnvironment" | "report"
+>;
+
+/**
+ * The variables whose value cargo takes in place of every config file's rustflags. Set
+ * to the empty string, either still replaces them, with no flags.
+ */
+const RUST_FLAG_VARIABLES = ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] as const;
+
+/**
+ * The one line said before cargo builds a runner whose `config` (a `.cargo/config.toml`)
+ * sets PF-5's function alignment, when `environment` sets `RUSTFLAGS` or
+ * `CARGO_ENCODED_RUSTFLAGS`, which cargo uses instead even when empty; `null` otherwise.
+ * The build goes on with the user's flags.
+ */
+export function rustFlagsWarning(
+  environment: CargoEnvironment,
+  config: string,
+): string | null {
+  const set = RUST_FLAG_VARIABLES.filter(
+    (name) => environment[name] !== undefined,
+  );
+  if (set.length === 0) return null;
+  return `${set.join(" and ")} replace${set.length === 1 ? "s" : ""} the rustflags of ${config}, which align every function to 64 bytes (PF-5), so the runner may paint slower; building with your flags.`;
+}
 
 /** The package that carries the runner of each supported platform. */
 const RUNNER_PACKAGES: ReadonlyMap<string, string> = new Map([
@@ -194,9 +225,14 @@ function isError(error: unknown): error is NodeJS.ErrnoException {
 /** Builds the release runner of the repository at `workspace` and returns its path. */
 export async function buildRunner(
   workspace: string,
-  { runCargo, report }: CargoBuild,
+  { runCargo, cargoEnvironment, report }: CargoBuild,
 ): Promise<string> {
   report("Building the runner (cargo build --release -p tansy-runner).");
+  warnOfRustFlags(
+    cargoEnvironment,
+    join(workspace, ".cargo/config.toml"),
+    report,
+  );
   const { code, stdout } = await runCargo(CARGO_ARGUMENTS, workspace);
   if (code !== 0)
     throw new RunnerError(
@@ -217,7 +253,7 @@ export async function buildRunner(
  */
 export async function buildAppRunner(
   { app, crate }: AppCrate,
-  { runCargo, report }: CargoBuild,
+  { runCargo, cargoEnvironment, report }: CargoBuild,
 ): Promise<string> {
   const name = `package.json "tansy".native.crate (${crate})`;
   const refuse = (message: string) => new RunnerError(message);
@@ -230,6 +266,11 @@ export async function buildAppRunner(
   insideApp(app, manifest, manifest, refuse);
   report(
     `Building the app's runner (cargo build --release --manifest-path ${manifest}).`,
+  );
+  warnOfRustFlags(
+    cargoEnvironment,
+    join(directory, ".cargo/config.toml"),
+    report,
   );
   const { code, stdout } = await runCargo(
     [
@@ -255,6 +296,15 @@ export async function buildAppRunner(
       `the app's runner crate ${manifest} has ${others.length + 1} binaries (${[binary, ...others].map(({ name }) => name).join(", ")}); keep the one whose main calls tansy_runner::main and remove the others`,
     );
   return binary.executable;
+}
+
+function warnOfRustFlags(
+  environment: CargoEnvironment,
+  config: string,
+  report: (text: string) => void,
+): void {
+  const warning = rustFlagsWarning(environment, config);
+  if (warning !== null) report(warning);
 }
 
 /** A binary cargo built: its target's name and its path. */

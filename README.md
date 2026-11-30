@@ -19,6 +19,7 @@ pnpm install
 pnpm gallery      # also: pnpm counter, pnpm stall
 pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
 pnpm dev:gallery  # the same with `tansy dev`: reloads on every save
+pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
 pnpm check        # formatting, lints, type checks and all tests
 ```
 
@@ -41,9 +42,9 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
 [host APIs](docs/host-apis.md), [updates](docs/ota.md),
-[packaged apps](docs/packaging.md) (`tansy package` makes `dist/<Name>.app`, signed ad hoc
-or with a Developer ID, and with `--zip` `dist/<Name>.zip`; `tansy notarize` has Apple
-notarize a Developer ID signed one).
+[native modules](docs/native-modules.md), [packaged apps](docs/packaging.md)
+(`tansy package` makes `dist/<Name>.app`, signed ad hoc or with a Developer ID, and with
+`--zip` `dist/<Name>.zip`; `tansy notarize` has Apple notarize a Developer ID signed one).
 
 ## License
 
