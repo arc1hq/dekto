@@ -892,6 +892,8 @@ impl Session {
     }
 }
 
+pub(crate) mod color_scheme;
+
 mod module_calls;
 
 mod module_values;

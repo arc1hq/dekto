@@ -1,4 +1,4 @@
-# Tansy host interface version 5
+# Tansy host interface version 6
 
 This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
 runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
@@ -164,8 +164,10 @@ snapshot and window before replacing the cache or invoking the listener. Throwin
 listeners use the ordinary task exception policy; the new cache remains available. Environment is eventually current,
 not ordered with presses or commits. The public dimensions facade must preserve its
 window-object identity across appearance-only changes. fontScale remains 1; screen
-geometry and JS appearance setters are unsupported. Hooks subscribe only callers;
-responsive subscriptions should sit outside stable memoized large List boundaries.
+geometry is unsupported, and JS forces its own appearance through `setColorScheme`
+([App appearance](#app-appearance-host-interface-6)), never by editing a snapshot.
+Hooks subscribe only callers; responsive subscriptions should sit outside stable
+memoized large List boundaries.
 
 Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
 themselves authority. Reads remain unavailable after H7's bounded-read gate failed,
@@ -434,6 +436,49 @@ runs.
   `[fatal]` startup error, a stored one is dropped, and the update source's is not
   installed. A module registered at version 0 serves no package (every minimum is at
   least 1).
+
+### App appearance (host interface 6)
+
+Host interface 6 is host interface 5 plus one immutable member:
+
+```ts
+setColorScheme(scheme: "light" | "dark" | "unspecified"): void;
+```
+
+`"light"` and `"dark"` force the app's appearance and `"unspecified"` follows the system
+again, React Native's names. Anything else, a string over 11 UTF-16 code units checked
+before it is converted, a non-string (no `toString`, getter or proxy trap runs) and a
+missing argument included, throws a `TypeError` whose message names the three names and
+not the value; nothing is sent. Otherwise it returns `undefined` at once and never
+throws. It needs no acknowledgement, so a bundle may call it before its first commit.
+It sends nothing once the session has stopped, and nothing when the scheme equals the
+one this session sent last; a session starts as `"unspecified"`, so its first
+`"unspecified"` sends nothing either. Calls are not rate limited: each one that sends
+emits one owned `Output::ColorScheme(Option<tansy_core::ColorScheme>)` (`None` for
+`"unspecified"`) through the output sink, synchronously on the JS thread, and no reply
+comes back.
+
+The runner passes it on to `tansy_gpui::Handle::set_color_scheme` unless the session
+failed (a failed session's frozen frame keeps its appearance). That never waits: each
+session has a lane of its own, one atomic newest request and a one-slot wake, so requests
+the main thread has not taken yet coalesce to the newest, a full commit queue cannot
+refuse one, and they are not ordered with commits. The main thread forces the appearance
+app-wide (GPUI's `App::set_window_appearance`: `NSApplication.appearance` on macOS, so the
+window's chrome, sheets and native controls follow) and re-resolves what the renderer
+reads per appearance, as a system switch does ([appearance](gpui/components/appearance.md#the-apps-own-appearance)).
+A request equal to what is forced changes nothing.
+
+`startup.environment`, `getEnvironment` and the environment listener report the
+effective appearance, so JS sees a forced scheme like a system switch: in a later
+environment snapshot, after the usual 100 ms sample interval, never synchronously from
+`setColorScheme`. While a scheme is forced, system switches change nothing.
+
+The override is the session's. Starting a session in the window (a `tansy dev` reload,
+an update replacement) first ends what the running session forced, in the same
+main-thread turn that samples the new session's startup environment, so the new bundle
+starts following the system and its first render sees the system's scheme, until it
+calls `setColorScheme` itself. A replacement the window refuses forces the old scheme
+again. Requests of a replaced session do nothing. The wire is unchanged.
 
 ## Heap exhaustion
 

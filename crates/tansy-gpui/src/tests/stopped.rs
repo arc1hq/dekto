@@ -121,7 +121,7 @@ fn the_notice_follows_an_appearance_change_after_the_stop() -> TestResult {
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let read = palette.clone();
     let mut app = TestAppContext::single();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
     let mut window = TestWindow::new(&mut app, filled())?;
     stop(&mut window);
     let notice = drawn(&mut window).ok_or("the notice was not drawn")?;

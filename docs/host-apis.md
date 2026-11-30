@@ -70,9 +70,23 @@ in either, a missing menu label and a number ComboBox item do not stop the sessi
 
 `Appearance.getColorScheme()` and `useColorScheme()` return `"light"`, `"dark"`,
 or `null` when a backend cannot identify the window's effective appearance.
-Native captures the initial value before your bundle runs. There is no JS setter.
+Native captures the initial value before your bundle runs.
 `Appearance.addChangeListener(({ colorScheme }) => …)` returns a subscription
 with an idempotent `remove()` method; it reports later changes, not the initial value.
+
+`Appearance.setColorScheme(scheme)` (needs host interface 6) chooses the app's own
+appearance, as React Native's does, for a Settings → Appearance choice of System, Light
+or Dark: `"light"` or `"dark"` overrides the system, and `"unspecified"`, `null` or
+`undefined` follows the system again. The window, its native controls, sheets and
+system colours switch at once; `getColorScheme()`, `useColorScheme()` and change
+listeners report the new effective scheme with the next sample, not synchronously, so
+read the scheme from them rather than from what you asked for. While a scheme is forced,
+a system switch changes nothing. The choice lasts for the session: a `tansy dev` reload
+or an update starts following the system, and the new bundle's first render sees the
+system's scheme, until it calls `setColorScheme` again. So a bundle that applies a
+stored choice at startup renders first in the system's scheme and then, one sample
+later, in its own. Asking again for the scheme in force does nothing. Any other value
+throws a `TypeError` with `code: "invalid_argument"` that names it.
 
 `Dimensions.get("window")` and `useWindowDimensions()` return a frozen
 `{ width, height, scale, fontScale }`. Width and height are content dimensions in

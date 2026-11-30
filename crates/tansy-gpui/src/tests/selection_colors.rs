@@ -73,7 +73,7 @@ fn a_failed_member_falls_back_alone() {
 fn a_window_without_an_appkit_view_reads_the_fallback() {
     let mut app = TestAppContext::single();
     let window = app.add_empty_window();
-    let colors = window.update(|window, _| platform(window));
+    let colors = window.update(|window, _| platform(window, gpui::WindowAppearance::Light));
     assert_eq!(colors, SelectionColors::FALLBACK);
     assert!(close(colors.active.a, 0.35));
 }

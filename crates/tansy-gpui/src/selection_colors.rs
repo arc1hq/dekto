@@ -436,8 +436,10 @@ fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Option<Hsla> {
     )
 }
 
-/// Resolves a window's selection colours. Called only outside render, layout and paint.
-pub(crate) type Reader = Rc<dyn Fn(&Window) -> SelectionColors>;
+/// Resolves a window's selection colours under its effective appearance
+/// ([`crate::appearance::effective`]), which picks the measured fallbacks. Called only
+/// outside render, layout and paint.
+pub(crate) type Reader = Rc<dyn Fn(&Window, gpui::WindowAppearance) -> SelectionColors>;
 
 /// The reader a new surface resolves with: the platform's, or a test's replacement.
 pub(crate) fn reader(cx: &App) -> Reader {
@@ -461,8 +463,8 @@ impl gpui::Global for TestReader {}
 use native::read as platform;
 
 #[cfg(not(target_os = "macos"))]
-fn platform(window: &Window) -> SelectionColors {
-    SelectionColors::FALLBACK.with_appearance(window.appearance())
+fn platform(_window: &Window, appearance: gpui::WindowAppearance) -> SelectionColors {
+    SelectionColors::FALLBACK.with_appearance(appearance)
 }
 
 #[cfg(target_os = "macos")]
@@ -475,7 +477,11 @@ mod native {
     /// under the window's effective appearance, which carries light or dark, Increase
     /// Contrast and the accent colour. A dynamic colour is converted inside that
     /// scope: outside it, it resolves for whatever appearance is current instead.
-    pub(super) fn read(window: &gpui::Window) -> SelectionColors {
+    /// `appearance`, the effective one, picks the measured fallbacks.
+    pub(super) fn read(
+        window: &gpui::Window,
+        appearance: gpui::WindowAppearance,
+    ) -> SelectionColors {
         let Some(native) = crate::appkit::native_window(window) else {
             return SelectionColors::FALLBACK;
         };
@@ -537,7 +543,7 @@ mod native {
             .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None, None));
         // The system members replace the measured fallbacks `with_appearance` picks.
         colors
-            .with_appearance(window.appearance())
+            .with_appearance(appearance)
             .with_stripes(stripes)
             .with_text_inks(label, placeholder)
             .with_window_background(window_background)
@@ -625,9 +631,10 @@ impl Surface {
     /// non-blinking setting.
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
+        let appearance = crate::appearance::effective(cx);
         self.renderer
-            .set_selection_colors(&self.tree, &read(window));
-        self.renderer.set_tooltip_appearance(window.appearance());
+            .set_selection_colors(&self.tree, &read(window, appearance));
+        self.renderer.set_tooltip_appearance(appearance);
         let caret = caret_reader(window, cx);
         self.renderer.set_caret_settings(caret());
         let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
@@ -665,13 +672,14 @@ impl Surface {
     /// Re-resolves the colours and caret settings and redraws only when they changed.
     /// Nothing to do once the window has closed.
     pub(crate) fn refresh_selection_colors(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let appearance = crate::appearance::effective(cx);
         let Some(controller) = &self.selection_colors else {
             return;
         };
         let colors = self
             .renderer
-            .set_selection_colors(&self.tree, &(controller.reader)(window));
-        let tooltip = self.renderer.set_tooltip_appearance(window.appearance());
+            .set_selection_colors(&self.tree, &(controller.reader)(window, appearance));
+        let tooltip = self.renderer.set_tooltip_appearance(appearance);
         let caret = self.renderer.set_caret_settings((controller.caret)());
         if colors || tooltip || caret {
             cx.notify();

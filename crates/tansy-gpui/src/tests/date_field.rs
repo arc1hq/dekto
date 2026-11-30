@@ -134,7 +134,7 @@ impl Window {
         active: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let read = colors.clone();
-        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
         // GPUI's own opener, not `OpenActive`: this harness also opens the inactive
         // windows that tests of a background window need.
         let mut window = Self {

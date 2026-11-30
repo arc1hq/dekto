@@ -326,6 +326,7 @@ mod font_family;
 mod kerned_truncation;
 
 mod session;
+mod session_appearance;
 mod session_held;
 mod session_states;
 mod session_support;

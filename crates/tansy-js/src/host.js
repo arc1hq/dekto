@@ -150,6 +150,7 @@
       updatesHandler = listener;
     },
     applyUpdate: session.applyUpdate,
+    setColorScheme: session.setColorScheme,
     modules,
     module: session.module,
     listenModules(listener) {

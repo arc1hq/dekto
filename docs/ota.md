@@ -42,7 +42,7 @@ Format 1, for example:
   "app": "com.example.notes",
   "sequence": 12,
   "protocol": 54,
-  "hostInterface": 5,
+  "hostInterface": 6,
   "bundle": {
     "path": "bundle.js",
     "bytes": 48213,
@@ -612,8 +612,8 @@ every failure is an event.
    asset's presence and size).
    A package that fails is dropped (`Dropped`, with the role, sequence and reason) and the
    next is tried. So a new runner binary with a different protocol or host interface, or a
-   newer embedded bundle, runs its own bundle instead of a stale store: a host interface 5
-   runner drops every stored package signed for host interface 4 and, with nothing else
+   newer embedded bundle, runs its own bundle instead of a stale store: a host interface 6
+   runner drops every stored package signed for host interface 5 and, with nothing else
    usable, runs the embedded package. A stored package that needs a native module the
    runner lacks, or has at an older version, is dropped the same way.
    Packages behind the chosen one are checked for presence and the embedded floor but

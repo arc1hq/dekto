@@ -268,6 +268,7 @@ fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
 #[path = "../../../tansy-core/tests/integration/support/fixture.rs"]
 mod fixture;
 
+mod appearance;
 mod decode;
 mod decode_paths;
 mod delivery;

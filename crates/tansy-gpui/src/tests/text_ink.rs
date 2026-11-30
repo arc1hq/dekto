@@ -71,7 +71,7 @@ fn window<'app>(
     palette: &Rc<Cell<SelectionColors>>,
 ) -> (Entity<Surface>, &'app mut VisualTestContext) {
     let read = palette.clone();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
     app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx))
 }
 
@@ -463,7 +463,7 @@ fn window_over<'app>(
     background: Option<Color>,
 ) -> (Entity<Surface>, &'app mut VisualTestContext) {
     let read = palette.clone();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
     app.add_active_window_view(|window, cx| {
         Surface::new(
             rooted_tree(),
@@ -576,5 +576,62 @@ fn an_explicit_window_background_never_follows_the_appearance() -> TestResult {
     let (entity, cx) = window_over(&mut app, &palette, Some(Color::from(WHITE_WINDOW)));
     commit(cx, &entity, label())?;
     assert_eq!(window_fill(cx), Some(WHITE_WINDOW));
+    Ok(())
+}
+
+/// A window whose palette reader resolves the measured fallbacks of the appearance it
+/// is given, as the platform reader does, so the effective appearance decides the inks.
+fn following_window(app: &mut TestAppContext) -> (Entity<Surface>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(TestReader(Rc::new(|_, appearance| {
+            SelectionColors::FALLBACK.with_appearance(appearance)
+        })));
+    });
+    app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx))
+}
+
+/// The main-thread step of `Appearance.setColorScheme` re-resolves the palette under
+/// the forced appearance, as a system switch does, and repaints unset text without a
+/// commit; following the system again brings the test window's Light back.
+#[::core::prelude::v1::test]
+fn a_forced_appearance_paints_unset_text_in_its_label_ink() -> TestResult {
+    let _probe = probe::enable();
+    let mut app = TestAppContext::single();
+    let (entity, cx) = following_window(&mut app);
+    commit(cx, &entity, paragraphs())?;
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::LIGHT.label]);
+    let window = cx
+        .update(|window, _| window.window_handle())
+        .downcast::<Surface>()
+        .expect("a surface window");
+    let force = |cx: &mut VisualTestContext, scheme| {
+        cx.cx
+            .update(|cx| crate::appearance::apply(window, scheme, cx));
+    };
+    force(cx, Some(tansy_core::ColorScheme::Dark));
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::DARK.label]);
+    assert_eq!(inks(cx, &entity, BLACK), [gpui::black()]);
+    force(cx, None);
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::LIGHT.label]);
+    Ok(())
+}
+
+/// A surface made while Dark is forced resolves Dark from its install. It replaces the
+/// window's root, as a session replacement does: GPUI notifies appearance observers once
+/// when a window opens, but not when its root is replaced, so only the install reads it.
+#[::core::prelude::v1::test]
+fn a_surface_made_while_dark_is_forced_creates_text_in_dark_inks() -> TestResult {
+    let _probe = probe::enable();
+    let mut app = TestAppContext::single();
+    let (_, cx) = following_window(&mut app);
+    cx.run_until_parked();
+    cx.cx
+        .update(|cx| crate::appearance::force(cx, Some(WindowAppearance::Dark)));
+    let entity = cx.update(|window, cx| {
+        window.replace_root(cx, |window, cx| surface(Rc::new(|_| {}), window, cx))
+    });
+    cx.run_until_parked();
+    commit(cx, &entity, paragraphs())?;
+    assert_eq!(inks(cx, &entity, PARAGRAPH), [TextInks::DARK.label]);
     Ok(())
 }

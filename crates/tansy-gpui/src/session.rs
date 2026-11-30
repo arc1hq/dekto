@@ -125,6 +125,7 @@ pub(crate) struct Transport {
 pub(crate) struct Ends {
     handle: Handle,
     quit: async_channel::Receiver<()>,
+    appearance: crate::appearance::Receiver,
 }
 
 impl Transport {
@@ -139,16 +140,20 @@ impl Transport {
         tree.add_root(root)?;
         let (commands, receiver) = async_channel::bounded(QUEUED_COMMANDS);
         let (quit, quit_receiver) = async_channel::bounded(1);
+        let (appearance, appearance_receiver) = crate::appearance::lane();
         let linking = crate::linking::Admission::shared(root, policy.clone());
         let limiter = crate::linking::Admission::shared_limiter(&linking);
+        let mut handle = Handle::new(commands, quit, linking);
+        handle.appearance = appearance;
         Ok(Self {
             root,
             tree,
             receiver,
             limiter,
             ends: Ends {
-                handle: Handle::new(commands, quit, linking),
+                handle,
                 quit: quit_receiver,
+                appearance: appearance_receiver,
             },
         })
     }
@@ -318,6 +323,7 @@ pub(crate) struct Live {
     /// Dropping the tasks cancels them.
     _commands: gpui::Task<()>,
     _quit: gpui::Task<()>,
+    _appearance: gpui::Task<()>,
 }
 
 impl Process {
@@ -397,10 +403,14 @@ impl Process {
             commands.run(cx).await;
         });
         let quit = receive_quit(cx, ends.quit, self.submissions.clone(), self.exit.clone());
+        let window = self.window;
+        let requests = ends.appearance;
+        let appearance = cx.spawn(async move |cx| requests.run(window, cx).await);
         let previous = self.live.replace(Some(Live {
             alerts,
             _commands: commands,
             _quit: quit,
+            _appearance: appearance,
         }));
         debug_assert!(previous.is_none(), "a replaced session is stopped first");
         let mut handle = ends.handle;
@@ -409,11 +419,13 @@ impl Process {
     }
 
     /// Replaces the running session with `session` in the same window, in one
-    /// main-thread update that waits for nothing: the window's environment is sampled
-    /// first, so a refusal leaves the running session untouched; then the running
-    /// session stops for good and `session` is ready. The window keeps showing the last
-    /// frame of the session it last showed until `session` has its first commit or any
-    /// other reason to show ([`Held::until_shown`]).
+    /// main-thread update that waits for nothing: the appearance the running session
+    /// forced ends and the window's environment is sampled first, so `session` starts
+    /// following the system, and a refusal forces it again and leaves the running
+    /// session untouched; then the running session stops for good and `session` is
+    /// ready. The window keeps showing the last frame of the session it last showed
+    /// until `session` has its first commit or any other reason to show
+    /// ([`Held::until_shown`]).
     ///
     /// Call it from a task of its own, outside every other update: then no deferred
     /// effect of the running session is pending that would call it back afterwards.
@@ -437,13 +449,12 @@ impl Process {
         let diagnostic = link.environment_error.take();
         let (first, stopped) = cx
             .update_window(self.window.into(), |root_view, window, cx| {
-                let first = environment::FirstSample::take(
-                    root,
-                    window,
-                    self.launch.titlebar,
-                    locale,
-                    cx.background_executor().now(),
-                )?;
+                let forced = crate::appearance::force(cx, None);
+                let first =
+                    environment::FirstSample::take(root, window, cx, self.launch.titlebar, locale)
+                        .inspect_err(|_| {
+                            crate::appearance::force(cx, forced);
+                        })?;
                 let stopped = self.stop(receiver);
                 match root_view.downcast::<Surface>() {
                     Ok(replaced) => hold_frame(replaced, window, cx),

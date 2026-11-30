@@ -50,7 +50,7 @@ pub use updates::{
 use watchdog::Watchdog;
 
 /// The version of the host interface this engine provides, which `docs/host.md` defines.
-pub const HOST_INTERFACE_VERSION: u32 = 5;
+pub const HOST_INTERFACE_VERSION: u32 = 6;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
@@ -191,6 +191,11 @@ pub enum Output {
         /// Complete with submission on queue refusal, or with the backend result.
         reply: LinkReply,
     },
+    /// The app's own appearance, from `__tansy.setColorScheme`: `Some` forces light or
+    /// dark, `None` follows the system again. Sent only when it differs from the
+    /// session's previous request, and never acknowledged: the effective appearance
+    /// reaches JS later in an environment snapshot.
+    ColorScheme(Option<tansy_core::ColorScheme>),
     /// Console text, with its original method.
     Console {
         /// Original console method.

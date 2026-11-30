@@ -501,6 +501,8 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
 
 mod alert;
 
+mod appearance;
+
 mod counter;
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]

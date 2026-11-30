@@ -164,7 +164,13 @@ fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
     let counted = updates.clone();
     let initial = cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
-            let expected = capture(id(0), window, crate::Titlebar::Standard, &en_us());
+            let expected = capture(
+                id(0),
+                window,
+                crate::appearance::effective(cx),
+                crate::Titlebar::Standard,
+                &en_us(),
+            );
             let initial = surface.install_environment(
                 window,
                 cx,
@@ -584,7 +590,13 @@ fn transparent_capture_and_bounds_observer_keep_launch_height() -> TestResult {
     cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
             let mode = crate::Titlebar::Transparent { height: 40.0 };
-            let expected = capture(id(0), window, mode, &en_us());
+            let expected = capture(
+                id(0),
+                window,
+                crate::appearance::effective(cx),
+                mode,
+                &en_us(),
+            );
             let initial = surface.install_environment(
                 window,
                 cx,

@@ -554,7 +554,7 @@ fn appearance_switch_repaints_open_sheet_without_input() -> TestResult {
     let mut app = TestAppContext::single();
     let palette = Rc::new(std::cell::Cell::new(SelectionColors::FALLBACK));
     let read = palette.clone();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));

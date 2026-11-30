@@ -6,17 +6,17 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tansy_core::{
-    ColorScheme, EnvironmentError, EnvironmentSnapshot, Locale, NodeId, WindowDimensions,
-};
+use tansy_core::{EnvironmentError, EnvironmentSnapshot, Locale, NodeId, WindowDimensions};
 
 const INTERVAL: Duration = Duration::from_millis(100);
 
-/// Samples the window. The locale is the one last captured, shared rather than read
-/// again: bounds and appearance samples never touch Foundation.
+/// Samples the window, whose appearance is `appearance` ([`crate::appearance::effective`]).
+/// The locale is the one last captured, shared rather than read again: bounds and
+/// appearance samples never touch Foundation.
 pub(crate) fn capture(
     root: NodeId,
     window: &Window,
+    appearance: WindowAppearance,
     titlebar: crate::Titlebar,
     locale: &Arc<Locale>,
 ) -> EnvironmentSnapshot {
@@ -24,10 +24,7 @@ pub(crate) fn capture(
     EnvironmentSnapshot {
         root,
         revision: 0,
-        color_scheme: Some(match window.appearance() {
-            WindowAppearance::Light | WindowAppearance::VibrantLight => ColorScheme::Light,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => ColorScheme::Dark,
-        }),
+        color_scheme: Some(crate::appearance::scheme(appearance)),
         titlebar: titlebar_metrics(
             titlebar,
             window.is_fullscreen(),
@@ -199,18 +196,21 @@ pub(crate) struct FirstSample {
 }
 
 impl FirstSample {
-    /// Samples `window` for a session whose root is `root`, at revision zero.
+    /// Samples `window` under [`crate::appearance::effective`] for a session whose root
+    /// is `root`, at revision zero.
     ///
     /// # Errors
     /// Returns why the native sample is invalid.
     pub(crate) fn take(
         root: NodeId,
         window: &Window,
+        cx: &gpui::App,
         titlebar: crate::Titlebar,
         locale: NativeLocale,
-        now: Instant,
     ) -> Result<Self, EnvironmentError> {
-        let initial = capture(root, window, titlebar, &locale.current.locale);
+        let appearance = crate::appearance::effective(cx);
+        let now = cx.background_executor().now();
+        let initial = capture(root, window, appearance, titlebar, &locale.current.locale);
         Ok(Self {
             state: State::new(initial, now)?,
             titlebar,
@@ -234,8 +234,7 @@ impl Surface {
         titlebar: crate::Titlebar,
         locale: NativeLocale,
     ) -> Result<EnvironmentSnapshot, EnvironmentError> {
-        let now = cx.background_executor().now();
-        let first = FirstSample::take(self.root, window, titlebar, locale, now)?;
+        let first = FirstSample::take(self.root, window, cx, titlebar, locale)?;
         Ok(self.install_sampled(window, cx, callback, diagnostic, first))
     }
 
@@ -357,11 +356,15 @@ impl Surface {
         self.flush_environment(cx);
     }
 
-    fn sample_environment(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Samples the window under [`crate::appearance::effective`] and publishes the
+    /// sample when it is due.
+    pub(crate) fn sample_environment(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let appearance = crate::appearance::effective(cx);
         if let Some(controller) = &mut self.environment {
             let sample = capture(
                 self.root,
                 window,
+                appearance,
                 controller.titlebar,
                 controller.state.locale(),
             );

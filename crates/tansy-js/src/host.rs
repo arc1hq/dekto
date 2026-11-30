@@ -70,6 +70,12 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             options.modules.clone(),
         )?;
         let modules = listed_modules(&ctx, &options.modules)?;
+        let set_color_scheme = crate::session::color_scheme::function(
+            &ctx,
+            state.clone(),
+            sink.clone(),
+            Rc::downgrade(&services.keys),
+        )?;
         let output = console_output(&ctx, sink.clone(), state.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
@@ -97,6 +103,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "applyUpdate", apply_update)?;
         define_own(&session, "module", module)?;
         define_own(&session, "modules", modules)?;
+        define_own(&session, "setColorScheme", set_color_scheme)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let mut eval = rquickjs::context::EvalOptions::default();

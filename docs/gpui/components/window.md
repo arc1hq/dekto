@@ -258,8 +258,9 @@ dispatches those directly on the calling thread.
 ## Session replacement
 
 A session is one JS runtime's native half: a `Tree` and the `Surface` that draws it, one
-command channel and the `Handle` that feeds it, one quit channel, one alert controller,
-one host API budget and one set of callbacks. `session::run_sessions` starts the first
+command channel and the `Handle` that feeds it, one quit channel, one appearance lane
+([appearance](appearance.md#the-apps-own-appearance)), one alert controller, one host API
+budget and one set of callbacks. `session::run_sessions` starts the first
 session in the window and replaces the running one there when a worker asks:
 
 - `Replacer::request(payload)` swaps the payload into a one-slot mutex and posts a
@@ -273,9 +274,11 @@ session in the window and replaces the running one there when a worker asks:
 - One foreground task serves requests. It calls `SessionSource::next` with the payload
   while the running session still runs; `None` keeps that session.
 - `Process::replace` then does everything in one update of its own, so no deferred effect
-  of the running session is pending that could call it back later. It samples and
-  validates the window's environment first, so an invalid sample is reported through
-  `SessionSource::refused` and changes nothing. Then it stops the running session, holds
+  of the running session is pending that could call it back later. It ends the
+  appearance the running session forced, then samples and validates the window's
+  environment, so the new session starts following the system; an invalid sample is
+  reported through `SessionSource::refused`, the forced appearance is forced again and
+  nothing else changes. Then it stops the running session, holds
   the frame it drew last ([below](#held-frame)) and calls `Session::ready` with the new
   root (0 again), a new handle and the snapshot (revision 0), so the new engine starts at
   once. The new surface does not exist yet.
@@ -292,10 +295,11 @@ is quitting.
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Process    | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                                                |
 | Process    | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                                             |
+| Process    | Forced appearance (`NSApplication.appearance`, the effective appearance readers use)                                                                                                                     | Ends before the new session's first sample, so the new session follows the system; a refused replacement forces it again                                                                                                                                                         |
 | Window     | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it               | Title, mark, button, bar and keymap return to launch when the new session is shown. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded by a task of its own before any task of the new session |
 | Session    | `Tree`, `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions                        | New with the new surface, when the session is shown; the old subscriptions end and the old `CommandTarget` goes nowhere at once. The old tree and renderer live as long as their last frame                                                                                      |
 | Session    | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer) | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                                                 |
-| Session    | Command channel and task, quit channel and task, link admission, clipboard controller and their shared limiter                                                                                           | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                              |
+| Session    | Command channel and task, quit channel and task, appearance lane and task, link admission, clipboard controller and their shared limiter                                                                 | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                              |
 | Session    | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                                        |
 | Session    | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                        | Scheduler emptied and table cleared at once; bitmaps dropped from the atlas with the held frame. A decode already running finishes on its worker and reports to nobody                                                                                                           |
 | Session    | Motion and scroller preferences, background, launch title, host policy                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                                                 |

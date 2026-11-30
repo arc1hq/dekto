@@ -58,6 +58,7 @@ mod test_count {
 }
 
 mod app_menu;
+mod appearance;
 #[cfg(target_os = "macos")]
 mod appkit;
 mod application;

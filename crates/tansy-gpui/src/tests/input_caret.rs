@@ -86,7 +86,7 @@ fn field_with(
     let settings = Rc::new(Cell::new(initial));
     let read_settings = settings.clone();
     app.update(|cx| {
-        cx.set_global(TestReader(Rc::new(move |_| read.get())));
+        cx.set_global(TestReader(Rc::new(move |_, _| read.get())));
         cx.set_global(TestCaretReader(Rc::new(move || read_settings.get())));
     });
     let mut base = TestWindow::open(app).parking();

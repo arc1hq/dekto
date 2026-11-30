@@ -695,7 +695,8 @@ impl Headless {
         self.root
     }
 
-    /// Returns a clone of the production nonblocking transport handle.
+    /// Returns a clone of the production nonblocking transport handle. Its appearance
+    /// requests ([`Handle::set_color_scheme`]) do nothing here; [`Sessions`] applies them.
     #[must_use]
     pub fn handle(&self) -> Handle {
         self.handle.clone()

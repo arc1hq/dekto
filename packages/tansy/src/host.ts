@@ -78,6 +78,12 @@ export interface ServiceHost extends Host {
   /** Asks native to try the pending package now; false when it refuses (host interface 4). */
   applyUpdate(): boolean;
   /**
+   * Forces the app's appearance, or follows the system again for "unspecified"
+   * (host interface 6). Returns at once; the effective appearance arrives in a later
+   * environment snapshot. Throws `TypeError` for any other value.
+   */
+  setColorScheme(scheme: "light" | "dark" | "unspecified"): void;
+  /**
    * The runner's registered native modules, frozen (host interface 5); absent on an
    * older runner.
    */

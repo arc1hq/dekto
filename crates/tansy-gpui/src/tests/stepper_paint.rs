@@ -559,7 +559,7 @@ fn an_appearance_switch_recolours_without_other_input() -> TestResult {
     let mut app = TestAppContext::single();
     let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
     let read = palette.clone();
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
     let mut window = mounted(&mut app, StepperProps::default())?;
     assert_eq!(window.fills(LIGHT.face).len(), 1);
     let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
@@ -635,7 +635,7 @@ fn enabled_and_disabled_chrome_use_the_measured_colours_in_each_appearance() -> 
         (SelectionColors::FALLBACK, [236, 213, 36], [245, 221, 182]),
         (dark, [47, 67, 223], [38, 59, 92]),
     ] {
-        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| palette))));
+        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| palette))));
         let mut window = Window::new(
             &mut app,
             vec![
@@ -858,7 +858,7 @@ fn an_inactive_window_greys_enabled_chevrons_and_activation_restores_them() -> T
 fn a_dark_inactive_window_greys_enabled_chevrons_to_161() -> TestResult {
     let mut app = TestAppContext::single();
     let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
-    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| dark))));
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| dark))));
     let mut window = mounted(&mut app, bounded(0.0, false))?;
     window
         .cx

@@ -133,7 +133,7 @@ impl Harness {
         };
         let (palette, reads) = (platform.palette.clone(), platform.reads.clone());
         app.update(|cx| {
-            cx.set_global(TestReader(Rc::new(move |_| {
+            cx.set_global(TestReader(Rc::new(move |_, _| {
                 reads.set(reads.get() + 1);
                 palette.get()
             })));

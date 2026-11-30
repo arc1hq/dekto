@@ -95,7 +95,7 @@ fn config(windowed: bool, native: bool) -> ListConfig {
 fn test_app(palette: Rc<Cell<SelectionColors>>, reads: Rc<Cell<usize>>) -> TestAppContext {
     let app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(TestReader(Rc::new(move |_| {
+        cx.set_global(TestReader(Rc::new(move |_, _| {
             reads.set(reads.get() + 1);
             palette.get()
         })));

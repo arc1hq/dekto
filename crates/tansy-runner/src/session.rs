@@ -483,6 +483,12 @@ impl Outputs {
                     let _ = reply.complete(result);
                 });
             }
+            Output::ColorScheme(scheme) => {
+                // A failed session's frozen frame keeps the appearance it had.
+                if !self.failed.load(Ordering::Acquire) {
+                    handle.set_color_scheme(scheme);
+                }
+            }
             Output::Acknowledged(_) | Output::Stopped(_) => {}
         }
     }

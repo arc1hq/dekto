@@ -795,6 +795,26 @@ fn a_shown_tooltip_follows_each_flip_and_reshapes_once_in_the_new_ink() -> TestR
     Ok(())
 }
 
+/// `Appearance.setColorScheme`'s main-thread step recolours a shown tooltip, as a
+/// system switch does.
+#[test]
+fn a_forced_appearance_recolours_a_shown_tooltip() -> TestResult {
+    let (mut cx, view) = shown_at("Bold (⌘B)", 200.0, 100.0, 10.0, 10.0)?;
+    let first = tooltip_box(&mut cx)?;
+    let window = cx
+        .update(|window, _| window.window_handle())
+        .downcast::<Surface>()
+        .expect("a surface window");
+    cx.cx.update(|cx| {
+        crate::appearance::apply(window, Some(tansy_core::ColorScheme::Dark), cx);
+    });
+    redraw(&mut cx);
+    assert_eq!(boxes_in(&mut cx, Palette::Dark), [first]);
+    assert_eq!(boxes_in(&mut cx, Palette::Light), []);
+    assert_eq!(memo_palette(&mut cx, &view), Some(Palette::Dark));
+    Ok(())
+}
+
 #[test]
 fn the_appearance_lane_records_the_window_palette_and_redraws_for_it() -> TestResult {
     let (mut cx, view) = shown_at("Bold (⌘B)", 200.0, 100.0, 10.0, 10.0)?;

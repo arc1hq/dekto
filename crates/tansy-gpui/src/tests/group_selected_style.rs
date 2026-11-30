@@ -101,7 +101,7 @@ impl Harness {
     fn new() -> Self {
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(TestReader(Rc::new(|_| SelectionColors::FALLBACK)));
+            cx.set_global(TestReader(Rc::new(|_, _| SelectionColors::FALLBACK)));
         });
         Self {
             base: TestWindow::open_scaled(&mut app, 1.0),

@@ -247,7 +247,7 @@ impl Window {
         let mut app = TestAppContext::single();
         let palette = Rc::new(Cell::new(palette(EVEN, ODD)));
         let read = palette.clone();
-        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
         let mut window = Self {
             base: TestWindow::open_scaled(&mut app, 1.0).parking(),
             palette,

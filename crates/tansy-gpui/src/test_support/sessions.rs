@@ -193,6 +193,17 @@ impl Sessions {
         self.context.read_from_clipboard()?.text()
     }
 
+    /// The scheme the window's appearance has now: what the running session forced
+    /// ([`crate::Handle::set_color_scheme`]), else the platform's, which is Light on
+    /// GPUI's test platform.
+    #[must_use]
+    pub fn color_scheme(&mut self) -> tansy_core::ColorScheme {
+        let appearance = self
+            .context
+            .update(|_, cx| crate::appearance::effective(cx));
+        crate::appearance::scheme(appearance)
+    }
+
     /// Resizes the window through GPUI's platform resize path, unsettled.
     pub fn resize(&mut self, width: f32, height: f32) {
         self.context

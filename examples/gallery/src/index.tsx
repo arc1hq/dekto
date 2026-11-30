@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { render, ScrollView, Text, View } from "tansy";
 import { ActivitySection } from "./cards/activity.js";
 import { AlertSection } from "./cards/alert.js";
+import { AppearanceSection } from "./cards/appearance.js";
 import { BoxSection } from "./cards/box.js";
 import { ButtonSection } from "./cards/button.js";
 import { ComboBoxSection } from "./cards/combo-box.js";
@@ -93,6 +94,7 @@ function GalleryPage(): ReactNode {
       <Columns
         left={
           <>
+            <AppearanceSection />
             <FlexSection />
             <BoxSection />
             <SizingSection />

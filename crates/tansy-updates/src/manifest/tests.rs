@@ -39,7 +39,7 @@ fn decodes_every_field_of_a_valid_manifest() {
     assert_eq!(manifest.app(), "dev.tansy.test");
     assert_eq!(manifest.sequence(), 7);
     assert_eq!(manifest.protocol(), 54);
-    assert_eq!(manifest.host_interface(), 5);
+    assert_eq!(manifest.host_interface(), 6);
     assert_eq!(manifest.bundle().path.as_str(), "bundle.js");
     assert_eq!(manifest.bundle().bytes, BUNDLE.len() as u64);
     assert_eq!(

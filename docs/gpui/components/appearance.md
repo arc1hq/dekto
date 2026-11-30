@@ -1,11 +1,44 @@
 # Appearance
 
-The shared mechanism by which native follows the system appearance: the per-window
-palette of system colours (`tansy_gpui::selection_colors`, `SelectionColors`), the window
-background, the Reduce motion preference (`tansy_gpui::motion`), and the AppKit Light and
-Dark measurements that JS components take their fills from. Each component's own inks are
-in its doc. JS reads the appearance through `useColorScheme` ([services](services.md));
-the native palette has its own subscription and never waits for JS.
+The shared mechanism by which native follows the system appearance, or the app's own
+([below](#the-apps-own-appearance)): the per-window palette of system colours
+(`tansy_gpui::selection_colors`, `SelectionColors`), the window background, the Reduce
+motion preference (`tansy_gpui::motion`), and the AppKit Light and Dark measurements that
+JS components take their fills from. Each component's own inks are in its doc. JS reads
+the appearance through `useColorScheme` ([services](services.md)); the native palette has
+its own subscription and never waits for JS.
+
+## The app's own appearance
+
+`Appearance.setColorScheme` ([host.md](../../host.md#app-appearance-host-interface-6))
+reaches `tansy_gpui::Handle::set_color_scheme`, which stores the newest request in the
+session's lane (`tansy_gpui::appearance`: one atomic byte and a one-slot wake) and never
+waits. A task of the running session, beside its command and quit tasks, applies it on
+the main thread (`appearance::apply`): GPUI's `App::set_window_appearance` sets
+`NSApplication.appearance` (nil to follow the system again), which every window,
+sheet and native control inherits, and the surface re-resolves at once what an
+appearance change re-resolves (`Surface::follow_appearance`: the environment sample and
+`refresh_selection_colors`, so the palette, the text inks, the window fill and the
+tooltip palette).
+
+Every per-appearance reader takes the effective appearance from
+`appearance::effective`: the forced one while one is forced, else GPUI's
+`App::window_appearance`, the live `NSApplication.effectiveAppearance` the window
+inherits (GPUI sets no per-window appearance). They do not read `Window::appearance`:
+GPUI refreshes that cached value only in a task after AppKit's notice, so a sample taken
+in the same turn as a change would see the old one. On a platform where GPUI's setter
+does nothing, and on GPUI's test platform, the forced appearance still reaches every
+reader. When AppKit's own notice follows, its observers find nothing changed.
+
+A session's override ends when the next session starts in the window
+(`Process::replace`), before that session's first sample, so it starts following the
+system; a replacement the window refuses forces the old one again. While a replaced
+session's last frame is held, nothing re-resolves: the new surface reads the effective
+appearance when it is shown. Tests: `tests/session_appearance.rs` (lane, coalescing,
+reset, refusal, first sample), `tests/text_ink.rs` and `tooltip_paint.rs` (forced inks),
+and tansy-runner's `tests/appearance.rs` (a bundle end to end). That AppKit carries
+`NSApplication.appearance` to the window's `effectiveAppearance` and its dynamic colours
+in the same turn needs a real display.
 
 ## The palette
 
@@ -21,7 +54,8 @@ reads it; no render, layout or paint path calls AppKit.
 - **Refresh points.** `Surface::install_selection_colors` reads before the first frame,
   so a window opened in Dark creates everything in Dark. It then re-reads on GPUI's
   `observe_window_appearance` (its own subscription, not the throttled environment
-  delivery JS uses) and on every window activation (`Surface::activation_changed`),
+  delivery JS uses), when the app forces an appearance, and on every window activation
+  (`Surface::activation_changed`),
   because accent and contrast change in System Settings while another app is in front.
   The caret settings ride the same points ([text input](text-input.md#blink-settings)).
 - **Push.** `Renderer::set_selection_colors` compares the whole palette; only a change

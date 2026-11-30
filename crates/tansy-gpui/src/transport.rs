@@ -345,18 +345,22 @@ pub enum RunError {
 }
 
 /// Cheap, cloneable Send handle for one session's ordered commits and alerts and
-/// independent exit requests. Once another session has replaced it, submissions return
-/// `Closed` and clipboard and link requests complete with `Stopped`.
+/// independent exit and appearance requests. Once another session has replaced it,
+/// submissions return `Closed`, clipboard and link requests complete with `Stopped` and
+/// appearance requests do nothing.
 #[derive(Clone)]
 pub struct Handle {
     pub(crate) commands: async_channel::Sender<Command>,
     pub(crate) quit: async_channel::Sender<()>,
     pub(crate) linking: crate::linking::SharedAdmission,
+    pub(crate) appearance: crate::appearance::Requests,
     /// Set once the window closed or the app is quitting, before the channel closes.
     pub(crate) window_gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Handle {
+    /// A handle whose appearance requests go nowhere until a session's lane replaces
+    /// `appearance`.
     pub(crate) fn new(
         commands: async_channel::Sender<Command>,
         quit: async_channel::Sender<()>,
@@ -366,6 +370,7 @@ impl Handle {
             commands,
             quit,
             linking,
+            appearance: crate::appearance::lane().0,
             window_gone: std::sync::Arc::default(),
         }
     }
@@ -547,6 +552,20 @@ impl Handle {
     /// Once another session has replaced this one, a request does nothing.
     pub fn quit(&self) {
         let _ = self.quit.try_send(());
+    }
+
+    /// Asks for the app's own appearance: `Some` forces light or dark, `None` follows the
+    /// system again. Never waits and never fails: requests the main thread has not
+    /// taken yet coalesce to the newest, independently of commit queue capacity and
+    /// unordered with commits. The main thread then forces it app-wide and re-resolves
+    /// the environment sample and the system colours, as a system appearance change
+    /// does; a request equal to what is forced changes nothing. The session's
+    /// environment listener hears the effective appearance after the usual 100 ms
+    /// sample interval. A session starts following the system: starting a session in
+    /// the window ends what the one before forced. Once another session has replaced
+    /// this one, a request does nothing.
+    pub fn set_color_scheme(&self, scheme: Option<tansy_core::ColorScheme>) {
+        self.appearance.post(scheme);
     }
 }
 

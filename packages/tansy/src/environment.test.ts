@@ -122,6 +122,7 @@ interface Api {
   listeners(): number;
   Appearance: {
     getColorScheme(): ColorSchemeName;
+    setColorScheme(scheme: unknown): void;
     addChangeListener(
       listener: (change: { colorScheme: ColorSchemeName }) => void,
     ): Subscription;
@@ -136,7 +137,7 @@ interface Api {
 }
 
 type FakeHost = Host &
-  Pick<ServiceHost, "getEnvironment" | "listenEnvironment">;
+  Pick<ServiceHost, "getEnvironment" | "listenEnvironment" | "setColorScheme">;
 
 interface Sample {
   titlebar?: EnvironmentSnapshot["titlebar"];
@@ -148,6 +149,7 @@ interface Sample {
 
 function runtime(initial: Sample = {}) {
   const batches: Batch[] = [];
+  const requests: unknown[] = [];
   const errors: unknown[][] = [];
   const caught: unknown[] = [];
   const tasks = new Map<number, () => void>();
@@ -200,6 +202,9 @@ function runtime(initial: Sample = {}) {
       registrations++;
       listener = callback;
     },
+    setColorScheme(scheme) {
+      requests.push(scheme);
+    },
   };
   const context = runInNewContext(`${code}; globalThis`, {
     __tansy: host,
@@ -232,6 +237,7 @@ function runtime(initial: Sample = {}) {
     batches,
     errors,
     caught,
+    requests,
     drain,
     registrations: () => registrations,
     reads: () => reads,
@@ -248,6 +254,16 @@ function runtime(initial: Sample = {}) {
       drain();
     },
   };
+}
+
+/** What `call` throws; fails the test when it returns. */
+function thrownBy(call: () => unknown): unknown {
+  try {
+    call();
+  } catch (thrown) {
+    return thrown;
+  }
+  throw new Error("expected a throw");
 }
 
 /** Raw text a batch creates or sets, in op order. */
@@ -270,6 +286,72 @@ test("first render reads the startup dark scheme: one batch, no light flash", ()
   expect(result.Appearance.getColorScheme()).toBe("dark");
   // Hooks share one host registration, made on the first subscriber.
   expect(result.registrations()).toBe(1);
+});
+
+test("setColorScheme sends RN's three names to the host, null and undefined as unspecified", () => {
+  const result = runtime();
+  const returned = [
+    result.Appearance.setColorScheme("dark"),
+    result.Appearance.setColorScheme("light"),
+    result.Appearance.setColorScheme("unspecified"),
+    result.Appearance.setColorScheme(null),
+    result.Appearance.setColorScheme(undefined),
+  ];
+  expect(returned).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(result.requests).toEqual([
+    "dark",
+    "light",
+    "unspecified",
+    "unspecified",
+    "unspecified",
+  ]);
+});
+
+test("setColorScheme does not change the scheme until native publishes one", () => {
+  const result = runtime();
+  const schemes: ColorSchemeName[] = [];
+  result.Appearance.addChangeListener(({ colorScheme }) =>
+    schemes.push(colorScheme),
+  );
+  result.Appearance.setColorScheme("dark");
+  expect(result.Appearance.getColorScheme()).toBe("light");
+  expect(schemes).toEqual([]);
+  result.publish({ color_scheme: "dark" });
+  expect(result.Appearance.getColorScheme()).toBe("dark");
+  expect(schemes).toEqual(["dark"]);
+});
+
+test("setColorScheme refuses any other value with a TypeError naming it, sending nothing", () => {
+  const result = runtime();
+  const refusals = (
+    [
+      ["Dark", '"Dark"'],
+      ["system", '"system"'],
+      ["", '""'],
+      [0, "0"],
+      [false, "false"],
+      [Symbol("dark"), "Symbol(dark)"],
+      [{}, "[object Object]"],
+    ] as const
+  ).map(([value, named]) => {
+    const thrown = thrownBy(() => result.Appearance.setColorScheme(value));
+    // The bundle runs in another realm, so check the name rather than instanceof.
+    return [
+      (thrown as Error).name,
+      (thrown as { code?: unknown }).code,
+      (thrown as Error).message === `Unknown color scheme ${named}`,
+    ];
+  });
+  expect(refusals).toEqual(
+    Array(7).fill(["TypeError", "invalid_argument", true]),
+  );
+  expect(result.requests).toEqual([]);
 });
 
 test("getters need no subscription and read the latest host cache", () => {
