@@ -54,6 +54,20 @@ fn benchmark_shapes_and_their_updates_match_the_element_renderer() -> TestResult
     Ok(())
 }
 
+/// A row sized by an item whose `basis: 0%` cannot resolve measures that item's paragraph
+/// at max-content, unwrapped (protocol "A Text's min-content width is its unwrapped
+/// line"), although the item's own 0pt width measured the paragraph wrapped at 0pt
+/// first in the same layout. The start-aligned box around the row takes that width: one
+/// 8.4pt headless glyph rounds up to 9pt, two to 17pt.
+#[::core::prelude::v1::test]
+fn a_percent_basis_row_measures_its_text_unwrapped_after_a_narrower_probe() {
+    run_fixture("percent_basis_text", &fixtures::percent_basis_text());
+    for (node, width) in [(65536, 9.0), (65541, 17.0)] {
+        let bounds = super::bounds::legacy(id(node)).expect("the start-aligned box is painted");
+        assert_eq!(bounds.size.width, px(width), "width of box {node}");
+    }
+}
+
 /// One generated intention, resolved against the tree it is applied to.
 #[derive(Clone, Debug)]
 enum Action {
@@ -141,9 +155,26 @@ fn font_weight() -> impl Strategy<Value = FontWeight> {
     ]
 }
 
-fn flex() -> impl Strategy<Value = (Option<FlexWrap>, Option<AlignSelf>, Option<AspectRatio>)> {
+/// `flex_wrap`, `align_content`, `align_self` and `aspect_ratio`.
+type Flex = (
+    Option<FlexWrap>,
+    Option<AlignContent>,
+    Option<AlignSelf>,
+    Option<AspectRatio>,
+);
+
+fn flex() -> impl Strategy<Value = Flex> {
     (
         maybe(prop_oneof![Just(FlexWrap::NoWrap), Just(FlexWrap::Wrap)]),
+        maybe(prop_oneof![
+            Just(AlignContent::Start),
+            Just(AlignContent::Center),
+            Just(AlignContent::End),
+            Just(AlignContent::Stretch),
+            Just(AlignContent::SpaceBetween),
+            Just(AlignContent::SpaceAround),
+            Just(AlignContent::SpaceEvenly),
+        ]),
         maybe(prop_oneof![
             Just(AlignSelf::Auto),
             Just(AlignSelf::Start),
@@ -219,10 +250,13 @@ fn style() -> impl Strategy<Value = Style> {
             Just(TextAlign::End),
         ]),
     );
-    (layout, flex(), sizes, paint, text).prop_map(
+    // `row_gap` and `column_gap`, each winning over `gap` on its own axis.
+    let gaps = (maybe(nonnegative(0..96)), maybe(nonnegative(0..96)));
+    (layout, flex(), gaps, sizes, paint, text).prop_map(
         |(
             (direction, justify, align, gap, padding, margin),
-            (flex_wrap, align_self, aspect_ratio),
+            (flex_wrap, align_content, align_self, aspect_ratio),
+            (row_gap, column_gap),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
@@ -231,9 +265,12 @@ fn style() -> impl Strategy<Value = Style> {
             justify,
             align,
             flex_wrap,
+            align_content,
             align_self,
             aspect_ratio,
             gap,
+            row_gap,
+            column_gap,
             padding,
             margin,
             width,
@@ -266,61 +303,28 @@ fn style() -> impl Strategy<Value = Style> {
             // them; the retained renderer maps both (`retained::layout::container_style`).
             position: None,
             inset: None,
-            // `lined_style` draws these, so this strategy's draws, and the cases of every
-            // property built on it alone, stay those of protocol v56.
-            align_content: None,
-            row_gap: None,
-            column_gap: None,
         },
     )
 }
 
-/// `style()` with lines drawn more often than it draws them: wrapping half the time,
-/// then a declared `align_content` and specific gaps.
-fn lined_style() -> impl Strategy<Value = Style> {
+fn props() -> impl Strategy<Value = Props> {
     (
         style(),
-        prop::option::weighted(0.5, Just(FlexWrap::Wrap)),
-        prop::option::weighted(
-            0.6,
-            prop_oneof![
-                Just(AlignContent::Start),
-                Just(AlignContent::Center),
-                Just(AlignContent::End),
-                Just(AlignContent::Stretch),
-                Just(AlignContent::SpaceBetween),
-                Just(AlignContent::SpaceAround),
-                Just(AlignContent::SpaceEvenly),
-            ],
-        ),
-        prop::option::weighted(0.5, nonnegative(0..96)),
-        prop::option::weighted(0.5, nonnegative(0..96)),
+        prop::bool::weighted(0.3),
+        prop::bool::weighted(0.15),
     )
-        .prop_map(|(style, wrap, align_content, row_gap, column_gap)| Style {
-            flex_wrap: wrap.or(style.flex_wrap),
-            align_content,
-            row_gap,
-            column_gap,
-            ..style
-        })
-}
-
-fn props(style: impl Strategy<Value = Style>) -> impl Strategy<Value = Props> {
-    (style, prop::bool::weighted(0.3), prop::bool::weighted(0.15)).prop_map(
-        |(style, press, hidden)| Props {
+        .prop_map(|(style, press, hidden)| Props {
             style: style.into(),
             press,
             hidden,
             ..Props::default()
-        },
-    )
+        })
 }
 
-/// One random action whose styles `style` draws.
-fn action<S: Strategy<Value = Style> + 'static>(style: fn() -> S) -> impl Strategy<Value = Action> {
+fn action() -> impl Strategy<Value = Action> {
     let pick = || 0_usize..512;
     prop_oneof![
-        6 => (0_u8..3, props(style()), prop::sample::select(&TEXTS[..]), prop::option::weighted(0.85, pick()))
+        6 => (0_u8..3, props(), prop::sample::select(&TEXTS[..]), prop::option::weighted(0.85, pick()))
             .prop_map(|(kind, props, text, parent)| Action::Create { kind, props, text, parent }),
         4 => (pick(), pick(), maybe(pick()))
             .prop_map(|(child, parent, before)| Action::Attach { child, parent, before }),
@@ -559,28 +563,24 @@ fn random_trees(mount: &[Action], updates: &[Vec<Action>]) -> Result<(), TestCas
     Ok(())
 }
 
-/// Runs `cases` random trees and batches whose styles `style` draws, from `seed`.
-fn random_property<S: Strategy<Value = Style> + 'static>(
-    style: fn() -> S,
-    cases: u32,
-    seed: u64,
-) -> TestResult {
+#[::core::prelude::v1::test]
+fn random_trees_and_batches_match_the_element_renderer() -> TestResult {
     // Debug builds of proptest's deeply nested style strategy need more than the default
     // 2 MiB test-thread stack while generating and shrinking values.
     let worker = std::thread::Builder::new()
         .stack_size(4 * REQUIRED_STACK_BYTES)
-        .spawn(move || {
+        .spawn(|| {
             let config = ProptestConfig {
-                cases,
-                rng_seed: proptest::test_runner::RngSeed::Fixed(seed),
+                cases: 192,
+                rng_seed: proptest::test_runner::RngSeed::Fixed(0x7461_6e73_7967),
                 failure_persistence: None,
                 ..ProptestConfig::default()
             };
             proptest::test_runner::TestRunner::new(config)
                 .run(
                     &(
-                        prop::collection::vec(action(style), 8..160),
-                        prop::collection::vec(prop::collection::vec(action(style), 1..12), 1..8),
+                        prop::collection::vec(action(), 8..160),
+                        prop::collection::vec(prop::collection::vec(action(), 1..12), 1..8),
                     ),
                     |(mount, updates)| random_trees(&mount, &updates),
                 )
@@ -588,16 +588,4 @@ fn random_property<S: Strategy<Value = Style> + 'static>(
         })?;
     worker.join().map_err(|_| "property worker panicked")??;
     Ok(())
-}
-
-#[::core::prelude::v1::test]
-fn random_trees_and_batches_match_the_element_renderer() -> TestResult {
-    random_property(style, 192, 0x7461_6e73_7967)
-}
-
-/// The same property with wrapping lines, `align_content` and specific gaps drawn often,
-/// from its own seed, so the cases above stay those of protocol v56.
-#[::core::prelude::v1::test]
-fn random_trees_with_line_fields_match_the_element_renderer() -> TestResult {
-    random_property(lined_style, 96, 0x6c69_6e65_7335)
 }

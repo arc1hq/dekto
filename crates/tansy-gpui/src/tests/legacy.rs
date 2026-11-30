@@ -1,23 +1,26 @@
-//! The element renderer this crate shipped before the retained renderer, kept unchanged
-//! as a differential oracle: it maps the whole tree into GPUI `div`s every frame.
+//! The element renderer this crate shipped before the retained renderer, kept as a
+//! differential oracle: it maps the whole tree into GPUI `div`s every frame. Its
+//! paragraphs are GPUI's `StyledText` without that element's measurement cache (`text`).
 use crate::{paragraph::paragraph, style};
 use gpui::{
     AlignContent, AlignItems, AnyElement, ClickEvent, Context, Display, FlexDirection, FlexWrap,
-    JustifyContent, Length, MouseButton, StyleRefinement, StyledText, TextAlign,
-    TextStyleRefinement, Window, black, div, prelude::*, px, relative,
+    JustifyContent, Length, MouseButton, StyleRefinement, TextAlign, TextStyleRefinement, Window,
+    black, div, prelude::*, px, relative,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use tansy_core::{self as core, Event, EventKind, Kind, NodeId, NodeKind, NodeRef, Tree};
+
+mod text;
 
 type EventSink = Rc<dyn Fn(Event, &mut gpui::App)>;
 
 thread_local! {
     /// Text layouts of the last legacy frame by paragraph, for comparing wrapped lines.
-    static LAYOUTS: RefCell<HashMap<NodeId, gpui::TextLayout>> = RefCell::new(HashMap::new());
+    static LAYOUTS: RefCell<HashMap<NodeId, text::Layout>> = RefCell::new(HashMap::new());
 }
 
 /// The text layout the legacy renderer painted for paragraph `node` in its last frame.
-pub(super) fn text_layout(node: NodeId) -> Option<gpui::TextLayout> {
+pub(super) fn text_layout(node: NodeId) -> Option<text::Layout> {
     LAYOUTS.with(|layouts| layouts.borrow().get(&node).cloned())
 }
 
@@ -299,7 +302,7 @@ fn paragraph_view(
     let paragraph = paragraph(node);
     let callback = event.clone();
     let target = press.then_some(node.id());
-    let text = StyledText::new(paragraph.content).with_runs(paragraph.runs);
+    let text = text::Paragraph::new(paragraph.content.into(), paragraph.runs);
     let layout = text.layout().clone();
     LAYOUTS.with(|layouts| layouts.borrow_mut().insert(node.id(), layout.clone()));
     let view = view.child(text);

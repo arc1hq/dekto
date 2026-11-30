@@ -20,11 +20,11 @@ fn key(value: &impl std::fmt::Debug) -> String {
 }
 
 /// Length, unwrapped width and wrap points of each line.
-fn describe(
-    lines: &[std::sync::Arc<gpui::WrappedLineLayout>],
+fn describe<'a>(
+    lines: impl IntoIterator<Item = &'a gpui::WrappedLineLayout>,
 ) -> Vec<(usize, gpui::Pixels, Vec<gpui::WrapBoundary>)> {
     lines
-        .iter()
+        .into_iter()
         .map(|line| {
             (
                 line.len(),
@@ -263,8 +263,14 @@ impl Oracle {
             "{context}: line height of {number}"
         );
         assert_eq!(
-            describe(&text.lines),
-            describe(&legacy.line_layouts()),
+            describe(text.lines.iter().map(AsRef::as_ref)),
+            legacy.with_lines(|lines| {
+                describe(
+                    lines
+                        .iter()
+                        .map(|line| -> &gpui::WrappedLineLayout { line }),
+                )
+            }),
             "{context}: wrapped lines of {number}"
         );
     }

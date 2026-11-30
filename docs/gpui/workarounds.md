@@ -412,8 +412,26 @@ each aligned wrapped row (`retained::text::row_shift`; crates/gpui/src/text_syst
 Font-cache or lifetime, wrapping or alignment changes could leave stale measurements or
 wrong span targeting.
 
+The retained measure answers each Taffy probe at its own wrap width: its memo returns
+the max-content shaping for every probe without a wrap width
+(`retained::text::ParagraphState::measure`). GPUI's own text element does not. Its
+`TextLayout` answers a probe without a wrap width (min- or max-content) from the size it
+measured last, at whatever width that was (crates/gpui/src/elements/text.rs:662-669; only
+a truncated layout is excluded). The answer then depends on the probes Taffy made earlier
+in the frame. Example: a row item that declares `width: 0` and `basis: 0%` is measured at
+a 0pt wrap width first, then at max-content for its unresolvable basis. `StyledText` then
+reads its paragraph as 0pt wide, narrower than its unwrapped line (fl-5's differential
+divergence, diff-1). The differential oracle therefore measures paragraphs with a copy of
+`StyledText`'s measure, paint and hit test minus that cache (`tests::legacy::text`). It is
+checked by `tests::differential::a_percent_basis_row_measures_its_text_unwrapped_after_a_narrower_probe`.
+Upstream ask: key `TextLayout`'s measurement cache by wrap width, so an intrinsic probe
+never reads a wrapped size.
+
 Upgrade check: `tests::paragraphs`, the incremental and oracle suites, and the memory
-tests in `crates/tansy-gpui/tests/memory.rs`. Headless glyphs rasterize nothing; tests
+tests in `crates/tansy-gpui/tests/memory.rs`. Re-diff `src/tests/legacy/text.rs` against
+the new crates/gpui/src/elements/text.rs (`StyledText` and `TextLayout`: measure, paint
+and hit test) and carry every upstream change except the cache into the copy; no test
+fails when the copy goes stale. Headless glyphs rasterize nothing; tests
 use underlines to expose text colour and geometry (`tests::probe`;
 crates/gpui/src/platform.rs:1647). Scene success cannot establish real font
 rasterization or presentation. Upstream ask: stable retained text-layout handles,

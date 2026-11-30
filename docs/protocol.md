@@ -364,8 +364,11 @@ semantics without inventing offsets for the generated ellipsis.
 JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
 `<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.
 
-A Text's min-content width is its unwrapped line, as GPUI's text element measures it, and a flex item's
-automatic minimum width is its min-content width. So a Text in a row wraps only when it, and every View
+A Text's min-content and max-content widths are its unwrapped line, as GPUI's text system shapes it. This
+holds whatever width the paragraph was measured at earlier in the same layout: GPUI's own `StyledText` can
+answer an intrinsic probe from an earlier, narrower measurement
+([workarounds §11](gpui/workarounds.md#11-retained-shaping-alignment-hit-tests-and-headless-probes)), and
+Tansy does not. A flex item's automatic minimum width is its min-content width. So a Text in a row wraps only when it, and every View
 between it and the row, declares `minWidth: 0`. Checkbox and Switch put the app's label in a View that
 declares it, and RadioGroup's own label Text declares it before `labelStyle`. An app's label Text still
 needs `style={{ minWidth: 0 }}` to wrap inside a narrow Checkbox or Switch row (look-3).

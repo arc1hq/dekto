@@ -629,6 +629,49 @@ pub(super) fn ratio_chain(percentages: bool) -> Vec<Vec<Op>> {
     vec![ops]
 }
 
+/// Two start-aligned boxes, each holding a row whose only item declares `width: 0` and
+/// `basis: 0%` around a paragraph: `" "` in the first, `"ab"` in the second. The
+/// percentage basis cannot resolve in the row's indefinite width, so the row's size
+/// comes from the item's content measured at max-content, after the item's own 0pt
+/// width has measured the paragraph wrapped at 0pt.
+pub(super) fn percent_basis_text() -> Vec<Vec<Op>> {
+    let zero = || {
+        styled(Style {
+            width: Some(points(0.0)),
+            basis: Some(Length::Percent(number(0.0))),
+            ..Default::default()
+        })
+    };
+    let start = || {
+        styled(Style {
+            align_self: Some(tansy_core::AlignSelf::Start),
+            ..Default::default()
+        })
+    };
+    let row = || {
+        styled(Style {
+            direction: Some(tansy_core::Direction::Row),
+            ..Default::default()
+        })
+    };
+    let mut ops = Vec::new();
+    for (first, content) in [(65536, " "), (65541, "ab")] {
+        ops.extend([
+            view(first, start()),
+            view(first + 1, row()),
+            view(first + 2, zero()),
+            text(first + 3, Props::default()),
+            raw(first + 4, content),
+            append(first + 3, first + 4),
+            append(first + 2, first + 3),
+            append(first + 1, first + 2),
+            append(first, first + 1),
+            append(0, first),
+        ]);
+    }
+    vec![ops]
+}
+
 /// Every fixture above with a name for failure messages.
 pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
     vec![
@@ -654,6 +697,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("move_from_destroyed", move_from_destroyed()),
         ("wrapping_row", wrapping_row()),
         ("wrapping_lines", wrapping_lines()),
+        ("percent_basis_text", percent_basis_text()),
         ("aspect_ratios", aspect_ratios()),
         ("ratio_chain", ratio_chain(false)),
         ("ratio_chain percentages", ratio_chain(true)),
