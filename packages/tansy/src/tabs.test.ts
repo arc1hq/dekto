@@ -285,11 +285,12 @@ test("all three style overrides reach their wrappers", () => {
 
 // A Text's min-content width is its unwrapped width, so a segment whose minimum is
 // automatic never shrinks below its label: in desk-6's 220 pt Tabs box a long title ran
-// about 7 pt past the bar. Tabs' bar sizes its segments from their labels (an auto basis
-// that may grow and shrink) with a zero minimum, and its labels keep one line, cut with
-// the default tail ellipsis (none is declared); tansy-gpui's segmented_layout lays the
-// bar out. A standalone control keeps its equal zero bases and its labels' width as each
-// segment's minimum, so it declares none of these.
+// about 7 pt past the bar. Both bars size their segments from their labels (an auto
+// basis that may grow), so a standalone control in a centring column is as wide as its
+// labels rather than Taffy's sum of zero bases (tz-1). Tabs' segments also shrink with a
+// zero minimum, and its labels keep one line, cut with the default tail ellipsis (none is
+// declared); tansy-gpui's segmented_layout lays the bars out. A standalone control keeps
+// its labels' width as each segment's minimum, so it declares neither.
 test("Tabs' segments size from one-line labels and may shrink below them; a standalone control's may not", () => {
   const titles = ["General", "A much longer tab title"];
   const tabs = realm();
@@ -315,7 +316,7 @@ test("Tabs' segments size from one-line labels and may shrink below them; a stan
           : {
               grow: 1,
               shrink: undefined,
-              basis: { points: 0 },
+              basis: "auto",
               min_width: undefined,
             },
       );
@@ -334,17 +335,29 @@ test("Tabs' segments size from one-line labels and may shrink below them; a stan
   }
 });
 
-// Segments sized from their labels leave the Tabs box no reason to declare a width: with
-// none, a Tabs is as wide as its titles wherever its parent gives it no width, and a
-// stretching column's margins stay inside the column. So the outer View sends exactly
-// the app's style, and its segments size from their one-line labels whatever that style
-// is. tansy-gpui's segmented_layout lays these trees out.
-test("Tabs' outer View declares no width of its own and its segments size from one-line labels", () => {
+// A one-line label's min-content width is its whole width, so a Tabs with no bound is as
+// wide as its titles even in a narrower row or centring column, past its parent (tz-1).
+// The outer View declares `maxWidth: "100%"`, which fits it to such a parent, and
+// `minWidth: 0`, which lets a row shrink it for margins and siblings. The app's style
+// comes after both, so its keys replace them: `"auto"` for both removes the bound. The
+// segments size from their one-line labels whatever that style is. tansy-gpui's
+// segmented_layout lays these trees out.
+test("Tabs' outer View is no wider than its parent unless the app's style replaces the bound", () => {
+  const bound = { max_width: { percent: 100 }, min_width: { points: 0 } };
   for (const [style, expected] of [
-    [undefined, undefined],
-    [{ width: 300 }, { width: { points: 300 } }],
-    [{ flexGrow: 1 }, { grow: 1 }],
-    [{ marginHorizontal: 10 }, { margin: [0, 10, 0, 10] }],
+    [undefined, bound],
+    [{ width: 300 }, { ...bound, width: { points: 300 } }],
+    [{ flexGrow: 1 }, { ...bound, grow: 1 }],
+    [{ marginHorizontal: 10 }, { ...bound, margin: [0, 10, 0, 10] }],
+    [{ maxWidth: "auto" }, { max_width: "auto", min_width: { points: 0 } }],
+    [
+      { minWidth: 50 },
+      { max_width: { percent: 100 }, min_width: { points: 50 } },
+    ],
+    [
+      { maxWidth: "auto", minWidth: "auto" },
+      { max_width: "auto", min_width: "auto" },
+    ],
   ] as const) {
     const runtime = realm();
     runtime.page(style === undefined ? {} : { style });

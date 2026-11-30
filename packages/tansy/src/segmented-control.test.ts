@@ -349,7 +349,7 @@ for (const props of [
     expect(runtime.batches).toHaveLength(0);
   });
 
-test("segment styling declares equal widths, native transitions and a stable focus border", () => {
+test("segment styling sizes segments from their labels, with native transitions and a stable focus border", () => {
   const runtime = realm();
   runtime.segments({
     values: ["A", "B"],
@@ -364,7 +364,7 @@ test("segment styling declares equal widths, native transitions and a stable foc
     expect(radio.props).toMatchObject({
       style: {
         grow: 1,
-        basis: { points: 0 },
+        basis: "auto",
         border_width: 2,
         transition_duration: 150,
       },

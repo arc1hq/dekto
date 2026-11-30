@@ -24,13 +24,19 @@ export interface TabsProps {
   unmountInactive?: boolean;
   /** Accessible name of the tab bar. */
   accessibilityLabel?: string;
-  /** Outer container style. */
+  /** Outer container style, over `maxWidth: "100%"` and `minWidth: 0`. */
   style?: StyleInput<ViewStyle>;
   /** Segmented tab bar style. */
   tabListStyle?: StyleInput<ViewStyle>;
   /** Style shared by panel wrappers. */
   panelStyle?: StyleInput<ViewStyle>;
 }
+
+// A one-line label's min-content width is its whole width, so with no bound a Tabs is
+// as wide as its titles even in a narrower row or centring column, past its parent
+// (tz-1). The maximum fits it to such a parent and the zero minimum lets a row shrink it
+// for margins and siblings; the app's style comes after both, so its keys replace them.
+const bounded: ViewStyle = { maxWidth: "100%", minWidth: 0 };
 
 /**
  * Selection follows native horizontal focus-group navigation. Inactive panels stay
@@ -82,7 +88,7 @@ export function Tabs(props: TabsProps): ReactNode {
   );
   return createElement(
     View,
-    { style: props.style },
+    { style: [bounded, props.style] },
     // The bar's segments size from their labels, so a long title is cut inside its
     // segment only where the Tabs box is narrower than its titles.
     createElement(TabBar, {

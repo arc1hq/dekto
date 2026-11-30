@@ -8,7 +8,16 @@
           "op": "create",
           "id": 65536,
           "kind": {
-            "view": {}
+            "view": {
+              "style": {
+                "max_width": {
+                  "percent": 100
+                },
+                "min_width": {
+                  "points": 0
+                }
+              }
+            }
           }
         },
         {

@@ -23,7 +23,7 @@ export interface SegmentedControlChangeEvent {
   nativeEvent: { selectedSegmentIndex: number; value: string };
 }
 
-/** A controlled row of equally sized choices; undefined or -1 selects nothing. */
+/** A controlled row of choices sized from their labels; undefined or -1 selects nothing. */
 export interface SegmentedControlProps
   extends Pick<
     AccessibilityProps,
@@ -72,7 +72,7 @@ const styles = StyleSheet.create({
   track: { flexDirection: "row", borderRadius: 6 },
   segment: {
     flexGrow: 1,
-    flexBasis: 0,
+    flexBasis: "auto",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 8,
@@ -84,19 +84,18 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  // A Text's min-content width is its unwrapped width, so a segment's automatic minimum
-  // is its whole label and a long one pushes the row past a bar narrower than its
-  // labels. Tabs' bar sizes each segment from its label instead (an auto basis), as
-  // NSTabView sizes its tabs: a bar with room to spare gives each segment its label
-  // plus an equal share of the rest, a bar with no width of its own is as wide as its
-  // labels (even past a narrower row or centring column), and a narrower one shrinks
-  // the segments in proportion to their labels (no minimum), each one-line label cut
-  // with a tail ellipsis, as NSSegmentedControl cuts a label longer than its segment
-  // (look-6's headless probe). A zero basis would give equal segments, but Taffy sizes a
-  // bar with no width from those zero bases in a centring column, cutting every label to
-  // nothing, so only the standalone control, which keeps each label's width as its
-  // minimum, declares one.
-  fittedSegment: { flexBasis: "auto", flexShrink: 1, minWidth: 0 },
+  // Every segment sizes from its label (an auto basis that grows), as NSTabView sizes its
+  // tabs and NSSegmentedControl's sizeToFit does: a bar with room to spare gives each
+  // segment its label plus an equal share of the rest, and one with no width of its own
+  // is as wide as its labels. A zero basis would give equal segments, but Taffy 0.15
+  // sizes a track with no width from those zero bases in a centring or start-aligned
+  // column, a 60 pt track for three segments that overflow it (tz-1). A Text's
+  // min-content width is its unwrapped width, so a standalone segment's automatic
+  // minimum is its whole label and the control overflows a parent narrower than its
+  // labels. Tabs' bar lets its segments shrink in proportion to their labels instead
+  // (no minimum), each one-line label cut with a tail ellipsis, as NSSegmentedControl
+  // cuts a label longer than its segment (look-6's headless probe).
+  fittedSegment: { flexShrink: 1, minWidth: 0 },
   // A disabled segment keeps its separator, as NSSegmentedControl does (look-4's
   // headless probe), and fades only its label: the selected one is white at 128/255
   // over the dimmed fill in both appearances, as desk-2 read AppKit's; an unselected one

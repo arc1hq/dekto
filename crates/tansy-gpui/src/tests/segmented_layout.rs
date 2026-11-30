@@ -1,9 +1,9 @@
 //! The package's `SegmentedControl` tree (`segmented-control.ts`) laid out at the 2x
-//! scale of a Retina display: a row track, segments that share its width with the 2 pt
+//! scale of a Retina display: a row track, segments sized from their labels with the 2 pt
 //! ring border, one label Text each, and an absolute 1 pt separator inside every segment
 //! but the last, inset from the segment's padding box. `Tabs` (`tabs.ts`) wraps the same
-//! track in a View and sizes its segments from their labels, letting them shrink below
-//! them. The trees are written out here, so these tests pin what the layout
+//! track in a View bounded by its parent's width and lets its segments shrink below
+//! their labels. The trees are written out here, so these tests pin what the layout
 //! makes of the declared geometry, not the package's values; `segmented-control.test.ts`
 //! and `tabs.test.ts` pin those.
 use super::{
@@ -30,12 +30,12 @@ struct Chrome {
     segment_padding: f64,
     /// The labels' font size; `None` is the default 14 pt.
     font_size: Option<f64>,
-    /// Every segment's minimum width is zero instead of its label's unwrapped width.
+    /// Every segment declares a shrink of one and a minimum width of zero instead of
+    /// its label's unwrapped width.
     shrinks: bool,
     /// Every label keeps one line, cut with the default tail ellipsis.
     one_line: bool,
-    /// Every segment's flex basis is its content's width (`auto`) and it declares a
-    /// shrink of one, instead of a zero basis.
+    /// Every segment's flex basis is its content's width (`auto`) instead of zero.
     content_basis: bool,
 }
 
@@ -46,7 +46,7 @@ const SHIPPED: Chrome = Chrome {
     font_size: None,
     shrinks: false,
     one_line: false,
-    content_basis: false,
+    content_basis: true,
 };
 
 /// The chrome `tabs.ts` asks `segmented-control.ts` for.
@@ -102,7 +102,7 @@ fn track(chrome: Chrome, labels: &[&str]) -> Vec<Op> {
                 node,
                 styled(Style {
                     grow: Some(number(1.0)),
-                    shrink: chrome.content_basis.then(|| number(1.0)),
+                    shrink: chrome.shrinks.then(|| number(1.0)),
                     basis: Some(if chrome.content_basis {
                         tansy_core::Length::Auto
                     } else {
@@ -233,11 +233,15 @@ const SIBLING: u64 = 131_074;
 /// A centring column around the parent, which then has no definite width.
 const OUTSIDE: u64 = 131_075;
 
-/// The style `tabs.ts` declares on its outer View before the app's `style`: none, so
-/// the Tabs box is sized by its parent and its labels alone (look-7b's `width: "100%"`
-/// is gone).
+/// The style `tabs.ts` declares on its outer View before the app's `style`, so an app
+/// key replaces it: `maxWidth: "100%"` and `minWidth: 0` (tz-2), which keep the Tabs box
+/// no wider than its parent and let a row shrink it.
 fn tabs_default() -> Style {
-    Style::default()
+    Style {
+        max_width: Some(tansy_core::Length::Percent(number(100.0))),
+        min_width: Some(points(0.0)),
+        ..Style::default()
+    }
 }
 
 /// Where a Tabs box's width comes from.
@@ -248,6 +252,8 @@ enum Parent {
     Narrow,
     /// A column as wide as the window that stretches its children.
     Wide,
+    /// A 600 pt column that stretches its children.
+    Medium,
     /// A 220 pt row: the outer View takes its content's width unless its style gives it
     /// one.
     NarrowRow,
@@ -311,6 +317,24 @@ fn tabs_laid_out(
     sibling: Option<Style>,
     labels: &[&str],
 ) -> Bar {
+    laid_out_in(chrome, parent, Some(outer), sibling, labels)
+}
+
+/// A standalone control's tree: the shipped track of `labels` directly in `parent`,
+/// followed there by a View that declares `sibling` when one is given.
+fn standalone_laid_out(parent: Parent, sibling: Option<Style>, labels: &[&str]) -> Bar {
+    laid_out_in(SHIPPED, parent, None, sibling, labels)
+}
+
+/// The track of `labels` in `parent`, inside an outer View that declares `outer` when
+/// one is given, followed there by a View that declares `sibling` when one is given.
+fn laid_out_in(
+    chrome: Chrome,
+    parent: Parent,
+    outer: Option<Style>,
+    sibling: Option<Style>,
+    labels: &[&str],
+) -> Bar {
     let centred = Style {
         align: Some(Align::Center),
         ..Style::default()
@@ -321,6 +345,10 @@ fn tabs_laid_out(
             ..Style::default()
         },
         Parent::Wide => Style::default(),
+        Parent::Medium => Style {
+            width: Some(points(600.0)),
+            ..Style::default()
+        },
         Parent::NarrowRow => Style {
             width: Some(points(220.0)),
             direction: Some(Direction::Row),
@@ -347,12 +375,16 @@ fn tabs_laid_out(
         },
     };
     let mut ops = track(chrome, labels);
-    ops.extend([
-        view(BOX, styled(parent_style)),
-        view(TABS, styled(outer)),
-        append(TABS, TRACK),
-        append(BOX, TABS),
-    ]);
+    ops.push(view(BOX, styled(parent_style)));
+    if let Some(outer) = outer {
+        ops.extend([
+            view(TABS, styled(outer)),
+            append(TABS, TRACK),
+            append(BOX, TABS),
+        ]);
+    } else {
+        ops.push(append(BOX, TRACK));
+    }
     if let Some(sibling) = sibling.clone() {
         ops.extend([view(SIBLING, styled(sibling)), append(BOX, SIBLING)]);
     }
@@ -452,17 +484,18 @@ fn assert_label_sized(bar: &Bar, width: f32, whole: &[f32]) {
 /// cuts it with a tail ellipsis (look-6's headless probe: "A much long…" in a 100 pt
 /// segment). A Text's min-content width is its unwrapped width (`retained::text`
 /// measures `MinContent` without a wrap width), so a segment's automatic minimum is its
-/// whole label: in a 220 pt Tabs box the standalone control's segments end at 293 pt
+/// whole label: in a 220 pt column the standalone control's segments end at 293 pt
 /// here (desk-6 read the long title's ink about 7 pt past the track on screen). A zero
-/// minimum alone over zero bases keeps equal 110 pt shares but wraps the long label onto
-/// three lines and grows the bar to 58 pt. Tabs' bar sizes its segments from their
-/// labels (79 and 214 pt) with no minimum and one-line labels, so the 73 pt the box
-/// lacks comes off both segments in proportion to their labels: "General" shows 34 of its
-/// 59 pt and the long title 135 of its 194, each on one 17 pt line inside its segment, in
-/// a 24 pt bar. Three short titles only 9 pt too wide together are each cut a little.
+/// minimum alone over zero bases (look-7's first bar) keeps equal 110 pt shares but wraps
+/// the long label onto three lines and grows the bar to 58 pt. Tabs' bar sizes its
+/// segments from their labels (79 and 214 pt) with no minimum and one-line labels, so
+/// the 73 pt the box lacks comes off both segments in proportion to their labels:
+/// "General" shows 34 of its 59 pt and the long title 135 of its 194, each on one 17 pt
+/// line inside its segment, in a 24 pt bar. Three short titles only 9 pt too wide
+/// together are each cut a little.
 #[test]
 fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
-    let standalone = tabs_laid_out(SHIPPED, Parent::Narrow, Style::default(), None, &LONG);
+    let standalone = standalone_laid_out(Parent::Narrow, None, &LONG);
     assert_eq!(
         standalone.segments,
         [span(0.0, 79.0), span(79.0, 293.0)],
@@ -472,6 +505,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
 
     let shrink_only = Chrome {
         shrinks: true,
+        content_basis: false,
         ..SHIPPED
     };
     let wrapped = tabs_laid_out(shrink_only, Parent::Narrow, Style::default(), None, &LONG);
@@ -536,7 +570,7 @@ fn a_tab_bar_in_a_wide_stretching_column_gives_each_label_an_equal_share_of_the_
 /// an equal share of the rest.
 #[test]
 fn a_tab_bar_in_a_row_is_as_wide_as_its_labels_unless_the_app_sizes_it() {
-    let standalone = tabs_laid_out(SHIPPED, Parent::Row, Style::default(), None, &TITLES);
+    let standalone = standalone_laid_out(Parent::Row, None, &TITLES);
     assert!(
         (standalone.track_width - 229.0).abs() < f32::EPSILON,
         "{standalone:?}"
@@ -600,23 +634,11 @@ fn a_tab_bar_in_a_row_leaves_a_sibling_its_width() {
 /// A column that centres its children, or aligns them to its start, gives a Tabs no
 /// width of its own either. Taffy 0.15 sizes such an auto-width track from its segments'
 /// flex bases floored by their padding and borders (`determine_container_main_size`, the
-/// definite-space arm): the standalone control's zero bases give a 60 pt track that its
-/// segments overflow at their labels' widths. Tabs' bases are its labels, so its bar is
-/// their 229 pt, every label whole.
+/// definite-space arm). Tabs' bases are its labels, so its bar is their 229 pt, every
+/// label whole, and the 100 % bound on its outer View does not narrow it.
 #[test]
 fn a_tab_bar_in_a_centring_or_start_aligned_column_shows_every_title_whole() {
     for (parent, offset) in [(Parent::Centred, 845.5), (Parent::Start, 0.0)] {
-        let standalone = tabs_laid_out(SHIPPED, parent, Style::default(), None, &TITLES);
-        assert!(
-            (standalone.track_width - 60.0).abs() < f32::EPSILON,
-            "{parent:?} {standalone:?}"
-        );
-        assert_eq!(
-            standalone.segments,
-            [span(0.0, 62.0), span(62.0, 141.0), span(141.0, 229.0)],
-            "{parent:?} {standalone:?}"
-        );
-
         let bar = tabs_laid_out(TAB_BAR, parent, tabs_default(), None, &TITLES);
         assert!(
             (bar.track_offset - offset).abs() < f32::EPSILON,
@@ -660,10 +682,14 @@ fn a_tab_bar_in_a_parent_as_wide_as_its_content_shows_every_title_whole() {
 
 /// Stretching sizes a child to its parent less its margins, so a Tabs with 10 pt
 /// horizontal margins in the 220 pt column is 200 pt wide from 10 pt in, inside the
-/// column (look-7b's 100 % width ended it 10 pt past the column); its titles, 229 pt
-/// together, are each cut a little inside their segments.
+/// column (look-7b's 100 % width ended it 10 pt past the column). The outer View's zero
+/// minimum lets a 220 pt row shrink it the same way (it ended 83 pt past the row before
+/// tz-2). Its titles, 229 pt together, are each cut a little inside their segments. A
+/// 100 % maximum excludes the margins, as in CSS, so in a 220 pt column that aligns its
+/// children to its start the bar is 220 pt from 10 pt in, 10 pt past the column, and a
+/// centring column centres the margins around the column instead.
 #[test]
-fn a_tab_bar_with_horizontal_margins_stays_inside_a_stretching_column() {
+fn a_tab_bar_with_horizontal_margins_stays_inside_a_narrow_column_or_row() {
     let margins = Style {
         margin: Some(Edges::from([
             Finite::new(0.0).unwrap(),
@@ -673,79 +699,104 @@ fn a_tab_bar_with_horizontal_margins_stays_inside_a_stretching_column() {
         ])),
         ..tabs_default()
     };
-    let bar = tabs_laid_out(TAB_BAR, Parent::Narrow, margins, None, &TITLES);
-    assert!((bar.parent_width - 220.0).abs() < f32::EPSILON, "{bar:?}");
-    assert!((bar.track_width - 200.0).abs() < f32::EPSILON, "{bar:?}");
-    assert!((bar.track_offset - 10.0).abs() < f32::EPSILON, "{bar:?}");
-    assert!((bar.track_height - 24.0).abs() < f32::EPSILON, "{bar:?}");
-    assert_eq!(
-        bar.segments,
-        [span(0.0, 55.0), span(55.0, 123.5), span(123.5, 200.0)],
-        "{bar:?}"
-    );
-    assert_inside(&bar);
-    assert_eq!(bar.label_widths(), [34.0, 42.0, 51.0], "{bar:?}");
-    assert_eq!(bar.label_heights, [17.0; 3], "{bar:?}");
-}
-
-/// What sizing segments from their labels costs. In a 220 pt row, or a 220 pt column
-/// that centres or start-aligns its children, the long pair's bar is its labels' 293 pt
-/// and overflows the parent; the centring column centres it, 36.5 pt past each side. The
-/// standalone control's segments overflow there too. In the row the Tabs may shrink,
-/// but its automatic minimum is its content's min-content width, the labels unwrapped,
-/// so an app `flexGrow: 1` does not help. In the columns Taffy 0.15 sizes the auto-width
-/// track from its segments' flex bases, now their labels, and does not clamp the sum to
-/// the space available (`determine_container_main_size`, the definite-space arm).
-/// look-7b's default 100 % width fitted the bar in all three. An app `width: "100%"`
-/// still does, and cuts both titles as the stretching column does.
-#[test]
-fn a_tab_bar_wider_than_a_narrow_row_or_aligned_column_overflows_it_unless_the_app_sizes_it() {
-    for (parent, offset) in [
-        (Parent::NarrowRow, 0.0),
-        (Parent::NarrowCentred, -36.5),
-        (Parent::NarrowStart, 0.0),
-    ] {
-        let bar = tabs_laid_out(TAB_BAR, parent, tabs_default(), None, &LONG);
+    for parent in [Parent::Narrow, Parent::NarrowRow] {
+        let bar = tabs_laid_out(TAB_BAR, parent, margins.clone(), None, &TITLES);
         assert!(
             (bar.parent_width - 220.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
+        );
+        assert!(
+            (bar.track_width - 200.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
+        );
+        assert!(
+            (bar.track_offset - 10.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
+        );
+        assert!(
+            (bar.track_height - 24.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
+        );
+        assert_eq!(
+            bar.segments,
+            [span(0.0, 55.0), span(55.0, 123.5), span(123.5, 200.0)],
+            "{parent:?} {bar:?}"
+        );
+        assert_inside(&bar);
+        assert_eq!(bar.label_widths(), [34.0, 42.0, 51.0], "{parent:?} {bar:?}");
+        assert_eq!(bar.label_heights, [17.0; 3], "{parent:?} {bar:?}");
+    }
+
+    for (parent, offset) in [(Parent::NarrowStart, 10.0), (Parent::NarrowCentred, 0.0)] {
+        let bar = tabs_laid_out(TAB_BAR, parent, margins.clone(), None, &TITLES);
+        assert!(
+            (bar.track_width - 220.0).abs() < f32::EPSILON,
             "{parent:?} {bar:?}"
         );
         assert!(
             (bar.track_offset - offset).abs() < f32::EPSILON,
             "{parent:?} {bar:?}"
         );
-        assert_eq!(
-            bar.segments,
-            [span(0.0, 79.0), span(79.0, 293.0)],
+        assert_eq!(bar.label_widths(), [34.0, 51.0, 59.0], "{parent:?} {bar:?}");
+    }
+}
+
+/// A one-line label's min-content width is its whole width, so a Tabs with no bound of
+/// its own is as wide as its titles, 293 pt for the long pair, even in a narrower parent
+/// that does not stretch it, as CSS sizes it: in a 220 pt row its automatic minimum is
+/// its labels, and in a 220 pt column that centres or start-aligns its children its
+/// width is its fit-content width, which is never below its min-content width (tz-1).
+/// The outer View's `maxWidth: "100%"` clamps both, and its `minWidth: 0` lets the row
+/// shrink it below that, so the bar fits all three parents at 220 pt from their left
+/// edge and cuts its titles as the stretching column does. An app `flexGrow: 1` in the
+/// row keeps it there.
+#[test]
+fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
+    for parent in [
+        Parent::NarrowRow,
+        Parent::NarrowCentred,
+        Parent::NarrowStart,
+    ] {
+        let bar = tabs_laid_out(TAB_BAR, parent, tabs_default(), None, &LONG);
+        assert!(
+            (bar.parent_width - 220.0).abs() < f32::EPSILON,
             "{parent:?} {bar:?}"
         );
-        assert_label_sized(&bar, 293.0, &LONG_WHOLE);
-
-        let filled = Style {
-            width: Some(tansy_core::Length::Percent(number(100.0))),
-            ..tabs_default()
-        };
-        let fitted = tabs_laid_out(TAB_BAR, parent, filled, None, &LONG);
+        assert!(bar.track_offset.abs() < f32::EPSILON, "{parent:?} {bar:?}");
         assert!(
-            (fitted.track_width - 220.0).abs() < f32::EPSILON,
-            "{parent:?} {fitted:?}"
+            (bar.track_width - 220.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
         );
         assert!(
-            fitted.track_offset.abs() < f32::EPSILON,
-            "{parent:?} {fitted:?}"
+            (bar.track_height - 24.0).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
         );
         assert_eq!(
-            fitted.segments,
+            bar.segments,
             [span(0.0, 62.0), span(62.0, 220.0)],
-            "{parent:?} {fitted:?}"
+            "{parent:?} {bar:?}"
         );
-        assert_inside(&fitted);
+        assert_inside(&bar);
+        assert_eq!(bar.label_widths(), [34.0, 135.0], "{parent:?} {bar:?}");
+        assert_eq!(bar.label_heights, [17.0; 2], "{parent:?} {bar:?}");
+
+        let titles = tabs_laid_out(TAB_BAR, parent, tabs_default(), None, &TITLES);
+        assert!(
+            titles.track_offset.abs() < f32::EPSILON,
+            "{parent:?} {titles:?}"
+        );
         assert_eq!(
-            fitted.label_widths(),
-            [34.0, 135.0],
-            "{parent:?} {fitted:?}"
+            titles.segments,
+            [span(0.0, 60.0), span(60.0, 135.5), span(135.5, 220.0)],
+            "{parent:?} {titles:?}"
         );
-        assert_eq!(fitted.label_heights, [17.0; 2], "{parent:?} {fitted:?}");
+        assert_inside(&titles);
+        assert_eq!(
+            titles.label_widths(),
+            [34.0, 51.0, 59.0],
+            "{parent:?} {titles:?}"
+        );
+        assert_eq!(titles.label_heights, [17.0; 3], "{parent:?} {titles:?}");
     }
 
     let grow = Style {
@@ -753,5 +804,174 @@ fn a_tab_bar_wider_than_a_narrow_row_or_aligned_column_overflows_it_unless_the_a
         ..tabs_default()
     };
     let grown = tabs_laid_out(TAB_BAR, Parent::NarrowRow, grow, None, &LONG);
-    assert_label_sized(&grown, 293.0, &LONG_WHOLE);
+    assert_eq!(
+        grown.segments,
+        [span(0.0, 62.0), span(62.0, 220.0)],
+        "{grown:?}"
+    );
+}
+
+/// The app's `style` comes after the bound, so its keys replace it. `"auto"` for both
+/// `maxWidth` and `minWidth` lifts it: the long pair's bar is its labels' 293 pt again
+/// and overflows a 220 pt row or start column, and a centring column centres it 36.5 pt
+/// past each side. `maxWidth: "auto"` alone leaves the zero minimum, which fits the
+/// row but not the columns, where the fit-content width holds the bar at its labels.
+#[test]
+fn an_app_lifts_the_tab_bar_s_bound_with_auto_maximum_and_minimum_widths() {
+    let lifted = Style {
+        max_width: Some(tansy_core::Length::Auto),
+        min_width: Some(tansy_core::Length::Auto),
+        ..tabs_default()
+    };
+    let no_maximum = Style {
+        max_width: Some(tansy_core::Length::Auto),
+        ..tabs_default()
+    };
+    for (parent, offset, row) in [
+        (Parent::NarrowRow, 0.0, true),
+        (Parent::NarrowCentred, -36.5, false),
+        (Parent::NarrowStart, 0.0, false),
+    ] {
+        let bar = tabs_laid_out(TAB_BAR, parent, lifted.clone(), None, &LONG);
+        assert!(
+            (bar.track_offset - offset).abs() < f32::EPSILON,
+            "{parent:?} {bar:?}"
+        );
+        assert_label_sized(&bar, 293.0, &LONG_WHOLE);
+
+        let half = tabs_laid_out(TAB_BAR, parent, no_maximum.clone(), None, &LONG);
+        if row {
+            assert_eq!(
+                half.segments,
+                [span(0.0, 62.0), span(62.0, 220.0)],
+                "{parent:?} {half:?}"
+            );
+        } else {
+            assert!(
+                (half.track_offset - offset).abs() < f32::EPSILON,
+                "{parent:?} {half:?}"
+            );
+            assert_label_sized(&half, 293.0, &LONG_WHOLE);
+        }
+    }
+}
+
+/// The zero minimum lets a row narrower than the titles shrink the bar with its
+/// siblings, each by flex-shrink in proportion to its basis, as CSS does: beside a
+/// 200 pt sibling in a 220 pt row the long pair's bar is 131 pt and the sibling 89 pt,
+/// the titles cut to 17 and 68 pt. Before tz-2 the bar held its 293 pt and squeezed the
+/// sibling to nothing.
+#[test]
+fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
+    let sibling = Style {
+        width: Some(points(200.0)),
+        height: Some(points(10.0)),
+        ..Style::default()
+    };
+    let bar = tabs_laid_out(
+        TAB_BAR,
+        Parent::NarrowRow,
+        tabs_default(),
+        Some(sibling.clone()),
+        &LONG,
+    );
+    assert_eq!(bar.sibling_width, Some(89.0), "{bar:?}");
+    assert!((bar.track_width - 131.0).abs() < f32::EPSILON, "{bar:?}");
+    assert_eq!(
+        bar.segments,
+        [span(0.0, 41.0), span(41.0, 131.0)],
+        "{bar:?}"
+    );
+    assert_inside(&bar);
+    assert_eq!(bar.label_widths(), [17.0, 68.0], "{bar:?}");
+    assert_eq!(bar.label_heights, [17.0; 2], "{bar:?}");
+
+    let titles = tabs_laid_out(
+        TAB_BAR,
+        Parent::NarrowRow,
+        tabs_default(),
+        Some(sibling),
+        &TITLES,
+    );
+    assert_eq!(titles.sibling_width, Some(102.5), "{titles:?}");
+    assert!(
+        (titles.track_width - 117.5).abs() < f32::EPSILON,
+        "{titles:?}"
+    );
+    assert_eq!(titles.label_widths(), [9.0, 17.0, 17.0], "{titles:?}");
+}
+
+/// A standalone control's segments size from their labels too (an auto basis that may
+/// grow), so wherever its parent does not stretch it the track is as wide as its labels
+/// together, 229 pt with every label whole: in a centring or start-aligned column, a
+/// row, and a parent as wide as its content, which a 200 pt sibling does not narrow.
+/// Over zero bases Taffy 0.15 sized the track in those columns from the bases floored by
+/// padding and borders (`determine_container_main_size`, the definite-space arm), a
+/// 60 pt track that its segments overflowed at their labels' widths (tz-1). Each
+/// segment's minimum is still its label's one-line width, so a 220 pt parent that does
+/// not stretch it cannot hold it: the track overflows at 229 pt, centred 4.5 pt past
+/// each side of a centring column (look-7's decision).
+#[test]
+fn a_standalone_segmented_control_is_as_wide_as_its_labels_where_its_parent_does_not_stretch_it() {
+    for (parent, offset) in [
+        (Parent::Centred, 845.5),
+        (Parent::Start, 0.0),
+        (Parent::Row, 0.0),
+        (Parent::NarrowRow, 0.0),
+        (Parent::NarrowCentred, -4.5),
+        (Parent::NarrowStart, 0.0),
+    ] {
+        let control = standalone_laid_out(parent, None, &TITLES);
+        assert!(
+            (control.track_offset - offset).abs() < f32::EPSILON,
+            "{parent:?} {control:?}"
+        );
+        assert_eq!(
+            control.segments,
+            [span(0.0, 62.0), span(62.0, 141.0), span(141.0, 229.0)],
+            "{parent:?} {control:?}"
+        );
+        assert_label_sized(&control, 229.0, &WHOLE);
+    }
+
+    let alone = standalone_laid_out(Parent::Shrunk, None, &TITLES);
+    assert!(
+        (alone.parent_width - 229.0).abs() < f32::EPSILON,
+        "{alone:?}"
+    );
+    assert_label_sized(&alone, 229.0, &WHOLE);
+
+    let sibling = Style {
+        width: Some(points(200.0)),
+        height: Some(points(10.0)),
+        ..Style::default()
+    };
+    let beside = standalone_laid_out(Parent::Shrunk, Some(sibling), &TITLES);
+    assert!(
+        (beside.parent_width - 229.0).abs() < f32::EPSILON,
+        "{beside:?}"
+    );
+    assert_eq!(beside.sibling_width, Some(200.0), "{beside:?}");
+    assert_label_sized(&beside, 229.0, &WHOLE);
+}
+
+/// In a stretching column wider than its labels the standalone control is as wide as the
+/// column and each segment is its label plus an equal share of the rest, as Tabs' bar
+/// is: 185.5, 203 and 211.5 pt in 600 pt. Zero bases gave equal thirds (200 pt each),
+/// but no Tansy style keeps equal segments and sizes a track that its parent does not
+/// stretch from its labels under Taffy 0.15 (tz-1).
+#[test]
+fn a_standalone_segmented_control_in_a_wide_stretching_column_gives_each_label_an_equal_share_of_the_rest()
+ {
+    let control = standalone_laid_out(Parent::Medium, None, &TITLES);
+    assert!(
+        (control.parent_width - 600.0).abs() < f32::EPSILON,
+        "{control:?}"
+    );
+    assert_eq!(
+        control.segments,
+        [span(0.0, 185.5), span(185.5, 388.5), span(388.5, 600.0)],
+        "{control:?}"
+    );
+    assert_label_sized(&control, 600.0, &WHOLE);
 }
