@@ -280,6 +280,8 @@ mod position;
 
 mod flex_wrap;
 
+mod aspect_ratio;
+
 mod progress_bar;
 
 mod cancel_press;

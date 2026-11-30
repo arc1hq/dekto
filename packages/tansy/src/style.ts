@@ -2,7 +2,9 @@ import {
   type Color,
   type Inset,
   type Length,
+  MAX_ASPECT_RATIO,
   MAX_TRANSITION_DURATION_MS,
+  MIN_ASPECT_RATIO,
   type Style,
   type TransitionEasing,
 } from "./protocol.js";
@@ -154,8 +156,6 @@ export interface UnsupportedStyle {
   /** Unsupported in Tansy. */
   alignContent?: never;
   /** Unsupported in Tansy. */
-  aspectRatio?: never;
-  /** Unsupported in Tansy. */
   boxSizing?: never;
   /** Unsupported in Tansy. */
   direction?: never;
@@ -269,6 +269,12 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   flexWrap?: "nowrap" | "wrap";
   /** This child's cross alignment; "auto" is its parent's `alignItems`. No "baseline". */
   alignSelf?: "auto" | "flex-start" | "center" | "flex-end" | "stretch";
+  /**
+   * Width over height: an axis left auto takes its size from the other, such as
+   * `width: "100%", aspectRatio: 16 / 9`. A finite number in 2^-24..=2^24; React
+   * Native's string form ("16 / 9") is not accepted.
+   */
+  aspectRatio?: number;
   gap?: number;
   width?: Dimension;
   height?: Dimension;
@@ -633,6 +639,14 @@ handlers.alignSelf = (output, value, component, key) => {
     default:
       invalid(component, key, value);
   }
+};
+handlers.aspectRatio = (output, value, component, key) => {
+  if (
+    typeof value !== "number" ||
+    !(value >= MIN_ASPECT_RATIO && value <= MAX_ASPECT_RATIO)
+  )
+    invalid(component, key, value);
+  output.aspect_ratio = value;
 };
 handlers.fontWeight = (output, value, component, key) => {
   switch (value) {

@@ -15,6 +15,7 @@
                   "align": "stretch",
                   "flex_wrap": "wrap",
                   "align_self": "end",
+                  "aspect_ratio": 1.5,
                   "gap": 0.0,
                   "padding": [0.0, 1.0, 2.0, 3.0],
                   "margin": [-1.0, 0.0, 1.0, 2.0],
@@ -68,6 +69,7 @@
                 "align": "stretch",
                 "flex_wrap": "wrap",
                 "align_self": "end",
+                "aspect_ratio": 1.5,
                 "gap": 0.0,
                 "padding": [0.0, 1.0, 2.0, 3.0],
                 "margin": [-1.0, 0.0, 1.0, 2.0],
@@ -435,6 +437,184 @@
     },
     {
       "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": 5.9604644775390625e-8
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "aspect_ratio": 5.9604644775390625e-8
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": 16777216.0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "aspect_ratio": 16777216.0
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": 0.0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": -1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": 2.98023223876953125e-8
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": 16777218.0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "aspect_ratio": "16 / 9"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
         "version": 39,
         "ops": []
       },
@@ -443,7 +623,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 55
+          "expected": 56
         }
       }
     }

@@ -58,8 +58,9 @@ pub(crate) const DEFAULT_FONT_SIZE: f64 = 14.0;
 /// Protocol default line height as a multiple of the resolved font size.
 pub(crate) const DEFAULT_LINE_HEIGHT: f32 = 1.2;
 
-// Repeated legal percentages overflow f32 in Taffy's recursive layout. Preserve
-// ordinary percentages, but stop multiplicative growth after a path reaches 2^24.
+// Repeated legal percentages and aspect ratios overflow f32 in Taffy's recursive
+// layout. Preserve ordinary ones, but stop multiplicative growth after a path reaches
+// 2^24: an over-bound percentage becomes 100 % and an over-bound ratio is dropped.
 pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::Style, f64) {
     let mut result = style.clone();
     let mut next_growth = growth;
@@ -119,6 +120,16 @@ pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::St
             } else {
                 next_growth = next_growth.max(growth * factor);
             }
+        }
+    }
+    if let Some(ratio) = result.aspect_ratio {
+        // A ratio sizes one axis from the other, multiplying a size by the ratio or by
+        // its reciprocal, whichever axis it derives.
+        let factor = ratio.get().max(ratio.get().recip());
+        if growth * factor > core::MAX_MAGNITUDE {
+            result.aspect_ratio = None;
+        } else {
+            next_growth = next_growth.max(growth * factor);
         }
     }
     (result, next_growth)

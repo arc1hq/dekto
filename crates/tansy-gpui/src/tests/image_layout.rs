@@ -302,6 +302,114 @@ fn min_and_max_clamp_keep_the_ratio_where_they_can() -> TestResult {
     Ok(())
 }
 
+fn ratio(value: f64) -> tansy_core::AspectRatio {
+    tansy_core::AspectRatio::new(value).expect("test ratio")
+}
+
+#[test]
+fn a_declared_ratio_replaces_the_natural_one_on_the_border_box() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = harness(&mut app);
+    let cases = [
+        // No size: the natural width, and the declared ratio's height.
+        (
+            Style {
+                aspect_ratio: Some(ratio(1.0)),
+                ..Style::default()
+            },
+            logical(0.0, 0.0),
+            logical(40.0, 40.0),
+        ),
+        // A declared width or a percentage one: the box is reserved before the load.
+        (
+            Style {
+                width: Some(points(80.0)),
+                aspect_ratio: Some(ratio(4.0)),
+                ..Style::default()
+            },
+            logical(80.0, 20.0),
+            logical(80.0, 20.0),
+        ),
+        (
+            Style {
+                width: Some(percent(100.0)),
+                aspect_ratio: Some(ratio(1.5)),
+                ..Style::default()
+            },
+            logical(300.0, 200.0),
+            logical(300.0, 200.0),
+        ),
+        (
+            Style {
+                height: Some(points(30.0)),
+                aspect_ratio: Some(ratio(0.5)),
+                ..Style::default()
+            },
+            logical(15.0, 30.0),
+            logical(15.0, 30.0),
+        ),
+        // A 5pt border: the border box is twice as wide as tall, so the content is
+        // 40 by 15. On the content box it would be 40 by 20, and the box 50 by 30.
+        (
+            Style {
+                border_width: Some(NonNegative::new(5.0)?),
+                aspect_ratio: Some(ratio(2.0)),
+                ..Style::default()
+            },
+            logical(10.0, 10.0),
+            logical(50.0, 25.0),
+        ),
+        // With neither size, min and max scale the box uniformly at the declared ratio.
+        (
+            Style {
+                max_height: Some(points(10.0)),
+                aspect_ratio: Some(ratio(1.0)),
+                ..Style::default()
+            },
+            logical(0.0, 0.0),
+            logical(10.0, 10.0),
+        ),
+        (
+            Style {
+                min_width: Some(points(80.0)),
+                aspect_ratio: Some(ratio(2.0)),
+                ..Style::default()
+            },
+            logical(80.0, 40.0),
+            logical(80.0, 40.0),
+        ),
+        // Taffy carries the max height through the ratio to the width (CSS Working
+        // Group issue 10997), so the declared width is clamped too, as on a View.
+        (
+            Style {
+                width: Some(points(100.0)),
+                max_height: Some(points(30.0)),
+                aspect_ratio: Some(ratio(1.0)),
+                ..Style::default()
+            },
+            logical(30.0, 30.0),
+            logical(30.0, 30.0),
+        ),
+    ];
+    let mut ops = vec![parent(300.0, 600.0), append(0, PARENT)];
+    for (node, (style, ..)) in (65_537..).zip(&cases) {
+        ops.extend([image(node, style.clone()), append(PARENT, node)]);
+    }
+    commit(cx, &view, ops)?;
+    for (node, (_, before, _)) in (65_537..).zip(&cases) {
+        assert_eq!(
+            laid_out(cx, &view, node),
+            Some(*before),
+            "node {node} before"
+        );
+    }
+    complete_all(cx, &view, 40, 20);
+    for (node, (.., after)) in (65_537..).zip(&cases) {
+        assert_eq!(laid_out(cx, &view, node), Some(*after), "node {node} after");
+    }
+    Ok(())
+}
+
 #[test]
 fn flex_stretch_and_growth_size_one_axis_and_derive_the_other() -> TestResult {
     let mut app = TestAppContext::single();

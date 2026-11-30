@@ -5,10 +5,10 @@ use super::style_values::{
 };
 use super::{
     At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, nonnegative, number,
-    opacity, text,
+    text,
 };
 use rquickjs::Value;
-use tansy_core::{Style, TransitionDuration, TransitionEasing};
+use tansy_core::{AspectRatio, Opacity, Style, TransitionDuration, TransitionEasing};
 
 impl Decoder<'_> {
     #[expect(clippy::too_many_lines, reason = "one fixed schema in scan-list order")]
@@ -49,6 +49,7 @@ impl Decoder<'_> {
                 inset,
                 flex_wrap,
                 align_self,
+                aspect_ratio,
             }
         }
 
@@ -218,8 +219,21 @@ impl Decoder<'_> {
             result.align_self =
                 Some(align_self(self.get(&object, &self.keys.align_self)?).field("align_self")?);
         }
+        if present.has(style::aspect_ratio) {
+            result.aspect_ratio = Some(
+                aspect_ratio(self.get(&object, &self.keys.aspect_ratio)?).field("aspect_ratio")?,
+            );
+        }
         Ok(result)
     }
+}
+
+fn opacity(value: Value<'_>) -> Result<Opacity, DecodeError> {
+    Opacity::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn aspect_ratio(value: Value<'_>) -> Result<AspectRatio, DecodeError> {
+    AspectRatio::new(number(value)?).map_err(|error| fail(error.into()))
 }
 
 fn transition_duration(value: Value<'_>) -> Result<TransitionDuration, DecodeError> {

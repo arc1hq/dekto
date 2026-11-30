@@ -41,7 +41,7 @@ const pin = (
   name: string = typescript,
 ): Pin => ({ typescript, value, rust: { file: `${CORE}/${file}`, name } });
 
-/** `protocol.ts` exports, keyed by export name; every `MAX_*` export must appear. */
+/** `protocol.ts` exports, keyed by export name; every `MAX_*` and `MIN_*` export must appear. */
 const PROTOCOL_PINS: readonly Pin[] = [
   pin("PROTOCOL_VERSION", () => protocol.PROTOCOL_VERSION, "lib.rs"),
   pin("MAX_SLIDER_NUMBER", () => protocol.MAX_SLIDER_NUMBER, "slider.rs"),
@@ -132,6 +132,8 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_MENU_ITEMS", () => protocol.MAX_MENU_ITEMS, "menu_bar.rs"),
   pin("MAX_MENU_DEPTH", () => protocol.MAX_MENU_DEPTH, "menu_bar.rs"),
   pin("MAX_MENU_SHORTCUTS", () => protocol.MAX_MENU_SHORTCUTS, "menu_bar.rs"),
+  pin("MIN_ASPECT_RATIO", () => protocol.MIN_ASPECT_RATIO, "values.rs"),
+  pin("MAX_ASPECT_RATIO", () => protocol.MAX_ASPECT_RATIO, "values.rs"),
 ];
 
 /**
@@ -417,7 +419,10 @@ function tansyRunner(): { protocol: number; hostInterface: number } {
 describe("TypeScript wire limits equal the Rust constants they mirror", () => {
   test("every protocol.ts MAX_* export has a pin, and every pin names an export", () => {
     const exported = Object.keys(protocol).filter(
-      (name) => name.startsWith("MAX_") || name === "PROTOCOL_VERSION",
+      (name) =>
+        name.startsWith("MAX_") ||
+        name.startsWith("MIN_") ||
+        name === "PROTOCOL_VERSION",
     );
     const pinned = PROTOCOL_PINS.map(({ typescript }) => typescript);
     expect([...pinned].sort()).toEqual([...exported].sort());

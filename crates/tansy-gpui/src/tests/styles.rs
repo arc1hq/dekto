@@ -17,6 +17,7 @@ fn style_defaults_and_families() -> TestResult {
         align: Some(tansy_core::Align::End),
         flex_wrap: Some(tansy_core::FlexWrap::Wrap),
         align_self: Some(tansy_core::AlignSelf::Center),
+        aspect_ratio: Some(tansy_core::AspectRatio::new(1.5)?),
         gap: Some(number),
         padding: Some([number; 4].into()),
         margin: Some([tansy_core::Finite::new(-2.0)?; 4].into()),
@@ -52,6 +53,7 @@ fn style_defaults_and_families() -> TestResult {
     assert_eq!(mapped.flex_wrap, Some(gpui::FlexWrap::Wrap));
     assert_eq!(mapped.align_content, Some(gpui::AlignContent::FlexStart));
     assert_eq!(mapped.align_self, Some(AlignItems::Center));
+    assert_eq!(mapped.aspect_ratio, Some(1.5));
     assert_eq!(mapped.justify_content, Some(JustifyContent::SpaceEvenly));
     assert_eq!(mapped.align_items, Some(AlignItems::FlexEnd));
     assert_eq!(mapped.gap.width, Some(px(12.0).into()));

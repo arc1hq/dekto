@@ -222,6 +222,25 @@ impl NonNegative {
     pub const ZERO: Self = Self(0.0);
 }
 
+/// Smallest accepted `aspect_ratio` (2^-24): a box at most 2^24 times taller than wide.
+pub const MIN_ASPECT_RATIO: f64 = 1.0 / 16_777_216.0;
+
+/// Largest accepted `aspect_ratio` (2^24, `MAX_MAGNITUDE`): a box at most 2^24 times
+/// wider than tall.
+pub const MAX_ASPECT_RATIO: f64 = 16_777_216.0;
+
+scalar!(
+    AspectRatio,
+    "Width divided by height, finite in `MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO`, so it is \
+     positive and so is its reciprocal.",
+    |value: f64| (MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO).contains(&value),
+    |value| ValueError::OutOfRange {
+        value,
+        minimum: MIN_ASPECT_RATIO,
+        maximum: MAX_ASPECT_RATIO
+    }
+);
+
 scalar!(
     Opacity,
     "Finite ancestor-multiplied alpha in the inclusive range 0..=1.",

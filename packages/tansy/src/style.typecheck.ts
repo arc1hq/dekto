@@ -18,6 +18,7 @@ const viewKeys: ViewStyle = {
   alignItems: "stretch",
   flexWrap: "wrap",
   alignSelf: "center",
+  aspectRatio: 1.5,
   gap: 2,
   padding: 1,
   paddingHorizontal: 1,
@@ -147,10 +148,16 @@ const baselineSelf: ViewProps = {
   // @ts-expect-error: alignSelf has no "baseline".
   style: { height: 30, alignSelf: "baseline" },
 };
-const declared = { height: 30, aspectRatio: 1 };
+const declared = { height: 30, columnGap: 1 };
 const variableView: ViewProps = {
-  // @ts-expect-error: aspectRatio is unsupported on a previously declared object.
+  // @ts-expect-error: columnGap is unsupported on a previously declared object.
   style: declared,
+};
+const ratioView: ViewProps = { style: { width: "100%", aspectRatio: 16 / 9 } };
+const ratioText: TextProps = { style: { color: "#000", aspectRatio: 2 } };
+const ratioString: ViewProps = {
+  // @ts-expect-error: aspectRatio is a number; React Native's "16 / 9" string is not.
+  style: { width: "100%", aspectRatio: "16 / 9" },
 };
 
 export const styleTypeChecks = [
@@ -178,6 +185,9 @@ export const styleTypeChecks = [
   reverseWrap,
   baselineSelf,
   variableView,
+  ratioView,
+  ratioText,
+  ratioString,
 ];
 
 // Every unsupported key, not only one per group, in the shapes above. `Accepted`

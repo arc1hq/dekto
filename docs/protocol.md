@@ -1,6 +1,6 @@
-# Tansy protocol version 55
+# Tansy protocol version 56
 
-This is the wire contract between the JS bundle and the native host at protocol version 55
+This is the wire contract between the JS bundle and the native host at protocol version 56
 (`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":55}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":56}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 55,
+  "version": 56,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -807,6 +807,7 @@ is `undefined`, as an update resets it.
 | align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
 | flex_wrap                                    | `"no_wrap"`, `"wrap"`                                                                 | no_wrap                                   |
 | align_self                                   | `"auto"`, `"start"`, `"center"`, `"end"`, `"stretch"`                                 | auto (the parent's `align`)               |
+| aspect_ratio                                 | width over height, a number in 2^-24..=2^24                                           | none                                      |
 | gap                                          | nonnegative number                                                                    | 0                                         |
 | padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
 | position                                     | `"relative"`, `"absolute"`                                                            | relative                                  |
@@ -840,6 +841,7 @@ is `undefined`, as an update resets it.
 - `flex_wrap: "wrap"` starts a new line wherever the next child would overflow the container's main axis. `gap` spaces the lines as it spaces the children (one `gap` sets both axes). Lines pack at the container's cross start, as in React Native (Yoga's default `alignContent`, `flex-start`), and are never stretched: extra cross space stays after the last line. So in a wrapping container each line is as thick as its thickest child, and `align: "stretch"` stretches a child to its line, not to the container: a wrapping column with a definite width stretches each child only to the widest child of its line, not to the column's width, and a wrapping row whose children have no height of their own lays them out zero tall. A container that does not wrap keeps its single line across its whole cross size, as before v55.
 - `flex_wrap` takes effect only on a View (or an Image, Slider, Stepper or ActivityIndicator, which have no flow children) that does not scroll. JS refuses it on Text and TextInput; native keeps a paragraph's and an input's one line whatever the wire says. A scroll container (`scroll` other than `"none"`) keeps one line so its content still stretches across the viewport: a ScrollView's `contentContainerStyle` reaches its content View, which wraps normally. A split owns its line of panes ([Split views](#split-views)), and a list View stores it without effect, since its rows are not laid out as its flex children ([Lists](#lists)).
 - `align_self` aligns one flex item on its parent's cross axis, overriding the parent's `align` for that item; `"auto"` and an absent field both follow the parent's `align`. It moves and, with `"stretch"`, sizes only that item, along its parent's cross axis. An absolute box is the exception, aligned as CSS aligns absolute boxes (Taffy): `align_self` acts on its vertical axis whatever its parent's direction, and with both `top` and `bottom` set and an auto height, `"start"`, `"center"` and `"end"` give it its content height at that edge or the middle, where an unset field, `"auto"` or `"stretch"` fill the room between the insets. A list's rows, a table's cells and modal, popover and sheet layers store it without effect: rows stretch across the list, a cell fills its row, and a layer's geometry is native.
+- `aspect_ratio` (v56) is width divided by height. An axis whose size is auto takes its size from the other axis through the ratio, whether that axis is declared, a percentage, stretched by the parent's `align` or grown by flex; with both sizes definite it does nothing. It measures the border box, padding and border included (CSS `aspect-ratio` under `box-sizing: border-box`). Min and max sizes clamp each axis and are carried through the ratio to the other axis, as Taffy does after CSS Working Group issue 10997: `width: 100, maxHeight: 30, aspectRatio: 1` lays out 30 by 30. It is a layout field, including in every overlay; a change sets `NodeChange::layout_style`, an overlay that sets one lays out again in the frame it draws without JS, and a declared transition changes it at once. Decode rejects zero, negative, non-finite and out-of-range values with the value and its bound, and `null` or a non-number with `expected number`. JS takes `aspectRatio` as a number in the same range and sends it unchanged; React Native's string form (`"16 / 9"`) and any other value throw `View style.aspectRatio: invalid value 16 / 9` at commit (write `16 / 9` as a number). It applies to View, Text, TextInput and Image. A modal layer, a table cell and a split pane store it without effect, since native owns their geometry, as do a fixed list's rows, whose extent is declared; a measured list's rows honour it, deriving their extent from the list's cross size (an extent above 2^24 points is refused like any other: the row keeps its estimated extent and is not drawn).
 - Paint culls the children of a clipping container by binary search along its main axis only while their main-axis starts and ends never decrease in child order. A wrapping container's next line starts again at the main-axis start, so one with more than 16 children under a clip tests every child against the clip on each painted frame, scroll-only frames included: linear in its children. A grid of thousands of tiles stays cheaper as a column of single-line rows, whose rows are searched.
 - Decode rejects a non-finite inset value or one with magnitude above 2^24 in either unit, a tuple without exactly four entries, `null` anywhere, an object with zero, two or unknown keys, and any `position` other than the two names. Unlike width percentages, inset percentages can grow a box: an absolute box with both opposing insets set and an auto size in that axis is as large as its containing block minus both insets, so negative percentages multiply size along an ancestor path. The renderer's percentage growth bound counts them: in each axis where both insets are set and the size is auto, the factor is `1 - (start + end) / 100`, with point insets counting as 0%; past the 2^24 path bound, that axis's inset percentages become 0%.
 - `overflow` (v5): `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
@@ -851,7 +853,7 @@ is `undefined`, as an update resets it.
 - Native caches both inks and the window fill per window, resolved with the selection colours (outside render, layout and paint), and re-resolves them when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. A change re-reads every paragraph and input: their run colours change and they repaint in the same frame as the fill, with no relayout and no JS involvement. The inks and their measured values are in [appearance](gpui/components/appearance.md#default-text-inks).
 - Surfaces JS picks by appearance change only when JS commits, so while JS is blocked an open opaque Modal shows the new ink on the old fill until that commit. They are `Modal`'s opaque fill (white in Light, `#1e1e1e` in Dark), `Sheet`'s Dark panel (`#1e1e1e` with a 1 pt `#4b4b4b` border and padding 19), Popover's default panel (white in Light, `#191919` in Dark; a Popover `style` that sets `backgroundColor` keeps that colour in both appearances), and Menu and Picker panels, faces, text and chevrons, SegmentedControl's track, separators and labels, and the default faces and tracks of Checkbox, Switch, RadioGroup and ProgressBar, which follow the appearance through `useColorScheme` (Dark panel #191919, Picker face and SegmentedControl track black α20 in Light and white α20 in Dark, with SegmentedControl separators black or white α25 over the track and a transparent 1 pt Picker border, ProgressBar track white α20 in Dark, off Checkbox and RadioGroup faces white α25 with no ring in Dark, the off Switch track black α25 in Light and white α25 in Dark, Switch thumb white α221 in Dark, label ink α216; disabled, off faces and tracks black or white α13, filled faces #9ec2fc Light and #204a81 Dark, the Dark mark white α129 and the Dark thumb white α219; the Light Switch thumb has a 1 pt edge when off, black α39 (black α26 when disabled), transparent when on and in Dark; the Light Picker value and chevron are black α216 (opaque black when disabled); a disabled Picker trigger draws grey 135 α21 with a transparent border in both appearances and fades only its value and chevron; a disabled selected segment fills #91b8f1 Light and #2b538b Dark, and a disabled segment fades only its label), as does any `useColorScheme` style. An app that paints a light Menu or Picker surface in Dark must set its text colours. ActivityIndicator keeps its own grey default. Checkbox, RadioGroup and DisclosureGroup labels, and DisclosureGroup's marks, sit on whatever the app draws and follow the label colour (DisclosureGroup's `markStyle` sets its marks' colour); a Checkbox's check mark and dash stay white on the accent (white α129 on a disabled Dark box). Table, ComboBox, SearchField, DateCalendar, Toolbar and the native Stepper and date field declare or draw their own inks ([appearance](gpui/components/appearance.md#per-component-dark-choices)).
 - Opacity multiplies down the ancestor chain.
-- GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis and stretching absolute insets, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
+- GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes, basis, stretching absolute insets and the aspect ratio, never reduced below one; inline span layout remains ignored. A ratio's factor is the ratio or its reciprocal, whichever is larger, since it multiplies one axis's size into the other; past the bound the ratio is dropped for that node, as an over-bound percentage becomes 100%. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages and for 256 nested extreme ratios. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
 
 ## Lists
@@ -895,7 +897,8 @@ The native windowing contract is:
   `axis`, separated by the list's `gap`, inside its padding box. The list's own
   `flex_wrap` (v55) is stored without effect: rows never wrap.
 - In fixed mode every row's main-axis size is exactly `item_extent`. Its own main-axis size,
-  min/max, basis, grow, shrink and main-axis margins are ignored.
+  min/max, basis, grow, shrink, main-axis margins and `aspect_ratio` (v56) are ignored.
+  A measured row's `aspect_ratio` derives its extent from its cross size.
 - Rows stretch across the list's content box. Their cross-axis size styles
   and `align_self` are ignored; cross-axis margins still apply. Layout inside a
   row is ordinary.
@@ -1754,6 +1757,7 @@ Every split object is exact and decodes from an object only: an array in its pla
   and at the end of each patch (the same check position as list/scroll).
 - A split View lays its children along `direction` on one line and overrides its own
   `style.direction`, `gap` and `flex_wrap`; its other style fields apply as usual.
+  A pane's `aspect_ratio` (v56) is stored without effect: native owns its main size.
 
 ```json
 "split_pane": {"min": 180, "max": 400, "priority": 260, "collapsible": true, "default_size": 240, "default_collapsed": false}
@@ -2728,7 +2732,12 @@ logical points and does not change with the window backing scale.
 An Image is a measured replaced box. Its natural size is the decoded pixel size
 divided by a density of 1, so one pixel is one logical point at every backing scale;
 moving a window between 1x and 2x displays never changes it. The natural size sizes
-the content box; border widths are added around it.
+the content box; border widths are added around it. A declared `aspect_ratio` (v56)
+replaces the natural ratio in the rules below and, unlike the natural ratio, measures
+the border box: with neither axis resolved, the natural width plus the border is the
+box's width and the declared ratio gives its height, scaled into min/max as below.
+An Image with a resolved axis and a declared ratio is sized before its bitmap is
+ready.
 
 - Both width and height resolved (from style, percentages included, or from flex
   stretching and growth): the style decides; the bitmap is fitted by `resize_mode`.
@@ -3360,7 +3369,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":55,"ops":[]}`. Both fields are required.
+A Batch is `{"version":56,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3390,7 +3399,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 55,
+  "version": 56,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3587,7 +3596,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":55}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":56}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3672,7 +3681,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Version 55 runs with host interface 6.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 and 56 run with host interface 6.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3729,3 +3738,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 53      | The `inactive_style` overlay ([Style overlays](#style-overlays))                                                                                                                                                                         | No                                                                                            |
 | 54      | The `font_family` style field, `"system"` or `"monospace"` ([Style values](#style-values))                                                                                                                                               | No                                                                                            |
 | 55      | The `flex_wrap` and `align_self` style fields ([Style values](#style-values))                                                                                                                                                            | No                                                                                            |
+| 56      | The `aspect_ratio` style field ([Style values](#style-values))                                                                                                                                                                           | No                                                                                            |

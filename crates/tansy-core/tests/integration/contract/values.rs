@@ -21,6 +21,64 @@ fn nonnegative_scalar_boundaries() {
 }
 
 #[test]
+fn aspect_ratio_scalar_boundaries() {
+    use tansy_core::{MAX_ASPECT_RATIO, MIN_ASPECT_RATIO};
+    assert_eq!(MIN_ASPECT_RATIO.to_bits(), 2.0_f64.powi(-24).to_bits());
+    assert_eq!(
+        MAX_ASPECT_RATIO.to_bits(),
+        tansy_core::MAX_MAGNITUDE.to_bits()
+    );
+    for value in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.0,
+        -0.0,
+        -1.0,
+        MIN_ASPECT_RATIO / 2.0,
+        MAX_ASPECT_RATIO * 2.0,
+    ] {
+        assert!(AspectRatio::new(value).is_err(), "{value}");
+    }
+    for value in [MIN_ASPECT_RATIO, 16.0 / 9.0, 1.0, MAX_ASPECT_RATIO] {
+        assert_eq!(
+            AspectRatio::new(value).unwrap().get().to_bits(),
+            value.to_bits()
+        );
+    }
+    // Both bounds convert to f32 exactly, so the renderer sees the declared ratio.
+    for value in [MIN_ASPECT_RATIO, MAX_ASPECT_RATIO] {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the bounds are powers of two"
+        )]
+        let narrow = value as f32;
+        assert_eq!(f64::from(narrow).to_bits(), value.to_bits());
+    }
+}
+
+#[test]
+fn aspect_ratios_decode_as_bounded_numbers_in_a_style() {
+    let style = serde_json::from_value::<Style>(json!({ "aspect_ratio": 1.5 })).unwrap();
+    assert_eq!(style.aspect_ratio.map(AspectRatio::get), Some(1.5));
+    assert_eq!(json!(style), json!({ "aspect_ratio": 1.5 }));
+    for invalid in [
+        json!(null),
+        json!(0),
+        json!(-1),
+        json!(1e-9),
+        json!(16_777_217),
+        json!("16 / 9"),
+        json!("1.5"),
+        json!([16, 9]),
+    ] {
+        let error =
+            serde_json::from_value::<Style>(json!({ "aspect_ratio": invalid })).unwrap_err();
+        assert!(error.to_string().contains("aspect_ratio"), "{error}");
+    }
+}
+
+#[test]
 fn opacity_scalar_boundaries() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 1.1] {
         assert!(Opacity::new(value).is_err());

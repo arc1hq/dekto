@@ -43,7 +43,8 @@ can be stale. An unknown id warns; a pane destroyed before commit drops its comm
 ## Layout
 
 Visible in-flow panes use their stored size as flex basis, their declared min and max,
-and zero main-axis margins; cross-axis styles stay. Hidden and collapsed panes are
+and zero main-axis margins, and drop their `aspect_ratio`, through which Taffy would carry the
+native main-axis min and max to the cross size; other cross-axis styles stay. Hidden and collapsed panes are
 detached but keep layout nodes and return sizes. Absolute children are overlays.
 
 Panes without a stored size share remaining space equally. Otherwise the lowest

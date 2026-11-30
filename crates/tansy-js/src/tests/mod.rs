@@ -269,6 +269,7 @@ fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
 mod fixture;
 
 mod appearance;
+mod aspect_ratio;
 mod decode;
 mod decode_paths;
 mod delivery;

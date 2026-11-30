@@ -3,6 +3,7 @@ import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
 /** Every wire change requires a matching native version. */
 import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
+  MAX_ASPECT_RATIO,
   MAX_BATCH_LIST_METADATA_ENTRIES,
   MAX_DROP_BYTES,
   MAX_DROP_FILES,
@@ -32,6 +33,7 @@ import {
   MAX_TOTAL_MENU_LABEL_BYTES,
   MAX_TRANSITION_DURATION_MS,
   MAX_WINDOW_TITLE_BYTES,
+  MIN_ASPECT_RATIO,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { MAX_LAYOUT_POINTS } from "./style.js";
@@ -313,6 +315,7 @@ export const styleSchema = z
     align,
     flex_wrap: flexWrap,
     align_self: alignSelf,
+    aspect_ratio: z.number().min(MIN_ASPECT_RATIO).max(MAX_ASPECT_RATIO),
     gap: nonnegative,
     padding: edges(nonnegative),
     margin: edges(finite),

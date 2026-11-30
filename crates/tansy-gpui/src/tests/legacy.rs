@@ -94,6 +94,7 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
             Some(core::AlignSelf::End) => Some(AlignItems::FlexEnd),
             Some(core::AlignSelf::Stretch) => Some(AlignItems::Stretch),
         },
+        aspect_ratio: style.aspect_ratio.map(|ratio| style::number(ratio.get())),
         align_content: wrapping.then_some(AlignContent::FlexStart),
         flex_wrap: Some(if wrapping {
             FlexWrap::Wrap

@@ -443,6 +443,104 @@ pub(super) fn wrapping_row() -> Vec<Vec<Op>> {
     ]
 }
 
+fn ratio(value: f64) -> tansy_core::AspectRatio {
+    tansy_core::AspectRatio::new(value).expect("a fixture ratio is in range")
+}
+
+/// Ratios deriving a height from a stretched or percentage width, a width from a
+/// stretched height, and a Text box's height; then the ratios change and go.
+pub(super) fn aspect_ratios() -> Vec<Vec<Op>> {
+    let restyle = |node: u64, style: Style| Op::Patch {
+        id: id(node),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(style.into()),
+            ..Default::default()
+        },
+    };
+    let wide = |aspect_ratio: f64| Style {
+        width: Some(Length::Percent(number(100.0))),
+        aspect_ratio: Some(ratio(aspect_ratio)),
+        ..Default::default()
+    };
+    let row = Style {
+        direction: Some(tansy_core::Direction::Row),
+        height: Some(points(40.0)),
+        ..Default::default()
+    };
+    vec![
+        vec![
+            view(65536, styled(sized(300.0, 600.0))),
+            view(65537, styled(wide(16.0 / 9.0))),
+            view(65538, styled(row.clone())),
+            view(
+                65539,
+                styled(Style {
+                    aspect_ratio: Some(ratio(2.0)),
+                    ..Default::default()
+                }),
+            ),
+            text(
+                65540,
+                styled(Style {
+                    aspect_ratio: Some(ratio(4.0)),
+                    ..Default::default()
+                }),
+            ),
+            raw(65541, "Ratio"),
+            append(65540, 65541),
+            append(65538, 65539),
+            append(65536, 65537),
+            append(65536, 65538),
+            append(65536, 65540),
+            append(0, 65536),
+        ],
+        vec![restyle(65537, wide(0.5))],
+        vec![
+            restyle(65537, Style::default()),
+            restyle(65538, Style::default()),
+        ],
+    ]
+}
+
+/// A chain of views at the depth limit whose ratios alternate between the maximum
+/// and the minimum while their directions alternate, so each stretched axis is the
+/// one its parent derived: without the growth bound every level multiplies sizes by
+/// 2^24. With `percentages`, every level also sizes the axis its ratio reads by the
+/// largest percentage.
+pub(super) fn ratio_chain(percentages: bool) -> Vec<Vec<Op>> {
+    let huge = Length::Percent(number(tansy_core::MAX_MAGNITUDE));
+    let mut ops = Vec::new();
+    for offset in 0..tansy_core::MAX_DEPTH as u64 {
+        // A row child stretches to its parent's height and derives its width; a column
+        // child stretches to its parent's width and derives its height.
+        let parent_row = offset % 2 == 1;
+        ops.push(view(
+            65536 + offset,
+            styled(Style {
+                direction: Some(if parent_row {
+                    tansy_core::Direction::Column
+                } else {
+                    tansy_core::Direction::Row
+                }),
+                aspect_ratio: Some(ratio(if parent_row {
+                    tansy_core::MAX_ASPECT_RATIO
+                } else {
+                    tansy_core::MIN_ASPECT_RATIO
+                })),
+                width: (percentages && !parent_row).then_some(huge),
+                height: (percentages && parent_row).then_some(huge),
+                shrink: Some(NonNegative::ZERO),
+                ..Default::default()
+            }),
+        ));
+        ops.push(append(
+            if offset == 0 { 0 } else { 65535 + offset },
+            65536 + offset,
+        ));
+    }
+    vec![ops]
+}
+
 /// Every fixture above with a name for failure messages.
 pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
     vec![
@@ -467,6 +565,9 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("growth_changes", growth_changes()),
         ("move_from_destroyed", move_from_destroyed()),
         ("wrapping_row", wrapping_row()),
+        ("aspect_ratios", aspect_ratios()),
+        ("ratio_chain", ratio_chain(false)),
+        ("ratio_chain percentages", ratio_chain(true)),
         ("view chain", chain(tansy_core::MAX_DEPTH as u64, false)),
         ("text chain", chain(tansy_core::MAX_DEPTH as u64, true)),
     ]

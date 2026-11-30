@@ -557,6 +557,11 @@ fn leaf_layout(
 /// as CSS 2.1 section 10.4 prescribes for replaced elements. `compute_leaf_layout` then
 /// adds border and padding and clamps again, which leaves these sizes unchanged except
 /// where a derived side itself violates its own min/max.
+///
+/// A declared `aspect_ratio` replaces the natural ratio (CSS Sizing 4 section 5.1). It
+/// measures the border box, as it does on every box here and as `compute_leaf_layout`
+/// applies it, while the natural ratio measures the content box. With neither axis
+/// known, the natural width still sizes the box and the declared ratio its height.
 fn replaced_content(
     inputs: taffy::LayoutInput,
     style: &taffy::Style,
@@ -589,6 +594,9 @@ fn replaced_content(
             .height
             .map(|height| (height.maybe_clamp(min.height, max.height) - inset.height).max(0.0)),
     };
+    if let Some(ratio) = style.aspect_ratio {
+        return declared_ratio(resolved, ratio, inset, intrinsic, (min, max));
+    }
     match (resolved.width, resolved.height) {
         (Some(width), Some(height)) => taffy::Size { width, height },
         (Some(width), None) => taffy::Size {
@@ -618,8 +626,54 @@ fn replaced_content(
     }
 }
 
-/// Inclusive content-box bounds of one axis. `max` is never below `min`, which gives
-/// min the precedence the protocol specifies when a style declares min above max.
+/// `replaced_content` for a box that declares `ratio` (width over height of its border
+/// box), given the content sizes `resolved` so far, its border and padding `inset` and
+/// its resolved border-box `limits` (min, max).
+fn declared_ratio(
+    resolved: taffy::Size<Option<f32>>,
+    ratio: f32,
+    inset: taffy::Size<f32>,
+    intrinsic: Intrinsic,
+    (min, max): (taffy::Size<Option<f32>>, taffy::Size<Option<f32>>),
+) -> taffy::Size<f32> {
+    let border = match (resolved.width, resolved.height) {
+        (Some(width), Some(height)) => return taffy::Size { width, height },
+        (Some(width), None) => taffy::Size {
+            width: width + inset.width,
+            height: (width + inset.width) / ratio,
+        },
+        (None, Some(height)) => taffy::Size {
+            width: (height + inset.height) * ratio,
+            height: height + inset.height,
+        },
+        (None, None) => {
+            let width = intrinsic.width + inset.width;
+            // Core bounds the ratio to 2^-24..=2^24 and the natural width is positive, so
+            // both sides are finite and positive, as `Intrinsic` requires.
+            let natural = Intrinsic {
+                width,
+                height: width / ratio,
+            };
+            debug_assert!(Intrinsic::new(natural.width, natural.height).is_some());
+            natural_within(
+                natural,
+                Limits::new(min.width.unwrap_or(0.0), max.width.unwrap_or(f32::INFINITY)),
+                Limits::new(
+                    min.height.unwrap_or(0.0),
+                    max.height.unwrap_or(f32::INFINITY),
+                ),
+            )
+        }
+    };
+    taffy::Size {
+        width: (border.width - inset.width).max(0.0),
+        height: (border.height - inset.height).max(0.0),
+    }
+}
+
+/// Inclusive bounds of one axis, of the content box or, for a declared ratio, the border
+/// box. `max` is never below `min`, which gives min the precedence the protocol
+/// specifies when a style declares min above max.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Limits {
     min: f32,
@@ -878,6 +932,7 @@ pub(super) fn container_style(
             Some(core::Align::End) => AlignItems::FLEX_END,
         },
         align_self: align_self(style.align_self),
+        aspect_ratio: style.aspect_ratio.map(|ratio| style::number(ratio.get())),
         align_content,
         flex_wrap,
         justify_content: match style.justify {
@@ -1000,7 +1055,9 @@ fn new_leaf(taffy: &mut TaffyTree<Leaf>, style: taffy::Style) -> LayoutNode {
 /// Node capacity of `TaffyTree::new` in Taffy 0.15.0 (`src/tree/taffy_tree.rs:592`).
 const TAFFY_DEFAULT_CAPACITY: usize = 16;
 
-/// Ignore flex-item geometry so the root is the layer's sole containing block.
+/// Ignore flex-item geometry so the root is the layer's sole containing block. The
+/// ratio goes too: Taffy would carry a stretched width through it to an absolute box
+/// whose insets already size it, so a modal would stop filling the window.
 pub(super) fn layer_style(style: &mut taffy::Style) {
     style.position = taffy::Position::Absolute;
     style.inset = taffy::Rect::zero();
@@ -1012,6 +1069,7 @@ pub(super) fn layer_style(style: &mut taffy::Style) {
     style.flex_shrink = 0.0;
     style.flex_basis = Dimension::auto();
     style.align_self = None;
+    style.aspect_ratio = None;
 }
 
 /// The window root: a column filling its definite available space, as the element
@@ -1146,11 +1204,13 @@ pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split
 /// An active table cell's native geometry: an absolutely placed box `width` device
 /// pixels wide, `left` device pixels from its row's padding-box start, filling the
 /// row's padding box vertically. Owns position, inset, width and its limits, height,
-/// margins, flex sizing and its own cross alignment; padding, border, the alignment of
-/// its children, overflow and paint stay the app's.
+/// margins, flex sizing, its own cross alignment and aspect ratio (which would derive
+/// its height from its width and stop it filling the row); padding, border, the
+/// alignment of its children, overflow and paint stay the app's.
 pub(super) fn table_cell_style(style: &mut taffy::Style, left: f32, width: f32) {
     style.position = taffy::Position::Absolute;
     style.align_self = None;
+    style.aspect_ratio = None;
     style.inset = taffy::Rect {
         left: LengthPercentageAuto::length(left),
         right: LengthPercentageAuto::auto(),
@@ -1169,7 +1229,9 @@ pub(super) fn table_cell_style(style: &mut taffy::Style, left: f32, width: f32) 
     style.flex_shrink = 0.0;
 }
 
-/// Replaces only pane main-axis sizing; cross-axis declarations remain effective.
+/// Replaces pane main-axis sizing and drops the aspect ratio, through which Taffy would
+/// carry the native main-axis min and max to the cross size; other cross-axis
+/// declarations remain effective.
 pub(super) fn split_pane_style(
     style: &mut taffy::Style,
     pane: core::SplitPane,
@@ -1178,6 +1240,7 @@ pub(super) fn split_pane_style(
     row: bool,
     scale: f32,
 ) {
+    style.aspect_ratio = None;
     style.flex_basis = Dimension::length(size * scale);
     style.flex_grow = if flexible { size.max(1.0) } else { 0.0 };
     style.flex_shrink = if flexible { 1.0 } else { 0.0 };

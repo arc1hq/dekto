@@ -948,6 +948,10 @@ fn layout_styles() -> Vec<Style> {
             align_self: Some(AlignSelf::Center),
             ..Style::default()
         },
+        Style {
+            aspect_ratio: Some(AspectRatio::new(1.5).unwrap()),
+            ..Style::default()
+        },
     ]
 }
 

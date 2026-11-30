@@ -4,7 +4,7 @@ use tansy_core::{
     Acknowledgement, Batch, Checked, Color, Edges, Finite, FocusGroup, FocusGroupActivation,
     FocusGroupOrientation, ItemExtent, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
-    NodeId, NonNegative, Op, Opacity, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
+    NodeId, NonNegative, Op, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
     PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Scroll,
     SignedLength, TextInputPatch, TextSelection, ValueError, editing::Utf16Offset,
 };
@@ -525,6 +525,7 @@ keys! {
     align,
     flex_wrap,
     align_self,
+    aspect_ratio,
     gap,
     padding,
     margin,
@@ -757,10 +758,6 @@ fn nonnegative(value: Value<'_>) -> Result<NonNegative, DecodeError> {
 
 fn finite(value: Value<'_>) -> Result<Finite, DecodeError> {
     Finite::new(number(value)?).map_err(|error| fail(error.into()))
-}
-
-fn opacity(value: Value<'_>) -> Result<Opacity, DecodeError> {
-    Opacity::new(number(value)?).map_err(|error| fail(error.into()))
 }
 
 fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {

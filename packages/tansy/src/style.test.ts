@@ -205,6 +205,15 @@ const invalid: [string, unknown][] = [
   ["alignSelf", "space-between"],
   ["alignSelf", null],
   ["alignSelf", 1],
+  ["aspectRatio", 0],
+  ["aspectRatio", -1],
+  ["aspectRatio", "16 / 9"],
+  ["aspectRatio", "1.5"],
+  ["aspectRatio", null],
+  ["aspectRatio", Number.NaN],
+  ["aspectRatio", Number.POSITIVE_INFINITY],
+  ["aspectRatio", 2 ** 24 + 2],
+  ["aspectRatio", 2 ** -25],
   ["justifyContent", "between"],
   ...[
     "red",
@@ -467,7 +476,6 @@ test("rejects unknown and wrong-type transition easing", () => {
 // Runtime twin of `UnsupportedStyle`; the type check below keeps the two identical.
 const unsupportedKeys = [
   "alignContent",
-  "aspectRatio",
   "backfaceVisibility",
   "borderBlockColor",
   "borderBlockEndColor",
@@ -631,6 +639,7 @@ const supportedValues = {
   alignItems: "stretch",
   flexWrap: "wrap",
   alignSelf: "center",
+  aspectRatio: 1,
   gap: 1,
   padding: 1,
   paddingHorizontal: 1,
@@ -788,4 +797,29 @@ test("flexWrap takes nowrap or wrap only, and Text and TextInput refuse it", () 
     expect(normalizeStyle({ flexWrap: "wrap" }, component)).toEqual({
       flex_wrap: "wrap",
     });
+});
+
+test("aspectRatio passes a ratio in 2^-24..=2^24 through on every kind", () => {
+  for (const value of [2 ** -24, 0.5, 16 / 9, 1, 2 ** 24]) {
+    for (const component of ["View", "Text", "TextInput", "Image"])
+      expect(normalizeStyle({ aspectRatio: value }, component)).toEqual({
+        aspect_ratio: value,
+      });
+  }
+  expect(
+    normalizeOverlay(
+      { width: "100%", aspectRatio: 1 },
+      { aspectRatio: 2 },
+      "View",
+      "pressedStyle",
+    ),
+  ).toEqual({ aspect_ratio: 2 });
+  expect(() =>
+    normalizeOverlay(
+      {},
+      { aspectRatio: "16 / 9" } as never,
+      "View",
+      "hoverStyle",
+    ),
+  ).toThrow(new TypeError("View hoverStyle.aspectRatio: invalid value 16 / 9"));
 });

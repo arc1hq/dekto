@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 55 as const;
+export const PROTOCOL_VERSION = 56 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -12,6 +12,10 @@ export type TransitionEasing =
   | "ease_in_out";
 /** Longest accepted `transition_duration`, in milliseconds. */
 export const MAX_TRANSITION_DURATION_MS = 10_000;
+/** Smallest accepted `aspect_ratio` (2^-24): at most 2^24 times taller than wide. */
+export const MIN_ASPECT_RATIO = 2 ** -24;
+/** Largest accepted `aspect_ratio` (2^24): at most 2^24 times wider than tall. */
+export const MAX_ASPECT_RATIO = 2 ** 24;
 export type Justify =
   | "start"
   | "center"
@@ -168,6 +172,8 @@ export interface Style {
   align?: Align;
   flex_wrap?: FlexWrap;
   align_self?: AlignSelf;
+  /** Width over height, in MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO. */
+  aspect_ratio?: number;
   gap?: number;
   padding?: Edges;
   margin?: Edges;

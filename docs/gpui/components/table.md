@@ -33,9 +33,10 @@ as paint snaps them. A changed column restyles exactly its registered cells.
 
 The override places a cell absolutely at `left = x`, `width = w` from its row's
 padding-box start, filling the row's height. Native owns position, inset, width and
-its limits, height, margins, flex sizing and the cell's own `align_self` (on an absolute
+its limits, height, margins, flex sizing, the cell's own `align_self` (on an absolute
 box with both vertical insets, Taffy would otherwise shrink a cell aligned other than by
-stretch to its content height); padding, border, the alignment of its children, overflow
+stretch to its content height) and its `aspect_ratio` (which would derive its height from
+its width instead of its row's); padding, border, the alignment of its children, overflow
 and paint stay the app's, across its own patches. Out-of-range columns are zero wide at the
 content end; a missing cell leaves a gap; child order does not matter. Only rows whose
 cell boxes changed recompute their island, and rows realized by scrolling convert with

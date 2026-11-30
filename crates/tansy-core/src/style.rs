@@ -1,4 +1,4 @@
-use crate::{Finite, NonNegative, Opacity, TransitionDuration};
+use crate::{AspectRatio, Finite, NonNegative, Opacity, TransitionDuration};
 
 #[cfg(feature = "serde")]
 mod wire;
@@ -327,6 +327,8 @@ style! {
     pub flex_wrap: Option<FlexWrap> => decode_style_flex_wrap => "decode_style_flex_wrap",
     /// This item's cross-axis alignment; defaults to auto, the parent's `align`.
     pub align_self: Option<AlignSelf> => decode_style_align_self => "decode_style_align_self",
+    /// Width divided by height of an axis left auto; defaults to none.
+    pub aspect_ratio: Option<AspectRatio> => decode_style_aspect_ratio => "decode_style_aspect_ratio",
     /// Nonnegative logical-point spacing between children; defaults to zero.
     pub gap: Option<NonNegative> => decode_style_gap => "decode_style_gap",
     /// Clockwise nonnegative logical-point insets; defaults to zero.
@@ -407,6 +409,8 @@ impl Style {
             flex_wrap,
             // This item's cross-axis alignment; `stretch` sizes it.
             align_self,
+            // Sizes an auto axis from the other.
+            aspect_ratio,
             // Space between children.
             gap,
             // Insets the content box.
@@ -457,6 +461,7 @@ impl Style {
             && *align == other.align
             && *flex_wrap == other.flex_wrap
             && *align_self == other.align_self
+            && *aspect_ratio == other.aspect_ratio
             && *gap == other.gap
             && *padding == other.padding
             && *margin == other.margin

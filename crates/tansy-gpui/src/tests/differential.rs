@@ -2,8 +2,8 @@
 use super::{oracle::Oracle, *};
 use proptest::prelude::*;
 use tansy_core::{
-    Align, AlignSelf, Direction, Edges, Finite, FlexWrap, FontWeight, Justify, Opacity, Patch,
-    PropsPatch, TextAlign,
+    Align, AlignSelf, AspectRatio, Direction, Edges, Finite, FlexWrap, FontWeight, Justify,
+    Opacity, Patch, PropsPatch, TextAlign,
 };
 
 fn run_fixture(name: &str, fixture: &[Vec<Op>]) {
@@ -141,7 +141,7 @@ fn font_weight() -> impl Strategy<Value = FontWeight> {
     ]
 }
 
-fn flex() -> impl Strategy<Value = (Option<FlexWrap>, Option<AlignSelf>)> {
+fn flex() -> impl Strategy<Value = (Option<FlexWrap>, Option<AlignSelf>, Option<AspectRatio>)> {
     (
         maybe(prop_oneof![Just(FlexWrap::NoWrap), Just(FlexWrap::Wrap)]),
         maybe(prop_oneof![
@@ -151,9 +151,17 @@ fn flex() -> impl Strategy<Value = (Option<FlexWrap>, Option<AlignSelf>)> {
             Just(AlignSelf::End),
             Just(AlignSelf::Stretch),
         ]),
+        maybe(
+            prop::sample::select(&[0.25, 0.5, 1.0, 4.0 / 3.0, 16.0 / 9.0, 2.0, 4.0][..])
+                .prop_map(|ratio| AspectRatio::new(ratio).unwrap()),
+        ),
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one literal names every Style field, so a new field cannot be left out"
+)]
 fn style() -> impl Strategy<Value = Style> {
     let layout = (
         maybe(prop_oneof![Just(Direction::Row), Just(Direction::Column)]),
@@ -214,7 +222,7 @@ fn style() -> impl Strategy<Value = Style> {
     (layout, flex(), sizes, paint, text).prop_map(
         |(
             (direction, justify, align, gap, padding, margin),
-            (flex_wrap, align_self),
+            (flex_wrap, align_self, aspect_ratio),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
@@ -224,6 +232,7 @@ fn style() -> impl Strategy<Value = Style> {
             align,
             flex_wrap,
             align_self,
+            aspect_ratio,
             gap,
             padding,
             margin,

@@ -8,12 +8,14 @@ import type { Host } from "./host.js";
 import { enUSLocale } from "./locale.test-helper.js";
 import {
   type Batch,
+  MAX_ASPECT_RATIO,
   MAX_KEY_BYTES,
   MAX_LIST_COUNT,
   MAX_REQUEST_ROWS,
   MAX_SPLIT_PANES,
   MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
+  MIN_ASPECT_RATIO,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import {
@@ -34,6 +36,7 @@ import {
   props as propsSchema,
   reasonSchema,
   startupSchema,
+  styleSchema,
   tableCell as tableCellSchema,
   table as tableSchema,
   urlSchema,
@@ -1193,16 +1196,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(55);
+    expect(PROTOCOL_VERSION).toBe(56);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 54 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 55 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 55, ops: [] })).toBe(true);
+    expect(isBatch({ version: 56, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1694,6 +1697,24 @@ test("flex wraps and align selves are exactly their wire names", () => {
     1,
   ])
     expect(alignSelf.safeParse(align).success).toBe(false);
+});
+
+test("an aspect ratio is a number in MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO", () => {
+  for (const ratio of [MIN_ASPECT_RATIO, 16 / 9, 1, MAX_ASPECT_RATIO])
+    expect(styleSchema.parse({ aspect_ratio: ratio })).toEqual({
+      aspect_ratio: ratio,
+    });
+  for (const ratio of [
+    0,
+    -1,
+    MIN_ASPECT_RATIO / 2,
+    MAX_ASPECT_RATIO + 2,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    null,
+    "16 / 9",
+  ])
+    expect(styleSchema.safeParse({ aspect_ratio: ratio }).success).toBe(false);
 });
 
 test("font families are exactly the two generic names", () => {
