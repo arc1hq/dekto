@@ -53,7 +53,7 @@
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 122, 255, 255],
-                "padding": [1.5, 8, 1.5, 8]
+                "padding": [1.5, 0, 1.5, 0]
               },
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
@@ -76,7 +76,8 @@
           "kind": {
             "text": {
               "style": {
-                "color": [255, 255, 255, 255]
+                "color": [255, 255, 255, 255],
+                "margin": [0, 8, 0, 8]
               },
               "accessibility": {
                 "hidden": true
@@ -165,7 +166,7 @@
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 8, 1.5, 8]
+                "padding": [1.5, 0, 1.5, 0]
               },
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
@@ -188,7 +189,8 @@
           "kind": {
             "text": {
               "style": {
-                "color": [34, 34, 34, 255]
+                "color": [34, 34, 34, 255],
+                "margin": [0, 8, 0, 8]
               },
               "accessibility": {
                 "hidden": true
@@ -277,7 +279,7 @@
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 8, 1.5, 8]
+                "padding": [1.5, 0, 1.5, 0]
               },
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
@@ -300,7 +302,8 @@
           "kind": {
             "text": {
               "style": {
-                "color": [34, 34, 34, 255]
+                "color": [34, 34, 34, 255],
+                "margin": [0, 8, 0, 8]
               },
               "accessibility": {
                 "hidden": true
@@ -346,7 +349,8 @@
           "props": {
             "style": {
               "set": {
-                "color": [34, 34, 34, 255]
+                "color": [34, 34, 34, 255],
+                "margin": [0, 8, 0, 8]
               }
             }
           }
@@ -372,7 +376,7 @@
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 8, 1.5, 8]
+                "padding": [1.5, 0, 1.5, 0]
               }
             },
             "accessibility": {
@@ -392,7 +396,8 @@
           "props": {
             "style": {
               "set": {
-                "color": [255, 255, 255, 255]
+                "color": [255, 255, 255, 255],
+                "margin": [0, 8, 0, 8]
               }
             }
           }
@@ -447,7 +452,7 @@
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 122, 255, 255],
-                "padding": [1.5, 8, 1.5, 8]
+                "padding": [1.5, 0, 1.5, 0]
               }
             },
             "accessibility": {

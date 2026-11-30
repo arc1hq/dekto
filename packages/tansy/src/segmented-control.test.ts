@@ -658,7 +658,8 @@ test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt sepa
   expect(track?.min_height).toBeUndefined();
   for (const segment of withRole(runtime.batches, "radio")) {
     const style = current.get(segment.id);
-    expect(style?.padding).toEqual([1.5, 8, 1.5, 8]);
+    // The 8 pt beside the label is its margin (tz-4), so only the vertical padding.
+    expect(style?.padding).toEqual([1.5, 0, 1.5, 0]);
     expect(style?.border_width).toBe(2);
     expect(style?.height).toBeUndefined();
     expect(style?.min_height).toBeUndefined();

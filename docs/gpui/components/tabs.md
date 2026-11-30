@@ -34,7 +34,7 @@ about 7 pt past the track. NSSegmentedControl keeps every label inside its segme
 cuts a long one with a tail ellipsis (look-6's headless probe), and Tabs does the same
 wherever its box is narrower than its titles and gives the bar that width
 ([sizing](#sizing)). The width the box lacks comes off every segment in proportion to its
-label, so a short title is cut too: in the 220 pt box, "General" shows 34 of its 59 pt
+label and the 16 pt of margins beside it, so a short title is cut too: in the 220 pt box, "General" shows 34 of its 59 pt
 and the long title 135 of its 194, each on one line at the control's 24 pt height, and
 "Draft", "Preview" and "Settings", 9 pt too wide together, show 34, 51 and 59 of their 42,
 59 and 68 pt. The tansy-gpui test `segmented_layout` lays the tree out (a zero minimum
@@ -43,8 +43,8 @@ without the line cap would wrap the long title onto three lines and grow the bar
 
 ### Sizing
 
-Each segment is as wide as its label and chrome (the 2 pt ring border and 8 pt padding
-on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
+Each segment is as wide as its label and chrome (the 2 pt ring border and the label's
+8 pt margin on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
 tabs to their labels (look-7c). So segments in a wide bar are not exactly equal. The
 outer View declares `maxWidth: "100%"` and `minWidth: 0` (tz-2), so the whole Tabs box,
 panels included, is never wider than its parent; the bar's track declares the same bound,
@@ -73,7 +73,23 @@ with "Draft", "Preview" and "Settings" (42, 59 and 68 pt whole, 229 pt of bar), 
 - A row narrower than the titles with a sibling: the bar and the sibling shrink
   together in proportion to their widths, as CSS flex-shrink does. Beside a 200 pt
   sibling in a 220 pt row the long pair's bar is 131 pt and the sibling 89 pt, the
-  titles cut to 17 and 68 pt.
+  titles cut to 9 and 68 pt.
+- A parent narrower than the segments' chrome: the 8 pt beside each label is the label's
+  margin, not the segment's padding (tz-4), because flex layout never shrinks a box
+  below its padding and border. So a segment shrinks to its 2 pt ring border on each
+  side, its label's room going first, and every segment, its accessibility frame and the
+  selected fill stay inside the bar down to 4 pt per segment (the ring border, which
+  still floors it), as NSSegmentedControl keeps its segments inside its bounds. With
+  8 pt of padding a segment was never under 20 pt: desk-10 saw four segments run
+  16.5 pt past a 63.5 pt track. The margins count in a segment's content basis, so a
+  segment sizes as before wherever it does not shrink, and the width a narrow parent
+  lacks comes off each segment in proportion to its label plus 16 pt rather than its
+  label alone (in 220 pt, 60 and 160 pt for the long pair instead of 62 and 158; the
+  labels keep their widths but for the row sibling's 9 pt, which was 17).
+
+A segment whose label room is narrower than one letter and "…" shows a bare "…", and one
+narrower than "…" shows no label: every cut is the longest that fits (desk-10 finding 1,
+decided).
 
 A one-line label's min-content width is its whole width, so without the bound a Tabs is
 as wide as its titles even where its parent is narrower (tz-1): in a row its automatic
@@ -105,7 +121,7 @@ equal segments and sizes an unstretched track from its labels under Taffy 0.15, 
 definite-space sizing sums zero flex bases (a 60 pt track for three segments before
 tz-2). A parent narrower than its labels, of any kind, holds it: the track takes the
 parent's width (220 pt in a 220 pt row, stretching, centring or start column, segments
-of 60, 75.5 and 84.5 pt) and each label is cut with a tail ellipsis inside its segment
+of 59.5, 76 and 84.5 pt) and each label is cut with a tail ellipsis inside its segment
 (34, 51 and 59 of their 42, 59 and 68 pt), as NSSegmentedControl cuts a label longer than
 its segment. Before tz-3 its segments kept their labels' width and ran past the track
 and the parent (desk-9). Margins and a row sibling behave as in [sizing](#sizing):

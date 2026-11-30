@@ -9,12 +9,15 @@
 //! and `tabs.test.ts` pin those.
 use super::{
     fixtures::{append, raw, styled, text, view},
-    support::TestWindow,
+    support::{TestWindow, logical, rgba8},
     *,
 };
 use gpui::{Bounds, Pixels, TestAppContext};
 use std::num::NonZeroU16;
-use tansy_core::{Align, Direction, Edges, Finite, Justify, Position, SignedLength};
+use tansy_core::{
+    Accessibility, AccessibilityRole, Align, Color, Direction, Edges, Finite, Justify, Position,
+    SignedLength,
+};
 
 const TRACK: u64 = 65_536;
 
@@ -39,6 +42,18 @@ struct Chrome {
     /// Every segment's flex basis is its content's width (`auto`) instead of zero.
     content_basis: bool,
     track_bound: TrackBound,
+    room: Room,
+}
+
+/// Where a segment's 8 pt on each side of its label lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Room {
+    /// The segment's horizontal padding, which flex layout never shrinks: a segment is
+    /// never narrower than it and its ring border, 20 pt.
+    Padding,
+    /// The label's horizontal margins, inside the segment's content box, so the segment
+    /// may shrink to its 4 pt of ring border and the label's room shrinks first.
+    LabelMargin,
 }
 
 /// How wide a track may be.
@@ -60,6 +75,7 @@ const SHIPPED: Chrome = Chrome {
     one_line: true,
     content_basis: true,
     track_bound: TrackBound::Parent,
+    room: Room::LabelMargin,
 };
 
 /// The chrome of Tabs' bar, which is the shipped control's.
@@ -105,45 +121,67 @@ fn track_style(chrome: Chrome, app: &Style) -> Style {
     }
 }
 
+/// The selected segment's fill.
+const TINT: Color = Color {
+    r: 0,
+    g: 122,
+    b: 255,
+    a: 255,
+};
+
 /// The track of `labels` and its segments, not yet appended to a parent, the track
-/// declaring `app` over its chrome.
-fn track(chrome: Chrome, app: &Style, labels: &[&str]) -> Vec<Op> {
+/// declaring `app` over its chrome and the `selected` segment filled with [`TINT`]. Each
+/// segment is a radio, so it publishes an accessibility frame.
+fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) -> Vec<Op> {
     let mut ops = vec![view(TRACK, styled(track_style(chrome, app)))];
     let count: u64 = labels.len().try_into().unwrap();
+    let padding = if chrome.room == Room::Padding {
+        8.0
+    } else {
+        0.0
+    };
     for (index, label) in (0..).zip(labels) {
         let node = segment(index);
         let mut label_props = styled(Style {
             font_size: chrome.font_size.map(number),
+            margin: (chrome.room == Room::LabelMargin).then(|| {
+                let side = Finite::new(8.0).unwrap();
+                let zero = Finite::new(0.0).unwrap();
+                Edges::from([zero, side, zero, side])
+            }),
             ..Style::default()
         });
         label_props.number_of_lines = chrome.one_line.then_some(NonZeroU16::MIN);
-        ops.extend([
-            view(
-                node,
-                styled(Style {
-                    grow: Some(number(1.0)),
-                    shrink: chrome.shrinks.then(|| number(1.0)),
-                    basis: Some(if chrome.content_basis {
-                        tansy_core::Length::Auto
-                    } else {
-                        points(0.0)
-                    }),
-                    min_width: chrome.shrinks.then(|| points(0.0)),
-                    align: Some(Align::Center),
-                    justify: Some(Justify::Center),
-                    border_width: Some(number(2.0)),
-                    padding: Some(
-                        [
-                            number(chrome.segment_padding),
-                            number(8.0),
-                            number(chrome.segment_padding),
-                            number(8.0),
-                        ]
-                        .into(),
-                    ),
-                    ..Style::default()
-                }),
+        let mut segment_props = styled(Style {
+            grow: Some(number(1.0)),
+            shrink: chrome.shrinks.then(|| number(1.0)),
+            basis: Some(if chrome.content_basis {
+                tansy_core::Length::Auto
+            } else {
+                points(0.0)
+            }),
+            min_width: chrome.shrinks.then(|| points(0.0)),
+            align: Some(Align::Center),
+            justify: Some(Justify::Center),
+            border_width: Some(number(2.0)),
+            padding: Some(
+                [
+                    number(chrome.segment_padding),
+                    number(padding),
+                    number(chrome.segment_padding),
+                    number(padding),
+                ]
+                .into(),
             ),
+            background: (selected == Some(index)).then_some(TINT),
+            ..Style::default()
+        });
+        segment_props.accessibility = Some(Box::new(Accessibility {
+            role: Some(AccessibilityRole::Radio),
+            ..Accessibility::default()
+        }));
+        ops.extend([
+            view(node, segment_props),
             text(node + 1, label_props),
             raw(node + 2, label),
             append(node + 1, node + 2),
@@ -174,7 +212,7 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str]) -> Vec<Op> {
 }
 
 fn tree(chrome: Chrome) -> Vec<Op> {
-    let mut ops = track(chrome, &Style::default(), &["Medium"; 3]);
+    let mut ops = track(chrome, &Style::default(), &["Medium"; 3], None);
     ops.push(append(0, TRACK));
     ops
 }
@@ -291,7 +329,18 @@ enum Parent {
     Start,
     /// A centring column inside another, so the parent is as wide as its content.
     Shrunk,
+    /// A [`TIGHT`] column that stretches its children.
+    Tight,
+    /// A [`TIGHT`] row.
+    TightRow,
+    /// A [`TIGHT`] column that centres its children.
+    TightCentred,
+    /// A [`TIGHT`] column that aligns its children to its start.
+    TightStart,
 }
+
+/// A parent narrower than three or four segments' padding and ring borders (20 pt each).
+const TIGHT: f64 = 50.0;
 
 /// A segment's or label's left and right edge, in points from the track's left edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -320,6 +369,10 @@ struct Bar {
     label_heights: Vec<f32>,
     /// The sibling's width, when there is one.
     sibling_width: Option<f32>,
+    /// The part of each quad painted in [`TINT`] that its content mask leaves visible.
+    fills: Vec<Span>,
+    /// Each segment's published accessibility frame.
+    frames: Vec<Span>,
 }
 
 impl Bar {
@@ -344,6 +397,7 @@ fn tabs_laid_out(
         &Style::default(),
         sibling,
         labels,
+        None,
     )
 }
 
@@ -355,12 +409,45 @@ fn standalone_laid_out(parent: Parent, sibling: Option<Style>, labels: &[&str]) 
 
 /// [`standalone_laid_out`] with the app's `style` declaring `app`.
 fn standalone_styled(parent: Parent, app: &Style, sibling: Option<Style>, labels: &[&str]) -> Bar {
-    laid_out_in(SHIPPED, parent, None, app, sibling, labels)
+    laid_out_in(SHIPPED, parent, None, app, sibling, labels, None)
 }
 
-/// The track of `labels`, declaring `app` over its chrome, in `parent`, inside an outer
-/// View that declares `outer` when one is given, followed there by a View that declares
-/// `sibling` when one is given.
+/// The style that gives `parent` its width and alignment.
+fn parent_style(parent: Parent) -> Style {
+    let sized = |width: f64| Style {
+        width: Some(points(width)),
+        ..Style::default()
+    };
+    let row = |width: Option<f64>| Style {
+        direction: Some(Direction::Row),
+        width: width.map(points),
+        ..Style::default()
+    };
+    let aligned = |width: Option<f64>, align: Align| Style {
+        align: Some(align),
+        width: width.map(points),
+        ..Style::default()
+    };
+    match parent {
+        Parent::Narrow => sized(220.0),
+        Parent::Wide => Style::default(),
+        Parent::Medium => sized(600.0),
+        Parent::NarrowRow => row(Some(220.0)),
+        Parent::NarrowCentred => aligned(Some(220.0), Align::Center),
+        Parent::NarrowStart => aligned(Some(220.0), Align::Start),
+        Parent::Row => row(None),
+        Parent::Centred | Parent::Shrunk => aligned(None, Align::Center),
+        Parent::Start => aligned(None, Align::Start),
+        Parent::Tight => sized(TIGHT),
+        Parent::TightRow => row(Some(TIGHT)),
+        Parent::TightCentred => aligned(Some(TIGHT), Align::Center),
+        Parent::TightStart => aligned(Some(TIGHT), Align::Start),
+    }
+}
+
+/// The track of `labels`, declaring `app` over its chrome with the `selected` segment
+/// filled, in `parent`, inside an outer View that declares `outer` when one is given,
+/// followed there by a View that declares `sibling` when one is given.
 fn laid_out_in(
     chrome: Chrome,
     parent: Parent,
@@ -368,48 +455,10 @@ fn laid_out_in(
     app: &Style,
     sibling: Option<Style>,
     labels: &[&str],
+    selected: Option<u64>,
 ) -> Bar {
-    let centred = Style {
-        align: Some(Align::Center),
-        ..Style::default()
-    };
-    let parent_style = match parent {
-        Parent::Narrow => Style {
-            width: Some(points(220.0)),
-            ..Style::default()
-        },
-        Parent::Wide => Style::default(),
-        Parent::Medium => Style {
-            width: Some(points(600.0)),
-            ..Style::default()
-        },
-        Parent::NarrowRow => Style {
-            width: Some(points(220.0)),
-            direction: Some(Direction::Row),
-            ..Style::default()
-        },
-        Parent::NarrowCentred => Style {
-            width: Some(points(220.0)),
-            align: Some(Align::Center),
-            ..Style::default()
-        },
-        Parent::NarrowStart => Style {
-            width: Some(points(220.0)),
-            align: Some(Align::Start),
-            ..Style::default()
-        },
-        Parent::Row => Style {
-            direction: Some(Direction::Row),
-            ..Style::default()
-        },
-        Parent::Centred | Parent::Shrunk => centred.clone(),
-        Parent::Start => Style {
-            align: Some(Align::Start),
-            ..Style::default()
-        },
-    };
-    let mut ops = track(chrome, app, labels);
-    ops.push(view(BOX, styled(parent_style)));
+    let mut ops = track(chrome, app, labels, selected);
+    ops.push(view(BOX, styled(parent_style(parent))));
     if let Some(outer) = outer {
         ops.extend([
             view(TABS, styled(outer)),
@@ -424,7 +473,7 @@ fn laid_out_in(
     }
     if matches!(parent, Parent::Shrunk) {
         ops.extend([
-            view(OUTSIDE, styled(centred)),
+            view(OUTSIDE, styled(parent_style(Parent::Centred))),
             append(OUTSIDE, BOX),
             append(0, OUTSIDE),
         ]);
@@ -437,10 +486,6 @@ fn laid_out_in(
     window.draw();
     let track = window.bounds(TRACK).unwrap();
     let left = track.origin.x;
-    let relative = |bounds: Bounds<Pixels>| Span {
-        left: f32::from(bounds.origin.x - left),
-        right: f32::from(bounds.right() - left),
-    };
     let parent_bounds = window.bounds(BOX).unwrap();
     let mut bar = Bar {
         parent_width: f32::from(parent_bounds.size.width),
@@ -451,15 +496,55 @@ fn laid_out_in(
         labels: Vec::new(),
         label_heights: Vec::new(),
         sibling_width: sibling.map(|_| f32::from(window.bounds(SIBLING).unwrap().size.width)),
+        fills: tinted(&mut window, left),
+        frames: Vec::new(),
     };
     for index in (0..).take(labels.len()) {
         let frame = window.bounds(segment(index)).unwrap();
         let label = window.bounds(segment(index) + 1).unwrap();
-        bar.segments.push(relative(frame));
-        bar.labels.push(relative(label));
+        bar.segments.push(relative(frame, left));
+        bar.labels.push(relative(label, left));
         bar.label_heights.push(f32::from(label.size.height));
+        bar.frames
+            .push(published(&mut window, segment(index), left));
     }
     bar
+}
+
+/// `bounds`' left and right edges, in points from `left`.
+fn relative(bounds: Bounds<Pixels>, left: Pixels) -> Span {
+    Span {
+        left: f32::from(bounds.origin.x - left),
+        right: f32::from(bounds.right() - left),
+    }
+}
+
+/// The accessibility frame `node` publishes, its edges in points from `left`.
+fn published(window: &mut TestWindow, node: u64, left: Pixels) -> Span {
+    let frame = window.accessibility_node(node).unwrap().bounds().unwrap();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "frames are a window's points at 2x, far inside f32's range"
+    )]
+    let edge = |physical: f64| (physical / 2.0) as f32 - f32::from(left);
+    span(edge(frame.x0), edge(frame.x1))
+}
+
+/// The part of each quad the latest frame painted in [`TINT`] that its content mask
+/// leaves visible, its edges in points from `left`.
+fn tinted(window: &mut TestWindow, left: Pixels) -> Vec<Span> {
+    window.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.background.as_solid().map(rgba8) == Some(TINT))
+            .map(|quad| {
+                let visible = quad.bounds.intersect(&quad.content_mask.bounds);
+                relative(logical(visible, scale), left)
+            })
+            .collect()
+    })
 }
 
 fn span(left: f32, right: f32) -> Span {
@@ -523,10 +608,12 @@ fn assert_label_sized(bar: &Bar, width: f32, whole: &[f32]) {
 /// over zero bases (look-7's first bar) keeps equal 110 pt shares but wraps the long
 /// label onto three lines and grows the bar to 58 pt. The shipped bar sizes its segments
 /// from their labels (79 and 214 pt) with no minimum and one-line labels, so the 73 pt
-/// the column lacks comes off both segments in proportion to their labels: "General"
-/// shows 34 of its 59 pt and the long title 135 of its 194, each on one 17 pt line inside
-/// its segment, in a 24 pt bar, standalone or in Tabs. Three short titles only 9 pt too
-/// wide together are each cut a little.
+/// the column lacks comes off both segments in proportion to their labels and the 16 pt
+/// of margins beside each (tz-4; 62 and 158 pt while the 16 pt was padding, which flex
+/// layout does not count): 60 and 160 pt, "General" showing 34 of its 59 pt and the long
+/// title 135 of its 194, each on one 17 pt line inside its segment, in a 24 pt bar,
+/// standalone or in Tabs. Three short titles only 9 pt too wide together are each cut a
+/// little.
 #[test]
 fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     // The standalone control before tz-3.
@@ -536,7 +623,15 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
         track_bound: TrackBound::Content,
         ..SHIPPED
     };
-    let overflowing = laid_out_in(kept, Parent::Narrow, None, &Style::default(), None, &LONG);
+    let overflowing = laid_out_in(
+        kept,
+        Parent::Narrow,
+        None,
+        &Style::default(),
+        None,
+        &LONG,
+        None,
+    );
     assert_eq!(
         overflowing.segments,
         [span(0.0, 79.0), span(79.0, 293.0)],
@@ -551,7 +646,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     );
     assert_eq!(
         standalone.segments,
-        [span(0.0, 62.0), span(62.0, 220.0)],
+        [span(0.0, 60.0), span(60.0, 220.0)],
         "{standalone:?}"
     );
     assert_inside(&standalone);
@@ -575,7 +670,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     assert!((bar.track_height - 24.0).abs() < f32::EPSILON, "{bar:?}");
     assert_eq!(
         bar.segments,
-        [span(0.0, 62.0), span(62.0, 220.0)],
+        [span(0.0, 60.0), span(60.0, 220.0)],
         "{bar:?}"
     );
     assert_inside(&bar);
@@ -585,7 +680,7 @@ fn a_long_tab_title_is_cut_inside_a_narrow_tab_bar() {
     let titles = tabs_laid_out(TAB_BAR, Parent::Narrow, tabs_default(), None, &TITLES);
     assert_eq!(
         titles.segments,
-        [span(0.0, 60.0), span(60.0, 135.5), span(135.5, 220.0)],
+        [span(0.0, 59.5), span(59.5, 135.5), span(135.5, 220.0)],
         "{titles:?}"
     );
     assert_inside(&titles);
@@ -774,7 +869,7 @@ fn a_tab_bar_with_horizontal_margins_stays_inside_a_narrow_column_or_row() {
         );
         assert_eq!(
             bar.segments,
-            [span(0.0, 55.0), span(55.0, 123.5), span(123.5, 200.0)],
+            [span(0.0, 54.0), span(54.0, 123.0), span(123.0, 200.0)],
             "{parent:?} {bar:?}"
         );
         assert_inside(&bar);
@@ -828,7 +923,7 @@ fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
         );
         assert_eq!(
             bar.segments,
-            [span(0.0, 62.0), span(62.0, 220.0)],
+            [span(0.0, 60.0), span(60.0, 220.0)],
             "{parent:?} {bar:?}"
         );
         assert_inside(&bar);
@@ -842,7 +937,7 @@ fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
         );
         assert_eq!(
             titles.segments,
-            [span(0.0, 60.0), span(60.0, 135.5), span(135.5, 220.0)],
+            [span(0.0, 59.5), span(59.5, 135.5), span(135.5, 220.0)],
             "{parent:?} {titles:?}"
         );
         assert_inside(&titles);
@@ -861,7 +956,7 @@ fn a_tab_bar_fits_a_narrow_row_or_aligned_column() {
     let grown = tabs_laid_out(TAB_BAR, Parent::NarrowRow, grow, None, &LONG);
     assert_eq!(
         grown.segments,
-        [span(0.0, 62.0), span(62.0, 220.0)],
+        [span(0.0, 60.0), span(60.0, 220.0)],
         "{grown:?}"
     );
 }
@@ -898,7 +993,7 @@ fn an_app_lifts_the_tab_bar_s_bound_with_auto_maximum_and_minimum_widths() {
         if row {
             assert_eq!(
                 half.segments,
-                [span(0.0, 62.0), span(62.0, 220.0)],
+                [span(0.0, 60.0), span(60.0, 220.0)],
                 "{parent:?} {half:?}"
             );
         } else {
@@ -914,7 +1009,8 @@ fn an_app_lifts_the_tab_bar_s_bound_with_auto_maximum_and_minimum_widths() {
 /// The zero minimum lets a row narrower than the titles shrink the bar with its
 /// siblings, each by flex-shrink in proportion to its basis, as CSS does: beside a
 /// 200 pt sibling in a 220 pt row the long pair's bar is 131 pt and the sibling 89 pt,
-/// the titles cut to 17 and 68 pt. Before tz-2 the bar held its 293 pt and squeezed the
+/// the titles cut to 9 and 68 pt (17 and 68 while the segments' 16 pt beside each label was
+/// padding, before tz-4). Before tz-2 the bar held its 293 pt and squeezed the
 /// sibling to nothing.
 #[test]
 fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
@@ -934,11 +1030,11 @@ fn a_tab_bar_in_a_narrow_row_shares_the_shortfall_with_a_sibling() {
     assert!((bar.track_width - 131.0).abs() < f32::EPSILON, "{bar:?}");
     assert_eq!(
         bar.segments,
-        [span(0.0, 41.0), span(41.0, 131.0)],
+        [span(0.0, 36.5), span(36.5, 131.0)],
         "{bar:?}"
     );
     assert_inside(&bar);
-    assert_eq!(bar.label_widths(), [17.0, 68.0], "{bar:?}");
+    assert_eq!(bar.label_widths(), [9.0, 68.0], "{bar:?}");
     assert_eq!(bar.label_heights, [17.0; 2], "{bar:?}");
 
     let titles = tabs_laid_out(
@@ -1031,7 +1127,9 @@ fn a_standalone_segmented_control_in_a_wide_stretching_column_gives_each_label_a
 /// card). Its segments shrink below their one-line labels with no minimum, each label
 /// cut with a tail ellipsis inside its segment as `NSSegmentedControl` cuts it, and the
 /// track's `maxWidth: "100%"` holds it to a 220 pt row, centring or start column, as
-/// does stretching: 0–60–135.5–220 pt, labels 34, 51 and 59 of their 42, 59 and 68 pt.
+/// does stretching: 0–59.5–135.5–220 pt (0–60–135.5–220 before tz-4 moved the 16 pt
+/// beside each label from padding to margins), labels 34, 51 and 59 of their 42, 59 and
+/// 68 pt.
 /// Before, its segments kept their labels and the track overflowed at 229 pt (centred
 /// 4.5 pt past each side), or in the stretching column stayed 220 pt while its segments
 /// ran 9 pt past it.
@@ -1062,7 +1160,7 @@ fn a_standalone_segmented_control_fits_a_narrow_parent_and_cuts_its_labels_insid
         );
         assert_eq!(
             control.segments,
-            [span(0.0, 60.0), span(60.0, 135.5), span(135.5, 220.0)],
+            [span(0.0, 59.5), span(59.5, 135.5), span(135.5, 220.0)],
             "{parent:?} {control:?}"
         );
         assert_inside(&control);
@@ -1076,7 +1174,7 @@ fn a_standalone_segmented_control_fits_a_narrow_parent_and_cuts_its_labels_insid
         let long = standalone_laid_out(parent, None, &LONG);
         assert_eq!(
             long.segments,
-            [span(0.0, 62.0), span(62.0, 220.0)],
+            [span(0.0, 60.0), span(60.0, 220.0)],
             "{parent:?} {long:?}"
         );
         assert_inside(&long);
@@ -1116,7 +1214,7 @@ fn a_standalone_segmented_control_s_bound_yields_to_the_app_s_style() {
         );
         assert_eq!(
             control.segments,
-            [span(0.0, 55.0), span(55.0, 123.5), span(123.5, 200.0)],
+            [span(0.0, 54.0), span(54.0, 123.0), span(123.0, 200.0)],
             "{parent:?} {control:?}"
         );
         assert_inside(&control);
@@ -1172,5 +1270,104 @@ fn a_standalone_segmented_control_s_bound_yields_to_the_app_s_style() {
             "{parent:?} {control:?}"
         );
         assert_label_sized(&control, 229.0, &WHOLE);
+    }
+}
+
+/// desk-10's "Density" control, whose four segments are wider together than its parent
+/// once their labels are cut away.
+const DENSITY: [&str; 4] = ["Tight", "Regular", "Roomy", "Spacious"];
+
+/// The track is `width` wide from its parent's left edge, its segments tile it, each
+/// label and segment frame lies inside it, and the selected segment's one visible fill
+/// lies inside it.
+fn assert_within_track(bar: &Bar, width: f32) {
+    assert!(bar.track_offset.abs() < f32::EPSILON, "{bar:?}");
+    assert!((bar.track_width - width).abs() < f32::EPSILON, "{bar:?}");
+    let mut left = 0.0;
+    for ((segment, label), frame) in bar.segments.iter().zip(&bar.labels).zip(&bar.frames) {
+        assert!((segment.left - left).abs() < f32::EPSILON, "{bar:?}");
+        assert!(segment.right >= segment.left, "{bar:?}");
+        assert!(
+            label.left >= segment.left && label.right <= segment.right,
+            "{bar:?}"
+        );
+        assert!(frame.left >= 0.0 && frame.right <= width, "{bar:?}");
+        left = segment.right;
+    }
+    assert!((left - width).abs() < f32::EPSILON, "{bar:?}");
+    assert_eq!(bar.fills.len(), 1, "{bar:?}");
+    assert!(
+        bar.fills[0].left >= 0.0 && bar.fills[0].right <= width,
+        "{bar:?}"
+    );
+}
+
+/// `NSSegmentedControl` set narrower than its minimum keeps every segment inside its
+/// bounds. Flex layout never shrinks a box below its padding and border, so while each
+/// segment padded its label by 8 pt it stayed at least 20 pt wide: desk-10's four
+/// "Density" segments ran 16.5 pt past a 63.5 pt track, and in a 50 pt parent they end
+/// 30 pt past it, the selected last segment's fill painted there. With the 8 pt as the
+/// label's margins the segments shrink to fit, their labels cut away first, so every
+/// segment, its accessibility frame and the selected fill stay inside the track in a
+/// stretching, centring or start-aligned column and in a row, standalone or in Tabs.
+#[test]
+fn segments_narrower_than_their_padding_stay_inside_the_track() {
+    let padded = Chrome {
+        room: Room::Padding,
+        ..SHIPPED
+    };
+    let last = Some(3);
+    let overflowing = laid_out_in(
+        padded,
+        Parent::Tight,
+        None,
+        &Style::default(),
+        None,
+        &DENSITY,
+        last,
+    );
+    assert!(
+        (overflowing.track_width - 50.0).abs() < f32::EPSILON,
+        "{overflowing:?}"
+    );
+    assert_eq!(
+        overflowing.segments,
+        [
+            span(0.0, 20.0),
+            span(20.0, 40.0),
+            span(40.0, 60.0),
+            span(60.0, 80.0)
+        ],
+        "{overflowing:?}"
+    );
+    assert_eq!(overflowing.fills, [span(60.0, 80.0)], "{overflowing:?}");
+
+    for parent in [
+        Parent::Tight,
+        Parent::TightRow,
+        Parent::TightCentred,
+        Parent::TightStart,
+    ] {
+        let control = laid_out_in(
+            SHIPPED,
+            parent,
+            None,
+            &Style::default(),
+            None,
+            &DENSITY,
+            last,
+        );
+        assert_within_track(&control, 50.0);
+
+        let tabs = laid_out_in(
+            TAB_BAR,
+            parent,
+            Some(tabs_default()),
+            &Style::default(),
+            None,
+            &TITLES,
+            Some(2),
+        );
+        assert_within_track(&tabs, 50.0);
     }
 }

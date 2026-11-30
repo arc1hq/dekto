@@ -14,7 +14,7 @@ use gpui::{
     TextRenderingMode, point,
 };
 use std::{borrow::Cow, num::NonZeroU16, sync::Arc};
-use tansy_core::{Align, Patch, PropsPatch};
+use tansy_core::{Align, Finite, Patch, PropsPatch};
 
 /// `NoopTextSystem`'s units per em, which `Kerned` keeps.
 const EM: f32 = 1000.0;
@@ -224,8 +224,8 @@ fn a_one_line_label_paints_the_cut_layout_measured_although_kerning_narrows_it()
 }
 
 /// desk-9's tree at a Retina display's 2x: one segment of the shipped recipe (an auto
-/// basis that grows and shrinks, no minimum, the 2 pt ring border and 8 pt of padding,
-/// its label centred) in a row track that a 42.5 pt column stretches. "Draft" is 44.1 pt
+/// basis that grows and shrinks, no minimum, the 2 pt ring border, its label centred
+/// with 8 pt margins) in a row track that a 42.5 pt column stretches. "Draft" is 44.1 pt
 /// whole, so the segment shrinks from its 65 pt basis to the column and its label gets
 /// 22.5 pt of room: wide enough for the advances of "D…" (21.7 pt), not for "Dr…"
 /// (30.1 pt). The label is laid out 21 pt wide and paints "D…", which drew a bare "…"
@@ -237,7 +237,12 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
     const SEGMENT: u64 = 65_540;
     let mut app =
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, Arc::new(Kerned));
-    let mut props = styled(Style::default());
+    let side = Finite::new(8.0).unwrap();
+    let zero = Finite::new(0.0).unwrap();
+    let mut props = styled(Style {
+        margin: Some([zero, side, zero, side].into()),
+        ..Style::default()
+    });
     props.number_of_lines = Some(NonZeroU16::MIN);
     let border = NonNegative::new(2.0).unwrap();
     let segment = Style {
@@ -251,9 +256,9 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
         padding: Some(
             [
                 NonNegative::new(1.5).unwrap(),
-                NonNegative::new(8.0).unwrap(),
+                NonNegative::new(0.0).unwrap(),
                 NonNegative::new(1.5).unwrap(),
-                NonNegative::new(8.0).unwrap(),
+                NonNegative::new(0.0).unwrap(),
             ]
             .into(),
         ),

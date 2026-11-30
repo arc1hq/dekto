@@ -44,7 +44,10 @@ export interface SegmentedControlProps
   tintColor?: string;
   /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
   backgroundColor?: string;
-  /** Unselected label style, over #222222 ink in Light and white at 216/255 in Dark. */
+  /**
+   * Unselected label style, over #222222 ink in Light and white at 216/255 in Dark and
+   * 8 pt horizontal margins.
+   */
   fontStyle?: StyleInput<TextStyle>;
   activeFontStyle?: StyleInput<TextStyle>;
   /** Track style, over `maxWidth: "100%"` and `minWidth: 0`. */
@@ -82,9 +85,18 @@ const SEPARATOR = "#00000019";
 // its unwrapped width, so with no bound a track is as wide as its labels even in a
 // narrower parent, past its edge. The track's maximum fits it to such a parent and its
 // zero minimum lets a row shrink it for margins and siblings, as Tabs' box does; the
-// segments then shrink in proportion to their labels (no minimum), each one-line label
-// cut with a tail ellipsis, as NSSegmentedControl cuts a label longer than its segment
-// (look-6's headless probe, tz-3). The app's style comes after the bound.
+// segments then shrink in proportion to their labels and margins (no minimum), each
+// one-line label cut with a tail ellipsis, as NSSegmentedControl cuts a label longer than
+// its segment (look-6's headless probe, tz-3). The app's style comes after the bound.
+//
+// Flex layout never shrinks a box below its padding and border, so the 8 pt beside each
+// label is the label's margin, not the segment's padding: a segment may then shrink to
+// its ring border, its label's room going first, and a track narrower than its segments'
+// 20 pt of chrome each still holds them down to the 4 pt of ring border each, as
+// NSSegmentedControl keeps its segments inside its bounds (desk-10 saw four padded
+// segments run 16.5 pt past a 63.5 pt track, tz-4). A segment's content basis still
+// counts the margins, so it sizes as before wherever it does not shrink, but a narrow
+// parent's shortfall comes off each segment in proportion to its label plus 16 pt.
 const styles = StyleSheet.create({
   track: {
     flexDirection: "row",
@@ -99,7 +111,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 8,
     paddingVertical: 1.5,
     borderWidth: 2,
     borderColor: "transparent",
@@ -116,6 +127,7 @@ const styles = StyleSheet.create({
   disabled: { cursor: "default" },
   disabledText: { opacity: AppKitOpacity.DISABLED },
   disabledActiveText: { opacity: 128 / 255 },
+  label: { marginHorizontal: 8 },
   text: { color: "#222222" },
   darkText: { color: AppKitColor.LABEL_DARK },
   activeText: { color: "#ffffff" },
@@ -261,6 +273,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
             accessibilityElementsHidden: true,
             numberOfLines: 1,
             style: [
+              styles.label,
               dark ? styles.darkText : styles.text,
               props.fontStyle,
               active && styles.activeText,

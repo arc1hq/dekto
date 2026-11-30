@@ -328,6 +328,41 @@ test("Tabs' segments and a standalone control's size from one-line labels and ma
   }
 });
 
+// Flex layout never shrinks a box below its padding and border, so a segment that pads
+// its label by 8 pt on each side is at least 20 pt wide: desk-10's four segments ran
+// 16.5 pt past a 63.5 pt track. NSSegmentedControl keeps its segments inside its bounds
+// at any width, so both bars put the 8 pt in the label's margins, inside the segment's
+// content box, and keep only the 2 pt ring border and 1.5 pt of vertical padding on the
+// segment; tansy-gpui's segmented_layout lays out a track narrower than the paddings.
+test("Tabs' and a standalone control's segments keep the room beside each label as its margins", () => {
+  const titles = ["Tight", "Regular", "Roomy"];
+  const tabs = realm();
+  tabs.page({
+    items: titles.map((title) => ({ key: title, title })),
+  });
+  const standalone = realm();
+  standalone.control(titles);
+  for (const runtime of [tabs, standalone]) {
+    expect(runtime.errors).toEqual([]);
+    const segments = createdViews(runtime.batches).filter((node) =>
+      ["tab", "radio"].includes(node.props.accessibility?.role ?? ""),
+    );
+    expect(segments).toHaveLength(3);
+    for (const segment of segments) {
+      expect(segment.props.style?.padding).toEqual([1.5, 0, 1.5, 0]);
+      expect(segment.props.style?.border_width).toBe(2);
+    }
+    const labels = runtime.batches.flatMap((batch) =>
+      (batch?.ops ?? []).flatMap((op) =>
+        op.op === "create" && "text" in op.kind ? [op.kind.text] : [],
+      ),
+    );
+    expect(labels).toHaveLength(3);
+    for (const label of labels)
+      expect(label.style?.margin).toEqual([0, 8, 0, 8]);
+  }
+});
+
 // A one-line label's min-content width is its whole width, so a Tabs with no bound is as
 // wide as its titles even in a narrower row or centring column, past its parent (tz-1).
 // The outer View declares `maxWidth: "100%"`, which fits it to such a parent, and
