@@ -82,6 +82,7 @@ impl Harness {
                 },
                 limits: tansy_js::Limits::development(),
                 updates: tansy_js::UpdateFeed::default(),
+                modules: tansy_js::NativeModules::default(),
             },
             native.handle(),
             move |output| {

@@ -139,6 +139,7 @@ impl Session {
             },
             limits: self.limits.clone(),
             updates,
+            modules: tansy_js::NativeModules::default(),
         };
         self.start(options, renderer);
     }

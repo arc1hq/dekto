@@ -252,6 +252,7 @@ impl Harness {
                 },
                 limits: tansy_js::Limits::default(),
                 updates: tansy_js::UpdateFeed::default(),
+                modules: tansy_js::NativeModules::default(),
             },
             native.handle(),
             output,

@@ -63,6 +63,9 @@ pub(super) struct Session {
     next_clipboard: super::Cell<Option<tansy_core::ClipboardRequestId>>,
     next_link: super::Cell<Option<tansy_core::LinkRequestId>>,
     next_alert: super::Cell<Option<tansy_core::AlertRequestId>>,
+    module_lane: Arc<crate::module::Lane>,
+    module_resolvers: module_calls::CallResolvers,
+    next_call: super::Cell<Option<crate::module::CallId>>,
 
     phase: RefCell<Phase>,
     memory_bytes: usize,
@@ -88,6 +91,9 @@ impl Session {
             next_link: super::Cell::new(Some(tansy_core::LinkRequestId::FIRST)),
             alert_resolvers: AlertResolversSlot::default(),
             next_alert: super::Cell::new(Some(tansy_core::AlertRequestId::FIRST)),
+            module_lane: Arc::default(),
+            module_resolvers: module_calls::CallResolvers::default(),
+            next_call: super::Cell::new(Some(crate::module::CallId::FIRST)),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
             interrupt,
@@ -101,6 +107,12 @@ impl Session {
     ) -> Self {
         self.clipboard_slot = clipboard;
         self.linking_slot = linking;
+        self
+    }
+
+    /// Native module replies arrive in `lane`.
+    pub(super) fn with_modules(mut self, lane: Arc<crate::module::Lane>) -> Self {
+        self.module_lane = lane;
         self
     }
 
@@ -257,6 +269,8 @@ impl Session {
         self.linking_slot.clear();
         self.alert_resolvers.clear();
         self.alert_slot.clear();
+        self.module_resolvers.clear();
+        self.module_lane.close();
     }
 
     pub(super) fn alert<'js>(
@@ -497,6 +511,12 @@ pub(super) struct ServiceKeys {
     op: super::Persistent<rquickjs::Atom<'static>>,
     text: super::Persistent<rquickjs::Atom<'static>>,
     url: super::Persistent<rquickjs::Atom<'static>>,
+    module: super::Persistent<rquickjs::Atom<'static>>,
+    function: super::Persistent<rquickjs::Atom<'static>>,
+    arguments: super::Persistent<rquickjs::Atom<'static>>,
+    /// The prototypes a module argument's arrays and objects must have.
+    array_prototype: super::Persistent<super::Object<'static>>,
+    object_prototype: super::Persistent<super::Object<'static>>,
 }
 
 impl ServiceKeys {
@@ -519,6 +539,23 @@ impl ServiceKeys {
             op: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "op")?),
             text: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "text")?),
             url: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "url")?),
+            module: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "module")?),
+            function: super::Persistent::save(
+                ctx,
+                rquickjs::Atom::from_str(ctx.clone(), "function")?,
+            ),
+            arguments: super::Persistent::save(
+                ctx,
+                rquickjs::Atom::from_str(ctx.clone(), "arguments")?,
+            ),
+            array_prototype: super::Persistent::save(
+                ctx,
+                ctx.eval::<super::Object, _>("Array.prototype")?,
+            ),
+            object_prototype: super::Persistent::save(
+                ctx,
+                ctx.eval::<super::Object, _>("Object.prototype")?,
+            ),
         })
     }
 }
@@ -673,6 +710,20 @@ fn service_decode(
 }
 
 impl Session {
+    /// The admission checks every host service makes, in order, before it reads a field of
+    /// the request: acknowledged, not reentrant, not stopped, and not `busy`.
+    fn admission(&self, busy: bool) -> Option<tansy_core::HostApiError> {
+        use tansy_core::HostApiError;
+        match &*self.phase.borrow() {
+            Phase::Awaiting => Some(HostApiError::NotReady),
+            Phase::Decoding | Phase::Acknowledging => Some(HostApiError::Reentrant),
+            Phase::Stopped { .. } => Some(HostApiError::Stopped),
+            Phase::Running if self.interrupt.load(Ordering::Acquire) => Some(HostApiError::Stopped),
+            Phase::Running if busy => Some(HostApiError::Busy),
+            Phase::Running => None,
+        }
+    }
+
     pub(super) fn service<'js>(
         &self,
         ctx: &Ctx<'js>,
@@ -688,15 +739,9 @@ impl Session {
         } else {
             &self.linking_resolvers
         };
-        let error = match &*self.phase.borrow() {
-            Phase::Awaiting => Some(HostApiError::NotReady),
-            Phase::Decoding | Phase::Acknowledging => Some(HostApiError::Reentrant),
-            Phase::Stopped { .. } => Some(HostApiError::Stopped),
-            Phase::Running if self.interrupt.load(Ordering::Acquire) => Some(HostApiError::Stopped),
-            Phase::Running if resolvers.pending() => Some(HostApiError::Busy),
-            Phase::Running if roots.len() != 1 => Some(HostApiError::InvalidRoot),
-            Phase::Running => None,
-        };
+        let error = self
+            .admission(resolvers.pending())
+            .or_else(|| (roots.len() != 1).then_some(HostApiError::InvalidRoot));
         if let Some(error) = error {
             return Err(throw_service(ctx, error));
         }
@@ -815,6 +860,20 @@ impl Session {
             Ok(value) => (true, value),
             Err(error) => (false, service_error(ctx, error)),
         };
+        self.settle(ctx, resolvers, success, built)
+    }
+
+    /// Fulfils (`success`) or rejects a released request's Promise with `built`. A
+    /// catchable throw while building it (an inherited setter on `Error.prototype`)
+    /// rejects with the thrown value instead, so the Promise never stays pending; only
+    /// termination and memory exhaustion keep unwinding.
+    fn settle<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        resolvers: AlertResolvers,
+        success: bool,
+        built: rquickjs::Result<Value<'js>>,
+    ) -> rquickjs::Result<()> {
         let (settle, value) = match built {
             Ok(value) if success => (resolvers.resolve, value),
             Ok(value) => (resolvers.reject, value),
@@ -832,6 +891,10 @@ impl Session {
         settle.restore(ctx)?.call((value,))
     }
 }
+
+mod module_calls;
+
+mod module_values;
 
 #[cfg(test)]
 mod service_tests;

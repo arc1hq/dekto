@@ -9,6 +9,7 @@ mod diagnostics;
 mod heap_probe;
 mod host;
 mod log;
+mod module;
 mod reserve;
 mod runtime;
 mod session;
@@ -21,6 +22,7 @@ pub use log::{
     ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
     SEALED_STATE_BYTES,
 };
+pub use module::{Busy, CallParts, ModuleCall, ModuleHost, ModuleReply, NativeModules};
 use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
@@ -46,7 +48,7 @@ pub use updates::{
 use watchdog::Watchdog;
 
 /// The version of the host interface this engine provides, which `docs/host.md` defines.
-pub const HOST_INTERFACE_VERSION: u32 = 4;
+pub const HOST_INTERFACE_VERSION: u32 = 5;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
@@ -108,6 +110,8 @@ pub struct Options {
     pub limits: Limits,
     /// The session's update status, read before evaluation and delivered on each change.
     pub updates: UpdateFeed,
+    /// The native modules JS lists as `__tansy.modules` and calls with `__tansy.module`.
+    pub modules: NativeModules,
 }
 
 /// Console methods preserve their declared level.

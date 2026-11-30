@@ -15,6 +15,7 @@ fn options(source: &str) -> Options {
         },
         limits: Limits::default(),
         updates: crate::UpdateFeed::default(),
+        modules: crate::NativeModules::default(),
     }
 }
 
@@ -108,8 +109,17 @@ fn manual_options(
     options: Options,
     messages: Vec<Step>,
 ) -> Result<(Vec<Output>, StopReason), Box<dyn StdError>> {
+    manual_inbox(options, transport::Inbox::new(1024), messages)
+}
+
+/// [`manual_options`] with the runtime's `inbox`, for a test that needs its update feed.
+fn manual_inbox(
+    options: Options,
+    inbox: transport::Inbox,
+    messages: Vec<Step>,
+) -> Result<(Vec<Output>, StopReason), Box<dyn StdError>> {
     let (sender, receiver) = mpsc::sync_channel(4);
-    let inbox = Arc::new(transport::Inbox::new(1024));
+    let inbox = Arc::new(inbox);
     for message in messages {
         message.apply(&inbox, &sender)?;
     }
@@ -146,6 +156,55 @@ fn console_text(outputs: &[Output]) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// A spawned runtime and the outputs it sends.
+struct Running {
+    handle: Handle,
+    outputs: Receiver<Output>,
+    /// What the bundle logged before it was ready.
+    evaluated: Vec<String>,
+}
+
+impl Running {
+    /// Spawns `options` and waits until its bundle has run.
+    fn start(options: Options) -> Self {
+        let (sender, outputs) = mpsc::channel();
+        let handle = spawn(options, move |output| {
+            let _ = sender.send(output);
+        })
+        .unwrap();
+        let mut evaluated = Vec::new();
+        loop {
+            match outputs.recv().unwrap() {
+                Output::Ready => break,
+                Output::Console { text, .. } => evaluated.push(text),
+                _ => {}
+            }
+        }
+        Self {
+            handle,
+            outputs,
+            evaluated,
+        }
+    }
+
+    /// The console lines JS wrote by the time it is quiescent again: a heap answer comes
+    /// only once the runtime has parked with nothing pending.
+    fn settled(&mut self) -> Vec<String> {
+        self.handle.collected_heap().unwrap().recv().unwrap();
+        let mut lines = std::mem::take(&mut self.evaluated);
+        lines.extend(self.outputs.try_iter().filter_map(|output| match output {
+            Output::Console { text, .. } => Some(text),
+            _ => None,
+        }));
+        lines
+    }
+
+    fn stop(self) {
+        self.handle.shutdown();
+        self.handle.join().unwrap();
+    }
 }
 
 /// Runs `script` as a module in Node, in `directory` (from the repository root) and with
@@ -204,6 +263,7 @@ mod log;
 mod log_fuzz;
 mod memory;
 mod menu_limits;
+mod modules;
 mod outline_heap;
 mod regression;
 mod slider;

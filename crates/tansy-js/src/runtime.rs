@@ -38,6 +38,7 @@ enum NativeSource {
     Link,
     Environment,
     Updates,
+    Module,
     Event,
 }
 
@@ -48,7 +49,8 @@ impl NativeSource {
             Self::Clipboard => Self::Link,
             Self::Link => Self::Environment,
             Self::Environment => Self::Updates,
-            Self::Updates => Self::Event,
+            Self::Updates => Self::Module,
+            Self::Module => Self::Event,
             Self::Event => Self::Alert,
         }
     }
@@ -60,7 +62,7 @@ impl NativeSource {
         control: &super::host::Control,
     ) -> Result<bool, super::Error> {
         let mut worked = false;
-        for _ in 0..6 {
+        for _ in 0..7 {
             if entries.state.stopped() {
                 break;
             }
@@ -106,6 +108,12 @@ impl NativeSource {
                         });
                     }
                 }
+                NativeSource::Module => {
+                    if let Some((id, outcome)) = inbox.modules.take() {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_module(ctx, id, outcome));
+                    }
+                }
                 NativeSource::Event => {
                     if let Some(event) = inbox.pop()? {
                         worked = true;
@@ -143,15 +151,12 @@ pub(super) fn run(
     let _reserve_guard = ReserveGuard(&reserve);
     let watchdog = interrupt_on_stop(&context, shutdown, &reserve);
     // Heap exhaustion raises the shutdown flag, so the interrupt handler above stops JS.
-    let state = Rc::new(
-        Session::new(
-            options.limits.memory_bytes,
-            shutdown.clone(),
-            reserve.clone(),
-            inbox.alerts.clone(),
-        )
-        .with_services(inbox.clipboard.clone(), inbox.linking.clone()),
-    );
+    let state = Rc::new(session(
+        options.limits.memory_bytes,
+        shutdown,
+        &reserve,
+        inbox,
+    ));
     let _service_guard = ServiceGuard(&state);
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
@@ -235,6 +240,23 @@ pub(super) fn run(
     }
     drop(control);
     Ok(state.reason())
+}
+
+/// The run's session, whose service and module replies arrive in `inbox`.
+fn session(
+    memory_bytes: usize,
+    shutdown: &Arc<AtomicBool>,
+    reserve: &Rc<Reserve>,
+    inbox: &super::transport::Inbox,
+) -> Session {
+    Session::new(
+        memory_bytes,
+        shutdown.clone(),
+        reserve.clone(),
+        inbox.alerts.clone(),
+    )
+    .with_services(inbox.clipboard.clone(), inbox.linking.clone())
+    .with_modules(inbox.modules.clone())
 }
 
 /// How far off the next timer must be for a heap request to treat JS as quiescent.

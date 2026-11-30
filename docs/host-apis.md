@@ -263,24 +263,27 @@ consume no rate tokens; admitted failures do. A granted clipboard read consumes 
 token even though the reader remains unavailable. Sequential awaits can still hit
 `rate_limited`; JS timers cannot refill native buckets.
 
-| Code                | Meaning                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------- |
-| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                    |
-| `too_large`         | Text or URL exceeds its byte limit.                                                            |
-| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.          |
-| `busy`              | This service family's outstanding slot is occupied.                                            |
-| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                       |
-| `not_ready`         | The runtime has not acknowledged the protocol.                                                 |
-| `invalid_root`      | There is no sole matching startup window.                                                      |
-| `reentrant`         | Admission was attempted during another decode/admission.                                       |
-| `stopped`           | The runtime session has stopped.                                                               |
-| `window_closed`     | The owning window closed while JS was still active.                                            |
-| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant and screen dimensions. |
-| `permission_denied` | Native policy denies explicit clipboard access.                                                |
-| `submission`        | The bounded native command queue refused submission.                                           |
-| `open_failed`       | The OS refused URL opening.                                                                    |
-| `token_exhausted`   | Native request identities cannot advance safely in this session.                               |
-| `denied`            | Native URL policy forbids the requested open.                                                  |
+| Code                | Meaning                                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                                            |
+| `too_large`         | Text or URL exceeds its byte limit.                                                                                    |
+| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                  |
+| `busy`              | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight. |
+| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                                               |
+| `not_ready`         | The runtime has not acknowledged the protocol.                                                                         |
+| `invalid_root`      | There is no sole matching startup window.                                                                              |
+| `reentrant`         | Admission was attempted during another decode/admission.                                                               |
+| `stopped`           | The runtime session has stopped.                                                                                       |
+| `window_closed`     | The owning window closed while JS was still active.                                                                    |
+| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant and screen dimensions.                         |
+| `permission_denied` | Native policy denies explicit clipboard access.                                                                        |
+| `submission`        | The bounded native command queue refused submission.                                                                   |
+| `open_failed`       | The OS refused URL opening.                                                                                            |
+| `token_exhausted`   | Native request identities cannot advance safely in this session.                                                       |
+| `denied`            | Native URL policy forbids the requested open.                                                                          |
+| `no_module`         | The runner has no native module of that name, or the module no function of that name.                                  |
+| `module_failed`     | The native module returned its own error; `error.reason` is the module's code.                                         |
+| `module_crashed`    | The native module panicked in this call or an earlier one, or lost the call's reply.                                   |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending

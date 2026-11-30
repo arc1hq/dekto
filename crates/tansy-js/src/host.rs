@@ -63,6 +63,13 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             options.startup.roots.clone(),
         )?;
         let services = services(&ctx, state, sink, &options.startup.roots)?;
+        let module = module_function(
+            &ctx,
+            state.clone(),
+            Rc::downgrade(&services.keys),
+            options.modules.clone(),
+        )?;
+        let modules = listed_modules(&ctx, &options.modules)?;
         let output = console_output(&ctx, sink.clone(), state.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
@@ -88,6 +95,8 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "clipboard", services.clipboard)?;
         define_own(&session, "linking", services.linking)?;
         define_own(&session, "applyUpdate", apply_update)?;
+        define_own(&session, "module", module)?;
+        define_own(&session, "modules", modules)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let mut eval = rquickjs::context::EvalOptions::default();
@@ -435,6 +444,40 @@ fn service_function<'js>(
         let keys = keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
         state.service(&ctx, value, clipboard, &roots, sink.as_ref(), &keys)
     })
+}
+
+fn module_function<'js>(
+    ctx: &Ctx<'js>,
+    state: Rc<Session>,
+    keys: std::rc::Weak<crate::session::ServiceKeys>,
+    modules: crate::NativeModules,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| {
+        let keys = keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
+        state.module(&ctx, value, &modules, &keys)
+    })
+}
+
+/// The host interface 5 `modules` list, `[{ name, version, functions }]` in registration
+/// order, as own data; `host.js` freezes it, each entry and each `functions` array.
+fn listed_modules<'js>(
+    ctx: &Ctx<'js>,
+    modules: &crate::NativeModules,
+) -> rquickjs::Result<rquickjs::Array<'js>> {
+    let list = rquickjs::Array::new(ctx.clone())?;
+    // At most `MAX_MODULES` entries, so a u32 index is exact.
+    for (index, module) in (0_u32..).zip(modules.listed()) {
+        let entry = Object::new(ctx.clone())?;
+        define_own(&entry, "name", module.name)?;
+        define_own(&entry, "version", module.version)?;
+        let functions = rquickjs::Array::new(ctx.clone())?;
+        for (position, function) in (0_u32..).zip(module.functions) {
+            define_own(functions.as_object(), position, *function)?;
+        }
+        define_own(&entry, "functions", functions)?;
+        define_own(list.as_object(), index, entry)?;
+    }
+    Ok(list)
 }
 
 struct ServiceFunctions<'js> {

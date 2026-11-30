@@ -21,57 +21,12 @@ const LOGS_UPDATES: &str = r"
     __tansy.listenUpdates(status => console.log('change ' + show(status)));
 ";
 
-/// A spawned runtime and the outputs it sends.
-struct Running {
-    handle: Handle,
-    outputs: Receiver<Output>,
-    /// What the bundle logged before it was ready.
-    evaluated: Vec<String>,
-}
-
 impl Running {
     fn spawn(source: &str, updates: UpdateFeed) -> Self {
-        let (sender, outputs) = mpsc::channel();
-        let handle = spawn(
-            Options {
-                updates,
-                ..options(source)
-            },
-            move |output| {
-                let _ = sender.send(output);
-            },
-        )
-        .unwrap();
-        let mut evaluated = Vec::new();
-        loop {
-            match outputs.recv().unwrap() {
-                Output::Ready => break,
-                Output::Console { text, .. } => evaluated.push(text),
-                _ => {}
-            }
-        }
-        Self {
-            handle,
-            outputs,
-            evaluated,
-        }
-    }
-
-    /// The console lines JS wrote by the time it is quiescent again: a heap answer comes
-    /// only once the runtime has parked with nothing pending.
-    fn settled(&mut self) -> Vec<String> {
-        self.handle.collected_heap().unwrap().recv().unwrap();
-        let mut lines = std::mem::take(&mut self.evaluated);
-        lines.extend(self.outputs.try_iter().filter_map(|output| match output {
-            Output::Console { text, .. } => Some(text),
-            _ => None,
-        }));
-        lines
-    }
-
-    fn stop(self) {
-        self.handle.shutdown();
-        self.handle.join().unwrap();
+        Self::start(Options {
+            updates,
+            ..options(source)
+        })
     }
 }
 

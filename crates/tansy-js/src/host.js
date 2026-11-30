@@ -120,6 +120,12 @@
     return freeze(status);
   };
   let updates = freezeUpdates(initialUpdates);
+  const modules = session.modules;
+  for (let index = 0; index < modules.length; index++) {
+    freeze(modules[index].functions);
+    freeze(modules[index]);
+  }
+  freeze(modules);
   const host = {};
   for (const [key, value] of Object.entries({
     startup,
@@ -142,6 +148,8 @@
       updatesHandler = listener;
     },
     applyUpdate: session.applyUpdate,
+    modules,
+    module: session.module,
     listen(handlers) {
       const event = handlers.event,
         fatal = handlers.fatal;

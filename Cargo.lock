@@ -5384,6 +5384,7 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "tansy-core",
+ "tansy-module",
  "thiserror 2.0.21",
 ]
 

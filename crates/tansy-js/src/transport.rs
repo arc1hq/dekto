@@ -31,6 +31,8 @@ pub(super) struct Inbox {
     pub(super) linking: Arc<LinkSlot>,
     pub(super) environment: EnvironmentSlot,
     pub(super) updates: crate::UpdateFeed,
+    /// Native module replies, which any thread completes.
+    pub(super) modules: Arc<crate::module::Lane>,
 }
 
 /// Independent of `EventLog`: ordered presses must never seal environment samples.
@@ -407,6 +409,7 @@ impl Inbox {
             linking: Arc::default(),
             environment: EnvironmentSlot::default(),
             updates,
+            modules: Arc::default(),
         }
     }
 
@@ -419,6 +422,7 @@ impl Inbox {
             linking: Arc::default(),
             environment: EnvironmentSlot::default(),
             updates: crate::UpdateFeed::default(),
+            modules: Arc::default(),
         }
     }
 
@@ -473,6 +477,7 @@ impl Inbox {
             || self.alerts.ready()?
             || self.clipboard.ready()?
             || self.linking.ready()?
+            || self.modules.ready()
         {
             return Ok(false);
         }
@@ -706,6 +711,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.alerts.connect(&sender)?;
     inbox.clipboard.connect(&sender)?;
     inbox.linking.connect(&sender)?;
+    inbox.modules.connect(&sender);
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

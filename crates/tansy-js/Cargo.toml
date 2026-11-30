@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 rquickjs = { workspace = true, features = ["array-buffer"] }
 tansy-core = { path = "../tansy-core" }
+tansy-module = { path = "../tansy-module" }
 thiserror.workspace = true
 [dev-dependencies]
 tansy-core = { path = "../tansy-core", features = ["serde"] }

@@ -1,4 +1,4 @@
-# Tansy host interface version 4
+# Tansy host interface version 5
 
 This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
 runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
@@ -131,8 +131,8 @@ operate while the sheet is up. Slot release precedes Promise settlement so react
 can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
-Native turns rotate through Alert, Clipboard, Linking, environment, update status and
-ordinary events,
+Native turns rotate through Alert, Clipboard, Linking, environment, update status, native
+module replies and ordinary events,
 skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
@@ -256,6 +256,100 @@ it must not wait, and the runner's only starts a thread and moves the update sto
 (at most once per process; a second request returns `false`). The feed's lock is not held
 while it is asked. What the runner then does is in
 [ota.md](ota.md#applying-the-pending-package-now).
+
+### Native modules (host interface 5)
+
+Host interface 5 is host interface 4 plus two immutable members:
+
+```ts
+modules: readonly { name: string; version: number; functions: readonly string[] }[];
+module(request: { module: string; function: string; arguments: NativeValue[] }): Promise<NativeValue>;
+```
+
+`NativeValue` is `null | boolean | number | string | Uint8Array | NativeValue[] |
+{ [key: string]: NativeValue }`. The members call Rust modules compiled into the runner;
+`startup` and the wire are unchanged.
+
+**Registry.** `Options::modules` is a `tansy_js::NativeModules`: empty by default, or built
+by `NativeModules::new` from the runner's modules (anything implementing
+`tansy_module::Module`) and the `ModuleHost` their calls go to. `new` runs
+`tansy_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a name
+that breaks the name rule, a module or function listed twice) is the embedder's typed
+`RegistryError` before any session exists. `modules` lists them in registration order as
+frozen own data: the array, each entry and each `functions` array are frozen. With the
+default registry it is an empty frozen array and every call is `no_module`.
+
+**Admission.** `module` checks, in this order and before it reads any field of the
+request: acknowledged (`not_ready`), not inside a decode (`reentrant`), not stopped
+(`stopped`), fewer than `MAX_PENDING_CALLS` (256) calls in flight (`busy`), and a token
+left (`token_exhausted`); the same code as the other services makes the first four checks.
+A call is in flight from admission until JS takes its reply. Then the request must be
+an object, not a proxy, whose own keys, symbols and non-enumerable keys included, are
+exactly `module`, `function` and `arguments` (`invalid_argument`). `module` and `function`
+must be strings; a pair the registry lacks is `no_module`, found on the JS thread before
+`arguments` is read and without submitting anything. A name is converted only when its
+UTF-16 length is within `MAX_NAME_BYTES`.
+
+**Arguments.** `arguments` must be an array whose prototype is `Array.prototype`, not a
+proxy. It decodes under `tansy_module::Budget::call()`, every cap checked before
+anything is allocated, into `tansy_module::Arguments`:
+
+- `null`, booleans, finite numbers (`-0` kept) and strings pass as they are. A string is
+  refused `too_large` when its UTF-16 length is over what the call's byte budget has left,
+  before it is converted (each code unit needs at least one UTF-8 byte), so the copy is at
+  most three bytes per unit of the budget; its exact UTF-8 length is then charged. Lone
+  surrogates are `invalid_argument`.
+- A `Uint8Array` gives the bytes of its view and an `ArrayBuffer` all its bytes, charged
+  by length before they are copied; every other typed array, `DataView` and a detached
+  buffer are `invalid_argument`.
+- An array whose prototype is `Array.prototype` gives its elements `0..length`; other own
+  properties are not read. A plain object (prototype `Object.prototype` or `null`) gives
+  its members in own-key order; a symbol or non-enumerable own key is `invalid_argument`.
+  A key over `MAX_KEY_BYTES` is `too_large`.
+- `undefined`, anywhere (so an array hole too), and every other value (functions,
+  symbols, BigInts, class instances, `Date`, `Map`, boxed primitives, subclassed arrays)
+  are `invalid_argument`. Proxies are refused before any trap can run, at any depth.
+- Elements and members are read with `[[Get]]`, as batches read theirs, so a getter runs,
+  once, while the call is decoding: calling `module` from it is `reentrant`, and a getter
+  that throws makes the call `invalid_argument` and leaves the session running.
+- Caps are `too_large`: more than `MAX_VALUE_DEPTH` (32) nested arrays and objects (a
+  scalar is depth 0 and the argument list is no level), more than `MAX_VALUE_ENTRIES`
+  (65,536) arguments, elements and members together, or more than `MAX_CALL_BYTES`
+  (1 MiB) of string, byte and key bytes. A cycle is refused by the depth cap.
+
+A decode failure restores admission; memory exhaustion and interrupts keep the fatal
+heap policy.
+
+**Submission.** The Promise resolvers are stored on the JS thread under the call's token,
+which never wraps, and the owned `tansy_js::ModuleCall` (registered module and function
+names, the `Arguments`, and a `ModuleReply`) goes to `ModuleHost::submit`. It is called on
+the JS thread and must not wait. A host that cannot take the call returns
+`Err(Busy(call))` with the call it was given: JS throws `busy` and that call's reply is
+never delivered. Module calls do not go through the output sink and are not ordered with
+commits or other host requests.
+
+**Replies.** A `ModuleReply` is completed once, from any thread, without waiting for JS:
+`complete(Ok(value))` resolves, `complete(Err(module_error))` rejects `module_failed`, and
+`crashed()` rejects `module_crashed`; dropping a reply uncompleted is `module_crashed`
+too, so a lost endpoint never leaves JS waiting. `complete` checks a value against
+`Budget::result()` on the completing thread; one over a cap (`MAX_RESULT_BYTES`, 16 MiB,
+or depth or entries) rejects `too_large`. Completions wait in the session's own queue, at
+most one per call in flight, independently of the event log, and wake JS. Each native
+turn that picks module replies settles one, oldest completion first; the source comes
+after the update status and before ordinary events in the rotation. The slot is released
+before the Promise settles, so a reaction can call again. A result becomes own data
+properties (`define_own`), so no inherited setter runs and a `__proto__` key stays an own
+key; numbers keep `-0`; bytes become a `Uint8Array` copied onto the engine heap. If the
+heap cannot hold a result, the session stops with `OutOfMemory` as for any exhaustion.
+A fatal, a shutdown or the end of the runtime closes the queue: replies completed later,
+or not yet taken, are dropped.
+
+**Errors** carry own enumerable `message` and `code`, built like every service's
+(including the rquickjs `message` setter caveat): `no_module`, `module_failed` (with an own
+enumerable `reason`, the module's own error code, and the module's message, which
+`ModuleError` cuts to `MAX_ERROR_MESSAGE_BYTES` on a character boundary),
+`module_crashed`, and the shared `invalid_argument`, `too_large`, `busy`, `not_ready`,
+`reentrant`, `stopped` and `token_exhausted`.
 
 ## Heap exhaustion
 
@@ -482,8 +576,8 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
   next task starts.
 - Node events retain EventLog ordering. Service replies, environment snapshots and update
   statuses have no ordering fence with node input or commits and may overtake queued events.
-- Native turns rotate among ready service replies, environment, update status and node
-  events, delivering at most one before draining microtasks. Timers and immediates retain
+- Native turns rotate among ready service replies, environment, update status, native
+  module replies and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

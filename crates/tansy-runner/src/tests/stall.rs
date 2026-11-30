@@ -145,6 +145,7 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
             },
             limits: tansy_js::Limits::default(),
             updates: tansy_js::UpdateFeed::default(),
+            modules: tansy_js::NativeModules::default(),
         },
         native.handle(),
         output,

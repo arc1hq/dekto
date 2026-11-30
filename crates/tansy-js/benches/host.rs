@@ -31,6 +31,7 @@ fn options(source: String) -> Options {
         },
         limits: Limits::default(),
         updates: tansy_js::UpdateFeed::default(),
+        modules: tansy_js::NativeModules::default(),
     }
 }
 fn median(mut samples: Vec<f64>) -> f64 {

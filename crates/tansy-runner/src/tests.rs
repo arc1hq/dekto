@@ -64,6 +64,7 @@ fn options(source: &str) -> tansy_js::Options {
         },
         limits: tansy_js::Limits::default(),
         updates: tansy_js::UpdateFeed::default(),
+        modules: tansy_js::NativeModules::default(),
     }
 }
 

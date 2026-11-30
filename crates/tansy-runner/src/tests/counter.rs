@@ -40,6 +40,7 @@ fn production_and_development_counter() -> Result {
                 },
                 limits: tansy_js::Limits::default(),
                 updates: tansy_js::UpdateFeed::default(),
+                modules: tansy_js::NativeModules::default(),
             },
             renderer.handle(),
             output,
