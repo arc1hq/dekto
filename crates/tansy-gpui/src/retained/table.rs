@@ -418,7 +418,7 @@ impl Renderer {
             {
                 continue;
             }
-            if pane.pane_concealed() {
+            if pane.natively_concealed() {
                 columns.boxes.push(ColumnBox {
                     left: end,
                     width: 0.0,

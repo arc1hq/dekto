@@ -1,12 +1,12 @@
 {
   "fileSize": {
-    "crates/tansy-core/src/protocol.rs": 2344,
+    "crates/tansy-core/src/protocol.rs": 2022,
     "crates/tansy-gpui/src/application.rs": 2007,
     "crates/tansy-gpui/src/retained/input.rs": 2949,
     "crates/tansy-gpui/src/retained/list.rs": 6001,
     "crates/tansy-gpui/src/retained/list_anchor/tests.rs": 2728,
     "crates/tansy-gpui/src/retained/list_logical.rs": 2418,
-    "crates/tansy-gpui/src/retained/mod.rs": 2123,
+    "crates/tansy-gpui/src/retained/mod.rs": 2112,
     "crates/tansy-gpui/src/retained/paint.rs": 3144,
     "crates/tansy-gpui/src/tests/accessibility.rs": 2176,
     "crates/tansy-gpui/src/tests/date_keys.rs": 2199,

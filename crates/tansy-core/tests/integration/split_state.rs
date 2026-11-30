@@ -239,32 +239,32 @@ fn destroy_drops_declared_and_default_states_and_retires_split_channel() {
 #[test]
 fn concealment_requires_current_split_parent_and_follows_moves() {
     let mut tree = tree();
-    assert!(tree.get(id(65537)).unwrap().pane_concealed());
-    assert!(!tree.get(id(65538)).unwrap().pane_concealed());
+    assert!(tree.get(id(65537)).unwrap().natively_concealed());
+    assert!(!tree.get(id(65538)).unwrap().natively_concealed());
     apply(
         &mut tree,
         json!([{"op":"remove","parent":65536,"child":65537}]),
     )
     .unwrap();
-    assert!(!tree.get(id(65537)).unwrap().pane_concealed());
+    assert!(!tree.get(id(65537)).unwrap().natively_concealed());
     apply(
         &mut tree,
         json!([{"op":"append","parent":65538,"child":65537}]),
     )
     .unwrap();
-    assert!(!tree.get(id(65537)).unwrap().pane_concealed());
+    assert!(!tree.get(id(65537)).unwrap().natively_concealed());
     apply(
         &mut tree,
         json!([{"op":"patch","id":65538,"props":{"split":{"set":{}}}}]),
     )
     .unwrap();
-    assert!(tree.get(id(65537)).unwrap().pane_concealed());
+    assert!(tree.get(id(65537)).unwrap().natively_concealed());
     apply(
         &mut tree,
         json!([{"op":"patch","id":65538,"props":{"split":"reset"}}]),
     )
     .unwrap();
-    assert!(!tree.get(id(65537)).unwrap().pane_concealed());
+    assert!(!tree.get(id(65537)).unwrap().natively_concealed());
     assert_eq!(tree.pane_state(id(65537)), Some(&state(Some(200.0), true)));
 }
 

@@ -88,7 +88,7 @@ pub(super) fn valid_anchor(
         if !layer_valid(node.id())
             || node.id() == popover
             || props(node).is_some_and(|props| {
-                props.hidden || super::layer_closed(props) || node.pane_concealed()
+                props.hidden || super::layer_closed(props) || node.natively_concealed()
             })
         {
             return false;

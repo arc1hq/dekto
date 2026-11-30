@@ -99,10 +99,12 @@ impl<'a> NodeRef<'a> {
         &self.node.kind
     }
 
-    /// Whether native collapse conceals this node under its current split parent.
-    /// A detached pane or a pane under an ordinary parent remains visible.
+    /// Whether native state, with no commit, conceals this node. Today that is only a
+    /// pane that native collapse conceals under its current split parent; a detached
+    /// pane or a pane under an ordinary parent remains visible. Every visibility walk
+    /// asks this one rule, so a later kind of native concealment extends it here.
     #[must_use]
-    pub fn pane_concealed(self) -> bool {
+    pub fn natively_concealed(self) -> bool {
         self.node
             .parent
             .is_some_and(|parent| is_split(&self.tree.node(parent).kind))

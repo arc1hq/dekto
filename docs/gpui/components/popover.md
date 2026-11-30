@@ -35,7 +35,7 @@ it is:
 - hidden, or inside a hidden subtree;
 - inside a closed modal or a closed sheet (`layer_closed`), at once at apply, even while
   the modal's exit fade still paints;
-- inside a collapsed split pane (`NodeRef::pane_concealed`);
+- inside a collapsed split pane (`NodeRef::natively_concealed`);
 - inside the same or a later popover layer, or inside an earlier popover that is itself
   invalid (`Renderer::anchor_layer_valid`).
 

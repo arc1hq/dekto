@@ -23,6 +23,7 @@ mod animation;
 mod autoscroll;
 mod chevron;
 mod combobox;
+mod concealment;
 mod context_menu;
 pub(crate) mod date_field;
 mod drag;
@@ -86,6 +87,7 @@ pub(crate) use {
 };
 
 use crate::overlay::{self, Activity};
+use concealment::{concealed, layer_closed};
 use gpui::{Bounds, Pixels, Point, Window};
 use interaction::Interaction;
 use layout::{LayoutTree, TextLeaf};
@@ -2107,17 +2109,4 @@ fn scroll_axes(props: &Props) -> Scroll {
             tansy_core::ListAxis::Vertical => Scroll::Vertical,
             tansy_core::ListAxis::Horizontal => Scroll::Horizontal,
         })
-}
-
-fn layer_closed(props: &Props) -> bool {
-    match props.layer.as_deref() {
-        Some(tansy_core::Layer::Modal(modal)) => !modal.open,
-        Some(tansy_core::Layer::Sheet(sheet)) => !sheet.open,
-        _ => false,
-    }
-}
-
-/// Visibility shared by layout and native traversal; collapse is inert outside a split.
-fn concealed(node: NodeRef<'_>) -> bool {
-    props(node).is_some_and(|props| props.hidden || layer_closed(props)) || node.pane_concealed()
 }

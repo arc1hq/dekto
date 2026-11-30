@@ -535,7 +535,7 @@ pub(super) fn dividers(
 
 /// Whether `node` is a pane that is collapsed rather than hidden or an overlay.
 fn collapsed_pane(renderer: &Renderer, node: NodeRef<'_>) -> bool {
-    node.pane_concealed()
+    node.natively_concealed()
         && !props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
         && !absolute(renderer, node)
 }
@@ -1422,7 +1422,7 @@ impl Renderer {
         }) else {
             return false;
         };
-        let in_flow = |id: NodeId| !live(tree, id).pane_concealed();
+        let in_flow = |id: NodeId| !live(tree, id).natively_concealed();
         if !painted
             || !self.drag_valid(tree, split, trade.leading, trade.trailing)
             || !in_flow(trade.leading)

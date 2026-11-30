@@ -1686,7 +1686,7 @@ fn is_group(node: NodeRef<'_>) -> bool {
             && !props.hidden
             && !super::layer_closed(props)
             && !passive(props)
-            && !node.pane_concealed()
+            && !node.natively_concealed()
     })
 }
 
@@ -1700,7 +1700,7 @@ fn sibling(node: NodeRef<'_>, forward: bool) -> Option<NodeRef<'_>> {
 
 fn descends(node: NodeRef<'_>, root: NodeRef<'_>, walk: Walk) -> bool {
     !props(node).is_some_and(|props| {
-        props.hidden || super::layer_closed(props) || passive(props) || node.pane_concealed()
+        props.hidden || super::layer_closed(props) || passive(props) || node.natively_concealed()
     }) && (walk == Walk::Nodes || node.id() == root.id() || !is_group(node))
 }
 
@@ -1756,7 +1756,7 @@ pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
                 && !props.hidden
                 && !super::layer_closed(props)
                 && !passive(props)
-                && !node.pane_concealed()
+                && !node.natively_concealed()
         })
 }
 

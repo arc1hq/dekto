@@ -748,7 +748,7 @@ impl Renderer {
         let mut cursor = tree.get(id);
         while let Some(node) = cursor {
             if props(node).is_some_and(|props| {
-                props.hidden || super::layer_closed(props) || node.pane_concealed()
+                props.hidden || super::layer_closed(props) || node.natively_concealed()
             }) {
                 return false;
             }
