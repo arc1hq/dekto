@@ -6,7 +6,7 @@ use tansy_core::{Patch, PropsPatch, TransitionDuration, TransitionEasing};
 
 #[::core::prelude::v1::test]
 fn style_defaults_and_families() -> TestResult {
-    let style = legacy::layout(&Style::default());
+    let style = legacy::layout(&Style::default(), true);
     assert_eq!(style.flex_direction, Some(FlexDirection::Column));
     assert_eq!(style.align_items, Some(AlignItems::Stretch));
     assert_eq!(style.flex_shrink, Some(1.0));
@@ -15,6 +15,8 @@ fn style_defaults_and_families() -> TestResult {
         direction: Some(tansy_core::Direction::Row),
         justify: Some(tansy_core::Justify::SpaceEvenly),
         align: Some(tansy_core::Align::End),
+        flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        align_self: Some(tansy_core::AlignSelf::Center),
         gap: Some(number),
         padding: Some([number; 4].into()),
         margin: Some([tansy_core::Finite::new(-2.0)?; 4].into()),
@@ -45,8 +47,11 @@ fn style_defaults_and_families() -> TestResult {
         position: None,
         inset: None,
     };
-    let mapped = legacy::layout(&input);
+    let mapped = legacy::layout(&input, true);
     assert_eq!(mapped.flex_direction, Some(FlexDirection::Row));
+    assert_eq!(mapped.flex_wrap, Some(gpui::FlexWrap::Wrap));
+    assert_eq!(mapped.align_content, Some(gpui::AlignContent::FlexStart));
+    assert_eq!(mapped.align_self, Some(AlignItems::Center));
     assert_eq!(mapped.justify_content, Some(JustifyContent::SpaceEvenly));
     assert_eq!(mapped.align_items, Some(AlignItems::FlexEnd));
     assert_eq!(mapped.gap.width, Some(px(12.0).into()));
@@ -133,7 +138,7 @@ fn ordinary_large_geometry_and_percentages_are_preserved() -> TestResult {
     let (bounded, growth) = style::bounded_percentages(&input, 1.0);
     assert_eq!(bounded, input);
     assert_eq!(growth.to_bits(), 3.0_f64.to_bits());
-    let layout = legacy::layout(&bounded);
+    let layout = legacy::layout(&bounded, true);
     assert_eq!(layout.size.width, Some(gpui::relative(3.0).into()));
     assert_eq!(layout.size.height, Some(px(20_000.0).into()));
     Ok(())

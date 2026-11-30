@@ -421,7 +421,7 @@ test("placement keys size the frame, every other key styles the bezel, hidden hi
   runtime.page({
     hidden: true,
     style: [
-      { flexGrow: 1, marginTop: 8, maxWidth: 300 },
+      { flexGrow: 1, marginTop: 8, maxWidth: 300, alignSelf: "center" },
       { height: 30, backgroundColor: "#ff0000" },
     ],
   });
@@ -440,6 +440,7 @@ test("placement keys size the frame, every other key styles the bezel, hidden hi
     grow: 1,
     margin: [8, 0, 0, 0],
     max_width: { points: 300 },
+    align_self: "center",
   });
   // A height is the drawn bezel's, so the frame is 2 pt shorter, as ComboBox's.
   expect(viewStyle(bezel)).toMatchObject({

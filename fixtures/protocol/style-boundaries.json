@@ -13,6 +13,8 @@
                   "direction": "row",
                   "justify": "space_evenly",
                   "align": "stretch",
+                  "flex_wrap": "wrap",
+                  "align_self": "end",
                   "gap": 0.0,
                   "padding": [0.0, 1.0, 2.0, 3.0],
                   "margin": [-1.0, 0.0, 1.0, 2.0],
@@ -64,6 +66,8 @@
                 "direction": "row",
                 "justify": "space_evenly",
                 "align": "stretch",
+                "flex_wrap": "wrap",
+                "align_self": "end",
                 "gap": 0.0,
                 "padding": [0.0, 1.0, 2.0, 3.0],
                 "margin": [-1.0, 0.0, 1.0, 2.0],
@@ -253,6 +257,184 @@
     },
     {
       "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "flex_wrap": "no_wrap"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "flex_wrap": "no_wrap"
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "flex_wrap": "nowrap"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "flex_wrap": "wrap_reverse"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "flex_wrap": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "align_self": "auto"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "align_self": "auto"
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "align_self": "baseline"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "align_self": "flex_start"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "align_self": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
         "version": 39,
         "ops": []
       },
@@ -261,7 +443,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 54
+          "expected": 55
         }
       }
     }

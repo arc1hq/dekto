@@ -20,9 +20,9 @@ focus or blur ref API.
 ## Frame and bezel
 
 `style` is split the way [ComboBox](combobox.md#geometry) splits it: the placement keys
-(`width`, `minWidth`, `maxWidth`, `flex*`, margins, `position` and offsets) and `hidden`
-go on an outer box, the layout frame, and every other key styles the rounded bezel
-inside it. The bezel has −1 margins on all sides, so it draws 1 pt outside the frame.
+(`width`, `minWidth`, `maxWidth`, `flex*`, `alignSelf`, margins, `position` and
+offsets) and `hidden` go on an outer box, the layout frame, and every other key styles
+the rounded bezel inside it. The bezel has −1 margins on all sides, so it draws 1 pt outside the frame.
 Its default `height` is 26, so the frame is 24; a `style.height` is the drawn bezel's.
 The bezel stays the TextInput's parent, so the native text-field ring surrounds it.
 

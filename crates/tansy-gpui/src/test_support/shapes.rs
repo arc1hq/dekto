@@ -553,6 +553,141 @@ pub fn hover_list(
     })
 }
 
+/// How a `wrap_grid` places its tiles. Both put every tile in the same place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridLayout {
+    /// One content row that wraps its tiles onto lines (`flex_wrap: wrap`).
+    Wrap,
+    /// A column of single-line rows of `GRID_COLUMNS` tiles each: the grid an app built
+    /// before wrapping existed.
+    Rows,
+}
+
+impl GridLayout {
+    /// Stable lowercase name for reports.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wrap => "wrap",
+            Self::Rows => "rows",
+        }
+    }
+}
+
+/// Tiles per line of a `wrap_grid` in a 640pt window: ten 60pt tiles and nine 4pt gaps
+/// take 636pt, and an eleventh would need 700pt.
+pub const GRID_COLUMNS: usize = 10;
+
+/// Builds a window-filling vertical scroll container whose content holds `tiles` 60 by
+/// 40pt tiles, 4pt apart on both axes, laid out by `layout`. Tile `i` sits at
+/// `(64 * (i % GRID_COLUMNS), 44 * (i / GRID_COLUMNS))` in the content either way.
+/// `ScrollList::rows` holds the tiles in order. Identities start at `node(0)` and
+/// increase in creation order.
+///
+/// # Errors
+/// Returns an identity error when the identities leave the JS identity range.
+pub fn wrap_grid(tiles: usize, root: NodeId, layout: GridLayout) -> Result<ScrollList, ValueError> {
+    let mut created = 0;
+    let mut fresh = || {
+        created += 1;
+        node(created - 1)
+    };
+    let (viewport, content) = (fresh()?, fresh()?);
+    let gap = Some(NonNegative::new(4.0)?);
+    let line = |wrap| Style {
+        direction: Some(tansy_core::Direction::Row),
+        flex_wrap: wrap,
+        gap,
+        ..Style::default()
+    };
+    let content_style = Style {
+        shrink: Some(NonNegative::new(0.0)?),
+        ..match layout {
+            GridLayout::Wrap => line(Some(tansy_core::FlexWrap::Wrap)),
+            GridLayout::Rows => Style {
+                gap,
+                ..Style::default()
+            },
+        }
+    };
+    let viewport_style = Style {
+        grow: Some(NonNegative::new(1.0)?),
+        ..Style::default()
+    };
+    let mut ops = vec![
+        Op::Create {
+            id: viewport,
+            kind: Kind::View(Props {
+                style: viewport_style.into(),
+                scroll: Scroll::Vertical,
+                ..Props::default()
+            }),
+        },
+        Op::Create {
+            id: content,
+            kind: Kind::View(Props {
+                style: content_style.into(),
+                ..Props::default()
+            }),
+        },
+    ];
+    let mut tile_ids = Vec::with_capacity(tiles);
+    let mut parent = content;
+    for tile in 0..tiles {
+        if layout == GridLayout::Rows && tile % GRID_COLUMNS == 0 {
+            parent = fresh()?;
+            ops.extend(view_in(parent, line(None), content));
+        }
+        let id = fresh()?;
+        tile_ids.push(id);
+        let shade = u8::try_from(tile % 8).unwrap_or(0) * 24;
+        let tile_style = Style {
+            width: Some(tansy_core::Length::Points(NonNegative::new(60.0)?)),
+            height: Some(tansy_core::Length::Points(NonNegative::new(40.0)?)),
+            background: Some(Color::from([shade, 120, 200, 255])),
+            ..Style::default()
+        };
+        ops.extend(view_in(id, tile_style, parent));
+    }
+    ops.extend([
+        Op::Append {
+            parent: viewport,
+            child: content,
+        },
+        Op::Append {
+            parent: root,
+            child: viewport,
+        },
+    ]);
+    let batches = ops
+        .chunks(tansy_core::MAX_OPS)
+        .map(|chunk| Batch {
+            version: PROTOCOL_VERSION,
+            ops: chunk.to_vec(),
+        })
+        .collect();
+    Ok(ScrollList {
+        batches,
+        viewport,
+        content,
+        rows: tile_ids,
+    })
+}
+
+/// Creates View `id` styled `style` and appends it to `parent`.
+fn view_in(id: NodeId, style: Style, parent: NodeId) -> [Op; 2] {
+    [
+        Op::Create {
+            id,
+            kind: Kind::View(Props {
+                style: style.into(),
+                ..Props::default()
+            }),
+        },
+        Op::Append { parent, child: id },
+    ]
+}
+
 /// Fixed-extent native list with the scroll benchmark's row contents.
 ///
 /// # Errors

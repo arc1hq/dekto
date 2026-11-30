@@ -2,7 +2,8 @@
 use super::{oracle::Oracle, *};
 use proptest::prelude::*;
 use tansy_core::{
-    Align, Direction, Edges, Finite, FontWeight, Justify, Opacity, Patch, PropsPatch, TextAlign,
+    Align, AlignSelf, Direction, Edges, Finite, FlexWrap, FontWeight, Justify, Opacity, Patch,
+    PropsPatch, TextAlign,
 };
 
 fn run_fixture(name: &str, fixture: &[Vec<Op>]) {
@@ -140,6 +141,19 @@ fn font_weight() -> impl Strategy<Value = FontWeight> {
     ]
 }
 
+fn flex() -> impl Strategy<Value = (Option<FlexWrap>, Option<AlignSelf>)> {
+    (
+        maybe(prop_oneof![Just(FlexWrap::NoWrap), Just(FlexWrap::Wrap)]),
+        maybe(prop_oneof![
+            Just(AlignSelf::Auto),
+            Just(AlignSelf::Start),
+            Just(AlignSelf::Center),
+            Just(AlignSelf::End),
+            Just(AlignSelf::Stretch),
+        ]),
+    )
+}
+
 fn style() -> impl Strategy<Value = Style> {
     let layout = (
         maybe(prop_oneof![Just(Direction::Row), Just(Direction::Column)]),
@@ -197,9 +211,10 @@ fn style() -> impl Strategy<Value = Style> {
             Just(TextAlign::End),
         ]),
     );
-    (layout, sizes, paint, text).prop_map(
+    (layout, flex(), sizes, paint, text).prop_map(
         |(
             (direction, justify, align, gap, padding, margin),
+            (flex_wrap, align_self),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
@@ -207,6 +222,8 @@ fn style() -> impl Strategy<Value = Style> {
             direction,
             justify,
             align,
+            flex_wrap,
+            align_self,
             gap,
             padding,
             margin,
@@ -236,7 +253,8 @@ fn style() -> impl Strategy<Value = Style> {
             cursor: None,
             transition_duration: None,
             transition_easing: None,
-            // No renderer maps position or inset until stage P1b.
+            // The element renderer predates position and inset, so it is no oracle for
+            // them; the retained renderer maps both (`retained::layout::container_style`).
             position: None,
             inset: None,
         },

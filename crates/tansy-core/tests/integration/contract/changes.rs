@@ -940,6 +940,14 @@ fn layout_styles() -> Vec<Style> {
             justify: Some(Justify::Center),
             ..Style::default()
         },
+        Style {
+            flex_wrap: Some(FlexWrap::Wrap),
+            ..Style::default()
+        },
+        Style {
+            align_self: Some(AlignSelf::Center),
+            ..Style::default()
+        },
     ]
 }
 

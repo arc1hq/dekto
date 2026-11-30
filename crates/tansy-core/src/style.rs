@@ -64,6 +64,34 @@ pub enum Align {
     Stretch,
 }
 
+/// Whether a container lays its children on one line or breaks them onto more.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FlexWrap {
+    /// Every child on one line, which may overflow the container.
+    NoWrap,
+    /// A child that would overflow the main axis starts a new line after the last one.
+    Wrap,
+}
+
+/// One flex item's cross-axis alignment, overriding its parent's `align`.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum AlignSelf {
+    /// The parent's `align`, as if the field were unset.
+    Auto,
+    /// Align to the leading edge of the cross axis.
+    Start,
+    /// Center on the cross axis.
+    Center,
+    /// Align to the trailing edge of the cross axis.
+    End,
+    /// Stretch across the line when the item's cross size is auto.
+    Stretch,
+}
+
 /// Paragraph inline text alignment.
 #[derive(Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -295,6 +323,10 @@ style! {
     pub justify: Option<Justify> => decode_style_justify => "decode_style_justify",
     /// Cross-axis alignment; defaults to stretch.
     pub align: Option<Align> => decode_style_align => "decode_style_align",
+    /// Whether children wrap onto more lines; defaults to one line.
+    pub flex_wrap: Option<FlexWrap> => decode_style_flex_wrap => "decode_style_flex_wrap",
+    /// This item's cross-axis alignment; defaults to auto, the parent's `align`.
+    pub align_self: Option<AlignSelf> => decode_style_align_self => "decode_style_align_self",
     /// Nonnegative logical-point spacing between children; defaults to zero.
     pub gap: Option<NonNegative> => decode_style_gap => "decode_style_gap",
     /// Clockwise nonnegative logical-point insets; defaults to zero.
@@ -371,6 +403,10 @@ impl Style {
             justify,
             // Cross-axis alignment; `stretch` sizes children.
             align,
+            // Breaks children onto lines: moves and sizes them.
+            flex_wrap,
+            // This item's cross-axis alignment; `stretch` sizes it.
+            align_self,
             // Space between children.
             gap,
             // Insets the content box.
@@ -419,6 +455,8 @@ impl Style {
         *direction == other.direction
             && *justify == other.justify
             && *align == other.align
+            && *flex_wrap == other.flex_wrap
+            && *align_self == other.align_self
             && *gap == other.gap
             && *padding == other.padding
             && *margin == other.margin

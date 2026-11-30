@@ -7,6 +7,7 @@ use crate::bench::Result;
 use crate::{
     a11y, drag, existing, focus_groups, list_measured, list_scroll, list_windowed, menus_pickers,
     placement, selection, steppers_dates, sticky, sticky_focus, tables, text_input, window,
+    wrap_grid,
 };
 
 /// The default run: existing shapes, scroll, hover, the lists and focus siblings.
@@ -156,4 +157,9 @@ fn drag_only() -> Result<()> {
 #[test]
 fn table_only() -> Result<()> {
     tables::report_tables()
+}
+
+#[test]
+fn wrap_grid_only() -> Result<()> {
+    wrap_grid::report_wrap_grid()
 }

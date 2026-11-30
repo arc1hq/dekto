@@ -274,6 +274,7 @@ mod decode_paths;
 mod delivery;
 mod encode_own;
 mod environment;
+mod flex_wrap;
 mod font_family;
 mod host;
 mod list;

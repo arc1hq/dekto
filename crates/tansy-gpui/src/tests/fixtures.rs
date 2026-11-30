@@ -392,6 +392,57 @@ pub(super) fn growth_changes() -> Vec<Vec<Op>> {
     fixture
 }
 
+/// A 200 by 150 wrapping row, 8pt apart, of five 60pt children, some with their own
+/// cross alignment and one a paragraph. Then the row stops wrapping, then wraps again
+/// with its items centred.
+pub(super) fn wrapping_row() -> Vec<Vec<Op>> {
+    let restyle = |style: Style| Op::Patch {
+        id: id(65536),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(style.into()),
+            ..Default::default()
+        },
+    };
+    let row = |wrap, align| Style {
+        direction: Some(tansy_core::Direction::Row),
+        flex_wrap: Some(wrap),
+        align,
+        gap: Some(number(8.0)),
+        ..sized(200.0, 150.0)
+    };
+    let item = |align_self, height: Option<f64>| {
+        styled(Style {
+            align_self,
+            width: Some(points(60.0)),
+            height: height.map(points),
+            ..Default::default()
+        })
+    };
+    vec![
+        vec![
+            view(65536, styled(row(tansy_core::FlexWrap::Wrap, None))),
+            view(65537, item(None, Some(20.0))),
+            view(65538, item(Some(tansy_core::AlignSelf::End), Some(10.0))),
+            view(65539, item(Some(tansy_core::AlignSelf::Stretch), None)),
+            view(65540, item(Some(tansy_core::AlignSelf::Center), Some(30.0))),
+            text(65541, item(Some(tansy_core::AlignSelf::Start), None)),
+            raw(65542, "Wrapped"),
+            append(65541, 65542),
+            append(65536, 65537),
+            append(65536, 65538),
+            append(65536, 65539),
+            append(65536, 65540),
+            append(65536, 65541),
+            append(0, 65536),
+        ],
+        vec![restyle(row(tansy_core::FlexWrap::NoWrap, None))],
+        vec![restyle(row(
+            tansy_core::FlexWrap::Wrap,
+            Some(tansy_core::Align::Center),
+        ))],
+    ]
+}
+
 /// Every fixture above with a name for failure messages.
 pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
     vec![
@@ -415,6 +466,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("percent_chain", percent_chain()),
         ("growth_changes", growth_changes()),
         ("move_from_destroyed", move_from_destroyed()),
+        ("wrapping_row", wrapping_row()),
         ("view chain", chain(tansy_core::MAX_DEPTH as u64, false)),
         ("text chain", chain(tansy_core::MAX_DEPTH as u64, true)),
     ]

@@ -85,9 +85,9 @@ export interface ComboBoxProps<Item>
   hidden?: boolean;
   /**
    * The ComboBox's box. The keys that place it among its siblings (`width`,
-   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins,
-   * `position` and offsets) size an outer box, the layout frame; every other key
-   * styles the field, whose bezel draws 1 pt outside the frame on every side, as
+   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`,
+   * `alignSelf`, margins, `position` and offsets) size an outer box, the layout
+   * frame; every other key styles the field, whose bezel draws 1 pt outside the frame on every side, as
    * NSComboBox's does, so its `height` (26 by default) is the frame's + 2. The popup
    * is the frame's width + 8 whatever the parent's layout.
    */

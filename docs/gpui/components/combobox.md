@@ -180,10 +180,10 @@ its 200 × 24 pt frame; the [date picker](date-picker.md) applies the same rule
 natively).
 
 - `style` is split by key. Placement keys (`width`, `minWidth`, `maxWidth`, `flex`,
-  `flexGrow`, `flexShrink`, `flexBasis`, margins, `position` and the offsets) and
-  `hidden` go on the outer box; every other key goes on the field. Tansy has no
-  `alignSelf`. The anchor is a sizeless column child of the outer box, so a stretching
-  parent cannot widen the popup.
+  `flexGrow`, `flexShrink`, `flexBasis`, `alignSelf`, margins, `position` and the
+  offsets) and `hidden` go on the outer box; every other key goes on the field. The
+  anchor is a sizeless column child of the outer box, so a stretching parent cannot
+  widen the popup.
 - The anchor's box is the popup frame: margin-left −10 with padding-left 9, margin-right
   2, margin-top and margin-bottom 1. The field overflows it with margin-right −3 and
   margin-top and margin-bottom −2, so it reaches 1 pt past the frame on every side. The

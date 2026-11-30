@@ -22,6 +22,7 @@
 //! - `--window-drag-only`: [`window`].
 //! - `--selection-only`: [`selection`]; `--drag-only`: [`drag`].
 //! - `--table-only`: [`tables`].
+//! - `--wrap-grid-only`: [`wrap_grid`].
 //!
 //! [`frames`] states what one timed frame covers; [`bench`] holds the statistics that
 //! `tooltip_timing` shares. Timing is observational: no mode asserts a duration.
@@ -48,6 +49,7 @@ mod sticky_focus;
 mod tables;
 mod text_input;
 mod window;
+mod wrap_grid;
 
 #[cfg(test)]
 mod tests;
@@ -72,6 +74,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--table-only") {
         return tables::report_tables();
+    }
+    if std::env::args().any(|argument| argument == "--wrap-grid-only") {
+        return wrap_grid::report_wrap_grid();
     }
     if std::env::args().any(|argument| argument == "--stepper-only") {
         return steppers_dates::report_steppers();

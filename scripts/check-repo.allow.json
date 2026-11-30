@@ -13,7 +13,7 @@
     "crates/tansy-gpui/src/tests/list.rs": 6564,
     "crates/tansy-gpui/src/tests/popover.rs": 2960,
     "crates/tansy-gpui/src/tests/reorder.rs": 2822,
-    "crates/tansy-js/src/decode.rs": 4402,
+    "crates/tansy-js/src/decode.rs": 4191,
     "crates/tansy-js/src/tests/decode.rs": 2437,
     "packages/tansy/src/controls.test.ts": 2772,
     "packages/tansy/src/date-calendar.test.ts": 2045,

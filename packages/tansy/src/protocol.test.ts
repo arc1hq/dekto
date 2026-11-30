@@ -19,12 +19,14 @@ import {
 import {
   accessibilityRole,
   acknowledgementSchema,
+  alignSelf,
   applyErrorSchema,
   batchSchema,
   chevron as chevronSchema,
   clipboardRequestSchema,
   environmentSchema,
   eventSchema,
+  flexWrap,
   fontFamily,
   fontWeight,
   layer,
@@ -1191,16 +1193,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(54);
+    expect(PROTOCOL_VERSION).toBe(55);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 53 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 54 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 54, ops: [] })).toBe(true);
+    expect(isBatch({ version: 55, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1667,6 +1669,31 @@ describe("props only some host kinds carry", () => {
       ).toBe(`TypeError: ${error}`);
     }
   });
+});
+
+test("flex wraps and align selves are exactly their wire names", () => {
+  for (const wrap of ["no_wrap", "wrap"])
+    expect(flexWrap.parse(JSON.parse(JSON.stringify(wrap)))).toBe(wrap);
+  for (const wrap of [
+    "nowrap",
+    "wrap_reverse",
+    "wrap-reverse",
+    "Wrap",
+    null,
+    0,
+  ])
+    expect(flexWrap.safeParse(wrap).success).toBe(false);
+  for (const align of ["auto", "start", "center", "end", "stretch"])
+    expect(alignSelf.parse(JSON.parse(JSON.stringify(align)))).toBe(align);
+  for (const align of [
+    "baseline",
+    "flex-start",
+    "flex_start",
+    "Center",
+    null,
+    1,
+  ])
+    expect(alignSelf.safeParse(align).success).toBe(false);
 });
 
 test("font families are exactly the two generic names", () => {

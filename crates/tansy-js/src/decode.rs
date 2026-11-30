@@ -6,17 +6,14 @@ use tansy_core::{
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
     NodeId, NonNegative, Op, Opacity, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
     PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Scroll,
-    SignedLength, Style, TextInputPatch, TextSelection, TransitionDuration, TransitionEasing,
-    ValueError, editing::Utf16Offset,
+    SignedLength, TextInputPatch, TextSelection, ValueError, editing::Utf16Offset,
 };
 
-// A path the host bench resolves too: it includes this file with `#[path]`.
+// Paths the host bench resolves too: it includes this file with `#[path]`.
 #[path = "decode/style_values.rs"]
 mod style_values;
 
-use style_values::{
-    align, cursor, direction, font_family, font_weight, justify, overflow, position, text_align,
-};
+use style_values::direction;
 
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
@@ -129,6 +126,10 @@ macro_rules! scan_list {
         }
     };
 }
+
+// Declared after `scan_list!`, which the style decoder uses.
+#[path = "decode/style_object.rs"]
+mod style_object;
 
 /// Whether `list` begins with every name of `prefix`, in order; `scan_list!` asserts it
 /// in a constant.
@@ -522,6 +523,8 @@ keys! {
     direction,
     justify,
     align,
+    flex_wrap,
+    align_self,
     gap,
     padding,
     margin,
@@ -3543,220 +3546,6 @@ impl Decoder<'_> {
     fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
         self.tuple(value, |edge| self.signed_length(edge))
             .map(Edges::from)
-    }
-
-    #[expect(clippy::too_many_lines, reason = "one fixed schema in scan-list order")]
-    fn style(&self, value: Value<'_>) -> Result<Style, DecodeError> {
-        scan_list! {
-            style {
-                direction,
-                justify,
-                align,
-                gap,
-                padding,
-                margin,
-                width,
-                height,
-                min_width,
-                min_height,
-                max_width,
-                max_height,
-                basis,
-                grow,
-                shrink,
-                border_width,
-                border_radius,
-                font_size,
-                line_height,
-                background,
-                border_color,
-                color,
-                opacity,
-                font_weight,
-                font_family,
-                text_align,
-                overflow,
-                cursor,
-                transition_duration,
-                transition_easing,
-                position,
-                inset,
-            }
-        }
-
-        let (object, present) = self.scan(value, &style::keys(self.keys))?;
-        let mut result = Style::default();
-        if present.has(style::direction) {
-            result.direction =
-                Some(direction(self.get(&object, &self.keys.direction)?).field("direction")?);
-        }
-        if present.has(style::justify) {
-            result.justify =
-                Some(justify(self.get(&object, &self.keys.justify)?).field("justify")?);
-        }
-        if present.has(style::align) {
-            result.align = Some(align(self.get(&object, &self.keys.align)?).field("align")?);
-        }
-        if present.has(style::gap) {
-            result.gap = Some(nonnegative(self.get(&object, &self.keys.gap)?).field("gap")?);
-        }
-        if present.has(style::padding) {
-            result.padding = Some(
-                self.padding(self.get(&object, &self.keys.padding)?)
-                    .field("padding")?,
-            );
-        }
-        if present.has(style::margin) {
-            result.margin = Some(
-                self.margin(self.get(&object, &self.keys.margin)?)
-                    .field("margin")?,
-            );
-        }
-        if present.has(style::width) {
-            result.width = Some(
-                self.length(self.get(&object, &self.keys.width)?)
-                    .field("width")?,
-            );
-        }
-        if present.has(style::height) {
-            result.height = Some(
-                self.length(self.get(&object, &self.keys.height)?)
-                    .field("height")?,
-            );
-        }
-        if present.has(style::min_width) {
-            result.min_width = Some(
-                self.length(self.get(&object, &self.keys.min_width)?)
-                    .field("min_width")?,
-            );
-        }
-        if present.has(style::min_height) {
-            result.min_height = Some(
-                self.length(self.get(&object, &self.keys.min_height)?)
-                    .field("min_height")?,
-            );
-        }
-        if present.has(style::max_width) {
-            result.max_width = Some(
-                self.length(self.get(&object, &self.keys.max_width)?)
-                    .field("max_width")?,
-            );
-        }
-        if present.has(style::max_height) {
-            result.max_height = Some(
-                self.length(self.get(&object, &self.keys.max_height)?)
-                    .field("max_height")?,
-            );
-        }
-        if present.has(style::basis) {
-            result.basis = Some(
-                self.length(self.get(&object, &self.keys.basis)?)
-                    .field("basis")?,
-            );
-        }
-        if present.has(style::grow) {
-            result.grow = Some(nonnegative(self.get(&object, &self.keys.grow)?).field("grow")?);
-        }
-        if present.has(style::shrink) {
-            result.shrink =
-                Some(nonnegative(self.get(&object, &self.keys.shrink)?).field("shrink")?);
-        }
-        if present.has(style::border_width) {
-            result.border_width = Some(
-                nonnegative(self.get(&object, &self.keys.border_width)?).field("border_width")?,
-            );
-        }
-        if present.has(style::border_radius) {
-            result.border_radius = Some(
-                nonnegative(self.get(&object, &self.keys.border_radius)?).field("border_radius")?,
-            );
-        }
-        if present.has(style::font_size) {
-            result.font_size =
-                Some(nonnegative(self.get(&object, &self.keys.font_size)?).field("font_size")?);
-        }
-        if present.has(style::line_height) {
-            result.line_height =
-                Some(nonnegative(self.get(&object, &self.keys.line_height)?).field("line_height")?);
-        }
-        if present.has(style::background) {
-            result.background = Some(
-                self.color(self.get(&object, &self.keys.background)?)
-                    .field("background")?,
-            );
-        }
-        if present.has(style::border_color) {
-            result.border_color = Some(
-                self.color(self.get(&object, &self.keys.border_color)?)
-                    .field("border_color")?,
-            );
-        }
-        if present.has(style::color) {
-            result.color = Some(
-                self.color(self.get(&object, &self.keys.color)?)
-                    .field("color")?,
-            );
-        }
-        if present.has(style::opacity) {
-            result.opacity =
-                Some(opacity(self.get(&object, &self.keys.opacity)?).field("opacity")?);
-        }
-        if present.has(style::font_weight) {
-            result.font_weight =
-                Some(font_weight(self.get(&object, &self.keys.font_weight)?).field("font_weight")?);
-        }
-        if present.has(style::font_family) {
-            result.font_family =
-                Some(font_family(self.get(&object, &self.keys.font_family)?).field("font_family")?);
-        }
-        if present.has(style::text_align) {
-            result.text_align =
-                Some(text_align(self.get(&object, &self.keys.text_align)?).field("text_align")?);
-        }
-        if present.has(style::overflow) {
-            result.overflow =
-                Some(overflow(self.get(&object, &self.keys.overflow)?).field("overflow")?);
-        }
-        if present.has(style::cursor) {
-            result.cursor = Some(cursor(self.get(&object, &self.keys.cursor)?).field("cursor")?);
-        }
-        if present.has(style::transition_duration) {
-            result.transition_duration = Some(
-                transition_duration(self.get(&object, &self.keys.transition_duration)?)
-                    .field("transition_duration")?,
-            );
-        }
-        if present.has(style::transition_easing) {
-            result.transition_easing = Some(
-                transition_easing(self.get(&object, &self.keys.transition_easing)?)
-                    .field("transition_easing")?,
-            );
-        }
-        if present.has(style::position) {
-            result.position =
-                Some(position(self.get(&object, &self.keys.position)?).field("position")?);
-        }
-        if present.has(style::inset) {
-            result.inset = Some(
-                self.inset(self.get(&object, &self.keys.inset)?)
-                    .field("inset")?,
-            );
-        }
-        Ok(result)
-    }
-}
-
-fn transition_duration(value: Value<'_>) -> Result<TransitionDuration, DecodeError> {
-    TransitionDuration::new(number(value)?).map_err(|error| fail(Reason::Range(error)))
-}
-
-fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "linear" => Ok(TransitionEasing::Linear),
-        "ease_in" => Ok(TransitionEasing::EaseIn),
-        "ease_out" => Ok(TransitionEasing::EaseOut),
-        "ease_in_out" => Ok(TransitionEasing::EaseInOut),
-        _ => Err(fail(Reason::UnknownVariant)),
     }
 }
 

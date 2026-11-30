@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 54 as const;
+export const PROTOCOL_VERSION = 55 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -20,6 +20,10 @@ export type Justify =
   | "space_around"
   | "space_evenly";
 export type Align = "start" | "center" | "end" | "stretch";
+/** Whether a container lays its children on one line or wraps them onto more. */
+export type FlexWrap = "no_wrap" | "wrap";
+/** One item's cross-axis alignment; `auto` follows its parent's `align`. */
+export type AlignSelf = "auto" | "start" | "center" | "end" | "stretch";
 export type TextAlign = "start" | "center" | "end";
 export type FontWeight = "normal" | "medium" | "semibold" | "bold";
 export type FontFamily = "system" | "monospace";
@@ -162,6 +166,8 @@ export interface Style {
   direction?: Direction;
   justify?: Justify;
   align?: Align;
+  flex_wrap?: FlexWrap;
+  align_self?: AlignSelf;
   gap?: number;
   padding?: Edges;
   margin?: Edges;

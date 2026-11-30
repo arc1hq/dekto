@@ -1,5 +1,5 @@
 //! Unit tests of renderer internals that have no window.
-use super::{hit::HitIndex, hit::RegionKind, layout};
+use super::{hit::HitIndex, hit::RegionKind, input::InputState, layout, nodes::Content};
 use gpui::{Bounds, point, px, size};
 use proptest::prelude::*;
 use tansy_core::{Length, NodeId, NonNegative, Style};
@@ -151,7 +151,7 @@ fn layout_style_maps_every_field_in_device_pixels() -> Result<(), Box<dyn std::e
         border_width: Some(number(0.25)?),
         ..Style::default()
     };
-    let visible = layout::overflow(false, tansy_core::Scroll::None);
+    let visible = layout::Flow::from_parts(&Content::View, false, tansy_core::Scroll::None);
     let mapped = layout::container_style(&style, visible, 1.0, 2.0);
     assert_eq!(mapped.flex_direction, FlexDirection::Row);
     assert_eq!(mapped.justify_content, JustifyContent::SPACE_EVENLY);
@@ -181,6 +181,100 @@ fn layout_style_maps_every_field_in_device_pixels() -> Result<(), Box<dyn std::e
     let bounded = layout::container_style(&style, visible, tansy_core::MAX_MAGNITUDE, 2.0);
     assert_eq!(bounded.max_size.width, LengthPercentageAuto::percent(1.0));
     assert_eq!(bounded.size.height, Dimension::percent(0.5));
+    Ok(())
+}
+
+#[test]
+fn only_a_view_or_image_that_does_not_scroll_wraps_and_packs_its_lines_at_the_start() {
+    use taffy::style::{AlignContent, AlignItems, FlexWrap};
+    use tansy_core::Scroll;
+    let wrapping = Style {
+        flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        align_self: Some(tansy_core::AlignSelf::Center),
+        ..Style::default()
+    };
+    let view = layout::Flow::from_parts(&Content::View, false, Scroll::None);
+    for flow in [
+        view,
+        layout::Flow::from_parts(&Content::View, true, Scroll::None),
+    ] {
+        let mapped = layout::container_style(&wrapping, flow, 1.0, 2.0);
+        assert_eq!(mapped.flex_wrap, FlexWrap::Wrap);
+        assert_eq!(mapped.align_content, AlignContent::FLEX_START);
+        assert_eq!(mapped.align_self, Some(AlignItems::CENTER));
+    }
+    // Scroll containers and inputs keep one line and single-line packing; their own
+    // cross alignment still applies.
+    for flow in [
+        layout::Flow::from_parts(&Content::View, false, Scroll::Vertical),
+        layout::Flow::from_parts(&Content::View, false, Scroll::Horizontal),
+        layout::Flow::from_parts(&Content::View, true, Scroll::Both),
+        layout::Flow::from_parts(
+            &Content::Input(Box::new(InputState::new())),
+            false,
+            Scroll::None,
+        ),
+    ] {
+        let mapped = layout::container_style(&wrapping, flow, 1.0, 2.0);
+        assert_eq!(mapped.flex_wrap, FlexWrap::NoWrap, "{flow:?}");
+        assert_eq!(mapped.align_content, AlignContent::default(), "{flow:?}");
+        assert_eq!(mapped.align_self, Some(AlignItems::CENTER), "{flow:?}");
+    }
+    // `no_wrap` and `auto` map exactly as a style that leaves both unset.
+    let unset = layout::container_style(&Style::default(), view, 1.0, 2.0);
+    for explicit in [
+        Style {
+            flex_wrap: Some(tansy_core::FlexWrap::NoWrap),
+            ..Style::default()
+        },
+        Style {
+            align_self: Some(tansy_core::AlignSelf::Auto),
+            ..Style::default()
+        },
+    ] {
+        assert_eq!(layout::container_style(&explicit, view, 1.0, 2.0), unset);
+    }
+    for (align_self, expected) in [
+        (tansy_core::AlignSelf::Start, AlignItems::FLEX_START),
+        (tansy_core::AlignSelf::Center, AlignItems::CENTER),
+        (tansy_core::AlignSelf::End, AlignItems::FLEX_END),
+        (tansy_core::AlignSelf::Stretch, AlignItems::STRETCH),
+    ] {
+        let style = Style {
+            align_self: Some(align_self),
+            ..Style::default()
+        };
+        let mapped = layout::container_style(&style, view, 1.0, 2.0);
+        assert_eq!(mapped.align_self, Some(expected));
+    }
+}
+
+#[test]
+fn a_list_view_keeps_one_line_as_the_scroll_container_it_is()
+-> Result<(), Box<dyn std::error::Error>> {
+    use tansy_core::{ItemExtent, ListAxis, ListConfig, ListExtent, Props};
+    let wrapping = Style {
+        flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        ..Style::default()
+    };
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        let props = Props {
+            list: Some(Box::new(ListConfig {
+                outline: false,
+                row_metadata: tansy_core::ListMetadata::default(),
+                reorder: false,
+                selection: None,
+                windowed: false,
+                axis,
+                extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                overscan: None,
+            })),
+            ..Props::default()
+        };
+        let flow = layout::Flow::from_parts(&Content::View, true, super::scroll_axes(&props));
+        let mapped = layout::container_style(&wrapping, flow, 1.0, 2.0);
+        assert_eq!(mapped.flex_wrap, taffy::style::FlexWrap::NoWrap, "{axis:?}");
+    }
     Ok(())
 }
 

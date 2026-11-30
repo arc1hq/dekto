@@ -1,13 +1,13 @@
 //! Persistent Taffy tree in device pixels. Styles are converted exactly as GPUI 58e29b6
 //! converts the `div` styles the element renderer produced (`crates/gpui/src/taffy.rs`),
 //! including its pre-layout rounding, so geometry matches GPUI's own layout.
-use super::nodes::Slot;
+use super::nodes::{Content, NodeState, Slot};
 use crate::style;
 use gpui::{Bounds, Pixels, px};
 use taffy::{
     AvailableSpace, TaffyTree,
     style::{
-        AlignContent, AlignItems, Dimension, Display, FlexDirection, JustifyContent,
+        AlignContent, AlignItems, Dimension, Display, FlexDirection, FlexWrap, JustifyContent,
         LengthPercentage, LengthPercentageAuto, Overflow,
     },
 };
@@ -771,15 +771,48 @@ pub(super) fn overflow(clips: bool, scroll: core::Scroll) -> taffy::Point<Overfl
     }
 }
 
+/// What a node's kind lets its own style do to the flow of its children: its Taffy
+/// overflow, and whether a declared `flex_wrap` takes effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Flow {
+    overflow: taffy::Point<Overflow>,
+    wraps: bool,
+}
+
+impl Flow {
+    /// The flow of `state`'s node, which scrolls along `scroll`.
+    pub(super) fn of(state: &NodeState, scroll: core::Scroll) -> Self {
+        Self::from_parts(&state.content, state.clips, scroll)
+    }
+
+    /// The flow of a node holding `content`, with `overflow(clips, scroll)`. Only a View
+    /// or Image that does not scroll may wrap. A paragraph or input keeps its one text
+    /// leaf on one line, so wrapping lines packed at the start cannot stop the leaf
+    /// stretching across it. A scroll container keeps its content on one line, so it
+    /// still stretches the content across the viewport.
+    pub(super) fn from_parts(content: &Content, clips: bool, scroll: core::Scroll) -> Self {
+        Self {
+            overflow: overflow(clips, scroll),
+            wraps: matches!(content, Content::View | Content::Image(_))
+                && !scroll.horizontal()
+                && !scroll.vertical(),
+        }
+    }
+}
+
 /// Layout style of a `View` or paragraph container. Percentages are first bounded by
-/// the ancestor growth `growth`; paint-only fields are ignored here.
+/// the ancestor growth `growth`; paint-only fields are ignored here. A container that
+/// wraps packs its lines at its cross start (React Native's line packing); every other
+/// container keeps Taffy's single-line defaults, so a style without `flex_wrap` maps as
+/// it did before wrapping existed.
 pub(super) fn container_style(
     input: &core::Style,
-    overflow: taffy::Point<Overflow>,
+    flow: Flow,
     growth: f64,
     scale: f32,
 ) -> taffy::Style {
     let (style, _) = style::bounded_percentages(input, growth);
+    let (flex_wrap, align_content) = lines(flow, style.flex_wrap);
     let gap = inset(style.gap.map_or(0.0, core::NonNegative::get), scale);
     let border = LengthPercentage::length(stroke(
         style::number(style.border_width.map_or(0.0, core::NonNegative::get)),
@@ -844,7 +877,9 @@ pub(super) fn container_style(
             Some(core::Align::Center) => AlignItems::CENTER,
             Some(core::Align::End) => AlignItems::FLEX_END,
         },
-        align_content: AlignContent::default(),
+        align_self: align_self(style.align_self),
+        align_content,
+        flex_wrap,
         justify_content: match style.justify {
             None | Some(core::Justify::Start) => JustifyContent::FLEX_START,
             Some(core::Justify::Center) => JustifyContent::CENTER,
@@ -864,9 +899,29 @@ pub(super) fn container_style(
         flex_basis: dimension(style.basis, scale),
         flex_grow: style::number(style.grow.map_or(0.0, core::NonNegative::get)),
         flex_shrink: style::number(style.shrink.map_or(1.0, core::NonNegative::get)),
-        overflow,
+        overflow: flow.overflow,
         scrollbar_width: 0.0,
         ..taffy::Style::default()
+    }
+}
+
+/// Taffy's wrap and line packing for a container with `flow` that declares `wrap`.
+fn lines(flow: Flow, wrap: Option<core::FlexWrap>) -> (FlexWrap, AlignContent) {
+    if flow.wraps && wrap == Some(core::FlexWrap::Wrap) {
+        (FlexWrap::Wrap, AlignContent::FLEX_START)
+    } else {
+        (FlexWrap::NoWrap, AlignContent::default())
+    }
+}
+
+/// Taffy's `align_self`; `None` defers to the parent's `align_items`.
+fn align_self(value: Option<core::AlignSelf>) -> Option<AlignItems> {
+    match value {
+        None | Some(core::AlignSelf::Auto) => None,
+        Some(core::AlignSelf::Start) => Some(AlignItems::FLEX_START),
+        Some(core::AlignSelf::Center) => Some(AlignItems::CENTER),
+        Some(core::AlignSelf::End) => Some(AlignItems::FLEX_END),
+        Some(core::AlignSelf::Stretch) => Some(AlignItems::STRETCH),
     }
 }
 
@@ -1063,9 +1118,12 @@ pub(super) fn outline_gutter_style(style: &mut taffy::Style, gutter: f32, width:
     style.padding.left = LengthPercentage::length(declared + gutter.min(width.max(0.0)));
 }
 
-/// Split declarations own the main direction and both gaps, independently of style.
+/// Split declarations own the main direction, both gaps and the single line of panes,
+/// independently of style.
 pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split, scale: f32) {
     let row = split.direction == core::Direction::Row;
+    style.flex_wrap = FlexWrap::NoWrap;
+    style.align_content = AlignContent::default();
     style.flex_direction = if row {
         FlexDirection::Row
     } else {
@@ -1088,10 +1146,11 @@ pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split
 /// An active table cell's native geometry: an absolutely placed box `width` device
 /// pixels wide, `left` device pixels from its row's padding-box start, filling the
 /// row's padding box vertically. Owns position, inset, width and its limits, height,
-/// margins and flex sizing; padding, border, alignment, overflow and paint stay the
-/// app's.
+/// margins, flex sizing and its own cross alignment; padding, border, the alignment of
+/// its children, overflow and paint stay the app's.
 pub(super) fn table_cell_style(style: &mut taffy::Style, left: f32, width: f32) {
     style.position = taffy::Position::Absolute;
+    style.align_self = None;
     style.inset = taffy::Rect {
         left: LengthPercentageAuto::length(left),
         right: LengthPercentageAuto::auto(),

@@ -246,6 +246,26 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.FlexWrap] extends [Exact<z.infer<typeof Schema.flexWrap>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.flexWrap>>] extends [Wire.FlexWrap]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.AlignSelf] extends [Exact<z.infer<typeof Schema.alignSelf>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.alignSelf>>] extends [Wire.AlignSelf]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.FontFamily] extends [Exact<z.infer<typeof Schema.fontFamily>>]
       ? true
       : false

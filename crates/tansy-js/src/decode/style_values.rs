@@ -3,7 +3,8 @@
 use super::{DecodeError, Reason, fail, text};
 use rquickjs::Value;
 use tansy_core::{
-    Align, Cursor, Direction, FontFamily, FontWeight, Justify, Overflow, Position, TextAlign,
+    Align, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontWeight, Justify, Overflow,
+    Position, TextAlign,
 };
 
 pub(super) fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
@@ -32,6 +33,25 @@ pub(super) fn align(value: Value<'_>) -> Result<Align, DecodeError> {
         "center" => Ok(Align::Center),
         "end" => Ok(Align::End),
         "stretch" => Ok(Align::Stretch),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn flex_wrap(value: Value<'_>) -> Result<FlexWrap, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "no_wrap" => Ok(FlexWrap::NoWrap),
+        "wrap" => Ok(FlexWrap::Wrap),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn align_self(value: Value<'_>) -> Result<AlignSelf, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "auto" => Ok(AlignSelf::Auto),
+        "start" => Ok(AlignSelf::Start),
+        "center" => Ok(AlignSelf::Center),
+        "end" => Ok(AlignSelf::End),
+        "stretch" => Ok(AlignSelf::Stretch),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

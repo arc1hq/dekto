@@ -1843,7 +1843,7 @@ impl Renderer {
                 (Content::View | Content::Image(_), Some(props), Some(style)) => {
                     layout::container_style(
                         style,
-                        layout::overflow(state.clips, scroll_axes(props)),
+                        layout::Flow::of(state, scroll_axes(props)),
                         state.growth,
                         scale,
                     )
@@ -1851,7 +1851,7 @@ impl Renderer {
                 (Content::Paragraph(_) | Content::Input(_), Some(_), Some(style)) => {
                     layout::container_style(
                         style,
-                        layout::overflow(false, Scroll::None),
+                        layout::Flow::of(state, Scroll::None),
                         state.growth,
                         scale,
                     )

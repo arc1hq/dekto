@@ -372,6 +372,19 @@ per-frame allocation. A stable clipped frame examines O(log N + visible + side) 
 `render_timing --position-only` reports mount, unchanged and scroll frames for 10,000
 rows with no absolute children, one middle absolute child, or every hundredth absolute.
 
+A wrapping container (`flex_wrap: wrap`, v55) starts each line again at its main-axis
+start, so its flow extents fail the order check and every frame tests each child against
+the clip: linear, never quadratic, and correct whichever path runs. When the check passes
+by chance (one child per line, ends non-decreasing), the main-axis search keeps every
+child and the clip test still checks both axes
+(`tests::flex_wrap::one_item_per_line_in_widening_order_keeps_the_search_and_paints_what_is_visible`).
+`render_timing --wrap-grid-only` compares scroll frames of 2,000 tiles in one wrapping
+row with the same tiles in a column of 200 single-line rows: 2,001 extent reads a frame
+against 140 to 151, counted in the debug gate
+(`tests::flex_wrap::a_wrapped_grid_paints_exactly_its_visible_tiles_by_testing_each_one`
+pins the linear cost at 400 tiles). A search along the cross axis, where lines are
+ordered, is possible and not built.
+
 ### 11. Retained shaping, alignment hit tests and headless probes
 
 GPUI rotates and clears two layout-cache generations each frame

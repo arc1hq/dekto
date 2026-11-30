@@ -200,6 +200,11 @@ const invalid: [string, unknown][] = [
   ["textAlign", "left"],
   ["flexDirection", "reverse"],
   ["alignItems", "baseline"],
+  ["alignSelf", "baseline"],
+  ["alignSelf", "start"],
+  ["alignSelf", "space-between"],
+  ["alignSelf", null],
+  ["alignSelf", 1],
   ["justifyContent", "between"],
   ...[
     "red",
@@ -462,7 +467,6 @@ test("rejects unknown and wrong-type transition easing", () => {
 // Runtime twin of `UnsupportedStyle`; the type check below keeps the two identical.
 const unsupportedKeys = [
   "alignContent",
-  "alignSelf",
   "aspectRatio",
   "backfaceVisibility",
   "borderBlockColor",
@@ -503,7 +507,6 @@ const unsupportedKeys = [
   "end",
   "experimental_backgroundImage",
   "filter",
-  "flexWrap",
   "fontStyle",
   "fontVariant",
   "includeFontPadding",
@@ -626,6 +629,8 @@ const supportedValues = {
   flexDirection: "row",
   justifyContent: "center",
   alignItems: "stretch",
+  flexWrap: "wrap",
+  alignSelf: "center",
   gap: 1,
   padding: 1,
   paddingHorizontal: 1,
@@ -716,4 +721,71 @@ test("fontFamily normalizes for text, inputs and interaction overlays", () => {
   expect(() =>
     normalizeStyle({ fontFamily: "monospace" } as never, "View"),
   ).toThrow(new TypeError("View style.fontFamily: unsupported on View"));
+});
+
+test("flexWrap and alignSelf normalize on Views, in styles and overlays", () => {
+  expect(normalizeStyle({ flexWrap: "wrap" }, "View")).toEqual({
+    flex_wrap: "wrap",
+  });
+  expect(normalizeStyle({ flexWrap: "nowrap" }, "View")).toEqual({
+    flex_wrap: "no_wrap",
+  });
+  for (const [value, wire] of [
+    ["auto", "auto"],
+    ["flex-start", "start"],
+    ["center", "center"],
+    ["flex-end", "end"],
+    ["stretch", "stretch"],
+  ] as const) {
+    expect(normalizeStyle({ alignSelf: value }, "View")).toEqual({
+      align_self: wire,
+    });
+    expect(normalizeStyle({ alignSelf: value }, "Text")).toEqual({
+      align_self: wire,
+    });
+  }
+  expect(
+    normalizeOverlay(
+      { flexWrap: "nowrap", padding: 2 },
+      { flexWrap: "wrap", alignSelf: "flex-end" },
+      "View",
+      "hoverStyle",
+    ),
+  ).toEqual({ flex_wrap: "wrap", align_self: "end" });
+});
+
+test("flexWrap takes nowrap or wrap only, and Text and TextInput refuse it", () => {
+  for (const value of ["wrap-reverse", "no_wrap", "Wrap", null, true, 1]) {
+    expect(() => normalizeStyle({ flexWrap: value } as never, "View")).toThrow(
+      new TypeError(`View style.flexWrap: invalid value ${String(value)}`),
+    );
+  }
+  for (const component of ["Text", "TextInput"]) {
+    for (const value of ["wrap", "nowrap"]) {
+      expect(() =>
+        normalizeStyle({ flexWrap: value } as never, component),
+      ).toThrow(
+        new TypeError(
+          `${component} style.flexWrap: unsupported on ${component}`,
+        ),
+      );
+      expect(() =>
+        normalizeOverlay(
+          {},
+          { flexWrap: value } as never,
+          component,
+          "hoverStyle",
+        ),
+      ).toThrow(
+        new TypeError(
+          `${component} hoverStyle.flexWrap: unsupported on ${component}`,
+        ),
+      );
+    }
+  }
+  // Every other host kind takes it, as it takes the other container keys.
+  for (const component of ["Image", "ActivityIndicator", "Slider", "Stepper"])
+    expect(normalizeStyle({ flexWrap: "wrap" }, component)).toEqual({
+      flex_wrap: "wrap",
+    });
 });

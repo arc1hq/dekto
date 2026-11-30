@@ -4388,7 +4388,7 @@ impl Renderer {
         let effective = super::overlay::effective(row_props, self.activity(id, row_props));
         let mut row_style = layout::container_style(
             &effective,
-            layout::overflow(row_state.clips, super::scroll_axes(row_props)),
+            layout::Flow::of(row_state, super::scroll_axes(row_props)),
             row_state.growth,
             scale,
         );

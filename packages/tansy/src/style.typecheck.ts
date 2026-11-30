@@ -1,4 +1,4 @@
-import type { TextProps, ViewProps } from "./renderer.js";
+import type { TextInputProps, TextProps, ViewProps } from "./renderer.js";
 import {
   StyleSheet,
   type TextStyle,
@@ -16,6 +16,8 @@ const viewKeys: ViewStyle = {
   flexDirection: "row",
   justifyContent: "space-between",
   alignItems: "stretch",
+  flexWrap: "wrap",
+  alignSelf: "center",
   gap: 2,
   padding: 1,
   paddingHorizontal: 1,
@@ -126,6 +128,25 @@ const sheetSpread = StyleSheet.create({
   // @ts-expect-error: rowGap is unsupported inside a spread in StyleSheet.create.
   row: { ...(raised ? { rowGap: 4 } : {}), height: 30 },
 });
+const textWrap: TextProps = {
+  // @ts-expect-error: flexWrap is unsupported on Text, whose text breaks its own lines.
+  style: { color: "#000", flexWrap: "wrap" },
+};
+const inputWrap: TextInputProps = {
+  // @ts-expect-error: flexWrap is unsupported on TextInput, as on Text.
+  style: { height: 30, flexWrap: "nowrap" },
+};
+// The same shapes without flexWrap type-check, so each error above is flexWrap's.
+const textSelf: TextProps = { style: { color: "#000", alignSelf: "flex-end" } };
+const inputSelf: TextInputProps = { style: { height: 30, alignSelf: "auto" } };
+const reverseWrap: ViewProps = {
+  // @ts-expect-error: flexWrap takes "nowrap" or "wrap"; there is no "wrap-reverse".
+  style: { height: 30, flexWrap: "wrap-reverse" },
+};
+const baselineSelf: ViewProps = {
+  // @ts-expect-error: alignSelf has no "baseline".
+  style: { height: 30, alignSelf: "baseline" },
+};
 const declared = { height: 30, aspectRatio: 1 };
 const variableView: ViewProps = {
   // @ts-expect-error: aspectRatio is unsupported on a previously declared object.
@@ -150,6 +171,12 @@ export const styleTypeChecks = [
   sheetView,
   sheetText,
   sheetSpread,
+  textWrap,
+  inputWrap,
+  textSelf,
+  inputSelf,
+  reverseWrap,
+  baselineSelf,
   variableView,
 ];
 

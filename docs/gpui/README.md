@@ -513,7 +513,7 @@ surface's private state.
 `headless::Headless`. Each mode family has its own module (`existing`, `lists`, `a11y`,
 `text_input`, `list_measured`, `list_windowed`, `list_scroll`, `sticky`,
 `sticky_focus`, `placement`, `menus_pickers`, `steppers_dates`, `focus_groups`,
-`window`, `selection`, `drag`, `tables`), selected by one mode flag such as
+`window`, `selection`, `drag`, `tables`, `wrap_grid`), selected by one mode flag such as
 `--table-only`. `main.rs`'s header lists every flag; with none the example runs the
 default rows. Run it in release:
 `cargo run --release -p tansy-gpui --features test-support --example render_timing`.
@@ -563,7 +563,7 @@ counts, restyles, request and answer counts, work budgets) fail the test.
    | src/tests/accessibility.rs; src/retained/a11y/{tests,frame_tests,semantics_tests}.rs and a11y/{actions,lists}/tests.rs     | Synthetic IDs/hierarchy, focus host, action eligibility/delivery, clipping and list semantics; consumer validation                           |
    | src/tests/images.rs, image_loading.rs; src/image_loading/cache_tests.rs; src/retained/image.rs and image/geometry_tests.rs | BGRA validation, atlas admission/reuse/culling, opacity/radius/order, stale requests and latched paint failures; **no retirement assertion** |
    | src/tests/{differential,oracle,styles,bounds,paragraphs,rendering}.rs                                                      | Div parity, scene order, snapping, wrapping, alignment, underline probes                                                                     |
-   | src/tests/{focus,hover,scroll,list,incremental,hidden,depth}.rs                                                            | Native interaction, one-frame notifications, culling/virtualization, invalidation and retained geometry                                      |
+   | src/tests/{focus,hover,scroll,list,incremental,hidden,depth,flex_wrap}.rs                                                  | Native interaction, one-frame notifications, culling/virtualization, invalidation and retained geometry                                      |
    | src/tests/windowed_{measured,focus,accessibility,hostile}.rs                                                               | Windowed lists: remembered extents, budgets, pending Tab traversal, logical and placeholder accessibility                                    |
    | src/tests/{transport,lifecycle}.rs; tests/{memory,mount_storage}.rs                                                        | Foreground lease/channel teardown, quit hooks, retained caches and storage bounds                                                            |
 

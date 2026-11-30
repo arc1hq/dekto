@@ -1198,7 +1198,7 @@ function parentOf(runtime: Runtime, child: number): number {
 test("placement keys size an outer box the anchor fills, so a stretching parent cannot widen the popup (B4)", () => {
   const { runtime, input } = mounted("stretch", {
     style: [
-      { width: 200, margin: 4, flexGrow: 1 },
+      { width: 200, margin: 4, flexGrow: 1, alignSelf: "flex-start" },
       [{ height: 30, backgroundColor: "#ff0000" }, null],
     ],
   });
@@ -1210,6 +1210,7 @@ test("placement keys size an outer box the anchor fills, so a stretching parent 
     width: { points: 200 },
     margin: [4, 4, 4, 4],
     grow: 1,
+    align_self: "start",
   });
   // The anchor has no size of its own: it fills the outer box, 8 pt wider than the
   // frame through its margins, so the matched popup is the frame's width + 8.

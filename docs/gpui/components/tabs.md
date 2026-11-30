@@ -105,7 +105,7 @@ way; `max-width: 100%` with `min-width: 0` is the CSS remedy too. The app's `sty
 comes after the bound, so its `maxWidth` or `minWidth` replaces that key. To lift the
 bound, set both to `"auto"`: the long pair's bar is then 293 pt in a 220 pt row, centring
 or start-aligned column and overflows it. `maxWidth: "auto"` alone keeps the zero
-minimum, which still fits a row but not those columns. `alignSelf` is not a Tansy style.
+minimum, which still fits a row but not those columns.
 
 ## SegmentedControl colours
 

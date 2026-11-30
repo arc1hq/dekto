@@ -103,6 +103,11 @@ pub struct RenderWork {
     pub measures: u64,
     /// Calls into GPUI's text shaper, date-field lines included.
     pub shapes: u64,
+    /// Nodes visited by paint passes.
+    pub painted: u64,
+    /// Child subtree extents read by culled paint: binary-search probes, order checks
+    /// and the per-child clip test.
+    pub extent_reads: u64,
 }
 
 /// Per-decision placement work, separate from ordinary layout selections.
@@ -649,6 +654,8 @@ impl Headless {
             layout_writes: counters.layout_writes,
             measures: counters.measures,
             shapes: counters.shapes,
+            painted: counters.painted,
+            extent_reads: counters.extent_reads,
         }
     }
 

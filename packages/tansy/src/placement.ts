@@ -4,7 +4,7 @@ import type { StyleInput, ViewStyle } from "./style.js";
 // so the box, not the parent, decides how wide the inner parts and any anchored
 // popup are.
 const PLACEMENT =
-  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|position|inset|top|right|bottom|left|margin\w*)$/;
+  /^(width|minWidth|maxWidth|flex|flexGrow|flexShrink|flexBasis|alignSelf|position|inset|top|right|bottom|left|margin\w*)$/;
 
 /**
  * Internal: copies `style`'s placement keys into `outer` and every other key into

@@ -722,3 +722,51 @@ fn font_families_are_exactly_the_two_generic_names() {
         assert!(serde_json::from_value::<FontFamily>(invalid).is_err());
     }
 }
+
+#[test]
+fn flex_wraps_and_align_selves_round_trip_with_exact_spellings() {
+    for (wrap, spelling) in [(FlexWrap::NoWrap, "no_wrap"), (FlexWrap::Wrap, "wrap")] {
+        assert_eq!(json!(wrap), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<FlexWrap>(json!(spelling)).unwrap(),
+            wrap
+        );
+    }
+    for invalid in [
+        json!("nowrap"),
+        json!("wrap_reverse"),
+        json!("wrap-reverse"),
+        json!("Wrap"),
+        json!(true),
+        json!(0),
+    ] {
+        assert!(serde_json::from_value::<FlexWrap>(invalid).is_err());
+    }
+    for (align, spelling) in [
+        (AlignSelf::Auto, "auto"),
+        (AlignSelf::Start, "start"),
+        (AlignSelf::Center, "center"),
+        (AlignSelf::End, "end"),
+        (AlignSelf::Stretch, "stretch"),
+    ] {
+        assert_eq!(json!(align), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<AlignSelf>(json!(spelling)).unwrap(),
+            align
+        );
+    }
+    for invalid in [
+        json!("baseline"),
+        json!("flex-start"),
+        json!("flex_start"),
+        json!("Center"),
+        json!(1),
+    ] {
+        assert!(serde_json::from_value::<AlignSelf>(invalid).is_err());
+    }
+    // In a style, null is no value at all, not an absent field.
+    for field in ["flex_wrap", "align_self"] {
+        let error = serde_json::from_value::<Style>(json!({ field: null })).unwrap_err();
+        assert!(error.to_string().contains(field), "{error}");
+    }
+}

@@ -257,6 +257,8 @@ fn work_since(
         layout_writes: later.layout_writes - earlier.layout_writes,
         measures: later.measures - earlier.measures,
         shapes: later.shapes - earlier.shapes,
+        painted: later.painted - earlier.painted,
+        extent_reads: later.extent_reads - earlier.extent_reads,
     }
 }
 

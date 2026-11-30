@@ -1,6 +1,6 @@
-# Tansy protocol version 54
+# Tansy protocol version 55
 
-This is the wire contract between the JS bundle and the native host at protocol version 54
+This is the wire contract between the JS bundle and the native host at protocol version 55
 (`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":54}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":55}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 54,
+  "version": 55,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -805,6 +805,8 @@ is `undefined`, as an update resets it.
 | direction                                    | `"row"` or `"column"`                                                                 | column                                    |
 | justify                                      | `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"` | start                                     |
 | align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
+| flex_wrap                                    | `"no_wrap"`, `"wrap"`                                                                 | no_wrap                                   |
+| align_self                                   | `"auto"`, `"start"`, `"center"`, `"end"`, `"stretch"`                                 | auto (the parent's `align`)               |
 | gap                                          | nonnegative number                                                                    | 0                                         |
 | padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
 | position                                     | `"relative"`, `"absolute"`                                                            | relative                                  |
@@ -831,9 +833,14 @@ is `undefined`, as an update resets it.
 - Transition fields (v16) are ordinary Style fields, including in every overlay. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
 - Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
 - Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Only point-to-point edges animate. Edges accept finite point values only; auto and percentage margins are not representable (unsupported units fail validation rather than transitioning).
-- Text-only fields on Views are stored without effect, and so is `overflow` on Text.
-- A style key whose value is `undefined` is the key absent, as in React Native: `{ width: wide ? 10 : undefined }` declares no width, and in a style array a later `undefined` unsets the key an earlier entry set (React Native flattens arrays key by key). This holds for every key and every style prop, overlays included. JS rejects a style key it does not map, at commit and whatever its value other than `undefined`: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View and `unsupported on Text` for `overflow` on Text. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Tansy does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
+- Text-only fields on Views are stored without effect, and so are `overflow` on Text and `flex_wrap` on Text and TextInput.
+- A style key whose value is `undefined` is the key absent, as in React Native: `{ width: wide ? 10 : undefined }` declares no width, and in a style array a later `undefined` unsets the key an earlier entry set (React Native flattens arrays key by key). This holds for every key and every style prop, overlays included. JS rejects a style key it does not map, at commit and whatever its value other than `undefined`: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View, `unsupported on Text` for `overflow` on Text, and `unsupported on Text` or `unsupported on TextInput` for `flexWrap` on Text or TextInput. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Tansy does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
 - `position` and `inset` (v22) are layout fields on View and Text, including in overlays. A change of either sets `NodeChange::layout_style`; the renderer maps both to Taffy. JS maps `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. `relative` keeps the box in flow and `inset` offsets it after flow layout without moving siblings; `absolute` takes it out of flow and places it by `inset` against its parent's padding box. Paint and hit order stay tree order; there is no `zIndex`. A list's direct children (rows) store both without effect, like their main-axis sizes. They are not animatable: a declared transition never animates them and they change instantly like every non-animatable field (there is no per-field transition list, so there is nothing to reject). Every node that is not absolute is the containing block of its absolute children, so an absolute box is always placed against its own parent. Absolute descendants of a list row take no part in the row's measured extent. A modal layer keeps its window-filling layout whatever `position` and `inset` it declares.
+- `flex_wrap` and `align_self` (v55) are layout fields, including in every overlay (hover, pressed, focus, drop, selected, inactive); a change of either sets `NodeChange::layout_style`, and an overlay that sets one lays out again in the frame it draws, without JS. Neither animates: a declared transition changes them at once, as it does `position`. Decode rejects any other string with `unknown variant` and `null` or a non-string with `expected string`. JS maps `flexWrap` (`"nowrap"` to `"no_wrap"`, `"wrap"`) and `alignSelf` (`"auto"`, `"flex-start"` to `"start"`, `"center"`, `"flex-end"` to `"end"`, `"stretch"`). React Native also takes `flexWrap: "wrap-reverse"` and `alignSelf: "baseline"`; Tansy has neither, and JS throws `View style.flexWrap: invalid value wrap-reverse` or `View style.alignSelf: invalid value baseline`, as it does for any other value.
+- `flex_wrap: "wrap"` starts a new line wherever the next child would overflow the container's main axis. `gap` spaces the lines as it spaces the children (one `gap` sets both axes). Lines pack at the container's cross start, as in React Native (Yoga's default `alignContent`, `flex-start`), and are never stretched: extra cross space stays after the last line. So in a wrapping container each line is as thick as its thickest child, and `align: "stretch"` stretches a child to its line, not to the container: a wrapping column with a definite width stretches each child only to the widest child of its line, not to the column's width, and a wrapping row whose children have no height of their own lays them out zero tall. A container that does not wrap keeps its single line across its whole cross size, as before v55.
+- `flex_wrap` takes effect only on a View (or an Image, Slider, Stepper or ActivityIndicator, which have no flow children) that does not scroll. JS refuses it on Text and TextInput; native keeps a paragraph's and an input's one line whatever the wire says. A scroll container (`scroll` other than `"none"`) keeps one line so its content still stretches across the viewport: a ScrollView's `contentContainerStyle` reaches its content View, which wraps normally. A split owns its line of panes ([Split views](#split-views)), and a list View stores it without effect, since its rows are not laid out as its flex children ([Lists](#lists)).
+- `align_self` aligns one flex item on its parent's cross axis, overriding the parent's `align` for that item; `"auto"` and an absent field both follow the parent's `align`. It moves and, with `"stretch"`, sizes only that item, along its parent's cross axis. An absolute box is the exception, aligned as CSS aligns absolute boxes (Taffy): `align_self` acts on its vertical axis whatever its parent's direction, and with both `top` and `bottom` set and an auto height, `"start"`, `"center"` and `"end"` give it its content height at that edge or the middle, where an unset field, `"auto"` or `"stretch"` fill the room between the insets. A list's rows, a table's cells and modal, popover and sheet layers store it without effect: rows stretch across the list, a cell fills its row, and a layer's geometry is native.
+- Paint culls the children of a clipping container by binary search along its main axis only while their main-axis starts and ends never decrease in child order. A wrapping container's next line starts again at the main-axis start, so one with more than 16 children under a clip tests every child against the clip on each painted frame, scroll-only frames included: linear in its children. A grid of thousands of tiles stays cheaper as a column of single-line rows, whose rows are searched.
 - Decode rejects a non-finite inset value or one with magnitude above 2^24 in either unit, a tuple without exactly four entries, `null` anywhere, an object with zero, two or unknown keys, and any `position` other than the two names. Unlike width percentages, inset percentages can grow a box: an absolute box with both opposing insets set and an auto size in that axis is as large as its containing block minus both insets, so negative percentages multiply size along an ancestor path. The renderer's percentage growth bound counts them: in each axis where both insets are set and the size is auto, the factor is `1 - (start + end) / 100`, with point insets counting as 0%; past the 2^24 path bound, that axis's inset percentages become 0%.
 - `overflow` (v5): `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
@@ -885,11 +892,13 @@ combinations (see [Outlines](#outlines)).
 The native windowing contract is:
 
 - Each direct child is one row, in child order. Rows lie back to back along
-  `axis`, separated by the list's `gap`, inside its padding box.
+  `axis`, separated by the list's `gap`, inside its padding box. The list's own
+  `flex_wrap` (v55) is stored without effect: rows never wrap.
 - In fixed mode every row's main-axis size is exactly `item_extent`. Its own main-axis size,
   min/max, basis, grow, shrink and main-axis margins are ignored.
 - Rows stretch across the list's content box. Their cross-axis size styles
-  are ignored; cross-axis margins still apply. Layout inside a row is ordinary.
+  and `align_self` are ignored; cross-axis margins still apply. Layout inside a
+  row is ordinary.
 - A list never sizes to its rows, on either axis. Its size comes from its own
   size styles, from flex, or from a parent's cross-axis stretch. Where all of
   these leave an axis `auto`, that axis collapses to the list's padding and
@@ -1743,8 +1752,8 @@ Every split object is exact and decodes from an object only: an array in its pla
   keep, reset, or set the whole object.
 - `split` with `list`, or with a non-none `scroll`, fails with `conflict` at create
   and at the end of each patch (the same check position as list/scroll).
-- A split View lays its children along `direction` and overrides its own
-  `style.direction` and `gap`; its other style fields apply as usual.
+- A split View lays its children along `direction` on one line and overrides its own
+  `style.direction`, `gap` and `flex_wrap`; its other style fields apply as usual.
 
 ```json
 "split_pane": {"min": 180, "max": 400, "priority": 260, "collapsible": true, "default_size": 240, "default_collapsed": false}
@@ -3351,7 +3360,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":54,"ops":[]}`. Both fields are required.
+A Batch is `{"version":55,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3381,7 +3390,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 54,
+  "version": 55,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3578,7 +3587,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":54}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":55}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3663,7 +3672,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Version 55 runs with host interface 6.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3719,3 +3728,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 52      | View `focus_entry` ([Entry cell](#entry-cell))                                                                                                                                                                                           | No                                                                                            |
 | 53      | The `inactive_style` overlay ([Style overlays](#style-overlays))                                                                                                                                                                         | No                                                                                            |
 | 54      | The `font_family` style field, `"system"` or `"monospace"` ([Style values](#style-values))                                                                                                                                               | No                                                                                            |
+| 55      | The `flex_wrap` and `align_self` style fields ([Style values](#style-values))                                                                                                                                                            | No                                                                                            |

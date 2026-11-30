@@ -25,9 +25,9 @@ export interface SearchFieldProps
   onClear?: () => void;
   /**
    * The field's box. The keys that place it among its siblings (`width`,
-   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, margins,
-   * `position` and offsets) size an outer box, the layout frame; every other key
-   * styles the rounded bezel, which draws 1 pt outside the frame on every side, as
+   * `minWidth`, `maxWidth`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`,
+   * `alignSelf`, margins, `position` and offsets) size an outer box, the layout
+   * frame; every other key styles the rounded bezel, which draws 1 pt outside the frame on every side, as
    * NSSearchField's does, so its `height` (26 by default) is the frame's + 2.
    */
   style?: StyleInput<ViewStyle>;

@@ -2,9 +2,9 @@
 //! as a differential oracle: it maps the whole tree into GPUI `div`s every frame.
 use crate::{paragraph::paragraph, style};
 use gpui::{
-    AlignItems, AnyElement, ClickEvent, Context, Display, FlexDirection, JustifyContent, Length,
-    MouseButton, StyleRefinement, StyledText, TextAlign, TextStyleRefinement, Window, black, div,
-    prelude::*, px, relative,
+    AlignContent, AlignItems, AnyElement, ClickEvent, Context, Display, FlexDirection, FlexWrap,
+    JustifyContent, Length, MouseButton, StyleRefinement, StyledText, TextAlign,
+    TextStyleRefinement, Window, black, div, prelude::*, px, relative,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use tansy_core::{self as core, Event, EventKind, Kind, NodeId, NodeKind, NodeRef, Tree};
@@ -62,7 +62,11 @@ pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
     }
 }
 
-pub(super) fn layout(style: &core::Style) -> StyleRefinement {
+/// The element style of a node with `style`. `wraps` is whether its kind may wrap its
+/// children, as `retained::layout::Flow` decides: a wrapping container packs its lines
+/// at its cross start.
+pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
+    let wrapping = wraps && style.flex_wrap == Some(core::FlexWrap::Wrap);
     let mut result = StyleRefinement {
         display: Some(Display::Flex),
         flex_direction: Some(match style.direction {
@@ -82,6 +86,19 @@ pub(super) fn layout(style: &core::Style) -> StyleRefinement {
             Some(core::Align::Start) => AlignItems::FlexStart,
             Some(core::Align::Center) => AlignItems::Center,
             Some(core::Align::End) => AlignItems::FlexEnd,
+        }),
+        align_self: match style.align_self {
+            None | Some(core::AlignSelf::Auto) => None,
+            Some(core::AlignSelf::Start) => Some(AlignItems::FlexStart),
+            Some(core::AlignSelf::Center) => Some(AlignItems::Center),
+            Some(core::AlignSelf::End) => Some(AlignItems::FlexEnd),
+            Some(core::AlignSelf::Stretch) => Some(AlignItems::Stretch),
+        },
+        align_content: wrapping.then_some(AlignContent::FlexStart),
+        flex_wrap: Some(if wrapping {
+            FlexWrap::Wrap
+        } else {
+            FlexWrap::NoWrap
         }),
         flex_grow: Some(style::number(
             style.grow.map_or(0.0, core::NonNegative::get),
@@ -176,19 +193,27 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                 let mut view = div();
                 match node.kind() {
                     NodeKind::Element(Kind::Stepper(stepper)) => {
-                        *view.style() =
-                            layout(&style::bounded_percentages(&stepper.props.style, growth).0);
+                        *view.style() = layout(
+                            &style::bounded_percentages(&stepper.props.style, growth).0,
+                            true,
+                        );
                     }
                     NodeKind::Element(Kind::Slider(slider)) => {
-                        *view.style() =
-                            layout(&style::bounded_percentages(&slider.props.style, growth).0);
+                        *view.style() = layout(
+                            &style::bounded_percentages(&slider.props.style, growth).0,
+                            true,
+                        );
                     }
                     NodeKind::Root => {
                         view = view.flex().flex_col().size_full().children(children);
                     }
                     NodeKind::Element(Kind::View(props) | Kind::Text(props)) => {
-                        *view.style() = layout(&style::bounded_percentages(&props.style, growth).0);
-                        if matches!(node.kind(), NodeKind::Element(Kind::Text(_))) {
+                        let paragraph = matches!(node.kind(), NodeKind::Element(Kind::Text(_)));
+                        *view.style() = layout(
+                            &style::bounded_percentages(&props.style, growth).0,
+                            !paragraph,
+                        );
+                        if paragraph {
                             view.style().text = text(&props.style);
                             built.push(finish(
                                 paragraph_view(view, node, props.press, event),
@@ -227,12 +252,15 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                         }
                     }
                     NodeKind::Element(Kind::TextInput(input)) => {
-                        *view.style() =
-                            layout(&style::bounded_percentages(&input.props.style, growth).0);
+                        *view.style() = layout(
+                            &style::bounded_percentages(&input.props.style, growth).0,
+                            false,
+                        );
                     }
                     NodeKind::Element(Kind::Image(_) | Kind::ActivityIndicator(_)) => {
                         let props = crate::retained::props(node).expect("leaf has props");
-                        *view.style() = layout(&style::bounded_percentages(&props.style, growth).0);
+                        *view.style() =
+                            layout(&style::bounded_percentages(&props.style, growth).0, true);
                     }
                     NodeKind::Element(Kind::Raw(_)) => {
                         unreachable!("raw nodes belong to paragraphs")

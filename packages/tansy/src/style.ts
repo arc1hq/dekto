@@ -154,15 +154,11 @@ export interface UnsupportedStyle {
   /** Unsupported in Tansy. */
   alignContent?: never;
   /** Unsupported in Tansy. */
-  alignSelf?: never;
-  /** Unsupported in Tansy. */
   aspectRatio?: never;
   /** Unsupported in Tansy. */
   boxSizing?: never;
   /** Unsupported in Tansy. */
   direction?: never;
-  /** Unsupported in Tansy. */
-  flexWrap?: never;
   /** Unsupported in Tansy. */
   shadowColor?: never;
   /** Unsupported in Tansy. */
@@ -266,6 +262,13 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
     | "space-around"
     | "space-evenly";
   alignItems?: "flex-start" | "center" | "flex-end" | "stretch";
+  /**
+   * "wrap" starts a new line where the next child would overflow the main axis; lines
+   * pack at the cross start and `gap` spaces them too. No "wrap-reverse".
+   */
+  flexWrap?: "nowrap" | "wrap";
+  /** This child's cross alignment; "auto" is its parent's `alignItems`. No "baseline". */
+  alignSelf?: "auto" | "flex-start" | "center" | "flex-end" | "stretch";
   gap?: number;
   width?: Dimension;
   height?: Dimension;
@@ -301,6 +304,8 @@ export interface ViewStyle extends LayoutStyle {
 }
 export interface TextStyle extends LayoutStyle {
   overflow?: never;
+  /** Unsupported on Text and TextInput: their text breaks lines itself. */
+  flexWrap?: never;
   color?: string;
   fontSize?: number;
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
@@ -607,6 +612,28 @@ handlers.alignItems = (output, value, component, key) => {
       invalid(component, key, value);
   }
 };
+handlers.flexWrap = (output, value, component, key) => {
+  if (value === "nowrap") output.flex_wrap = "no_wrap";
+  else if (value === "wrap") output.flex_wrap = value;
+  else invalid(component, key, value);
+};
+handlers.alignSelf = (output, value, component, key) => {
+  switch (value) {
+    case "auto":
+    case "center":
+    case "stretch":
+      output.align_self = value;
+      return;
+    case "flex-start":
+      output.align_self = "start";
+      return;
+    case "flex-end":
+      output.align_self = "end";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
 handlers.fontWeight = (output, value, component, key) => {
   switch (value) {
     case "normal":
@@ -814,7 +841,9 @@ function normalizeUncached(
     if (!handler) unsupported(component, label, "style key");
     if (
       (component === "View" && textKeys.has(key)) ||
-      (component === "Text" && key === "overflow")
+      (component === "Text" && key === "overflow") ||
+      ((component === "Text" || component === "TextInput") &&
+        key === "flexWrap")
     )
       unsupported(component, label, `on ${component}`);
     handler(output, value, component, label);
