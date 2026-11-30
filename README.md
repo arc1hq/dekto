@@ -6,8 +6,9 @@ Native desktop apps in React and TypeScript, drawn on the GPU by
 React runs in QuickJS on its own thread. Each commit becomes one batch of ops that a
 Rust-owned node tree applies atomically. GPUI draws that tree, and hover, scrolling,
 animation and list virtualisation run in Rust without calling JS on each frame. UI and app
-logic ship as a JS bundle, built for over-the-air updates (not implemented yet: bundles
-are local files today).
+logic ship as a JS bundle that can update over the air: signed update packages from a local
+or HTTPS update source, with rollback of a package that fails its trial
+([updates](docs/ota.md)).
 
 ## Run
 
@@ -16,6 +17,7 @@ Requires Node 24, pnpm 10 and rustup.
 ```sh
 pnpm install
 pnpm gallery      # also: pnpm counter, pnpm stall
+pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
 pnpm dev:gallery  # the same with `tansy dev`: reloads on every save
 pnpm check        # formatting, lints, type checks and all tests
 ```
@@ -30,12 +32,14 @@ The runner takes `--title`, `--width`, `--height` and `--timings` after the bund
 | `crates/tansy-gpui`            | The only crate that depends on GPUI                        |
 | `crates/tansy-js`              | The only crate that depends on QuickJS; owns the JS thread |
 | `crates/tansy-runner`          | The binary that wires them together                        |
+| `crates/tansy-assets`          | Bounded PNG and JPEG loading for images                    |
+| `crates/tansy-updates`         | Signed update packages, the update store, rollback         |
 | `packages/tansy`               | React reconciler and components                            |
-| `packages/tansy-cli`           | The `tansy` command: [`tansy dev`](docs/dev.md)            |
+| `packages/tansy-cli`           | The `tansy` command: [`tansy dev`](docs/dev.md), updates   |
 | `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
-[host APIs](docs/host-apis.md).
+[host APIs](docs/host-apis.md), [updates](docs/ota.md).
 
 ## License
 
