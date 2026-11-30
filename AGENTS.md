@@ -103,6 +103,9 @@ The bar is strict. Work that does not meet it is sent back.
   Put storage behind a small private type whose methods uphold the invariant, suppress
   `indexing_slicing` there with a narrow `#[expect(.., reason = "…")]` whose reason
   states the invariant, and add `debug_assert!` where a check is cheap.
+  For a case the types cannot rule out and no input can reach, `unreachable!("<the
+  invariant>")` is the accepted form; its message names the invariant. Prefer a type that
+  makes the case unrepresentable when that is small.
 - **Test code may panic.** The root `clippy.toml` allows `unwrap`, `expect`, `panic!` and
   indexing inside `#[test]` fns and under a bare `#[cfg(test)]` item only. In tests write
   `.unwrap()`, `.expect("why")` and plain indexing, never `unwrap_or_else(|| unreachable!(..))`

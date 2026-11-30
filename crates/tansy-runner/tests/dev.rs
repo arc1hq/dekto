@@ -456,10 +456,14 @@ fn a_cli_that_closes_stdout_ends_the_process_without_a_signal() -> TestResult {
     let mut hello = [0; 1];
     let mut stdout = runner.stdout.take().ok_or("no stdout")?;
     stdout.read_exact(&mut hello)?;
+    // Written while stdout is open, no write of the process can have failed, so it still runs
+    // and this write succeeds. Written after the close, it raced the exit at the first failed
+    // write (the `window` line can be that one) and could meet a closed pipe. After the close,
+    // the next line the process writes fails: `window` or one of the session's logs.
+    runner.load(1, "setInterval(()=>console.log('unread'),1);");
     drop(stdout);
     // Nothing reads the lines channel either.
     runner.printed = mpsc::channel().0;
-    runner.load(1, "setInterval(()=>console.log('unread'),1);");
     let status = runner.exit();
     assert_eq!(status.code(), Some(0), "{status}");
     Ok(())
