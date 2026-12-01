@@ -30,6 +30,7 @@ import {
   MAX_SPLIT_THICKNESS,
   MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
+  MAX_TOOLBAR_OVERFLOW_ITEMS,
   MAX_TOTAL_MENU_LABEL_BYTES,
   MAX_TRANSITION_DURATION_MS,
   MAX_WINDOW_TITLE_BYTES,
@@ -404,9 +405,23 @@ export const table = z
     Object.values(value).every((field) => field !== undefined),
   );
 export const chevron = z.strictObject({
-  direction: z.enum(["down", "up_down"]).optional(),
+  direction: z.enum(["down", "up_down", "double_right"]).optional(),
   color,
 });
+/** A toolbar role (v58): exactly one key, each body an object; only `item` has a field. */
+export const toolbar = z.union([
+  z.strictObject({ bar: z.strictObject({}) }),
+  z.strictObject({
+    item: z
+      .strictObject({ priority: z.enum(["low", "standard", "high"]) })
+      .partial()
+      .refine(
+        (value) => !("priority" in value) || value.priority !== undefined,
+      ),
+  }),
+  z.strictObject({ space: z.strictObject({}) }),
+  z.strictObject({ overflow: z.strictObject({}) }),
+]);
 export const tableCell = z.strictObject({
   column: z.number().int().min(0).max(MAX_TABLE_COLUMN),
 });
@@ -464,6 +479,7 @@ export const props = z
     table_cell: tableCell,
     chevron,
     focus_entry: focusEntry,
+    toolbar,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -691,6 +707,7 @@ export const propsPatch = z
     table_cell: patch(tableCell),
     chevron: patch(chevron),
     focus_entry: patch(focusEntry),
+    toolbar: patch(toolbar),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -1384,6 +1401,11 @@ export const eventSchema = z.union([
     })
     .refine((reorder) => reorder.from !== reorder.to),
   z.strictObject({ ...eventBase, kind: z.literal("menu_select"), item: id }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("toolbar_overflow"),
+    items: z.array(id).min(1).max(MAX_TOOLBAR_OVERFLOW_ITEMS),
+  }),
   z
     .strictObject({
       node: id,
@@ -1527,6 +1549,7 @@ export const reasonSchema = z.union([
       "total_list_metadata_entries",
       "total_image_bytes",
       "split_panes",
+      "toolbar_children",
     ]),
     limit: z.int().nonnegative(),
     value: z.int().nonnegative(),
@@ -1549,6 +1572,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("split_request"), id }),
   z.strictObject({ code: z.literal("outline_row"), id }),
   z.strictObject({ code: z.literal("table"), id }),
+  z.strictObject({ code: z.literal("toolbar"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({

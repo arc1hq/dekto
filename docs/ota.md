@@ -41,7 +41,7 @@ Format 1, for example:
   "format": 1,
   "app": "com.example.notes",
   "sequence": 12,
-  "protocol": 57,
+  "protocol": 58,
   "hostInterface": 6,
   "bundle": {
     "path": "bundle.js",

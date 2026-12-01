@@ -1,7 +1,9 @@
 # Chevron mark
 
 A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`down`) or
-pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it.
+pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it. Since
+v58 it also draws `double_right`, two right chevrons for a toolbar's overflow button,
+which nothing declares yet.
 `tansy_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
 all from one stroke builder (`chevron::Stroke`);
@@ -23,7 +25,7 @@ An offscreen probe rendered NSComboBox and NSPopUpButton at regular size into 2x
 
 ## Template
 
-Both marks are built once, in the same `LazyLock` (`chevron::TEMPLATES`) as the Stepper
+The marks are built once, in the same `LazyLock` (`chevron::TEMPLATES`) as the Stepper
 and date arrows; paint only translates them. `MARK` has reach
 3.0 pt and half stroke 0.75 pt, so the box is exactly 7.5 × 4.5 pt; `PAIR_PITCH` is
 6 pt. Each chevron is 18 triangles tiled without overlap, because GPUI blends each path
@@ -31,6 +33,13 @@ triangle over the last and an overlap would double a translucent ink. Cap and jo
 vertices lie on the box's extreme points, so the path bounds are the true ink box, which
 is also the View's intrinsic size on auto axes (`chevron::intrinsic` through
 `layout::native_intrinsic`).
+
+`double_right` is the `down` chevron with x and y swapped, so it points right, twice,
+`PAIR_PITCH` apart: a 10.5 × 7.5 pt box. It reuses the combo-box stroke only so that the
+v58 value draws something correct in shape. `NSToolbar`'s overflow button draws two
+stroked chevrons of about 15.5 × 14 pt of ink on a 38 pt round button (26 pt
+label-only), grey 111 in Light and 141 in Dark (desk-15); the stage that builds the
+button fits stroke, size and pitch to that, and this box changes then.
 
 ## Placement on device pixels
 

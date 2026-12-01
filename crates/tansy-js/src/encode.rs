@@ -123,6 +123,19 @@ fn encode_split<'js>(
     Ok("split_change")
 }
 
+fn encode_toolbar_overflow<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    overflow: &tansy_core::ToolbarOverflow,
+) -> rquickjs::Result<&'static str> {
+    let items = Array::new(ctx.clone())?;
+    for (index, item) in overflow.items().iter().enumerate() {
+        define_own(items.as_object(), index.to_string(), item.get())?;
+    }
+    define_own(object, "items", items)?;
+    Ok("toolbar_overflow")
+}
+
 fn encode_value_change(
     object: &Object<'_>,
     change: tansy_core::ValueChange,
@@ -210,6 +223,9 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             EventKind::Show => "show",
             EventKind::Dismiss => "dismiss",
             EventKind::ContextMenu(point) => window_point(&object, *point, "context_menu")?,
+            EventKind::ToolbarOverflow(overflow) => {
+                encode_toolbar_overflow(ctx, &object, overflow)?
+            }
             EventKind::Press => "press",
             EventKind::Focus => "focus",
             EventKind::Blur => "blur",
@@ -302,6 +318,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::SplitRange { id } => node_reason(&object, *id, "split_range")?,
         Reason::OutlineRow { id } => node_reason(&object, *id, "outline_row")?,
         Reason::Table { id } => node_reason(&object, *id, "table")?,
+        Reason::Toolbar { id } => node_reason(&object, *id, "toolbar")?,
         Reason::SplitRequest { id } => node_reason(&object, *id, "split_request")?,
         Reason::Version { actual, expected } => version_reason(&object, *actual, *expected)?,
         Reason::Limit {
@@ -478,6 +495,7 @@ fn resource_name(resource: Resource) -> &'static str {
         Resource::TotalTextBytes => "total_text_bytes",
         Resource::BatchTextBytes => "batch_text_bytes",
         Resource::SplitPanes => "split_panes",
+        Resource::ToolbarChildren => "toolbar_children",
     }
 }
 
@@ -517,6 +535,18 @@ mod menu_tests {
             let encoded = super::reason(&ctx, &Reason::Table { id: table })?;
             assert_eq!(encoded.get::<_, String>("code")?, "table");
             assert_eq!(encoded.get::<_, u64>("id")?, table.get());
+            let encoded = super::reason(&ctx, &Reason::Toolbar { id: table })?;
+            assert_eq!(encoded.get::<_, String>("code")?, "toolbar");
+            assert_eq!(encoded.get::<_, u64>("id")?, table.get());
+            let limit = Reason::Limit {
+                resource: tansy_core::Resource::ToolbarChildren,
+                limit: tansy_core::MAX_TOOLBAR_CHILDREN,
+                value: tansy_core::MAX_TOOLBAR_CHILDREN + 1,
+            };
+            let encoded = super::reason(&ctx, &limit)?;
+            assert_eq!(encoded.get::<_, String>("code")?, "limit");
+            assert_eq!(encoded.get::<_, String>("resource")?, "toolbar_children");
+            assert_eq!(encoded.get::<_, usize>("value")?, 257);
             Ok(())
         })
     }

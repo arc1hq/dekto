@@ -129,6 +129,8 @@ export interface HostProps
   tableCell?: import("./protocol.js").TableCell;
   /** View only: the native `chevron` mark (v50). */
   chevron?: import("./protocol.js").Chevron;
+  /** View only: the `toolbar` overflow role (v58). */
+  toolbar?: import("./protocol.js").Toolbar;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;

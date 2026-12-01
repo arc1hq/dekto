@@ -538,6 +538,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         | EventKind::Press
         | EventKind::Focus
         | EventKind::Blur => (Delivery::Ordered, 0),
+        EventKind::ToolbarOverflow(overflow) => (Delivery::Ordered, overflow.items().len() * 8),
         EventKind::KeyDown { .. } | EventKind::KeyUp { .. } => (Delivery::Ordered, 5),
         EventKind::ChangeText(_) => (Delivery::Latest(Channel::Text), 6),
     };
@@ -553,6 +554,9 @@ fn delivery_and_priority_tables_cover_every_kind() {
             x: Finite::new(-0.5).unwrap(),
             y: Finite::new(tansy_core::MAX_MAGNITUDE).unwrap(),
         }),
+        EventKind::ToolbarOverflow(Box::new(
+            tansy_core::ToolbarOverflow::new([id(65_537), id(65_540)].into()).unwrap(),
+        )),
         EventKind::Press,
         EventKind::Focus,
         EventKind::Blur,

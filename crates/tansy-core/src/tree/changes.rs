@@ -144,13 +144,14 @@ impl NodeChange {
     const SELECTION_CHANGED: u8 = 16;
     const SELECTION_ACK: u8 = 32;
     const SELECTION_RESYNC: u8 = 64;
-    // Shared by split, split_pane, outline_row, table and table_cell: the record has
-    // no spare bit.
+    // Shared by split, split_pane, outline_row, table, table_cell and toolbar: the
+    // record has no spare bit.
     const SPLIT_OR_OUTLINE_CHANGED: u8 = 128;
 
-    /// Whether the node's `split`, `split_pane`, `outline_row`, `table` or `table_cell`
-    /// declaration changed, net over the commit. The five share one bit to keep the
-    /// 32-byte record; a consumer re-reads all five declarations, which costs O(1).
+    /// Whether the node's `split`, `split_pane`, `outline_row`, `table`, `table_cell` or
+    /// `toolbar` (v58) declaration changed, net over the commit. The six share one bit
+    /// to keep the 32-byte record; a consumer re-reads all six declarations, which costs
+    /// O(1).
     #[must_use]
     pub const fn split(self) -> bool {
         self.declaration_changes & Self::SPLIT_OR_OUTLINE_CHANGED != 0
@@ -389,7 +390,10 @@ impl Tree {
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
+                // Native concealment is not a declaration; a pruned child's bar, role or
+                // parent change reports through that change.
                 Undo::Pane { .. }
+                | Undo::Concealed { .. }
                 | Undo::MenuBar { .. }
                 | Undo::Window { .. }
                 | Undo::NumericRequest { .. } => {}
@@ -876,7 +880,8 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
                 || props.split_pane != current.split_pane
                 || props.outline_row != current.outline_row
                 || props.table != current.table
-                || props.table_cell != current.table_cell,
+                || props.table_cell != current.table_cell
+                || props.toolbar != current.toolbar,
         ) * NodeChange::SPLIT_OR_OUTLINE_CHANGED)
         | (change.declaration_changes
             & (NodeChange::SELECTION_CHANGED

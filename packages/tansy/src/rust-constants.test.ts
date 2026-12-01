@@ -91,11 +91,31 @@ const PROTOCOL_PINS: readonly Pin[] = [
     "protocol.rs",
   ),
   pin("MAX_REQUEST_ROWS", () => protocol.MAX_REQUEST_ROWS, "list.rs"),
-  pin("MAX_DROP_FILES", () => protocol.MAX_DROP_FILES, "protocol.rs"),
-  pin("MAX_DROP_NAME_BYTES", () => protocol.MAX_DROP_NAME_BYTES, "protocol.rs"),
-  pin("MAX_DROP_PATH_BYTES", () => protocol.MAX_DROP_PATH_BYTES, "protocol.rs"),
-  pin("MAX_DROP_BYTES", () => protocol.MAX_DROP_BYTES, "protocol.rs"),
-  pin("MAX_DROP_HANDLES", () => protocol.MAX_DROP_HANDLES, "protocol.rs"),
+  pin(
+    "MAX_DROP_FILES",
+    () => protocol.MAX_DROP_FILES,
+    "protocol/drop_files.rs",
+  ),
+  pin(
+    "MAX_DROP_NAME_BYTES",
+    () => protocol.MAX_DROP_NAME_BYTES,
+    "protocol/drop_files.rs",
+  ),
+  pin(
+    "MAX_DROP_PATH_BYTES",
+    () => protocol.MAX_DROP_PATH_BYTES,
+    "protocol/drop_files.rs",
+  ),
+  pin(
+    "MAX_DROP_BYTES",
+    () => protocol.MAX_DROP_BYTES,
+    "protocol/drop_files.rs",
+  ),
+  pin(
+    "MAX_DROP_HANDLES",
+    () => protocol.MAX_DROP_HANDLES,
+    "protocol/drop_files.rs",
+  ),
   pin("MAX_TABLE_COLUMN", () => protocol.MAX_TABLE_COLUMN, "table.rs"),
   pin("MAX_KEY_BYTES", () => protocol.MAX_KEY_BYTES, "lib.rs"),
   pin("MAX_TEXT_BYTES", () => protocol.MAX_TEXT_BYTES, "tree.rs"),
@@ -106,6 +126,16 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_URL_BYTES", () => protocol.MAX_URL_BYTES, "host_api.rs"),
   pin("MAX_SELECTION_RANGES", () => protocol.MAX_SELECTION_RANGES, "list.rs"),
   pin("MAX_SPLIT_PANES", () => protocol.MAX_SPLIT_PANES, "split.rs"),
+  pin(
+    "MAX_TOOLBAR_CHILDREN",
+    () => protocol.MAX_TOOLBAR_CHILDREN,
+    "toolbar.rs",
+  ),
+  pin(
+    "MAX_TOOLBAR_OVERFLOW_ITEMS",
+    () => protocol.MAX_TOOLBAR_OVERFLOW_ITEMS,
+    "toolbar.rs",
+  ),
   pin("MAX_SPLIT_THICKNESS", () => protocol.MAX_SPLIT_THICKNESS, "split.rs"),
   pin(
     "MAX_MULTILINE_LINES",

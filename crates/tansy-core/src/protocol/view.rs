@@ -149,6 +149,16 @@ pub struct ViewDeclarations {
         )
     )]
     pub focus_entry: Option<u32>,
+    /// View-only toolbar overflow role (v58); absence takes no part in overflow.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "wire::present"
+        )
+    )]
+    pub toolbar: Option<crate::Toolbar>,
 }
 
 /// Rare replacement patches, including the View/Text selected-row overlay.
@@ -188,6 +198,8 @@ pub struct ViewPatch {
     pub focus_group: Patch<FocusGroup>,
     /// Keep, remove or replace the View-only focus-group entry position (v52).
     pub focus_entry: Patch<u32>,
+    /// Keep, remove or replace the View-only toolbar overflow role (v58).
+    pub toolbar: Patch<crate::Toolbar>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.

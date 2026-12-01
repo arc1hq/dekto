@@ -21,6 +21,7 @@ import type {
   SplitPane,
   Table,
   TableCell,
+  Toolbar,
 } from "./protocol.js";
 import { kind as kindSchema } from "./protocol.schema.js";
 import { compile } from "./realm.test-helper.js";
@@ -477,6 +478,16 @@ export const CASES: {
       {
         direction: { direction: "up_down", color: black },
         color: { color: white },
+      },
+    ),
+    toolbar: compound<Toolbar>(
+      "toolbar",
+      { item: {} },
+      {
+        bar: { bar: {} },
+        item: { item: { priority: "low" } },
+        space: { space: {} },
+        overflow: { overflow: {} },
       },
     ),
     layer: {

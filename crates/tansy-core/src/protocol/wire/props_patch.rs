@@ -120,6 +120,8 @@ pub(in crate::protocol) struct Wire {
     chevron: Patch<crate::Chevron>,
     #[serde(default)]
     focus_entry: Patch<u32>,
+    #[serde(default)]
+    toolbar: Patch<crate::Toolbar>,
 }
 
 impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -219,6 +221,7 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
                 table_cell: wire.table_cell,
                 chevron: wire.chevron,
                 focus_entry: wire.focus_entry,
+                toolbar: wire.toolbar,
             }
             .into(),
         }
@@ -323,6 +326,7 @@ impl From<PropsPatch> for Wire {
             table_cell: patch.view.table_cell.clone(),
             chevron: patch.view.chevron.clone(),
             focus_entry: patch.view.focus_entry.clone(),
+            toolbar: patch.view.toolbar.clone(),
         }
     }
 }

@@ -1,6 +1,6 @@
-//! View-only `chevron` declaration (protocol v50): a native chevron mark, drawn by the
-//! renderer from a cached template in the declared ink, with an intrinsic size so
-//! layout needs no font. It replaces text glyphs that depended on font fallback.
+//! View-only `chevron` declaration (protocol v50; `double_right` since v58): a native
+//! chevron mark, drawn by the renderer from a cached template in the declared ink, with
+//! an intrinsic size so layout needs no font. It replaces text glyphs that depended on font fallback.
 use crate::Color;
 
 #[cfg(feature = "serde")]
@@ -16,6 +16,9 @@ pub enum ChevronDirection {
     Down,
     /// A chevron pointing up above one pointing down, as a pop-up `NSPopUpButton` draws.
     UpDown,
+    /// Two chevrons pointing right, side by side, as `NSToolbar`'s overflow button draws
+    /// (protocol v58).
+    DoubleRight,
 }
 
 /// View-only `chevron` declaration: the View draws `direction`'s mark in `color`,

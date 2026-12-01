@@ -4,8 +4,6 @@ use crate::{
     Resource,
 };
 
-use containers::is_split;
-
 mod changes;
 mod containers;
 mod controls;
@@ -13,6 +11,7 @@ mod lifecycle;
 mod links;
 mod lists;
 mod props;
+mod toolbars;
 
 #[cfg(test)]
 mod tests;
@@ -99,20 +98,37 @@ impl<'a> NodeRef<'a> {
         &self.node.kind
     }
 
-    /// Whether native state, with no commit, conceals this node. Today that is only a
-    /// pane that native collapse conceals under its current split parent; a detached
-    /// pane or a pane under an ordinary parent remains visible. Every visibility walk
-    /// asks this one rule, so a later kind of native concealment extends it here.
+    /// Whether native state, with no commit, conceals this node: a pane that native
+    /// collapse conceals under its current split parent, or a child of a toolbar `bar`
+    /// (v58) that native overflow conceals, or that bar's `overflow` button while no
+    /// `item` child is concealed. A detached node, or one under an ordinary parent,
+    /// remains visible. Every visibility walk asks this one rule.
     #[must_use]
     pub fn natively_concealed(self) -> bool {
-        self.node
-            .parent
-            .is_some_and(|parent| is_split(&self.tree.node(parent).kind))
-            && self
+        let Some(parent) = self.node.parent else {
+            return false;
+        };
+        let parent = self.tree.node(parent);
+        let NodeKind::Element(Kind::View(parent_props)) = &parent.kind else {
+            return false;
+        };
+        if parent_props.split.is_some() {
+            return self
                 .tree
                 .panes
                 .get(self.node.id)
-                .is_some_and(|state| state.collapsed)
+                .is_some_and(|state| state.collapsed);
+        }
+        if parent_props.toolbar != Some(crate::Toolbar::Bar) {
+            return false;
+        }
+        match common_props(&self.node.kind).and_then(|props| props.toolbar) {
+            Some(crate::Toolbar::Item { .. } | crate::Toolbar::Space) => {
+                self.tree.toolbars.conceals(self.node.id)
+            }
+            Some(crate::Toolbar::Overflow) => !self.tree.toolbars.has_rows(parent.id),
+            Some(crate::Toolbar::Bar) | None => false,
+        }
     }
 
     /// Parent handle, or None for native roots and detached subtree roots.
@@ -359,6 +375,11 @@ enum Undo {
         id: NodeId,
         previous: Option<crate::PaneState>,
     },
+    /// A toolbar child that apply unconcealed; rollback conceals it again.
+    Concealed {
+        child: NodeId,
+        concealed: crate::toolbar::Concealed,
+    },
     Selection {
         id: NodeId,
         slot: Slot,
@@ -525,6 +546,7 @@ pub struct Tree {
     // Counts only nonempty list parents, including detached subtrees.
     child_counts: ListChildCounts,
     panes: crate::split::PaneStates,
+    toolbars: crate::toolbar::ToolbarStates,
     rows: NodeMap<crate::ListRowsState>,
     selections: NodeMap<crate::ListSelection>,
     total_selection_ranges: usize,
@@ -613,6 +635,10 @@ impl Requests {
 struct Touched {
     /// Splits whose direct children changed.
     splits: NodeSet,
+    /// Toolbar bars set with `bar`, whose children changed, or a direct child of which
+    /// changed its `toolbar` declaration; a created bar has no children until an append
+    /// marks it. Entries may have lost the declaration or died since.
+    toolbars: NodeSet,
     /// Views whose table shape may have changed: created or set with `table`, whose
     /// children changed, or a direct child of which changed `split` or `list`. Entries
     /// may have lost the declaration or died since.
@@ -635,6 +661,7 @@ impl Touched {
     fn is_empty(&self) -> bool {
         let Self {
             splits,
+            toolbars,
             tables,
             outline_rows,
             outline_lists,
@@ -643,6 +670,7 @@ impl Touched {
             rows,
         } = self;
         splits.is_empty()
+            && toolbars.is_empty()
             && tables.is_empty()
             && outline_rows.is_empty()
             && outline_lists.is_empty()
@@ -654,6 +682,7 @@ impl Touched {
     fn clear(&mut self) {
         let Self {
             splits,
+            toolbars,
             tables,
             outline_rows,
             outline_lists,
@@ -662,6 +691,7 @@ impl Touched {
             rows,
         } = self;
         splits.clear();
+        toolbars.clear();
         tables.clear();
         outline_rows.clear();
         outline_lists.clear();
@@ -733,6 +763,7 @@ impl PartialEq for Tree {
             ids,
             child_counts,
             panes,
+            toolbars,
             rows,
             selections,
             total_selection_ranges,
@@ -749,6 +780,7 @@ impl PartialEq for Tree {
             && *list_metadata_entries == other.list_metadata_entries
             && *rows == other.rows
             && *panes == other.panes
+            && *toolbars == other.toolbars
             && *selections == other.selections
             && *total_selection_ranges == other.total_selection_ranges
             && *slots == other.slots
@@ -958,13 +990,7 @@ impl Tree {
                 return Err(ApplyError::Op { op, reason });
             }
         }
-        if let Err(reason) = self
-            .validate_split_counts()
-            .and_then(|()| self.validate_list_counts())
-            .and_then(|()| self.validate_outline_rows())
-            .and_then(|()| self.validate_tables())
-            .and_then(|()| self.apply_selection_requests(&mut journal))
-        {
+        if let Err(reason) = self.finish_ops(&mut journal) {
             self.abort(journal, saved);
             return Err(fail(reason));
         }
@@ -977,6 +1003,16 @@ impl Tree {
         journal.clear();
         self.journal = journal;
         Ok(changes)
+    }
+
+    /// The batch-end checks, then the selection requests the ops queued.
+    fn finish_ops(&mut self, journal: &mut Vec<Undo>) -> Result<(), Reason> {
+        self.validate_split_counts()
+            .and_then(|()| self.validate_toolbars())
+            .and_then(|()| self.validate_list_counts())
+            .and_then(|()| self.validate_outline_rows())
+            .and_then(|()| self.validate_tables())
+            .and_then(|()| self.apply_selection_requests(journal))
     }
 
     /// Undoes a failed batch: clears the per-batch state, rolls the journal back and
@@ -1120,6 +1156,10 @@ impl Tree {
                     child: child_slot,
                     before,
                 });
+                // Only children of a bar are concealed, so a removed child is pruned
+                // here, and a destroyed one (whose subtree root must be detached) in
+                // `destroy`.
+                self.prune_concealed(child, journal);
             }
             Op::Destroy { id } => {
                 self.destroy(id, journal)?;
@@ -1186,6 +1226,7 @@ impl Tree {
                 Undo::Pane { id, previous } => {
                     self.panes.replace(id, previous);
                 }
+                Undo::Concealed { child, concealed } => self.toolbars.insert(child, concealed),
                 Undo::MenuBar { root, previous } => {
                     self.declarations.replace_menu(root, previous);
                 }

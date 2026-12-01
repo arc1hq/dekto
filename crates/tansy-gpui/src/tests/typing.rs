@@ -212,6 +212,7 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
             EventKind::Dismiss => "dismiss".into(),
             EventKind::ContextMenu(_) => "context_menu".into(),
             EventKind::DropFiles(_) => "drop_files".into(),
+            EventKind::ToolbarOverflow(_) => "toolbar_overflow".into(),
             EventKind::SelectionChange(_) => "selection_change".into(),
             EventKind::RowAction(_) => "row_action".into(),
             EventKind::SplitChange(_) => "split_change".into(),

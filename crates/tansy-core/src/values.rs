@@ -136,6 +136,15 @@ pub enum ValueError {
         /// Rejected pane count.
         count: usize,
     },
+    /// A `toolbar_overflow` event must list `1..=MAX_TOOLBAR_OVERFLOW_ITEMS` items.
+    #[error(
+        "toolbar overflow item count {count} must be in 1..={}",
+        crate::MAX_TOOLBAR_OVERFLOW_ITEMS
+    )]
+    ToolbarOverflowItems {
+        /// Rejected item count.
+        count: usize,
+    },
     /// Composing range is reversed, past the text's UTF-16 length or splits a
     /// surrogate pair.
     #[error("composing range {start}..{end} is not an ordered UTF-16 scalar range of the text")]

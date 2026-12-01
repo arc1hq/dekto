@@ -315,6 +315,12 @@ impl Tree {
         } else {
             None
         };
+        let toolbar_changed = props.toolbar != Patch::Keep;
+        let previous_toolbar = if toolbar_changed {
+            common_props(&self.node(slot).kind).and_then(|props| props.toolbar)
+        } else {
+            None
+        };
         self.apply_props(id, props, journal)?;
         if split_changed && is_split(&self.node(slot).kind) {
             self.batch.touched.splits.insert(id);
@@ -336,6 +342,9 @@ impl Tree {
         }
         if pane_changed {
             self.sync_pane_declaration(slot, previous_pane, pane_reset, journal);
+        }
+        if toolbar_changed {
+            self.sync_toolbar_declaration(slot, previous_toolbar, journal);
         }
         self.sync_rows_mode(slot, journal, selection_changed);
         Ok(())
@@ -385,6 +394,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.chevron, update.chevron);
     patch_optional(&mut current.focus_group, update.focus_group);
     patch_optional(&mut current.focus_entry, update.focus_entry);
+    patch_optional(&mut current.toolbar, update.toolbar);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     patch_optional(
         &mut current.layer,
@@ -411,12 +421,18 @@ fn apply_split_pane_patch(current: &mut Option<crate::SplitPane>, update: Patch<
 }
 
 /// A View cannot combine `list` with non-none `scroll`, nor `split` with either, nor
-/// `table` with any of the three.
+/// `table` with any of the three, nor a toolbar `bar` with any of the four or a `layer`.
 pub(super) fn view_conflict(props: &Props) -> bool {
     let scrolls = props.scroll != Scroll::None;
     (props.list.is_some() && scrolls)
         || (props.split.is_some() && (scrolls || props.list.is_some()))
         || (props.table.is_some() && (scrolls || props.list.is_some() || props.split.is_some()))
+        || (props.toolbar == Some(crate::Toolbar::Bar)
+            && (scrolls
+                || props.list.is_some()
+                || props.split.is_some()
+                || props.table.is_some()
+                || props.layer.is_some()))
         || props
             .list
             .as_deref()
@@ -493,11 +509,13 @@ pub(super) fn patch_optional<Value, Stored: From<Value>>(
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
 /// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
-/// `chevron`, `focus_entry`) unchanged, as a patch must on every other kind with props.
+/// `chevron`, `focus_entry`, `toolbar`) unchanged, as a patch must on every other kind with
+/// props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
         && props.chevron == Patch::Keep
         && props.focus_entry == Patch::Keep
+        && props.toolbar == Patch::Keep
         && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep

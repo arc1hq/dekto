@@ -71,6 +71,8 @@ mod text_input;
 
 mod text_line_limit;
 
+mod toolbar;
+
 mod tooltip;
 
 mod transitions;

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 57 as const;
+export const PROTOCOL_VERSION = 58 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -280,6 +280,8 @@ export interface Props {
    * Shift+Tab enter the group this View declares. Inert without `focus_group`.
    */
   focus_entry?: number;
+  /** View-only toolbar overflow role (v58); a role but `bar` is inert outside a bar. */
+  toolbar?: Toolbar;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -298,6 +300,7 @@ export type TextNodeProps = Omit<
   | "table_cell"
   | "chevron"
   | "focus_entry"
+  | "toolbar"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -408,6 +411,7 @@ export interface PropsPatch {
   table_cell?: Patch<TableCell>;
   chevron?: Patch<Chevron>;
   focus_entry?: Patch<number>;
+  toolbar?: Patch<Toolbar>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -808,13 +812,40 @@ export interface TableCell {
 }
 /**
  * Native chevron mark (v50): `down` (the default) is NSComboBox's 7.5 x 4.5 pt
- * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair. Native draws it centred in
- * the View's content box in `color`; auto sides take the mark's size. Accessibility
- * sees nothing of it.
+ * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair, and `double_right` (v58) two
+ * right chevrons side by side, 10.5 x 7.5 pt, for a toolbar's overflow button. Native
+ * draws it centred in the View's content box in `color`; auto sides take the mark's
+ * size. Accessibility sees nothing of it.
  */
 export interface Chevron {
-  direction?: "down" | "up_down";
+  direction?: "down" | "up_down" | "double_right";
   color: Color;
+}
+/** Most children of one toolbar `bar` View, checked at batch end (v58). */
+export const MAX_TOOLBAR_CHILDREN = 256;
+/** Most items one `toolbar_overflow` event lists: a full bar but its overflow button. */
+export const MAX_TOOLBAR_OVERFLOW_ITEMS = 255;
+/**
+ * Toolbar overflow role (v58), exactly one key: `bar` (a View native may hide children
+ * of), `item` (leaves the bar in its turn, with a menu row; `priority` defaults to
+ * `"standard"`), `space` (leaves in its turn, no menu row) or `overflow` (the bar's
+ * » button, shown while an item is hidden).
+ */
+export type Toolbar =
+  | { bar: ToolbarEmpty; item?: never; space?: never; overflow?: never }
+  | {
+      item: { priority?: "low" | "standard" | "high" };
+      bar?: never;
+      space?: never;
+      overflow?: never;
+    }
+  | { space: ToolbarEmpty; bar?: never; item?: never; overflow?: never }
+  | { overflow: ToolbarEmpty; bar?: never; item?: never; space?: never };
+/** A toolbar role body that takes no field. */
+export type ToolbarEmpty = Record<string, never>;
+/** The bar's hidden items with a menu row, in child order (v58). */
+export interface ToolbarOverflowEvent {
+  items: NodeId[];
 }
 /** Ordered revision-bound intent; stale row spaces must be discarded. */
 export interface Disclosure {
@@ -849,6 +880,11 @@ export type Event =
       priority: "discrete";
     } & DropFilesEvent)
   | ({ node: NodeId; kind: "reorder"; priority: "discrete" } & ReorderEvent)
+  | ({
+      node: NodeId;
+      kind: "toolbar_overflow";
+      priority: "discrete";
+    } & ToolbarOverflowEvent)
   | { node: NodeId; kind: "menu_select"; item: number; priority: "discrete" }
   | ({
       node: NodeId;
@@ -898,6 +934,7 @@ export type Reason =
         | "total_text_bytes"
         | "batch_text_bytes"
         | "split_panes"
+        | "toolbar_children"
         | "image_bytes"
         | "batch_image_bytes"
         | "list_metadata_entries"
@@ -927,6 +964,7 @@ export type Reason =
         | "split_request"
         | "outline_row"
         | "table"
+        | "toolbar"
         | "list_metadata"
         | "input_mode"
         | "input_text"

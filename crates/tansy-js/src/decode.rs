@@ -127,9 +127,12 @@ macro_rules! scan_list {
     };
 }
 
-// Declared after `scan_list!`, which the style decoder uses.
+// Declared after `scan_list!`, which the style and declaration decoders use.
 #[path = "decode/style_object.rs"]
 mod style_object;
+
+#[path = "decode/view_declarations.rs"]
+mod view_declarations;
 
 /// Whether `list` begins with every name of `prefix`, in order; `scan_list!` asserts it
 /// in a constant.
@@ -469,6 +472,9 @@ keys! {
     table_cell,
     chevron,
     focus_entry,
+    toolbar,
+    bar,
+    space,
     alternating,
     column,
     expandable,
@@ -610,6 +616,7 @@ scan_list! {
         chevron,
         focus_entry,
         inactive_style,
+        toolbar,
     }
 }
 
@@ -634,7 +641,7 @@ scan_list! {
     }
 }
 
-// Every key a props patch may carry; 55 keys, so the mask is wider than 32 bits.
+// Every key a props patch may carry; 56 keys, so the mask is wider than 32 bits.
 scan_list! {
     props_patch {
         style,
@@ -692,6 +699,7 @@ scan_list! {
         chevron,
         focus_entry,
         inactive_style,
+        toolbar,
     }
 }
 
@@ -1825,97 +1833,6 @@ impl Decoder<'_> {
         Ok(props)
     }
 
-    /// Decodes the rare View declarations: `split` through `table_cell`, `chevron` and
-    /// `focus_entry`.
-    fn view_declarations(
-        &self,
-        object: &Object<'_>,
-        present: Presence,
-        props: &mut Props,
-    ) -> Result<(), DecodeError> {
-        if present.has(view::split) {
-            props.split = Some(
-                self.split(self.get(object, &self.keys.split)?)
-                    .field("split")?,
-            );
-        }
-        if present.has(view::split_pane) {
-            props.split_pane = Some(
-                self.split_pane(self.get(object, &self.keys.split_pane)?)
-                    .field("split_pane")?,
-            );
-        }
-        if present.has(view::outline_row) {
-            props.outline_row = Some(
-                self.outline_row(self.get(object, &self.keys.outline_row)?)
-                    .field("outline_row")?,
-            );
-        }
-        if present.has(view::table) {
-            props.table = Some(
-                self.table(self.get(object, &self.keys.table)?)
-                    .field("table")?,
-            );
-        }
-        if present.has(view::table_cell) {
-            props.table_cell = Some(
-                self.table_cell(self.get(object, &self.keys.table_cell)?)
-                    .field("table_cell")?,
-            );
-        }
-        if present.has(view::chevron) {
-            props.chevron = Some(
-                self.chevron(self.get(object, &self.keys.chevron)?)
-                    .field("chevron")?,
-            );
-        }
-        if present.has(view::focus_entry) {
-            props.focus_entry =
-                Some(focus_entry(self.get(object, &self.keys.focus_entry)?).field("focus_entry")?);
-        }
-        Ok(())
-    }
-
-    fn table(&self, value: Value<'_>) -> Result<tansy_core::Table, DecodeError> {
-        scan_list! { table { alternating } }
-
-        let (object, present) = self.scan(value, &table::keys(self.keys))?;
-        let mut table = tansy_core::Table::default();
-        if present.has(table::alternating) {
-            table.alternating =
-                boolean(self.get(&object, &self.keys.alternating)?).field("alternating")?;
-        }
-        Ok(table)
-    }
-
-    fn table_cell(&self, value: Value<'_>) -> Result<tansy_core::TableCell, DecodeError> {
-        let object = self.fields(value, &[&self.keys.column])?;
-        let column = list_integer(self.get(&object, &self.keys.column)?).field("column")?;
-        tansy_core::TableCell::new(column)
-            .map_err(|error| fail(error.into()))
-            .field("column")
-    }
-
-    /// A `{direction?, color}` object: `color` is required, `direction` defaults to
-    /// `down`.
-    fn chevron(&self, value: Value<'_>) -> Result<tansy_core::Chevron, DecodeError> {
-        scan_list! { chevron { direction, color } }
-
-        let (object, present) = self.scan(value, &chevron::keys(self.keys))?;
-        if present.lacks(chevron::color) {
-            return Err(fail(Reason::MissingField)).field("color");
-        }
-        let direction = if present.has(chevron::direction) {
-            chevron_direction(self.get(&object, &self.keys.direction)?).field("direction")?
-        } else {
-            tansy_core::ChevronDirection::Down
-        };
-        let color = self
-            .color(self.get(&object, &self.keys.color)?)
-            .field("color")?;
-        Ok(tansy_core::Chevron { direction, color })
-    }
-
     fn outline_row(&self, value: Value<'_>) -> Result<tansy_core::OutlineRow, DecodeError> {
         let object = self.fields(
             value,
@@ -3004,69 +2921,6 @@ impl Decoder<'_> {
         Ok(result)
     }
 
-    /// Decodes the rare View declaration patches: `split` through `outline_row`,
-    /// `table`, `table_cell`, `chevron` and `focus_entry`.
-    fn view_declarations_patch(
-        &mut self,
-        object: &Object<'_>,
-        present: Presence,
-        result: &mut PropsPatch,
-    ) -> Result<(), DecodeError> {
-        if present.has(props_patch::split) {
-            result.split = self
-                .patch(self.get(object, &self.keys.split)?, |decoder, value| {
-                    decoder.split(value)
-                })
-                .field("split")?;
-        }
-        if present.has(props_patch::split_pane) {
-            result.split_pane = self
-                .patch(
-                    self.get(object, &self.keys.split_pane)?,
-                    |decoder, value| decoder.split_pane(value),
-                )
-                .field("split_pane")?;
-        }
-        if present.has(props_patch::outline_row) {
-            result.outline_row = self
-                .patch(
-                    self.get(object, &self.keys.outline_row)?,
-                    |decoder, value| decoder.outline_row(value),
-                )
-                .field("outline_row")?;
-        }
-        if present.has(props_patch::table) {
-            result.table = self
-                .patch(self.get(object, &self.keys.table)?, |decoder, value| {
-                    decoder.table(value)
-                })
-                .field("table")?;
-        }
-        if present.has(props_patch::table_cell) {
-            result.table_cell = self
-                .patch(
-                    self.get(object, &self.keys.table_cell)?,
-                    |decoder, value| decoder.table_cell(value),
-                )
-                .field("table_cell")?;
-        }
-        if present.has(props_patch::chevron) {
-            result.chevron = self
-                .patch(self.get(object, &self.keys.chevron)?, |decoder, value| {
-                    decoder.chevron(value)
-                })
-                .field("chevron")?;
-        }
-        if present.has(props_patch::focus_entry) {
-            result.focus_entry = self
-                .patch(self.get(object, &self.keys.focus_entry)?, |_, value| {
-                    focus_entry(value)
-                })
-                .field("focus_entry")?;
-        }
-        Ok(())
-    }
-
     /// The `context_menu` patch; absence keeps it.
     fn context_menu_patch(
         &mut self,
@@ -3549,14 +3403,6 @@ fn divider_drag(value: Value<'_>) -> Result<tansy_core::DividerDrag, DecodeError
     match text(value, 32)?.as_str() {
         "adjacent" => Ok(tansy_core::DividerDrag::Adjacent),
         "last" => Ok(tansy_core::DividerDrag::Last),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn chevron_direction(value: Value<'_>) -> Result<tansy_core::ChevronDirection, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "down" => Ok(tansy_core::ChevronDirection::Down),
-        "up_down" => Ok(tansy_core::ChevronDirection::UpDown),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

@@ -43,6 +43,8 @@ mod style;
 
 mod table;
 
+mod toolbar;
+
 mod tree;
 
 mod values;
@@ -96,12 +98,16 @@ pub use style::*;
 
 pub use table::{MAX_TABLE_COLUMN, Table, TableCell};
 
+pub use toolbar::{
+    MAX_TOOLBAR_CHILDREN, MAX_TOOLBAR_OVERFLOW_ITEMS, Toolbar, ToolbarOverflow, ToolbarPriority,
+};
+
 pub use tree::*;
 
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 57;
+pub const PROTOCOL_VERSION: u32 = 58;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

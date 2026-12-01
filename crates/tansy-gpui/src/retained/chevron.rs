@@ -152,6 +152,7 @@ fn template(direction: ChevronDirection) -> &'static Template {
     match direction {
         ChevronDirection::Down => &TEMPLATES.down,
         ChevronDirection::UpDown => &TEMPLATES.up_down,
+        ChevronDirection::DoubleRight => &TEMPLATES.double_right,
     }
 }
 
@@ -173,6 +174,18 @@ pub(super) static TEMPLATES: LazyLock<Templates> = LazyLock::new(|| {
                 height: SINGLE.height + PAIR_PITCH,
             },
         ),
+        // The down chevron turned to point right (x and y swapped), twice, `PAIR_PITCH`
+        // apart. Its stroke is the mark's until a desk check fits `NSToolbar`'s glyph.
+        double_right: Template::boxed(
+            down.iter().map(|vertex| point(vertex.y, vertex.x)).chain(
+                down.iter()
+                    .map(|vertex| point(vertex.y + PAIR_PITCH, vertex.x)),
+            ),
+            Size {
+                width: SINGLE.height + PAIR_PITCH,
+                height: SINGLE.width,
+            },
+        ),
         numeric: [-1.0, 1.0].map(numeric),
         date: [-1.0, 1.0].map(date),
     }
@@ -185,6 +198,8 @@ pub(super) struct Templates {
     down: Template,
     /// The `UpDown` mark: an up chevron above a down one.
     up_down: Template,
+    /// The `DoubleRight` mark (v58): two right chevrons side by side.
+    double_right: Template,
     /// The numeric Stepper's Up and Down chevrons.
     pub(super) numeric: [Template; 2],
     /// A date field's Up and Down chevrons, drawn `DATE_STROKE.size().width` across.

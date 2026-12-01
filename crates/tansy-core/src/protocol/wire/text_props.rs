@@ -113,6 +113,7 @@ pub(in crate::protocol) fn serialize<S: serde::Serializer>(
         || props.table_cell.is_some()
         || props.chevron.is_some()
         || props.focus_entry.is_some()
+        || props.toolbar.is_some()
     {
         return Err(serde::ser::Error::custom(
             "text has no scroll, list, layer or focus_group prop",

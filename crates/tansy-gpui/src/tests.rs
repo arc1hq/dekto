@@ -347,4 +347,6 @@ mod segmented_layout;
 
 mod squeezed_labels;
 
+mod toolbar_inert;
+
 mod picker_layout;

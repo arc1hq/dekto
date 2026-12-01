@@ -78,10 +78,12 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
         old.window_drag = new.window_drag;
         old.drop = new.drop;
     }
-    // One shared bit reports all three rare declarations.
+    // One shared bit reports the rare container declarations, the toolbar role (v58)
+    // among them.
     if change.split() {
         old.split = new.split;
         old.split_pane = new.split_pane;
+        old.toolbar = new.toolbar;
     }
     if change.outline_row() {
         old.outline_row = new.outline_row;

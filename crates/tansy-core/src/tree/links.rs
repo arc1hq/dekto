@@ -125,20 +125,27 @@ impl Tree {
         }
     }
 
-    /// Marks a split or table whose direct children are about to change for its
-    /// batch-end check. One declaration read serves both.
+    /// Marks a split, table or toolbar bar whose direct children are about to change
+    /// for its batch-end check. One declaration read serves all three.
     fn note_container_children(&mut self, parent: Slot) {
         let node = self.node(parent);
         let NodeKind::Element(Kind::View(props)) = &node.kind else {
             return;
         };
-        let (split, table) = (props.split.is_some(), props.table.is_some());
+        let (split, table, bar) = (
+            props.split.is_some(),
+            props.table.is_some(),
+            props.toolbar == Some(crate::Toolbar::Bar),
+        );
         let id = node.id;
         if split {
             self.batch.touched.splits.insert(id);
         }
         if table {
             self.batch.touched.tables.insert(id);
+        }
+        if bar {
+            self.batch.touched.toolbars.insert(id);
         }
     }
 

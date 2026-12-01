@@ -41,6 +41,9 @@ pub(super) enum ReasonWire {
     Table {
         id: NodeId,
     },
+    Toolbar {
+        id: NodeId,
+    },
     SplitRange {
         id: NodeId,
     },
@@ -135,6 +138,7 @@ impl From<crate::protocol::wire::MapOnly<ReasonWire>> for Reason {
             ReasonWire::ListSelection { id } => Self::ListSelection { id },
             ReasonWire::OutlineRow { id } => Self::OutlineRow { id },
             ReasonWire::Table { id } => Self::Table { id },
+            ReasonWire::Toolbar { id } => Self::Toolbar { id },
             ReasonWire::SplitRange { id } => Self::SplitRange { id },
             ReasonWire::SplitRequest { id } => Self::SplitRequest { id },
             ReasonWire::StepperMode { id } => Self::StepperMode { id },

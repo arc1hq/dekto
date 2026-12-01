@@ -179,6 +179,7 @@ impl Tree {
                     previous: Some(previous),
                 });
             }
+            self.prune_concealed(id, journal);
             let node = self.slots.take(slot);
             self.text_bytes -= owned_text_bytes(&node);
             self.list_metadata_entries -= metadata_len(&node.kind);
@@ -289,6 +290,7 @@ fn declared_styles(props: &Props) -> impl Iterator<Item = &Style> {
         table_cell: _,
         chevron: _,
         focus_entry: _,
+        toolbar: _,
     } = &**view;
     let overlays = [
         hover_style,
@@ -340,6 +342,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.table_cell.is_some()
                 || props.chevron.is_some()
                 || props.focus_entry.is_some()
+                || props.toolbar.is_some()
         })
     {
         return Err(Reason::Kind { id });

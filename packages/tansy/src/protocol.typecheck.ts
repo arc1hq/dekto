@@ -7,6 +7,7 @@ import type {
   PropsPatch,
   Style,
   TextNodeProps,
+  Toolbar,
 } from "./protocol.js";
 
 type Reject<T extends false> = T;
@@ -20,6 +21,17 @@ export type ContractTypeChecks = [
     "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
   >,
   Reject<"focus_entry" extends keyof TextNodeProps ? true : false>,
+  // A toolbar role (v58) names exactly one role, and only `item` takes a field.
+  Reject<"toolbar" extends keyof TextNodeProps ? true : false>,
+  Reject<
+    { bar: Record<string, never>; item: Record<string, never> } extends Toolbar
+      ? true
+      : false
+  >,
+  Reject<{ bar: { priority: "low" } } extends Toolbar ? true : false>,
+  Reject<{ item: { priority: "normal" } } extends Toolbar ? true : false>,
+  Assert<{ item: { priority: "high" } } extends Toolbar ? true : false>,
+  Assert<{ space: Record<string, never> } extends Toolbar ? true : false>,
   Reject<
     "focusEntry" extends keyof import("./renderer.js").TextProps ? true : false
   >,

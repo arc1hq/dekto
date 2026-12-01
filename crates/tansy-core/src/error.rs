@@ -34,6 +34,8 @@ pub enum Resource {
     BatchTextBytes,
     /// Children of one split View.
     SplitPanes,
+    /// Children of one toolbar bar View (v58).
+    ToolbarChildren,
 }
 
 impl std::fmt::Display for Resource {
@@ -52,6 +54,7 @@ impl std::fmt::Display for Resource {
             Self::TotalTextBytes => "total_text_bytes",
             Self::BatchTextBytes => "batch_text_bytes",
             Self::SplitPanes => "split_panes",
+            Self::ToolbarChildren => "toolbar_children",
         })
     }
 }
@@ -120,6 +123,13 @@ pub enum Reason {
     #[error("invalid table shape at {id:?}")]
     Table {
         /// Rejected table.
+        id: NodeId,
+    },
+    /// At batch end, a live toolbar `bar` View has more than one direct child declaring
+    /// `overflow`; names the smallest such bar (v58).
+    #[error("invalid toolbar shape at {id:?}")]
+    Toolbar {
+        /// Rejected bar.
         id: NodeId,
     },
     /// A `split_pane` declaration's `max` is below its `min`.
@@ -244,8 +254,9 @@ pub enum Reason {
         /// Target identity.
         id: NodeId,
     },
-    /// A View cannot combine list with non-none scroll, nor split with either.
-    #[error("list, scroll or split conflict at {id:?}")]
+    /// A View cannot combine list with non-none scroll, nor split with either, nor table
+    /// with any of the three, nor a toolbar bar with any of the four or a layer.
+    #[error("list, scroll, split, table, toolbar or layer conflict at {id:?}")]
     Conflict {
         /// Conflicting View identity.
         id: NodeId,

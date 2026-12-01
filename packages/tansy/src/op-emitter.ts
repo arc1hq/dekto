@@ -25,6 +25,7 @@ import {
   type TextInputNodeProps,
   type TextNodeProps,
   type TextSelection,
+  type Toolbar,
 } from "./protocol.js";
 import type {
   AnchorToken,
@@ -419,6 +420,12 @@ const KIND_ONLY = {
       falsyIsAbsent: true,
       message: (type) => `${type} cannot draw a chevron`,
     },
+    {
+      props: ["toolbar"],
+      kinds: VIEW,
+      falsyIsAbsent: true,
+      message: (type) => `${type} cannot take part in a toolbar`,
+    },
   ],
   /** Checked with the line-limit values, at render and on update. */
   textLines: [
@@ -446,7 +453,7 @@ function validateKindProps(
   }
 }
 
-/** Rejects split, outline, table and chevron declarations on kinds that cannot carry them. */
+/** Rejects split, outline, table, chevron and toolbar declarations on kinds that cannot carry them. */
 export function validateStructure(type: string, props: HostProps): void {
   validateKindProps(type, props, KIND_ONLY.structure);
 }
@@ -471,6 +478,13 @@ function sameOutlineRow(
  */
 function chevronKey(chevron: Chevron | undefined): string | undefined {
   return chevron && (chevron.direction ?? "down") + chevron.color;
+}
+
+/** Compares by value: the role and, for an item, its priority (omitted is standard). */
+function toolbarKey(toolbar: Toolbar | undefined): string | undefined {
+  return (
+    toolbar && Object.keys(toolbar) + (toolbar.item?.priority ?? "standard")
+  );
 }
 
 /** `{}` and `{alternating: false}` are the same declaration. */
@@ -1009,6 +1023,7 @@ export function createEmitter(
         if (current.props.table) props.table = current.props.table;
         if (current.props.tableCell) props.table_cell = current.props.tableCell;
         if (current.props.chevron) props.chevron = current.props.chevron;
+        if (current.props.toolbar) props.toolbar = current.props.toolbar;
         const layer = current.type === "View" ? current.props.layer : undefined;
         if (layer) {
           if (anchorToken(layer))
@@ -1300,6 +1315,8 @@ export function createEmitter(
     );
     const chevronChanged =
       chevronKey(props.chevron) !== chevronKey(instance.props.chevron);
+    const toolbarChanged =
+      toolbarKey(props.toolbar) !== toolbarKey(instance.props.toolbar);
     const splitChanged = !sameSplit(props.split, instance.props.split);
     const splitPaneChanged = !sameSplitPane(
       props.splitPane,
@@ -1642,6 +1659,7 @@ export function createEmitter(
         tableChanged ||
         tableCellChanged ||
         chevronChanged ||
+        toolbarChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
@@ -1716,6 +1734,8 @@ export function createEmitter(
         patch.table_cell = props.tableCell ? { set: props.tableCell } : "reset";
       if (chevronChanged)
         patch.chevron = props.chevron ? { set: props.chevron } : "reset";
+      if (toolbarChanged)
+        patch.toolbar = props.toolbar ? { set: props.toolbar } : "reset";
       if (entry) entry.patched = patch;
       else if (layerChanged && props.layer)
         patch.layer = { set: wireLayer(props.layer) };

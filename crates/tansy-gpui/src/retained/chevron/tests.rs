@@ -26,6 +26,7 @@ fn marks_measure_appkit_ink_boxes_and_vertices_reach_every_edge() {
     for (direction, width, height) in [
         (ChevronDirection::Down, 7.5, 4.5),
         (ChevronDirection::UpDown, 7.5, 10.5),
+        (ChevronDirection::DoubleRight, 10.5, 7.5),
     ] {
         let natural = intrinsic(direction);
         assert_eq!(natural, size(px(width), px(height)));
@@ -61,7 +62,11 @@ fn triangles_tile_without_overlap() {
     // strictly inside two triangles, and the union's area, estimated on the grid
     // (which misses samples on edges, so slightly under-counts), equals the sum of
     // the triangles' areas.
-    for direction in [ChevronDirection::Down, ChevronDirection::UpDown] {
+    for direction in [
+        ChevronDirection::Down,
+        ChevronDirection::UpDown,
+        ChevronDirection::DoubleRight,
+    ] {
         let template = template(direction);
         let (triangles, rest) = template.vertices.as_chunks::<3>();
         assert!(rest.is_empty());
@@ -72,13 +77,13 @@ fn triangles_tile_without_overlap() {
         let step = 0.01;
         let mut covered = 0.0;
         let mut doubled = 0usize;
-        // Sample centres on a 0.01 pt grid; the boxes are at most 7.5 x 10.5 pt.
+        // Sample centres on a 0.01 pt grid; the boxes are at most 10.5 x 10.5 pt.
         for row in 0..1100_u16 {
             let y = (f32::from(row) + 0.5) * step;
             if y >= template.size().height {
                 break;
             }
-            for column in 0..800_u16 {
+            for column in 0..1100_u16 {
                 let x = (f32::from(column) + 0.5) * step;
                 if x >= template.size().width {
                     break;
@@ -113,7 +118,7 @@ fn triangles_tile_without_overlap() {
         let per_chevron = summed
             / match direction {
                 ChevronDirection::Down => 1.0,
-                ChevronDirection::UpDown => 2.0,
+                ChevronDirection::UpDown | ChevronDirection::DoubleRight => 2.0,
             };
         assert!((12.5..14.5).contains(&per_chevron), "{per_chevron}");
     }
@@ -122,7 +127,11 @@ fn triangles_tile_without_overlap() {
 #[test]
 fn the_box_origin_lands_on_device_pixels_at_one_and_two_x() {
     for scale in [1.0_f32, 2.0] {
-        for direction in [ChevronDirection::Down, ChevronDirection::UpDown] {
+        for direction in [
+            ChevronDirection::Down,
+            ChevronDirection::UpDown,
+            ChevronDirection::DoubleRight,
+        ] {
             for (x, y, width, height) in [
                 (0.0, 0.0, 23.5, 17.5),
                 (100.25, 40.75, 7.5, 4.5),
@@ -164,4 +173,23 @@ fn the_pair_points_up_then_down() {
     assert!(apex(up, highest(up)));
     assert!(apex(down, lowest(down)));
     assert!(near(highest(down) - highest(up), PAIR_PITCH));
+}
+
+#[test]
+fn the_double_mark_points_right_twice() {
+    let vertices = &template(ChevronDirection::DoubleRight).vertices;
+    let half = vertices.len() / 2;
+    let (first, second) = vertices.split_at(half);
+    let rightmost =
+        |part: &[Point<f32>]| part.iter().map(|vertex| vertex.x).fold(f32::MIN, f32::max);
+    let leftmost =
+        |part: &[Point<f32>]| part.iter().map(|vertex| vertex.x).fold(f32::MAX, f32::min);
+    // Each chevron's apex is its rightmost point, on the horizontal axis.
+    let apex = |part: &[Point<f32>], x: f32| {
+        part.iter()
+            .any(|vertex| near(vertex.y, 3.75) && near(vertex.x, x))
+    };
+    assert!(apex(first, rightmost(first)));
+    assert!(apex(second, rightmost(second)));
+    assert!(near(leftmost(second) - leftmost(first), PAIR_PITCH));
 }
