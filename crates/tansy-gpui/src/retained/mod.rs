@@ -1882,12 +1882,12 @@ impl Renderer {
                 }
             }
             self.counters.styled += 1;
-            let node = layout_node;
-            if self.layout.set_style(node, style) {
+            self.toolbars.hold_space(node, &self.nodes, &mut style);
+            if self.layout.set_style(layout_node, style) {
                 self.counters.layout_writes += 1;
             }
             if let Some(intrinsic) = intrinsic
-                && self.layout.set_intrinsic(node, intrinsic)
+                && self.layout.set_intrinsic(layout_node, intrinsic)
             {
                 self.counters.layout_writes += 1;
             }

@@ -359,4 +359,6 @@ mod toolbar_overflow_focus;
 
 mod toolbar_overflow_passes;
 
+mod toolbar_overflow_slack;
+
 mod picker_layout;

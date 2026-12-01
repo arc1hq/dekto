@@ -2122,6 +2122,12 @@ none of them and emits what the bar emitted before version 58's roles were used.
   and spacers, then high items; within one priority the trailing child leaves first
   (desk-15 measured `NSToolbar` doing so). A flexible spacer keeps an 8 pt minimum
   until its turn. The order is native's rule, carried by `priority` and child order.
+  While a bar conceals an `item`, native lays its `space` children out without their
+  grow (basis and minimum kept), so the width the hidden children freed lies before the
+  `overflow` button and the shown children keep their places; `Toolbar`'s » takes that
+  width with an auto left margin (`"margin": [0, 0, 0, "auto"]`), which ends it at the bar's trailing padding, as
+  desk-16 measured on `NSToolbar` ([toolbar](gpui/components/toolbar.md#overflow)).
+  This never changes which children are concealed.
 - **Event.** `toolbar_overflow` (v58) is an ordered, discrete event on the overflow
   button, posted in place of `press` when the button is activated while its bar
   conceals an item:

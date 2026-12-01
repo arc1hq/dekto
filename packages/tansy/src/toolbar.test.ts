@@ -494,6 +494,8 @@ for (const [titlebar, unified] of [
           border_color: [0, 0, 0, 0],
           background: [0, 0, 0, 0],
           shrink: 0,
+          // The slack before the » while it shows: native holds the spaces (tb-7).
+          margin: [0, 0, 0, "auto"],
         },
       });
     });

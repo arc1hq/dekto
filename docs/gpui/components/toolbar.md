@@ -82,7 +82,8 @@ With `overflow` on (the default), `toolbar.ts` emits:
   `button`, label `overflowLabel`, default `"more toolbar items"`, AppKit's
   `AXDescription` exactly; it declares `expanded` true while its menu is open and false
   otherwise, which macOS accessibility never shows, see [Accessibility](#overflow)
-  below) declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, the items' hover,
+  below) declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, `marginLeft: "auto"`
+  (it takes the slack while it shows, see [Where the slack goes](#overflow)), the items' hover,
   pressed and focus-ring looks, and the native `double_right` [chevron](chevron.md),
   two stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey
   111 in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour
@@ -137,17 +138,10 @@ removed, and the menu closes when no row is left. A change no row shows (a toggl
 - _Placement._ The menu opens with `Menu`'s default placement, below the » and
   aligned to its start, where AppKit opens a pop-up over and beside the » with its first
   row pre-selected. Matching it needs a pop-up placement Menu lacks (tb-5).
-- _Where the slack goes._ AppKit pins the » 7 points inside the trailing edge with the
-  slack before it. Tansy's » follows the last shown item at the bar's 8 point gap: a
-  flexible gap before it needs an auto margin on the », which the wire has since v60
-  but the » does not declare yet (tb-7; an auto margin changes no concealment decision,
-  `margin_auto::an_auto_margin_on_the_button_keeps_every_decision_and_ends_it_at_the_trailing_padding`),
-  and a growing View before it would split the free space
-  with the app's flexible spacer while every item fits, moving the items. So while a
-  flexible `ToolbarSpacer` before the items is shown, as in the gallery, the spacer
-  takes the slack and the » sits 8 points (the bar's trailing padding) inside the
-  edge, one point more than AppKit's 7; once that spacer has left too, or in a bar
-  without one, the slack lies after the ».
+- _Trailing inset._ The » ends 8 points (the bar's trailing padding) inside the edge,
+  one point more than the 7 desk-16 measured on AppKit's unified bar; the gallery's
+  compact bar has no AppKit counterpart, so the padding stays. Where the slack goes now
+  matches AppKit ([Overflow](#overflow), "Where the slack goes").
 - _Role._ The » is a `button`; AppKit's is an `AXPopUpButton` with `AXShowMenu`
   ([Accessibility](#overflow) below). Neither exposes an expanded state on screen.
 - _Item-anchored menus._ An item that opens its own popover anchored to itself cannot
@@ -201,6 +195,31 @@ points in every need that keeps it, never in M. Concealed members and the » are
 detached Taffy roots; one whose width is unknown is laid out alone at max-content
 (`compute_intrinsic_island`), with its style and text kept current by the commit that
 changed them.
+
+**Where the slack goes.** While a bar conceals an item, which is exactly while its »
+shows, every style conversion takes the grow from its `space` children
+(`Toolbars::hold_space`): Taffy `flex_grow` 0, keeping their basis and minimum, so a
+flexible `ToolbarSpacer` stays at its 8 points. The width the hidden items freed then
+lies before the », whose `marginLeft: "auto"` takes it: every shown item keeps the
+place it had when everything fit at the space's minimum, and the » ends at the bar's
+trailing padding, as desk-16 measured on `NSToolbar` (at 427 points its items stay put
+and 17.5 points of slack lie before the »). With nothing concealed the spaces grow as
+declared and the » is concealed. In a bar without a flexible space, or once the space
+has left, the auto margin alone puts the slack before the ». The hold flips only where
+core's set changes: when the pass applies a decision, or when a commit prunes the set
+(a concealed item destroyed, moved out or re-roled, or the bar ending), and then queues
+a restyle of every child declaring `space`, hidden or not (one with no derived state
+yet, outside a list's row window, converts under the hold when realized), which rides the compute that
+applies the decision or the commit frame's own compute, so it adds no compute; a commit,
+hover or other overlay that restyles a held space re-converts it held, so no frame draws
+a grown space beside the ». A space moved out of a bar is restyled where it lands.
+Holding never changes a decision: grow acts only on a line with free space, so an
+overflowing row, which gives M and every width, lays out the same, and a held space
+that also cannot shrink has the width an overflowing row gives it, which is the width a
+fitting row refreshes. The auto margin counts zero in a width (`outer_width`). A
+content-sized bar has no free space for a space to grow into, so the hold moves nothing
+there and its freezing is unchanged
+(`toolbar_overflow_slack::a_content_sized_bar_with_a_flexible_space_still_freezes_until_a_resize`).
 
 **Triggers.** A bar decides only when a commit (any live change, anywhere) or a scale
 change made it stale, when its content width changed, or when an Image inside it
@@ -257,8 +276,8 @@ placement, first in the root column, stretches and never freezes. JS declares
 bar with no trigger O(1) per frame (a bit compare of its width). A decision is
 O(children): one read of the row, the arithmetic over members and one child-list
 re-read when the set changes. A live resize that changes no set costs no extra compute,
-one that changes it one; a commit on a bar that hides something costs a probe and a
-final compute, on a bar that fits nothing. Nothing is quadratic in a bar's children,
+one that changes it one, holding or releasing the bar's spaces included; a commit on a
+bar that hides something costs a probe and a final compute, on a bar that fits nothing. Nothing is quadratic in a bar's children,
 and nothing is added to `retained/paint.rs`.
 
 **Activation.** Every press site posts `Renderer::activation` (`retained/toolbar.rs`):

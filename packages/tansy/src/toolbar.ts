@@ -210,6 +210,10 @@ export function Toolbar({
       borderColor: "transparent",
       backgroundColor: "transparent",
       flexShrink: 0,
+      // AppKit's » sits at the bar's trailing edge with the slack before it: while it
+      // shows, native keeps the bar's flexible spaces at their minimum, so this margin
+      // takes the width the hidden items freed and the shown items keep their places.
+      marginLeft: "auto",
     },
   };
   return createElement(

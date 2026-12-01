@@ -639,8 +639,9 @@ fn a_flexible_space_counts_at_its_minimum_until_its_turn() -> TestResult {
     assert_eq!(window.bounds(CHILD + 1)?.size.width, gpui::px(126.0));
     // The space is 8 points of the need for every set that keeps it, never its grown
     // width and never part of M: 182, then 170 without item 2, 154 without the space.
-    // At 181 points the space is grown to 19 points beside the button; returning item
-    // 2 at 182 still counts it at 8.
+    // At 181 points the bar conceals item 2, so the space is held at its 8 points
+    // (tb-7) and the 11 points of slack lie after the button, which declares no auto
+    // margin here; returning item 2 at 182 counts it at 8.
     for (width, hidden) in [
         (182.0, vec![4]),
         (181.0, vec![2]),

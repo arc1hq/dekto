@@ -51,15 +51,29 @@
 //! listing the concealed items in child order, for a bar's » while its bar conceals an
 //! item, and `press` otherwise.
 //!
+//! Spaces. While a bar conceals an item, which is while its » shows, every conversion
+//! takes the grow from its `space` children (`Toolbars::hold_space`), keeping their basis
+//! and minimum: the width the bar freed lies before the », whose auto margin takes it,
+//! and every shown item keeps its place, as `NSToolbar` does. This never changes a
+//! decision: grow acts only on a line with free space, so an overflowing row, which
+//! gives M and every width, lays out the same, and a space it leaves neither growing nor
+//! shrinking has, in a row that fits, the width an overflowing row gives it.
+//!
 //! Inert bars hide nothing and keep their button concealed: a column or wrapping bar
 //! (base style), a bar whose button is missing, hidden by JS or absolutely positioned,
 //! and a bar inside a list (rows are laid out as islands). A bar whose own content
 //! width changes as a result of its decision freezes until the next commit or window
 //! resize. Cost: a frame without bars pays one `is_empty` check; a bar with no trigger
 //! O(1); a decision O(children); nothing is quadratic in a bar's children.
-use super::{Pending, Renderer, layout::TextLeaf, live, nodes::Slot, props};
+use super::{
+    Pending, Renderer,
+    layout::TextLeaf,
+    live,
+    nodes::{Nodes, Slot},
+    props,
+};
 use gpui::{Bounds, Pixels, Window};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tansy_core::{
     ChangeSet, Direction, Event, EventKind, FlexWrap, NodeId, NodeRef, PopoverAnchor, Position,
     Props, Toolbar, ToolbarOverflow, ToolbarPriority, Tree,
@@ -89,6 +103,8 @@ pub(super) struct Toolbars {
     pass_frame: Option<u64>,
     /// The window bounds and scale bars last laid out at; a change unfreezes them.
     viewport: Option<Viewport>,
+    /// Bars core conceals an item of, whose `space` children do not grow.
+    held: HashSet<Slot>,
 }
 
 /// Bitwise window identity, so invalidation needs no numerical tolerance.
@@ -199,6 +215,27 @@ impl Toolbars {
     pub(super) fn retire(&mut self, slot: Slot) {
         if !self.index.is_empty() {
             self.unregister(slot);
+        }
+        // Slots are reused, so a retired bar's hold leaves with it, registered or not.
+        if !self.held.is_empty() {
+            self.held.remove(&slot);
+        }
+    }
+
+    /// Takes the grow away from `node`'s converted `style` when it is a `space` child of
+    /// a bar that conceals an item, keeping its basis and minimum, so the width its bar
+    /// freed lies before the » (whose auto margin takes it) and every shown item keeps
+    /// its place. Applied at every conversion, so no restyle draws a grown space while
+    /// its bar conceals. One check without such bars.
+    pub(super) fn hold_space(&self, node: NodeRef<'_>, nodes: &Nodes, style: &mut taffy::Style) {
+        if !self.held.is_empty()
+            && toolbar_role(node) == Some(Toolbar::Space)
+            && node
+                .parent()
+                .and_then(|bar| nodes.slot(bar.id()))
+                .is_some_and(|bar| self.held.contains(&bar))
+        {
+            style.flex_grow = 0.0;
         }
     }
 
@@ -387,9 +424,15 @@ impl Renderer {
             {
                 touched.push(parent.id());
             }
-            // A role child that left its bar keeps the hidden bit the bar gave it.
+            // A role child that left its bar keeps the hidden bit the bar gave it, and a
+            // space the grow its bar held or released.
             if change.parent && !change.created {
                 self.refresh_role_child(node, pending);
+                if toolbar_role(node) == Some(Toolbar::Space)
+                    && let Some(slot) = self.nodes.slot(change.id)
+                {
+                    self.queue_restyle(slot);
+                }
             }
         }
         touched.sort_unstable();
@@ -407,11 +450,46 @@ impl Renderer {
             for child in node.children() {
                 self.refresh_role_child(child, pending);
             }
+            // Core's pruning may have unconcealed the bar's last concealed item.
+            self.hold_spaces(tree, slot, id);
         }
         if !changes.live.is_empty() || !changes.destroyed.is_empty() {
             for bar in &mut self.toolbars.bars {
                 bar.stale = true;
                 bar.frozen = false;
+            }
+        }
+    }
+
+    /// Holds the spaces of bar `id` (at `slot`) while it is registered and core conceals
+    /// one of its items, which is exactly while its » shows, and releases them
+    /// otherwise. When that changes, queues a restyle of every child declaring `space`,
+    /// hidden or not, so the next conversion applies it (`Toolbars::hold_space`); a
+    /// frame's pass converts and computes after every apply, and a commit's restyles
+    /// reach its frame's first compute, so neither adds a compute. O(children).
+    fn hold_spaces(&mut self, tree: &Tree, slot: Slot, id: NodeId) {
+        let bar = live(tree, id);
+        let hold = self.toolbars.index.contains_key(&slot)
+            && bar.children().any(|child| {
+                matches!(toolbar_role(child), Some(Toolbar::Item { .. }))
+                    && tree.toolbar_concealed(child.id())
+            });
+        let changed = if hold {
+            self.toolbars.held.insert(slot)
+        } else {
+            self.toolbars.held.remove(&slot)
+        };
+        if !changed {
+            return;
+        }
+        for child in bar.children() {
+            // A released bar that became a list in the same commit has children outside
+            // its row window with no derived state; realizing one converts its style
+            // under the hold as it is then.
+            if toolbar_role(child) == Some(Toolbar::Space)
+                && let Some(space) = self.nodes.slot(child.id())
+            {
+                self.queue_restyle(space);
             }
         }
     }
@@ -996,6 +1074,7 @@ impl Renderer {
                 let id = self.nodes.get(button.slot).id;
                 self.refresh_role_child(live(tree, id), pending);
             }
+            self.hold_spaces(tree, bar.slot, bar.id);
         }
         bar.concealed = count;
         bar.strays = 0;

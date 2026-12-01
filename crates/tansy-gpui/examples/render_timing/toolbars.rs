@@ -6,7 +6,7 @@
 //! children, appended to its parent after them, the bar to the root last). It carries
 //! the overflow declarations, `minWidth: 0` on the bar, `flexShrink: 0` on the items,
 //! the flexible space's 8-point minimum, and the round 38-point » button with the
-//! `double_right` chevron as the bar's last child.
+//! `double_right` chevron and tb-7's auto left margin as the bar's last child.
 //!
 //! Each window mounts at 1,000 points, then resizes in 4-point steps down to 200 and
 //! back, and commits the counter text eight times at 400 points (items hidden) and at
@@ -206,6 +206,11 @@ fn toolbar_batch(root: NodeId) -> Result<tansy_core::Batch> {
         ]
         .into())
     };
+    // The » takes the slack before it while it shows (tb-7).
+    let auto_left: tansy_core::Edges<tansy_core::MarginEdge> = {
+        let zero = tansy_core::MarginEdge::from(tansy_core::Finite::new(0.0)?);
+        [zero, zero, zero, tansy_core::MarginEdge::Auto].into()
+    };
     let mut ops = vec![create(
         BAR,
         Kind::View(Props {
@@ -343,6 +348,7 @@ fn toolbar_batch(root: NodeId) -> Result<tansy_core::Batch> {
                     border_color: Some(color(0, 0, 0, 0)),
                     background: Some(color(0, 0, 0, 0)),
                     shrink: Some(number(0.0)?),
+                    margin: Some(auto_left),
                     ..Style::default()
                 }
                 .into(),
