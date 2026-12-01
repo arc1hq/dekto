@@ -664,15 +664,12 @@ fn out_of_order_children_fall_back_to_testing_every_child() -> TestResult {
     *created = view(
         last,
         styled(Style {
-            margin: Some(
-                [
-                    tansy_core::Finite::new(-700.0)?,
-                    tansy_core::Finite::new(0.0)?,
-                    tansy_core::Finite::new(0.0)?,
-                    tansy_core::Finite::new(0.0)?,
-                ]
-                .into(),
-            ),
+            margin: Some(super::support::margins([
+                tansy_core::Finite::new(-700.0)?,
+                tansy_core::Finite::new(0.0)?,
+                tansy_core::Finite::new(0.0)?,
+                tansy_core::Finite::new(0.0)?,
+            ])),
             ..sized_height(20.0)
         }),
     );

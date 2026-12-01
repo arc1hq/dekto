@@ -1515,6 +1515,164 @@
             "props": {
               "style": {
                 "set": {
+                  "margin": ["Auto", 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": ["50%", 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": [
+                    {
+                      "percent": 5
+                    },
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": [
+                    {
+                      "points": 5
+                    },
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": [true, 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": ["auto", 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": ["auto", 0, 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": "auto"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
                   "background": [0, 0, 0]
                 }
               }

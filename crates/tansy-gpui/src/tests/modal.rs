@@ -1,7 +1,7 @@
 //! Modal layout, stacking and native input use the production surface path.
 use super::{fixtures::*, *};
 use crate::headless::Headless;
-use tansy_core::{Edges, Finite, Layer, ModalLayer, Overlay, Patch, PropsPatch};
+use tansy_core::{Finite, Layer, ModalLayer, Overlay, Patch, PropsPatch};
 
 fn layer(open: bool) -> Layer {
     Layer::Modal(ModalLayer {
@@ -52,7 +52,13 @@ fn layer_fills_root_ignores_item_geometry_and_paints_above_later_siblings() -> T
     let red = tansy_core::Color::from([255, 0, 0, 255]);
     let mut props = modal();
     props.style = Style {
-        margin: Some(Edges::from([margin; 4])),
+        // Point and auto edges alike are stored without effect.
+        margin: Some(tansy_core::Edges::from([
+            margin.into(),
+            tansy_core::MarginEdge::Auto,
+            margin.into(),
+            tansy_core::MarginEdge::Auto,
+        ])),
         min_width: Some(points(9.0)),
         max_width: Some(points(11.0)),
         background: Some(red),

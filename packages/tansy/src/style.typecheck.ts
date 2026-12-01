@@ -108,6 +108,25 @@ const inlineHover: ViewProps = {
   // @ts-expect-error: overlays share the style type, so shadowColor fails there too.
   hoverStyle: { opacity: 0.5, shadowColor: "#000" },
 };
+// Every margin key takes "auto" (v60); padding never does, and margins take no percentage.
+const autoMargins: ViewStyle = {
+  margin: "auto",
+  marginHorizontal: "auto",
+  marginVertical: "auto",
+  marginTop: "auto",
+  marginRight: "auto",
+  marginBottom: "auto",
+  marginLeft: "auto",
+};
+const autoMarginOverlay: TextProps = { hoverStyle: { marginLeft: "auto" } };
+const percentMargin: ViewProps = {
+  // @ts-expect-error: margins take points or "auto", never a percentage.
+  style: { marginLeft: "50%" },
+};
+const autoPadding: ViewProps = {
+  // @ts-expect-error: padding takes points only.
+  style: { padding: "auto" },
+};
 const spreadView: ViewProps = {
   // @ts-expect-error: marginStart is unsupported inside a spread conditional.
   style: { ...(raised ? { marginStart: 4 } : {}), height: 30 },
@@ -190,6 +209,10 @@ export const styleTypeChecks = [
   fontName,
   viewFamily,
   inlineHover,
+  autoMargins,
+  autoMarginOverlay,
+  percentMargin,
+  autoPadding,
   spreadView,
   spreadText,
   spreadArray,

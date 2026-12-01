@@ -99,12 +99,7 @@ fn padded_page(page: Props, inner: Props) -> Vec<Op> {
     });
     // Keeps the page's own origin away from the window's, so the reported point is
     // in window coordinates rather than local ones.
-    page_style.margin = Some(Edges {
-        top: ten,
-        right: ten,
-        bottom: ten,
-        left: ten,
-    });
+    page_style.margin = Some(super::support::margins([ten; 4]));
     vec![
         view(
             PAGE,
@@ -497,12 +492,7 @@ fn a_context_menu_only_view_blocks_hover_and_cursor_below() -> TestResult {
     let zero = finite(0.0);
     let mut cover = sized(100.0, 100.0);
     // Pulled up over the earlier sibling, so it paints on top of it.
-    cover.margin = Some(Edges {
-        top: lift,
-        right: zero,
-        bottom: zero,
-        left: zero,
-    });
+    cover.margin = Some(super::support::margins([lift, zero, zero, zero]));
     let mut window = Window::open(vec![
         view(PAGE, pointer),
         append(0, PAGE),

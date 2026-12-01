@@ -959,6 +959,10 @@ fn layout_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
+            margin: Some(Edges::from([MarginEdge::Auto; 4])),
+            ..Style::default()
+        },
+        Style {
             row_gap: Some(four),
             ..Style::default()
         },
@@ -991,6 +995,31 @@ fn layout_style_separates_paint_only_from_layout_style_changes() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_margin_edge_between_points_and_auto_is_a_layout_change() {
+    let (mut tree, mut mirror) = mounted_pair();
+    let zero = MarginEdge::Points(Finite::new(0.0).unwrap());
+    let margin = |left: MarginEdge| PropsPatch {
+        style: Patch::Set(
+            Style {
+                margin: Some(Edges::from([zero, zero, zero, left])),
+                ..Style::default()
+            }
+            .into(),
+        ),
+        ..PropsPatch::default()
+    };
+    patch_one(&mut tree, &mut mirror, margin(zero));
+    // Zero points and auto lay out differently wherever there is free space.
+    for left in [MarginEdge::Auto, zero, MarginEdge::Auto] {
+        assert_eq!(
+            patch_one(&mut tree, &mut mirror, margin(left)),
+            [true, false, false, false, true],
+            "{left:?}"
+        );
     }
 }
 

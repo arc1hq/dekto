@@ -551,13 +551,13 @@ fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
                  right: f64,
                  bottom: f64,
                  left: f64|
-     -> Result<Edges, Box<dyn std::error::Error>> {
-        Ok(Edges {
-            top: Finite::new(top)?,
-            right: Finite::new(right)?,
-            bottom: Finite::new(bottom)?,
-            left: Finite::new(left)?,
-        })
+     -> Result<Edges<tansy_core::MarginEdge>, Box<dyn std::error::Error>> {
+        Ok(crate::tests::support::margins([
+            Finite::new(top)?,
+            Finite::new(right)?,
+            Finite::new(bottom)?,
+            Finite::new(left)?,
+        ]))
     };
     let styled = |node: u64, style: Style| {
         view(

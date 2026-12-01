@@ -139,8 +139,10 @@ removed, and the menu closes when no row is left. A change no row shows (a toggl
   row pre-selected. Matching it needs a pop-up placement Menu lacks (tb-5).
 - _Where the slack goes._ AppKit pins the » 7 points inside the trailing edge with the
   slack before it. Tansy's » follows the last shown item at the bar's 8 point gap: a
-  flexible gap before it would need an auto margin, which the wire does not have
-  (`margin` takes numbers), and a growing View before it would split the free space
+  flexible gap before it needs an auto margin on the », which the wire has since v60
+  but the » does not declare yet (tb-7; an auto margin changes no concealment decision,
+  `margin_auto::an_auto_margin_on_the_button_keeps_every_decision_and_ends_it_at_the_trailing_padding`),
+  and a growing View before it would split the free space
   with the app's flexible spacer while every item fits, moving the items. So while a
   flexible `ToolbarSpacer` before the items is shown, as in the gallery, the spacer
   takes the slack and the » sits 8 points (the bar's trailing padding) inside the

@@ -151,7 +151,7 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) ->
             margin: (margin > 0.0).then(|| {
                 let side = Finite::new(margin).unwrap();
                 let zero = Finite::new(0.0).unwrap();
-                Edges::from([zero, side, zero, side])
+                super::support::margins([zero, side, zero, side])
             }),
             ..Style::default()
         });
@@ -845,7 +845,7 @@ fn a_tab_bar_in_a_parent_as_wide_as_its_content_shows_every_title_whole() {
 #[test]
 fn a_tab_bar_with_horizontal_margins_stays_inside_a_narrow_column_or_row() {
     let margins = Style {
-        margin: Some(Edges::from([
+        margin: Some(super::support::margins([
             Finite::new(0.0).unwrap(),
             Finite::new(10.0).unwrap(),
             Finite::new(0.0).unwrap(),
@@ -1197,7 +1197,7 @@ fn a_standalone_segmented_control_fits_a_narrow_parent_and_cuts_its_labels_insid
 #[test]
 fn a_standalone_segmented_control_s_bound_yields_to_the_app_s_style() {
     let margins = Style {
-        margin: Some(Edges::from([
+        margin: Some(super::support::margins([
             Finite::new(0.0).unwrap(),
             Finite::new(10.0).unwrap(),
             Finite::new(0.0).unwrap(),

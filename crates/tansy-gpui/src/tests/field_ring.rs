@@ -613,13 +613,18 @@ fn a_pill_field_clamps_the_ring_radius_to_half_its_height() -> TestResult {
 }
 
 /// Clockwise logical-point margins, negative ones included.
-fn margin(top: f64, right: f64, bottom: f64, left: f64) -> Result<Edges, Box<dyn Error>> {
-    Ok(Edges {
-        top: Finite::new(top)?,
-        right: Finite::new(right)?,
-        bottom: Finite::new(bottom)?,
-        left: Finite::new(left)?,
-    })
+fn margin(
+    top: f64,
+    right: f64,
+    bottom: f64,
+    left: f64,
+) -> Result<Edges<tansy_core::MarginEdge>, Box<dyn Error>> {
+    Ok(super::support::margins([
+        Finite::new(top)?,
+        Finite::new(right)?,
+        Finite::new(bottom)?,
+        Finite::new(left)?,
+    ]))
 }
 
 #[test]

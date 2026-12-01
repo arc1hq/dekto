@@ -817,12 +817,12 @@ fn text_and_fill_clip_to_the_leaf_inside_the_clip_in_effect() -> TestResult {
         props: tansy_core::PropsPatch {
             style: tansy_core::Patch::Set(
                 Style {
-                    margin: Some(Edges {
-                        top: tansy_core::Finite::new(0.0)?,
-                        right: tansy_core::Finite::new(0.0)?,
-                        bottom: tansy_core::Finite::new(0.0)?,
-                        left: tansy_core::Finite::new(60.0)?,
-                    }),
+                    margin: Some(super::support::margins([
+                        tansy_core::Finite::new(0.0)?,
+                        tansy_core::Finite::new(0.0)?,
+                        tansy_core::Finite::new(0.0)?,
+                        tansy_core::Finite::new(60.0)?,
+                    ])),
                     ..Style::default()
                 }
                 .into(),

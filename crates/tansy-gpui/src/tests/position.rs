@@ -81,9 +81,9 @@ fn clicks(native: &mut Headless, position: (f32, f32)) -> Vec<NodeId> {
         .collect()
 }
 
-fn margin(left: f64, top: f64) -> Edges {
+fn margin(left: f64, top: f64) -> Edges<tansy_core::MarginEdge> {
     let edge = |value: f64| Finite::new(value).unwrap();
-    Edges::from([edge(top), edge(0.0), edge(0.0), edge(left)])
+    super::support::margins([edge(top), edge(0.0), edge(0.0), edge(left)])
 }
 
 /// A 204 × 104 parent at (30, 40) with a 2-point border and 6-point padding, so its

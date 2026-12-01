@@ -9,7 +9,7 @@ use super::{
 };
 use rquickjs::Value;
 use tansy_core::{
-    AspectRatio, Edges, NonNegative, Opacity, SignedLength, Style, TransitionDuration,
+    AspectRatio, Edges, MarginEdge, NonNegative, Opacity, SignedLength, Style, TransitionDuration,
     TransitionEasing,
 };
 
@@ -251,14 +251,28 @@ impl Decoder<'_> {
         self.tuple(value, nonnegative).map(Edges::from)
     }
 
-    fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
-        self.tuple(value, finite).map(Edges::from)
+    fn margin(&self, value: Value<'_>) -> Result<Edges<MarginEdge>, DecodeError> {
+        self.tuple(value, margin_edge).map(Edges::from)
     }
 
     fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
         self.tuple(value, |edge| self.signed_length(edge))
             .map(Edges::from)
     }
+}
+
+/// A finite number of points or the exact string `"auto"`. A number costs one tag check
+/// more than before; any other string is an unknown variant, and every other type keeps
+/// the number error a margin edge has always reported.
+fn margin_edge(value: Value<'_>) -> Result<MarginEdge, DecodeError> {
+    if value.is_string() {
+        return if text(value, 32)? == "auto" {
+            Ok(MarginEdge::Auto)
+        } else {
+            Err(fail(Reason::UnknownVariant))
+        };
+    }
+    finite(value).map(MarginEdge::Points)
 }
 
 fn opacity(value: Value<'_>) -> Result<Opacity, DecodeError> {

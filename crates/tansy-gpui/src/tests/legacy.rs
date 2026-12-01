@@ -65,6 +65,14 @@ pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
     }
 }
 
+/// One margin edge as GPUI's element renderer takes it: points, or GPUI's auto margin.
+fn margin_edge(edge: core::MarginEdge) -> Length {
+    match edge {
+        core::MarginEdge::Points(value) => px(style::number(value.get())).into(),
+        core::MarginEdge::Auto => Length::Auto,
+    }
+}
+
 /// The element style of a node with `style`. `wraps` is whether its kind may wrap its
 /// children, as `retained::layout::Flow` decides: a wrapping container packs its lines
 /// as its `align_content` says, at its cross start by default.
@@ -145,10 +153,10 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
         result.padding.left = Some(px(style::number(edges.left.get())).into());
     }
     if let Some(edges) = style.margin {
-        result.margin.top = Some(px(style::number(edges.top.get())).into());
-        result.margin.right = Some(px(style::number(edges.right.get())).into());
-        result.margin.bottom = Some(px(style::number(edges.bottom.get())).into());
-        result.margin.left = Some(px(style::number(edges.left.get())).into());
+        result.margin.top = Some(margin_edge(edges.top));
+        result.margin.right = Some(margin_edge(edges.right));
+        result.margin.bottom = Some(margin_edge(edges.bottom));
+        result.margin.left = Some(margin_edge(edges.left));
     }
     let border = px(style::number(
         style.border_width.map_or(0.0, core::NonNegative::get),

@@ -1047,6 +1047,114 @@
     },
     {
       "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": ["auto", 0, 0, "auto"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "margin": ["auto", 0.0, 0.0, "auto"]
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "margin": [0, "auto", -1, 2]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "margin": [0.0, "auto", -1.0, 2.0]
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": {
+                  "margin": [4, 0, 0, "auto"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "margin": [0.0, "auto", -1.0, 2.0]
+              },
+              "hover_style": {
+                "margin": [4.0, 0.0, 0.0, "auto"]
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
         "version": 39,
         "ops": []
       },
@@ -1055,7 +1163,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 59
+          "expected": 60
         }
       }
     }

@@ -2,7 +2,9 @@
 use crate::headless::Headless;
 use crate::tests::{fixtures::*, *};
 use std::{cell::RefCell, time::Duration};
-use tansy_core::{Color, Cursor, Edges, Finite, Layer, Overlay, SheetLayer, SignedLength};
+use tansy_core::{
+    Color, Cursor, Edges, Finite, Layer, MarginEdge, Overlay, SheetLayer, SignedLength,
+};
 
 const PAGE: u64 = 65_536;
 const SHEET: u64 = 65_537;
@@ -183,25 +185,21 @@ fn oversize_minimum_clamps_to_the_margins_and_clips() -> TestResult {
 
 #[test]
 fn declared_margin_inset_and_position_are_ignored() -> TestResult {
-    let offset = Finite::new(50.0)?;
     let inset = SignedLength::Points(Finite::new(100.0)?);
-    let mut native = window_with(Style {
-        margin: Some(Edges {
-            top: offset,
-            right: offset,
-            bottom: offset,
-            left: offset,
-        }),
-        inset: Some(Edges {
-            top: inset,
-            right: SignedLength::Auto,
-            bottom: SignedLength::Auto,
-            left: inset,
-        }),
-        position: Some(tansy_core::Position::Relative),
-        ..sized(200.0, 100.0)
-    })?;
-    assert_eq!(placed(&mut native, SHEET)?, (220.0, 190.0, 200.0, 100.0));
+    for edge in [MarginEdge::from(Finite::new(50.0)?), MarginEdge::Auto] {
+        let mut native = window_with(Style {
+            margin: Some(Edges::from([edge; 4])),
+            inset: Some(Edges {
+                top: inset,
+                right: SignedLength::Auto,
+                bottom: SignedLength::Auto,
+                left: inset,
+            }),
+            position: Some(tansy_core::Position::Relative),
+            ..sized(200.0, 100.0)
+        })?;
+        assert_eq!(placed(&mut native, SHEET)?, (220.0, 190.0, 200.0, 100.0));
+    }
     Ok(())
 }
 

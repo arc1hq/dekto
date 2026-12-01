@@ -63,7 +63,12 @@ fn tree(declared: Declared, value: &str) -> Vec<Op> {
     let at = |value: f64| Finite::new(value).unwrap();
     let mark = Props {
         style: Style {
-            margin: Some([at(0.0), at(declared.mark_margin), at(0.0), at(0.0)].into()),
+            margin: Some(super::support::margins([
+                at(0.0),
+                at(declared.mark_margin),
+                at(0.0),
+                at(0.0),
+            ])),
             ..Style::default()
         }
         .into(),

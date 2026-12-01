@@ -6,9 +6,9 @@ use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
 use gpui::accesskit::{self, Action, Role};
 use std::time::Duration;
 use tansy_core::{
-    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Checked, Edges,
-    Finite, Layer, LayerAnimation, ModalLayer, NodeId, PopoverAlign, PopoverAnchor,
-    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide,
+    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Checked, Finite,
+    Layer, LayerAnimation, ModalLayer, NodeId, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
+    PopoverLayer, PopoverNavigation, PopoverSide,
 };
 
 // Creation order: core requires every new ID to exceed the last one.
@@ -75,7 +75,7 @@ fn control(margin: [f64; 4]) -> Result<Props, Box<dyn Error>> {
         focusable: true,
         press: true,
         style: Style {
-            margin: Some(Edges::from([
+            margin: Some(super::support::margins([
                 Finite::new(top)?,
                 Finite::new(right)?,
                 Finite::new(bottom)?,

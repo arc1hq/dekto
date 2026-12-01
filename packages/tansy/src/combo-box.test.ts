@@ -9,7 +9,7 @@ import {
 } from "./bundle.test-helper.js";
 import type { ComboBoxProps } from "./combo-box.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Event, Op, TextSelection } from "./protocol.js";
+import type { Edges, Event, Margin, Op, TextSelection } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // The public component through the real reconciler, with schema-checked batches.
@@ -1343,8 +1343,15 @@ test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.3
   const anchorStyle = created(runtime, anchor).style;
   if (!anchorStyle?.margin || !anchorStyle.padding || !box?.margin)
     throw new Error("margins");
-  const [top, right, bottom, left] = anchorStyle.margin;
-  const [fieldTop, fieldRight, fieldBottom] = box.margin;
+  // Every edge here is points; an "auto" edge would read as NaN and fail.
+  const points = ([top, right, bottom, left]: Margin): Edges => [
+    Number(top),
+    Number(right),
+    Number(bottom),
+    Number(left),
+  ];
+  const [top, right, bottom, left] = points(anchorStyle.margin);
+  const [fieldTop, fieldRight, fieldBottom] = points(box.margin);
   expect(left + anchorStyle.padding[3]).toBe(-1);
   expect(200 - left - right - anchorStyle.padding[3] - fieldRight).toBe(202);
   expect(26 + fieldTop + fieldBottom + top + bottom).toBe(24);

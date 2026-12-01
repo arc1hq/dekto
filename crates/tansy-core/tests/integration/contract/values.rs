@@ -187,7 +187,7 @@ fn named_channels_and_edges_preserve_array_encoding() {
     };
     assert_eq!(json!(edges), json!([-1.0, 2.0, 3.0, 4.0]));
     assert_eq!(
-        serde_json::from_value::<Edges>(json!(edges)).unwrap(),
+        serde_json::from_value::<Edges<Finite>>(json!(edges)).unwrap(),
         edges
     );
 }
@@ -960,4 +960,55 @@ fn a_specific_gap_wins_over_gap_on_its_own_axis_after_the_overlay_merge() {
         resolved(&merged),
         (Some(8.0), Some(1.0), Some(8.0), Some(1.0))
     );
+}
+
+#[test]
+fn margin_edges_are_finite_points_or_auto_and_numbers_keep_their_bytes() {
+    let points = |value: f64| MarginEdge::Points(Finite::new(value).unwrap());
+    let wire = json!([-1, "auto", 0.25, tansy_core::MAX_MAGNITUDE]);
+    let style = serde_json::from_value::<Style>(json!({ "margin": wire })).unwrap();
+    assert_eq!(
+        style.margin,
+        Some(Edges::from([
+            points(-1.0),
+            MarginEdge::Auto,
+            points(0.25),
+            points(tansy_core::MAX_MAGNITUDE),
+        ]))
+    );
+    assert_eq!(
+        json!(style),
+        json!({ "margin": [-1.0, "auto", 0.25, tansy_core::MAX_MAGNITUDE] })
+    );
+    // A numeric margin keeps the bytes it had before auto edges existed.
+    let numeric = r#"{"margin":[-1.0,0.0,1.0,2.0]}"#;
+    let style = serde_json::from_str::<Style>(numeric).unwrap();
+    assert_eq!(serde_json::to_string(&style).unwrap(), numeric);
+    assert_eq!(
+        serde_json::to_string(&serde_json::from_str::<Style>(r#"{"margin":[-1,0,1,2]}"#).unwrap())
+            .unwrap(),
+        numeric
+    );
+    for invalid in [
+        json!(["Auto", 0, 0, 0]),
+        json!(["50%", 0, 0, 0]),
+        json!(["", 0, 0, 0]),
+        json!([{ "percent": 5 }, 0, 0, 0]),
+        json!([{ "points": 5 }, 0, 0, 0]),
+        json!([true, 0, 0, 0]),
+        json!([null, 0, 0, 0]),
+        json!([tansy_core::MAX_MAGNITUDE * 2.0, 0, 0, 0]),
+        json!([0, 0, 0, -tansy_core::MAX_MAGNITUDE * 2.0]),
+        json!([16_777_218_u64, 0, 0, 0]),
+        json!([-16_777_218_i64, 0, 0, 0]),
+        json!(["auto", 0, 0]),
+        json!(["auto", 0, 0, 0, 0]),
+        json!("auto"),
+        Value::Null,
+    ] {
+        let error = serde_json::from_value::<Style>(json!({ "margin": invalid })).unwrap_err();
+        assert!(error.to_string().contains("margin"), "{invalid}: {error}");
+    }
+    let error = serde_json::from_value::<MarginEdge>(json!("Auto")).unwrap_err();
+    assert!(error.to_string().contains("unknown variant"), "{error}");
 }

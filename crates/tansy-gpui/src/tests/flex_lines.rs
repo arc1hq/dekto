@@ -15,8 +15,8 @@ use super::flex_wrap::{
 use super::{fixtures::*, *};
 use crate::headless::Headless;
 use tansy_core::{
-    AlignContent, Direction, Edges, Finite, FlexWrap, ItemExtent, Layer, ListAxis, ListConfig,
-    ListExtent, ModalLayer, Overlay, Scroll,
+    AlignContent, Direction, Finite, FlexWrap, ItemExtent, Layer, ListAxis, ListConfig, ListExtent,
+    ModalLayer, Overlay, Scroll,
 };
 
 /// The seven line distributions, in wire order.
@@ -257,12 +257,12 @@ fn lines_that_overflow_their_container_fall_back_as_taffy_does() -> TestResult {
     // overflows starts at the start; plain center and end overflow the start side.
     let size = Style {
         height: Some(points(30.0)),
-        margin: Some(Edges {
-            top: Finite::new(50.0)?,
-            right: Finite::new(0.0)?,
-            bottom: Finite::new(0.0)?,
-            left: Finite::new(0.0)?,
-        }),
+        margin: Some(super::support::margins([
+            Finite::new(50.0)?,
+            Finite::new(0.0)?,
+            Finite::new(0.0)?,
+            Finite::new(0.0)?,
+        ])),
         ..Style::default()
     };
     for (align_content, expected) in [

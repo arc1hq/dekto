@@ -280,7 +280,7 @@ pub(super) fn extreme(font: f64, negative_margin: bool) -> Vec<Vec<Op>> {
         height: Some(Length::Percent(huge)),
         gap: Some(huge),
         padding: Some([huge; 4].into()),
-        margin: Some([margin; 4].into()),
+        margin: Some(super::support::margins([margin; 4])),
         grow: Some(huge),
         shrink: Some(huge),
         border_width: Some(huge),
@@ -740,7 +740,12 @@ pub(super) fn small_text_between_quads() -> Vec<Vec<Op>> {
     };
     let over = Style {
         background: Some(tansy_core::Color::from(OVER_BACKGROUND)),
-        margin: Some([finite(-4.0), finite(0.0), finite(0.0), finite(0.0)].into()),
+        margin: Some(super::support::margins([
+            finite(-4.0),
+            finite(0.0),
+            finite(0.0),
+            finite(0.0),
+        ])),
         height: Some(points(6.0)),
         ..Default::default()
     };
@@ -776,7 +781,12 @@ pub(super) const OVERLAPPING_FILL: [u8; 4] = [0, 7, 0, 255];
 /// sibling, still over its top strip, also crosses its side strips.
 pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
     let clipped = |style: Style| Style {
-        margin: Some([finite(-9.0), finite(0.0), finite(0.0), finite(-80.0)].into()),
+        margin: Some(super::support::margins([
+            finite(-9.0),
+            finite(0.0),
+            finite(0.0),
+            finite(-80.0),
+        ])),
         width: Some(points(800.0)),
         height: Some(points(600.0)),
         ..style
@@ -788,7 +798,12 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
     };
     let overlapping = |top: f64| Style {
         background: Some(tansy_core::Color::from(OVERLAPPING_FILL)),
-        margin: Some([finite(top), finite(0.0), finite(0.0), finite(0.0)].into()),
+        margin: Some(super::support::margins([
+            finite(top),
+            finite(0.0),
+            finite(0.0),
+            finite(0.0),
+        ])),
         height: Some(points(20.0)),
         ..Default::default()
     };
@@ -823,7 +838,12 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
             restyle(
                 65538,
                 Style {
-                    margin: Some([finite(-9.0), finite(0.0), finite(0.0), finite(20.0)].into()),
+                    margin: Some(super::support::margins([
+                        finite(-9.0),
+                        finite(0.0),
+                        finite(0.0),
+                        finite(20.0),
+                    ])),
                     width: Some(points(100.0)),
                     height: Some(points(100.0)),
                     ..border
@@ -832,6 +852,154 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
             restyle(65539, overlapping(-100.0)),
         ],
     ]
+}
+
+/// A margin from clockwise edges, `None` for auto.
+pub(super) fn auto_margin(edges: [Option<f64>; 4]) -> tansy_core::Edges<tansy_core::MarginEdge> {
+    edges
+        .map(|edge| edge.map_or(tansy_core::MarginEdge::Auto, |points| finite(points).into()))
+        .into()
+}
+
+/// An auto edge in the margin arrays `auto_margin` takes.
+pub(super) const AUTO: Option<f64> = None;
+const ZERO: Option<f64> = Some(0.0);
+
+/// A rigid `width` by `height` child with `margin`.
+fn auto_child(width: f64, height: f64, margin: [Option<f64>; 4]) -> Style {
+    Style {
+        margin: Some(auto_margin(margin)),
+        shrink: Some(number(0.0)),
+        ..sized(width, height)
+    }
+}
+
+/// A 200-point wide row `height` points high.
+fn auto_row(height: f64) -> Style {
+    Style {
+        direction: Some(tansy_core::Direction::Row),
+        ..sized(200.0, height)
+    }
+}
+
+/// View 65536 styled `container` under the root, holding views styled `children` in
+/// order from 65537.
+fn auto_container(container: Style, children: Vec<Style>) -> Vec<Op> {
+    let mut ops = vec![view(65536, styled(container))];
+    for (node, style) in (65537..).zip(children) {
+        ops.extend([view(node, styled(style)), append(65536, node)]);
+    }
+    ops.push(append(0, 65536));
+    ops
+}
+
+/// A row whose last child an auto left margin pushes to the end; then that margin is
+/// 8 points, then auto again.
+pub(super) fn auto_push() -> Vec<Vec<Op>> {
+    let last = |left| auto_child(30.0, 20.0, [ZERO, ZERO, ZERO, left]);
+    let restyle = |style: Style| Op::Patch {
+        id: id(65538),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(style.into()),
+            ..Default::default()
+        },
+    };
+    vec![
+        auto_container(
+            auto_row(40.0),
+            vec![auto_child(30.0, 20.0, [ZERO; 4]), last(AUTO)],
+        ),
+        vec![restyle(last(Some(8.0)))],
+        vec![restyle(last(AUTO))],
+    ]
+}
+
+/// Auto margins on every edge centre a box on both axes of its row.
+pub(super) fn auto_centre() -> Vec<Vec<Op>> {
+    vec![auto_container(
+        auto_row(100.0),
+        vec![auto_child(80.0, 20.0, [AUTO; 4])],
+    )]
+}
+
+/// An auto cross margin stops a column child stretching: one holding a paragraph takes
+/// its width at the end, an empty one is zero wide at the start.
+pub(super) fn auto_without_stretch() -> Vec<Vec<Op>> {
+    let content_sized = |margin, height: Option<f64>| Style {
+        margin: Some(auto_margin(margin)),
+        height: height.map(points),
+        ..Style::default()
+    };
+    let mut ops = auto_container(
+        sized(200.0, 100.0),
+        vec![
+            content_sized([ZERO, ZERO, ZERO, AUTO], None),
+            content_sized([ZERO, AUTO, ZERO, ZERO], Some(10.0)),
+        ],
+    );
+    ops.extend([
+        text(65539, Props::default()),
+        raw(65540, "Auto"),
+        append(65539, 65540),
+        append(65537, 65539),
+    ]);
+    vec![ops]
+}
+
+/// An item thicker than its line with both cross margins auto is centred on it and
+/// overflows both sides (Taffy does not clamp the start margin at zero).
+pub(super) fn auto_overflowing_item() -> Vec<Vec<Op>> {
+    vec![auto_container(
+        auto_row(20.0),
+        vec![auto_child(40.0, 50.0, [AUTO, ZERO, AUTO, ZERO])],
+    )]
+}
+
+/// A growing sibling takes the free space first, so the auto margin beside it is zero.
+pub(super) fn auto_beside_growth() -> Vec<Vec<Op>> {
+    let growing = Style {
+        grow: Some(number(1.0)),
+        height: Some(points(20.0)),
+        ..Style::default()
+    };
+    vec![auto_container(
+        auto_row(40.0),
+        vec![growing, auto_child(30.0, 20.0, [ZERO, ZERO, ZERO, AUTO])],
+    )]
+}
+
+/// Auto margins take free space per line of a wrapping row, on both axes.
+pub(super) fn auto_wrapped() -> Vec<Vec<Op>> {
+    let row = Style {
+        flex_wrap: Some(tansy_core::FlexWrap::Wrap),
+        ..auto_row(100.0)
+    };
+    vec![auto_container(
+        row,
+        vec![
+            auto_child(60.0, 20.0, [ZERO; 4]),
+            auto_child(60.0, 20.0, [ZERO; 4]),
+            auto_child(60.0, 20.0, [ZERO, ZERO, ZERO, AUTO]),
+            auto_child(60.0, 30.0, [ZERO, AUTO, ZERO, ZERO]),
+            auto_child(60.0, 10.0, [AUTO, ZERO, AUTO, AUTO]),
+        ],
+    )]
+}
+
+/// Main auto margins in an overflowing row are zero, so `justify` applies.
+pub(super) fn auto_overflowing_row() -> Vec<Vec<Op>> {
+    let row = Style {
+        justify: Some(tansy_core::Justify::Center),
+        ..auto_row(40.0)
+    };
+    vec![auto_container(
+        row,
+        vec![
+            auto_child(80.0, 20.0, [ZERO; 4]),
+            auto_child(80.0, 20.0, [ZERO, AUTO, ZERO, AUTO]),
+            auto_child(80.0, 20.0, [ZERO; 4]),
+        ],
+    )]
 }
 
 /// Every fixture above with a name for failure messages.
@@ -868,5 +1036,15 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("ratio_chain percentages", ratio_chain(true)),
         ("view chain", chain(tansy_core::MAX_DEPTH as u64, false)),
         ("text chain", chain(tansy_core::MAX_DEPTH as u64, true)),
+        ("auto margin push", auto_push()),
+        ("auto margin centre", auto_centre()),
+        ("auto cross margin without stretch", auto_without_stretch()),
+        (
+            "auto cross margins on an overflowing item",
+            auto_overflowing_item(),
+        ),
+        ("auto margin beside growth", auto_beside_growth()),
+        ("auto margins per wrapped line", auto_wrapped()),
+        ("auto margins in an overflowing row", auto_overflowing_row()),
     ]
 }

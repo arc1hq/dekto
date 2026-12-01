@@ -138,7 +138,9 @@ fn layout_style_maps_every_field_in_device_pixels() -> Result<(), Box<dyn std::e
         align: Some(tansy_core::Align::End),
         gap: Some(number(12.25)?),
         padding: Some([number(1.25)?; 4].into()),
-        margin: Some([tansy_core::Finite::new(-2.25)?; 4].into()),
+        margin: Some(crate::tests::support::margins(
+            [tansy_core::Finite::new(-2.25)?; 4],
+        )),
         width: Some(Length::Points(number(20.25)?)),
         height: Some(Length::Percent(number(50.0)?)),
         min_width: Some(Length::Points(number(1.0)?)),

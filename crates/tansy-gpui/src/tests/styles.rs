@@ -23,7 +23,7 @@ fn style_defaults_and_families() -> TestResult {
         row_gap: Some(NonNegative::new(5.0)?),
         column_gap: None,
         padding: Some([number; 4].into()),
-        margin: Some([tansy_core::Finite::new(-2.0)?; 4].into()),
+        margin: Some(super::support::margins([tansy_core::Finite::new(-2.0)?; 4])),
         width: Some(points(20.0)),
         height: Some(points(30.0)),
         min_width: Some(points(1.0)),

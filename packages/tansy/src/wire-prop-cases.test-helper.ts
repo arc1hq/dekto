@@ -138,11 +138,24 @@ export const press = () => {};
 const translucent = { opacity: 0.5 };
 const fainter = { opacity: 0.25 };
 
-/** A style overlay: declared, changed and reset like any other style. */
+/**
+ * A style overlay: declared, changed and reset like any other style. A margin edge going
+ * between points and `"auto"` (v60) patches the overlay alone, as any field change does.
+ */
 const overlay = (prop: string): WireCase => ({
   declared: { [prop]: translucent },
   sends: "patch",
   changed: { [prop]: fainter },
+  variants: [
+    {
+      from: { [prop]: { marginLeft: 8 } },
+      to: { [prop]: { marginLeft: "auto" } },
+    },
+    {
+      from: { [prop]: { margin: "auto" } },
+      to: { [prop]: { marginTop: 0, margin: "auto" } },
+    },
+  ],
 });
 
 /** A flag the emitter always sends as a boolean, so removal patches `false`. */

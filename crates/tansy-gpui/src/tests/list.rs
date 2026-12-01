@@ -305,7 +305,7 @@ fn conflicting_dimensions(style: &mut Style) -> TestResult {
     style.basis = Some(points(100.0));
     style.grow = Some(NonNegative::new(5.0)?);
     style.shrink = Some(NonNegative::new(5.0)?);
-    style.margin = Some(tansy_core::Edges::from([tansy_core::Finite::new(2.0)?; 4]));
+    style.margin = Some(super::support::margins([tansy_core::Finite::new(2.0)?; 4]));
     Ok(())
 }
 
@@ -365,7 +365,7 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
                         props.style.shrink = Some(NonNegative::new(0.0)?);
                         if axis == ListAxis::Horizontal {
                             props.style.width = Some(points(20.0));
-                            props.style.margin = Some(Edges::from([
+                            props.style.margin = Some(super::support::margins([
                                 Finite::new(2.0)?,
                                 Finite::new(0.0)?,
                                 Finite::new(2.0)?,
@@ -373,7 +373,7 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
                             ]));
                         } else {
                             props.style.height = Some(points(20.0));
-                            props.style.margin = Some(Edges::from([
+                            props.style.margin = Some(super::support::margins([
                                 Finite::new(0.0)?,
                                 Finite::new(2.0)?,
                                 Finite::new(0.0)?,
@@ -1159,12 +1159,12 @@ fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResu
                     width: Some(points(10.0)),
                     height: Some(points(40.0)),
                     shrink: Some(NonNegative::new(0.0)?),
-                    margin: Some(tansy_core::Edges {
-                        top: tansy_core::Finite::new(80.0)?,
-                        right: tansy_core::Finite::new(0.0)?,
-                        bottom: tansy_core::Finite::new(0.0)?,
-                        left: tansy_core::Finite::new(0.0)?,
-                    }),
+                    margin: Some(super::support::margins([
+                        tansy_core::Finite::new(80.0)?,
+                        tansy_core::Finite::new(0.0)?,
+                        tansy_core::Finite::new(0.0)?,
+                        tansy_core::Finite::new(0.0)?,
+                    ])),
                     ..Style::default()
                 })
             },

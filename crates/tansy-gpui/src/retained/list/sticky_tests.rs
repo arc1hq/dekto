@@ -1069,35 +1069,38 @@ fn fixed_sticky_large_prefix_and_giant_header_clipping() -> TestResult {
             assert_eq!(pinned.origin, 0.0);
             assert_eq!(pinned.occupied.width, 100.0);
             assert!(pinned.ready);
-            let margin = [NonNegative::new(10.0)?.get(), 0.0, 20.0, 0.0];
-            apply(
-                cx,
-                entity,
-                vec![Op::Patch {
-                    id: id(FIRST),
-                    props: PropsPatch {
-                        style: Patch::Set(
-                            Style {
-                                margin: Some(
-                                    margin
-                                        .map(|value| {
-                                            tansy_core::Finite::new(value).unwrap_or_else(|error| {
-                                                unreachable!("test margin: {error}")
-                                            })
-                                        })
-                                        .into(),
-                                ),
-                                ..Style::default()
-                            }
-                            .into(),
-                        ),
-                        ..PropsPatch::default()
-                    },
-                }],
-            )?;
-            let clipped = placement(cx, entity).expect("pinned header");
-            assert_eq!(clipped.occupied.y, 10.0);
-            assert_eq!(clipped.occupied.height, 70.0);
+            let points =
+                |value: f64| tansy_core::MarginEdge::from(tansy_core::Finite::new(value).unwrap());
+            let auto = tansy_core::MarginEdge::Auto;
+            // Cross margins clip a pinned row; auto ones count as zero, so it spans.
+            for (margin, y, height) in [
+                (
+                    [points(10.0), points(0.0), points(20.0), points(0.0)],
+                    10.0,
+                    70.0,
+                ),
+                ([auto, points(0.0), auto, points(0.0)], 0.0, 100.0),
+            ] {
+                apply(
+                    cx,
+                    entity,
+                    vec![Op::Patch {
+                        id: id(FIRST),
+                        props: PropsPatch {
+                            style: Patch::Set(
+                                Style {
+                                    margin: Some(tansy_core::Edges::from(margin)),
+                                    ..Style::default()
+                                }
+                                .into(),
+                            ),
+                            ..PropsPatch::default()
+                        },
+                    }],
+                )?;
+                let clipped = placement(cx, entity).expect("pinned header");
+                assert_eq!((clipped.occupied.y, clipped.occupied.height), (y, height));
+            }
             Ok(())
         },
     )

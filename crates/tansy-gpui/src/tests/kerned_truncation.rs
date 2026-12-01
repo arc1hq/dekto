@@ -251,7 +251,7 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
     let side = Finite::new(4.0).unwrap();
     let zero = Finite::new(0.0).unwrap();
     let mut props = styled(Style {
-        margin: Some([zero, side, zero, side].into()),
+        margin: Some(super::support::margins([zero, side, zero, side])),
         ..Style::default()
     });
     props.number_of_lines = Some(NonZeroU16::MIN);

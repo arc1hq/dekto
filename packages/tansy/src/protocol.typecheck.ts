@@ -332,6 +332,16 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.Margin] extends [Exact<z.infer<typeof Schema.marginSchema>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.marginSchema>>] extends [Wire.Margin]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.Style] extends [Exact<z.infer<typeof Schema.styleSchema>>]
       ? true
       : false

@@ -1,5 +1,6 @@
 import {
   type Color,
+  type Edges,
   type Inset,
   type Justify,
   type Length,
@@ -24,13 +25,14 @@ interface EdgesStyle {
   paddingRight?: number;
   paddingBottom?: number;
   paddingLeft?: number;
-  margin?: number;
-  marginHorizontal?: number;
-  marginVertical?: number;
-  marginTop?: number;
-  marginRight?: number;
-  marginBottom?: number;
-  marginLeft?: number;
+  /** Points, or `"auto"` for an equal share of the free space left after growth. */
+  margin?: number | "auto";
+  marginHorizontal?: number | "auto";
+  marginVertical?: number | "auto";
+  marginTop?: number | "auto";
+  marginRight?: number | "auto";
+  marginBottom?: number | "auto";
+  marginLeft?: number | "auto";
 }
 /**
  * React Native style keys that Tansy rejects at commit. Declaring them `never` makes a
@@ -851,7 +853,7 @@ function normalizeUncached(
     flat = merged;
   } else flat = input || {};
   const output: Style = {};
-  const edges: Record<string, number> = Object.create(null);
+  const edges: Record<string, number | "auto"> = Object.create(null);
   const insets: Record<string, Inset[number]> = Object.create(null);
   let flex: number | undefined;
   for (const key of Object.keys(flat)) {
@@ -865,7 +867,11 @@ function normalizeUncached(
       continue;
     }
     if (edgeKeys.has(key)) {
-      edges[key] = numeric(value, component, label, key.startsWith("margin"));
+      const margin = key.startsWith("margin");
+      edges[key] =
+        margin && value === "auto"
+          ? value
+          : numeric(value, component, label, margin);
       continue;
     }
     if (insetKeys.has(key)) {
@@ -900,6 +906,8 @@ function normalizeUncached(
         edges[`${family}Left`] === undefined
       )
         continue;
+      // A write through the family key takes only what both fields take. Only margin
+      // keys parse "auto", so each tuple fits the field it is written to.
       output[family] = [
         edges[`${family}Top`] ??
           edges[`${family}Vertical`] ??
@@ -917,7 +925,7 @@ function normalizeUncached(
           edges[`${family}Horizontal`] ??
           edges[family] ??
           0,
-      ];
+      ] as Edges;
     }
   }
   // Like the edge families, one side completes the whole wire tuple.

@@ -296,15 +296,19 @@ margin from the existing converted layout style (or the in-flight tween target);
 cache is kept, and NodeState stays 200 bytes
 (`retained::nodes::size_tests::node_state_size_stays_compact`). Before `convert_styles`,
 layout samples active margins at `begin_frame` time (`Animations::sample_margins`) and
-queues exactly their nodes for restyle. The sampled point edges override the target
-margins with the same device scaling as `container_style`. Taffy recomputes the dirty
+queues exactly their nodes for restyle. The sampled point edges override the target's
+point edges with the same device scaling as `container_style`; an auto edge keeps Taffy's
+auto (`layout::sampled_margin`). Taffy recomputes the dirty
 ancestor path and sibling positions; hit regions and accessibility bounds follow layout.
 Dropping an undrawn margin queues restoration of its target style, so a revealed or
 re-realized node cannot keep a stale sampled layout. Measured (estimated-mode) row
 descendants snap (`Animations::cancel_margin`) to avoid remeasurement every frame;
 fixed-extent row descendants animate within the unchanged row extent. Edges interpolate
-linearly in points. Margins are finite logical points only (`Style::margin`), so there are
-no auto, percentage or mixed-unit margin transitions. Switch declares 150 ms ease-out on
+linearly in points. A margin edge is finite logical points or auto (v60); auto is not
+interpolable, so each edge animates only when it is points before and after the change,
+and an edge that becomes or stops being auto changes at once while the others animate
+(`Animations::margin_motion`, `Animations::start_margin`; `point_margin` reads an auto edge
+back as `None` instead of reaching a panic). There are no percentage margins. Switch declares 150 ms ease-out on
 its track background and thumb margin; all frames run natively and reduce motion snaps.
 Opacity over text uses the public paint scope in
 [§2](#2-public-opacity-scope-around-images-and-cached-text): animation frames reuse

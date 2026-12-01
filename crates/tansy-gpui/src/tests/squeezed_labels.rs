@@ -173,7 +173,7 @@ fn toolbar_item(item: Item, label: &str, width: f64, unified: bool) -> Laid {
         Item::Text => {
             let side = Finite::new(8.0).unwrap();
             let zero = Finite::new(0.0).unwrap();
-            style.margin = Some(Edges::from([zero, side, zero, side]));
+            style.margin = Some(super::support::margins([zero, side, zero, side]));
             style.max_width = Some(Length::Percent(number(100.0)));
             style.text_align = Some(TextAlign::Center);
         }

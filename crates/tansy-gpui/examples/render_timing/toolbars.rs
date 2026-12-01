@@ -196,13 +196,13 @@ fn toolbar_batch(root: NodeId) -> Result<tansy_core::Batch> {
         .into(),
         ..Props::default()
     };
-    let margin = |horizontal: f64| -> Result<tansy_core::Edges> {
-        let finite = tansy_core::Finite::new;
+    let margin = |horizontal: f64| -> Result<tansy_core::Edges<tansy_core::MarginEdge>> {
+        let points = |value| tansy_core::Finite::new(value).map(tansy_core::MarginEdge::from);
         Ok([
-            finite(0.0)?,
-            finite(horizontal)?,
-            finite(0.0)?,
-            finite(horizontal)?,
+            points(0.0)?,
+            points(horizontal)?,
+            points(0.0)?,
+            points(horizontal)?,
         ]
         .into())
     };

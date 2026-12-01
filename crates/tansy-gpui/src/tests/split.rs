@@ -350,7 +350,9 @@ fn overrides_main_styles_but_preserves_cross_axis_and_ignores_absolute_overlays(
     let mut pane = declaration(Some(100.0), 250, 0.0, None);
     pane.style.width = Some(points(999.0));
     pane.style.height = Some(points(30.0));
-    pane.style.margin = Some([tansy_core::Finite::new(10.0).unwrap(); 4].into());
+    pane.style.margin = Some(crate::tests::support::margins(
+        [tansy_core::Finite::new(10.0).unwrap(); 4],
+    ));
     let mut overlay = Props::default();
     overlay.style.position = Some(tansy_core::Position::Absolute);
     overlay.style.width = Some(points(50.0));

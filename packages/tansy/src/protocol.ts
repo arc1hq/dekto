@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 59 as const;
+export const PROTOCOL_VERSION = 60 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -164,6 +164,10 @@ export type SignedLength =
   | { percent: number; points?: never };
 export type Color = [number, number, number, number];
 export type Edges = [number, number, number, number];
+/** One margin edge (v60): finite signed points, or `"auto"` for a share of free space. */
+export type MarginEdge = number | "auto";
+/** Clockwise top, right, bottom, left. */
+export type Margin = [MarginEdge, MarginEdge, MarginEdge, MarginEdge];
 /** Clockwise top, right, bottom, left. */
 export type Inset = [SignedLength, SignedLength, SignedLength, SignedLength];
 export type Position = "relative" | "absolute";
@@ -184,7 +188,7 @@ export interface Style {
   /** The horizontal gap, between columns; absent means `gap`. */
   column_gap?: number;
   padding?: Edges;
-  margin?: Edges;
+  margin?: Margin;
   position?: Position;
   inset?: Inset;
   width?: Length;

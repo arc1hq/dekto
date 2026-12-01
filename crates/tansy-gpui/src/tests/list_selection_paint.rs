@@ -343,12 +343,12 @@ fn layout_overlay_restyles_only_the_row_and_changes_its_cross_extent() -> TestRe
         3,
         3,
         Style {
-            margin: Some(tansy_core::Edges {
-                left: tansy_core::Finite::new(10.0)?,
-                right: tansy_core::Finite::new(10.0)?,
-                top: tansy_core::Finite::new(0.0)?,
-                bottom: tansy_core::Finite::new(0.0)?,
-            }),
+            margin: Some(crate::tests::support::margins([
+                tansy_core::Finite::new(0.0)?,
+                tansy_core::Finite::new(10.0)?,
+                tansy_core::Finite::new(0.0)?,
+                tansy_core::Finite::new(10.0)?,
+            ])),
             ..Style::default()
         },
     )?;
@@ -423,7 +423,9 @@ fn changing_and_removing_an_active_overlay_updates_only_its_row() -> TestResult 
         ROW + 1,
         tansy_core::Patch::Set(
             Style {
-                margin: Some([tansy_core::Finite::new(10.0)?; 4].into()),
+                margin: Some(crate::tests::support::margins(
+                    [tansy_core::Finite::new(10.0)?; 4],
+                )),
                 ..Style::default()
             }
             .into(),

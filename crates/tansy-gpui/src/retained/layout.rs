@@ -255,21 +255,20 @@ impl LayoutTree {
         }
     }
 
-    /// Reads converted margins back into points. Only transition declarations need
-    /// this: ordinary restyles retain no additional margin state and do no reads.
-    pub(super) fn point_margin(&self, node: LayoutNode, scale: f32) -> [f32; 4] {
+    /// Reads converted margins back into points, `None` for an edge that is not a point
+    /// length (auto), which never animates. Only transition declarations need this:
+    /// ordinary restyles retain no additional margin state and do no reads.
+    pub(super) fn point_margin(&self, node: LayoutNode, scale: f32) -> [Option<f32>; 4] {
         test_count!(self.margin_reads);
         let style = self
             .taffy
             .style(node.0)
             .unwrap_or_else(|error| unreachable!("live layout node style: {error}"));
         let margin = style.margin;
-        [margin.top, margin.right, margin.bottom, margin.left].map(|edge| {
-            match edge.expand() {
-                taffy::style::ExpandedLengthPercentageAuto::Length(value) => value / scale,
-                // Protocol margins and container_style defaults are always point lengths.
-                _ => unreachable!("converted margins are point lengths"),
-            }
+        [margin.top, margin.right, margin.bottom, margin.left].map(|edge| match edge.expand() {
+            taffy::style::ExpandedLengthPercentageAuto::Length(value) => Some(value / scale),
+            taffy::style::ExpandedLengthPercentageAuto::Percent(_)
+            | taffy::style::ExpandedLengthPercentageAuto::Auto => None,
         })
     }
 
@@ -839,6 +838,34 @@ fn offset(value: f64, scale: f32) -> LengthPercentageAuto {
     LengthPercentageAuto::length(device(style::number(value), scale))
 }
 
+/// One margin edge. Points scale to device pixels; auto is Taffy's auto margin.
+fn margin_edge(value: core::MarginEdge, scale: f32) -> LengthPercentageAuto {
+    match value {
+        core::MarginEdge::Points(value) => offset(value.get(), scale),
+        core::MarginEdge::Auto => LengthPercentageAuto::auto(),
+    }
+}
+
+/// A row's cross-axis margins in points, before and after it: top and bottom across a
+/// horizontal list, left and right across a vertical one. A list places its rows
+/// itself, so an auto edge counts as zero there and the row still spans the list.
+pub(super) fn cross_margins(
+    margin: Option<core::Edges<core::MarginEdge>>,
+    horizontal: bool,
+) -> (f64, f64) {
+    let points = |edge: core::MarginEdge| match edge {
+        core::MarginEdge::Points(value) => value.get(),
+        core::MarginEdge::Auto => 0.0,
+    };
+    margin.map_or((0.0, 0.0), |margin| {
+        if horizontal {
+            (points(margin.top), points(margin.bottom))
+        } else {
+            (points(margin.left), points(margin.right))
+        }
+    })
+}
+
 /// One box offset. Points scale to device pixels as margins do.
 fn edge_offset(value: core::SignedLength, scale: f32) -> LengthPercentageAuto {
     match value {
@@ -935,10 +962,10 @@ pub(super) fn container_style(
     let margin = style
         .margin
         .map_or_else(taffy::Rect::zero, |edges| taffy::Rect {
-            top: offset(edges.top.get(), scale),
-            right: offset(edges.right.get(), scale),
-            bottom: offset(edges.bottom.get(), scale),
-            left: offset(edges.left.get(), scale),
+            top: margin_edge(edges.top, scale),
+            right: margin_edge(edges.right, scale),
+            bottom: margin_edge(edges.bottom, scale),
+            left: margin_edge(edges.left, scale),
         });
     let inset = style
         .inset
@@ -1088,18 +1115,24 @@ pub(super) fn native_intrinsic(style: &mut taffy::Style, native: gpui::Size<Pixe
     }
 }
 
-/// Overrides only point margins, using the same scaling and bounds as target conversion.
-pub(super) fn sampled_margin(
-    style: &mut taffy::Style,
-    [top, right, bottom, left]: [f32; 4],
-    scale: f32,
-) {
-    style.margin = taffy::Rect {
-        top: offset(f64::from(top), scale),
-        right: offset(f64::from(right), scale),
-        bottom: offset(f64::from(bottom), scale),
-        left: offset(f64::from(left), scale),
-    };
+/// Overrides the point edges of the converted target margin with sampled values, using
+/// the same scaling and bounds as target conversion. An auto edge keeps Taffy's auto
+/// while its siblings animate.
+pub(super) fn sampled_margin(style: &mut taffy::Style, sampled: [f32; 4], scale: f32) {
+    let margin = &mut style.margin;
+    for (edge, value) in [
+        &mut margin.top,
+        &mut margin.right,
+        &mut margin.bottom,
+        &mut margin.left,
+    ]
+    .into_iter()
+    .zip(sampled)
+    {
+        if *edge != LengthPercentageAuto::auto() {
+            *edge = offset(f64::from(value), scale);
+        }
+    }
 }
 
 /// `taffy` configured as every layout tree is, holding only a root styled `root_style`.

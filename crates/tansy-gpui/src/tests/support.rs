@@ -633,3 +633,8 @@ fn over(top: Hsla, bottom: Hsla) -> gpui::Rgba {
         a: 1.0,
     }
 }
+
+/// A style's margin with every edge in points, clockwise from the top.
+pub(crate) fn margins(edges: [tansy_core::Finite; 4]) -> tansy_core::Edges<tansy_core::MarginEdge> {
+    edges.map(tansy_core::MarginEdge::from).into()
+}

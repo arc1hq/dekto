@@ -57,6 +57,13 @@ export const color = z.tuple([
   z.int().min(0).max(255),
 ]);
 const edges = (n: z.ZodNumber) => z.tuple([n, n, n, n]);
+const marginEdge = z.union([finite, z.literal("auto")]);
+export const marginSchema = z.tuple([
+  marginEdge,
+  marginEdge,
+  marginEdge,
+  marginEdge,
+]);
 export const direction = z.enum(["row", "column"]);
 export const justify = z.enum([
   "start",
@@ -331,7 +338,7 @@ export const styleSchema = z
     row_gap: nonnegative,
     column_gap: nonnegative,
     padding: edges(nonnegative),
-    margin: edges(finite),
+    margin: marginSchema,
     position,
     inset: z.tuple([signedLength, signedLength, signedLength, signedLength]),
     width: length,

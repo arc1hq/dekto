@@ -1233,12 +1233,9 @@ fn lists_and_rows_publish_roles_set_size_and_visible_positions() -> TestResult {
 fn twin_lists() -> Result<Vec<Op>, Box<dyn Error>> {
     let margined = |_| Props {
         style: Style {
-            margin: Some(tansy_core::Edges {
-                top: tansy_core::Finite::new(0.0).expect("finite"),
-                right: tansy_core::Finite::new(7.0).expect("finite"),
-                bottom: tansy_core::Finite::new(0.0).expect("finite"),
-                left: tansy_core::Finite::new(5.0).expect("finite"),
-            }),
+            margin: Some(super::support::margins(
+                [0.0, 7.0, 0.0, 5.0].map(|edge| tansy_core::Finite::new(edge).expect("finite")),
+            )),
             ..Style::default()
         }
         .into(),

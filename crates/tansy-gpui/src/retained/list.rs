@@ -5127,13 +5127,7 @@ impl Renderer {
         {
             let row_props = row_props(tree, node);
             let effective = super::overlay::effective(row_props, self.activity(node, row_props));
-            let (before, after) = effective.margin.map_or((0.0, 0.0), |margin| {
-                if geometry.horizontal {
-                    (margin.top.get(), margin.bottom.get())
-                } else {
-                    (margin.left.get(), margin.right.get())
-                }
-            });
+            let (before, after) = layout::cross_margins(effective.margin, geometry.horizontal);
             placement.clip_cross(
                 before,
                 after,
@@ -5544,13 +5538,7 @@ impl ListGeometry {
             extent,
             ..
         } = *self;
-        let (before, after) = row.margin.map_or((0.0, 0.0), |margin| {
-            if horizontal {
-                (margin.top.get(), margin.bottom.get())
-            } else {
-                (margin.left.get(), margin.right.get())
-            }
-        });
+        let (before, after) = layout::cross_margins(row.margin, horizontal);
         let cross = if horizontal {
             placement.height - padding.top - padding.bottom - border.top - border.bottom
         } else {

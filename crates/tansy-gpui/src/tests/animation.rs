@@ -46,7 +46,7 @@ fn vertices(cx: &mut gpui::VisualTestContext) -> Vec<(f32, f32)> {
     })
 }
 
-fn next(cx: &mut gpui::VisualTestContext) -> usize {
+pub(super) fn next(cx: &mut gpui::VisualTestContext) -> usize {
     cx.update(gpui::Window::simulate_next_frame)
 }
 
@@ -544,12 +544,12 @@ fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
     Ok(())
 }
 
-const RED: [u8; 4] = [255, 0, 0, 255];
-const GREEN: [u8; 4] = [0, 255, 0, 255];
+pub(super) const RED: [u8; 4] = [255, 0, 0, 255];
+pub(super) const GREEN: [u8; 4] = [0, 255, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 /// A 40-point square with `background`, transitioning over `milliseconds`.
-fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionEasing) -> Style {
+pub(super) fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionEasing) -> Style {
     Style {
         width: Some(points(40.0)),
         height: Some(points(40.0)),
@@ -561,7 +561,7 @@ fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionEasing) -> S
     }
 }
 
-fn restyle(node: u64, style: Style) -> Op {
+pub(super) fn restyle(node: u64, style: Style) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {
@@ -600,7 +600,7 @@ fn quads(
     })
 }
 
-fn background(
+pub(super) fn background(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<Surface>,
     node: u64,
@@ -611,7 +611,7 @@ fn background(
 }
 
 #[track_caller]
-fn assert_rgba(actual: gpui::Rgba, expected: [f32; 4]) {
+pub(super) fn assert_rgba(actual: gpui::Rgba, expected: [f32; 4]) {
     let channels = [actual.r, actual.g, actual.b, actual.a];
     for (channel, wanted) in channels.iter().zip(expected) {
         assert!(
@@ -628,7 +628,7 @@ fn counters(
     cx.update(|_, cx| view.read(cx).renderer.counters())
 }
 
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
+pub(super) fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
     cx.background_executor
         .advance_clock(Duration::from_millis(milliseconds));
 }
@@ -1135,16 +1135,18 @@ fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResu
 
 fn moving(edges: [f64; 4]) -> Style {
     Style {
-        margin: Some(
-            edges
-                .map(|value| tansy_core::Finite::new(value).expect("valid point margin"))
-                .into(),
-        ),
+        margin: Some(super::support::margins(edges.map(|value| {
+            tansy_core::Finite::new(value).expect("valid point margin")
+        }))),
         ..fading(RED, 150.0, TransitionEasing::Linear)
     }
 }
 
-fn origin(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>, node: u64) -> (f32, f32) {
+pub(super) fn origin(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    node: u64,
+) -> (f32, f32) {
     let bounds = painted(cx, view, id(node)).expect("visible test node");
     (bounds.origin.x.into(), bounds.origin.y.into())
 }

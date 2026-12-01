@@ -207,6 +207,24 @@ pub enum SignedLength {
     Auto,
 }
 
+/// One margin edge: finite signed points (magnitude at most 2^24), or `Auto`. An auto
+/// edge takes an equal share of the positive free space left on its axis after flexible
+/// lengths resolve, so it never grows a box; it is zero where no free space is left and
+/// wherever native places the box itself.
+#[derive(Debug, Clone, PartialEq, Copy)]
+pub enum MarginEdge {
+    /// Logical pixels, independent of device scale; negative values are legal.
+    Points(Finite),
+    /// A share of the free space on this edge's axis.
+    Auto,
+}
+
+impl From<Finite> for MarginEdge {
+    fn from(points: Finite) -> Self {
+        Self::Points(points)
+    }
+}
+
 /// How a box takes part in its parent's layout.
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -245,7 +263,7 @@ impl From<Color> for [u8; 4] {
     }
 }
 
-/// Clockwise point insets: top, right, bottom, left.
+/// Clockwise per-edge values: top, right, bottom, left.
 #[derive(Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -259,7 +277,7 @@ impl From<Color> for [u8; 4] {
         )
     )
 )]
-pub struct Edges<T = Finite> {
+pub struct Edges<T> {
     /// Top inset.
     pub top: T,
     /// Right inset.
@@ -363,8 +381,8 @@ style! {
     pub column_gap: Option<NonNegative> => decode_style_column_gap => "decode_style_column_gap",
     /// Clockwise nonnegative logical-point insets; defaults to zero.
     pub padding: Option<Edges<NonNegative>> => decode_style_padding => "decode_style_padding",
-    /// Clockwise finite logical-point margins, including negative values; defaults to zero.
-    pub margin: Option<Edges> => decode_style_margin => "decode_style_margin",
+    /// Clockwise margins, each finite signed logical points or auto; defaults to zero.
+    pub margin: Option<Edges<MarginEdge>> => decode_style_margin => "decode_style_margin",
     /// Flow participation; defaults to relative.
     pub position: Option<Position> => decode_style_position => "decode_style_position",
     /// Clockwise signed box offsets; defaults to auto on every edge.

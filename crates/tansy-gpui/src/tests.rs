@@ -284,6 +284,8 @@ mod flex_wrap;
 
 mod flex_lines;
 
+mod margin_auto;
+
 mod aspect_ratio;
 
 mod progress_bar;

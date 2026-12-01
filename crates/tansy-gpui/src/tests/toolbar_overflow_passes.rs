@@ -579,11 +579,9 @@ fn fifty_items_cost_one_compute_and_one_child_read_each_per_change() -> TestResu
 fn a_margin_transition_that_widens_an_item_is_seen_at_the_next_trigger() -> TestResult {
     let mut app = TestAppContext::single();
     let timed = |left: f64| Style {
-        margin: Some(
-            [0.0, 0.0, 0.0, left]
-                .map(|value| tansy_core::Finite::new(value).unwrap())
-                .into(),
-        ),
+        margin: Some(super::support::margins(
+            [0.0, 0.0, 0.0, left].map(|value| tansy_core::Finite::new(value).unwrap()),
+        )),
         transition_duration: Some(TransitionDuration::new(200.0).unwrap()),
         transition_easing: Some(TransitionEasing::Linear),
         ..rigid(50.0)

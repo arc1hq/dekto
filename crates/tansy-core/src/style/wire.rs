@@ -1,7 +1,8 @@
 //! Serde-only `style` helpers, compiled only with the `serde` feature: the `MapOnly`
-//! conversions and the null check and field diagnostic the `style!` macro's per-field
-//! decoders use.
-use super::{Overlay, Style, StyleStorage};
+//! conversions, the null check and field diagnostic the `style!` macro's per-field
+//! decoders use, and the margin edge's number-or-`"auto"` form.
+use super::{MarginEdge, Overlay, Style, StyleStorage};
+use crate::Finite;
 
 impl From<crate::protocol::wire::MapOnly<Style>> for Overlay {
     fn from(crate::protocol::wire::MapOnly(style): crate::protocol::wire::MapOnly<Style>) -> Self {
@@ -33,5 +34,61 @@ impl<Error: std::fmt::Display> std::fmt::Display for FieldDiagnostic<Error> {
 impl From<crate::protocol::wire::MapOnly<Style>> for StyleStorage {
     fn from(crate::protocol::wire::MapOnly(style): crate::protocol::wire::MapOnly<Style>) -> Self {
         style.into()
+    }
+}
+
+// A point edge stays a bare number, so every numeric margin keeps its wire bytes.
+impl serde::Serialize for MarginEdge {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Points(points) => serializer.serialize_f64(points.get()),
+            Self::Auto => serializer.serialize_str("auto"),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MarginEdge {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = MarginEdge;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a finite number of points or \"auto\"")
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<MarginEdge, E> {
+                Finite::new(value)
+                    .map(MarginEdge::Points)
+                    .map_err(E::custom)
+            }
+
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "an integer that rounds is past 2^24 and refused either way"
+            )]
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<MarginEdge, E> {
+                self.visit_f64(value as f64)
+            }
+
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "an integer that rounds is past 2^24 and refused either way"
+            )]
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<MarginEdge, E> {
+                self.visit_f64(value as f64)
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<MarginEdge, E> {
+                if value == "auto" {
+                    Ok(MarginEdge::Auto)
+                } else {
+                    Err(E::unknown_variant(value, &["auto"]))
+                }
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
     }
 }

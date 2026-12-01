@@ -20,10 +20,10 @@ fn number(value: f64) -> NonNegative {
     NonNegative::new(value).expect("test number")
 }
 
-fn margin_top(value: f64) -> Edges<Finite> {
+fn margin_top(value: f64) -> Edges<tansy_core::MarginEdge> {
     let zero = Finite::new(0.0).expect("test margin");
     let top = Finite::new(value).expect("test margin");
-    Edges::from([top, zero, zero, zero])
+    super::support::margins([top, zero, zero, zero])
 }
 
 fn background(value: Color) -> Style {

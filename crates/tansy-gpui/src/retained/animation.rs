@@ -177,6 +177,13 @@ fn retarget<T: Mix>(slot: &mut Option<Tween<T>>, previous: T, target: T, timing:
     *slot = (from != target).then(|| Tween::new(from, timing));
 }
 
+/// A margin restyle that changed: each edge's points before and after, `None` for auto.
+#[derive(Clone, Copy)]
+pub(super) struct MarginMotion {
+    previous: [Option<f32>; 4],
+    target: [Option<f32>; 4],
+}
+
 /// Every paint field of one node in flight. At least one field is always present.
 #[derive(Default)]
 struct Transition {
@@ -184,7 +191,8 @@ struct Transition {
     border_color: Option<Tween<Premultiplied>>,
     opacity: Option<Tween<f32>>,
     margin: Option<Tween<[f32; 4]>>,
-    margin_target: [f32; 4],
+    /// Points per edge, `None` for an auto edge, which never animates.
+    margin_target: [Option<f32>; 4],
     /// The recording that last drew it.
     drawn: u64,
 }
@@ -349,9 +357,36 @@ impl Animations {
         }
     }
 
+    /// Where `id`'s margin moves after a restyle to `margin` at `scale`, or `None` when no
+    /// edge changes kind and no point edge changes in device pixels. The before value is
+    /// the target of motion already in flight, else what `laid_out` reads back from the
+    /// layout (Taffy still holds the before-change margin, even when this commit first
+    /// adds transition timing).
+    pub(super) fn margin_motion(
+        &self,
+        id: NodeId,
+        margin: Option<tansy_core::Edges<tansy_core::MarginEdge>>,
+        scale: f32,
+        laid_out: impl FnOnce() -> [Option<f32>; 4],
+    ) -> Option<MarginMotion> {
+        let previous = self.margin_target(id).unwrap_or_else(laid_out);
+        let target = margin.map_or([Some(0.0); 4], |edges| {
+            <[tansy_core::MarginEdge; 4]>::from(edges).map(|edge| match edge {
+                tansy_core::MarginEdge::Points(points) => Some(crate::style::number(points.get())),
+                tansy_core::MarginEdge::Auto => None,
+            })
+        });
+        // Taffy stores rounded device pixels; compare in that same space to avoid
+        // treating an unchanged fractional margin as a new target on a paint restyle.
+        let device = |edges: [Option<f32>; 4]| {
+            edges.map(|edge| edge.map(|edge| super::layout::device(edge, scale).to_bits()))
+        };
+        (device(previous) != device(target)).then_some(MarginMotion { previous, target })
+    }
+
     /// The target of layout motion already in flight, so unrelated restyles do not
     /// restart it merely because the current layout still shows an intermediate value.
-    pub(super) fn margin_target(&self, id: NodeId) -> Option<[f32; 4]> {
+    fn margin_target(&self, id: NodeId) -> Option<[Option<f32>; 4]> {
         test_count!(self.margin_queries);
         if self.transitions.is_empty() {
             return None;
@@ -366,17 +401,31 @@ impl Animations {
         self.margin_queries.get()
     }
 
-    /// Retargets point margins from the value last laid out and drawn.
-    pub(super) fn start_margin(
-        &mut self,
-        id: NodeId,
-        previous: [f32; 4],
-        target: [f32; 4],
-        timing: Timing,
-    ) {
+    /// Retargets the margin per edge: an edge that is points both before and after moves
+    /// from the value last laid out and drawn; every other edge changes at once, as CSS
+    /// never interpolates auto. Nothing is kept when no edge moves.
+    pub(super) fn start_margin(&mut self, id: NodeId, motion: MarginMotion, timing: Timing) {
+        let MarginMotion { previous, target } = motion;
         let transition = self.transitions.entry(id).or_default();
+        let shown = transition
+            .margin
+            .as_ref()
+            .map_or(previous.map(|edge| edge.unwrap_or(0.0)), |tween| {
+                tween.shown
+            });
+        let to = target.map(|edge| edge.unwrap_or(0.0));
+        let mut from = to;
+        for (start, (shown_edge, (before, after))) in from
+            .iter_mut()
+            .zip(shown.into_iter().zip(previous.into_iter().zip(target)))
+        {
+            if before.is_some() && after.is_some() {
+                *start = shown_edge;
+            }
+        }
         transition.margin_target = target;
-        retarget(&mut transition.margin, previous, target, timing);
+        transition.margin =
+            (from.map(f32::to_bits) != to.map(f32::to_bits)).then(|| Tween::new(from, timing));
     }
 
     /// Samples only margins in flight before style conversion, including the final
@@ -390,7 +439,7 @@ impl Animations {
             if transition.margin.is_some() {
                 step(
                     &mut transition.margin,
-                    transition.margin_target,
+                    transition.margin_target.map(|edge| edge.unwrap_or(0.0)),
                     now,
                     self.reduce_motion,
                 );

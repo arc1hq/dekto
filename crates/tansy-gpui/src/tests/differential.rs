@@ -3,7 +3,7 @@ use super::{oracle::Oracle, *};
 use proptest::prelude::*;
 use tansy_core::{
     Align, AlignContent, AlignSelf, AspectRatio, Direction, Edges, Finite, FlexWrap, FontWeight,
-    Justify, Opacity, Patch, PropsPatch, TextAlign,
+    Justify, MarginEdge, Opacity, Patch, PropsPatch, TextAlign,
 };
 
 fn run_fixture(name: &str, fixture: &[Vec<Op>]) {
@@ -329,6 +329,18 @@ fn quarter(range: std::ops::Range<i32>) -> impl Strategy<Value = f64> {
     range.prop_map(|value| f64::from(value) / 4.0)
 }
 
+/// A margin edge in quarters of a point in -12..12, auto where the drawn quarter is 1
+/// modulo 8 (about one edge in eight), so the draws match a points-only margin.
+fn margin_edge() -> impl Strategy<Value = MarginEdge> {
+    (-48..48).prop_map(|quarter: i32| {
+        if quarter.rem_euclid(8) == 1 {
+            MarginEdge::Auto
+        } else {
+            MarginEdge::Points(Finite::new(f64::from(quarter) / 4.0).unwrap())
+        }
+    })
+}
+
 fn nonnegative(range: std::ops::Range<i32>) -> impl Strategy<Value = NonNegative> {
     quarter(range).prop_map(|value| NonNegative::new(value).unwrap())
 }
@@ -417,10 +429,7 @@ fn style() -> impl Strategy<Value = Style> {
         ]),
         maybe(nonnegative(0..96)),
         maybe(prop::array::uniform4(nonnegative(0..64)).prop_map(Edges::from)),
-        maybe(
-            prop::array::uniform4(quarter(-48..48).prop_map(|value| Finite::new(value).unwrap()))
-                .prop_map(Edges::from),
-        ),
+        maybe(prop::array::uniform4(margin_edge()).prop_map(Edges::from)),
     );
     let sizes = (
         maybe(length()),

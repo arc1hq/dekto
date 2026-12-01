@@ -60,8 +60,9 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     // Style is out of line, so Props, PropsPatch and Op do not grow with it. Protocol
     // v56's `aspect_ratio`, an optional f64 that round-trips the wire number, adds 16.
     // v57's `row_gap` and `column_gap` add 16 each; `align_content`, one byte, fits in
-    // existing padding.
-    assert_eq!(size_of::<Style>(), 464);
+    // existing padding. v60's margin edges, each points or auto, are tagged f64s: the
+    // margin grows from 40 to 64.
+    assert_eq!(size_of::<Style>(), 488);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);

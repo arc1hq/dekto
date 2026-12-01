@@ -282,6 +282,7 @@ mod host;
 mod list;
 mod log;
 mod log_fuzz;
+mod margin_auto;
 mod memory;
 mod menu_limits;
 mod module_events;

@@ -142,10 +142,8 @@ fn filled() -> Style {
         // Geometry the native override owns.
         width: Some(points(5.0)),
         margin: Some(tansy_core::Edges {
-            top: finite(3.0),
-            right: finite(0.0),
-            bottom: finite(0.0),
-            left: finite(9.0),
+            right: tansy_core::MarginEdge::Auto,
+            ..super::support::margins([finite(3.0), finite(0.0), finite(0.0), finite(9.0)])
         }),
         ..Style::default()
     }

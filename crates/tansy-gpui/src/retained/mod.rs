@@ -1347,22 +1347,13 @@ impl Renderer {
             return;
         };
         // refresh_props and restyle_state call refresh_style before layout processes
-        // queued conversions in convert_styles. Taffy still holds the
-        // before-change margin, even when this commit first adds transition timing.
+        // queued conversions in convert_styles, so Taffy holds the before-change margin.
         let scale = self.scale.unwrap_or(1.0);
-        let previous_margin = self
-            .animation
-            .margin_target(id)
-            .unwrap_or_else(|| self.layout.point_margin(self.nodes.get(slot).layout, scale));
-        let target_margin = style.margin.map_or([0.0; 4], |edges| {
-            <[tansy_core::Finite; 4]>::from(edges).map(|edge| crate::style::number(edge.get()))
+        let layout = self.nodes.get(slot).layout;
+        let margin = self.animation.margin_motion(id, style.margin, scale, || {
+            self.layout.point_margin(layout, scale)
         });
-        // Taffy stores rounded device pixels; compare in that same space to avoid
-        // treating an unchanged fractional margin as a new target on a paint restyle.
-        let device_edges =
-            |edges: [f32; 4]| edges.map(|edge| layout::device(edge, scale).to_bits());
-        let margin_changed = device_edges(previous_margin) != device_edges(target_margin);
-        if animation::same_paint(previous, next) && !margin_changed {
+        if animation::same_paint(previous, next) && margin.is_none() {
             return;
         }
         if self.shown_last_frame(slot) {
@@ -1376,9 +1367,10 @@ impl Renderer {
                         })
                     })
                 });
-            if margin_changed && !measured_row {
-                self.animation
-                    .start_margin(id, previous_margin, target_margin, timing);
+            if let Some(margin) = margin
+                && !measured_row
+            {
+                self.animation.start_margin(id, margin, timing);
                 self.queue_restyle(slot);
             }
         } else if self.animation.cancel(id) {

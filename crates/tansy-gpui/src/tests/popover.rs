@@ -289,7 +289,7 @@ fn never_painted_anchor_does_not_draw() -> TestResult {
         ..Props::default()
     };
     hidden.style = Style {
-        margin: Some(tansy_core::Edges::from([Finite::new(1000.0)?; 4])),
+        margin: Some(crate::tests::support::margins([Finite::new(1000.0)?; 4])),
         ..sized(100.0, 20.0)
     }
     .into();
@@ -607,7 +607,7 @@ fn content_size_own_constraints_and_device_pixel_translation() -> TestResult {
         style: Style {
             min_width: Some(points(60.0)),
             max_width: Some(points(80.0)),
-            margin: Some(tansy_core::Edges::from([Finite::new(20.0)?; 4])),
+            margin: Some(crate::tests::support::margins([Finite::new(20.0)?; 4])),
             ..Style::default()
         }
         .into(),
