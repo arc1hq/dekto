@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { AppKitOpacity } from "../../../packages/tansy/src/appkit-palette.js";
 import type { Op } from "../../../packages/tansy/src/protocol.js";
 import {
   cardSubtree,
@@ -60,7 +59,7 @@ test("card 16 has one read-only and one disabled TextInput, so a desk check can 
   expect(realm.errors).toEqual([]);
 });
 
-test("card 16's disabled field is dimmed at AppKit's disabled opacity in Light and Dark; the read-only field is not", () => {
+test("card 16's disabled field greys only its text, to AppKit's disabled ink in Light and Dark, and keeps the enabled frame and fill", () => {
   const fields = (scheme: "light" | "dark") => {
     const realm = createGalleryRealm(script, {
       caught: "errors",
@@ -75,20 +74,19 @@ test("card 16's disabled field is dimmed at AppKit's disabled opacity in Light a
     expect(realm.errors).toEqual([]);
     return { readOnly, disabled };
   };
-  const light = fields("light");
-  const dark = fields("dark");
-  for (const { readOnly, disabled } of [light, dark]) {
-    expect(readOnly.style?.opacity).toBeUndefined();
-    // Only the opacity differs: the unset label ink then lands on AppKit's
-    // disabledControlTextColor, and the frame and fill fade by the same factor.
+  // A disabled NSTextField's text as desk-16 read it on screen: 190 on white, 86 on
+  // the 30 Dark field. Its border and fill stay the enabled field's.
+  for (const [scheme, ink] of [
+    ["light", 190],
+    ["dark", 86],
+  ] as const) {
+    const { readOnly, disabled } = fields(scheme);
+    expect(readOnly.style?.color).toBeUndefined();
     expect(disabled.style).toEqual({
       ...readOnly.style,
-      opacity: AppKitOpacity.DISABLED,
+      color: [ink, ink, ink, 255],
     });
+    expect(disabled.style?.opacity).toBeUndefined();
     expect(disabled.focus_style).toEqual(readOnly.focus_style);
   }
-  // Each appearance dims its own sheet's field.
-  expect(dark.disabled.style?.background).not.toEqual(
-    light.disabled.style?.background,
-  );
 });

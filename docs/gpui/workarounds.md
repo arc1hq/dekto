@@ -155,9 +155,10 @@ focused or not, single-line or multiline; `AXValue` reads the new text back one 
 The gallery's card 16 ("Multiline text") ends with one input of each refused kind for a
 desk check: "Read-only field" (`editable={false}`, value "Read-only value") and
 "Disabled field" (`accessibilityState={{ disabled: true }}` only, still `editable`,
-value "Disabled value"; TextInput has no `disabled` prop, so the gallery dims it itself
-with its `fieldDisabled` style, AppKit's disabled-control opacity 63/216 over the whole
-field). A set on either should leave
+value "Disabled value"; TextInput has no `disabled` prop, so the gallery greys it itself
+with its `fieldDisabled` style: the text only, `#bebebe` in Light and `#565656` in Dark,
+the 190 and 86 desk-16 read from a disabled NSTextField, which keeps its enabled border
+and fill). A set on either should leave
 the value unchanged while `AXUIElementIsAttributeSettable(AXValue)` still reports true.
 Tansy inputs expose their accessibility label as `AXTitle` (desk-14), and a card enters
 the AX tree only once it has been scrolled into view.

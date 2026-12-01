@@ -20,12 +20,15 @@ export const FIELD_PADDING = 6;
 export const FIELD_BORDER = 1;
 
 /**
- * A disabled field's opacity, the framework's own disabled-control factor: AppKit's
- * disabledControlTextColor (black or white at 63/255) over labelColor (216/255). The
- * field's unset label ink then draws in the disabled ink, and its frame and fill fade
- * with it. TextInput has no `disabled` prop to dim itself.
+ * A disabled field's text, as an opaque grey: a disabled NSTextField greys only its
+ * text and keeps its enabled border and fill (desk-16). AppKit draws it with
+ * disabledControlTextColor, black at 63/255 in Light (255 - 63 = 192 on white; 190 on
+ * screen) and white at 63/255 in Dark (30 x 192/255 + 63 = 85.6 on the 30 field; 86 on
+ * screen). Opaque, the glyph cores land on 190 and 86 over either sheet's own field
+ * fill. TextInput has no `disabled` prop to grey itself.
  */
-const DISABLED_OPACITY = 0.2917;
+const DISABLED_FIELD_TEXT = "#bebebe";
+const DARK_DISABLED_FIELD_TEXT = "#565656";
 
 /** NSBox's Dark fill over the Dark window, read offscreen: 40 on 30. */
 const DARK_CARD = "#282828";
@@ -123,8 +126,8 @@ export const lightStyles = StyleSheet.create({
     backgroundColor: "#fffdf8",
   },
   fieldFocus: { borderColor: "#5c940d" },
-  // After `field`: a field whose accessibility state is disabled, in either sheet.
-  fieldDisabled: { opacity: DISABLED_OPACITY },
+  // After `field`: a field whose accessibility state is disabled. Only its text changes.
+  fieldDisabled: { color: DISABLED_FIELD_TEXT },
   // A fixed, unshrinking label column: no readout change can move a stepper.
   stepperValue: { fontSize: 13, width: 120, flexShrink: 0 },
   // After its stepper, so its changing width moves nothing that sits before it.
@@ -200,6 +203,7 @@ export const darkStyles = StyleSheet.create({
     borderColor: DARK_FIELD_BORDER,
     backgroundColor: DARK_FIELD,
   },
+  fieldDisabled: { color: DARK_DISABLED_FIELD_TEXT },
   // Light leaves the white card under it; Dark takes the field fill, or the 47 line
   // would outline an unfilled box on the 40 card.
   stepperField: {
