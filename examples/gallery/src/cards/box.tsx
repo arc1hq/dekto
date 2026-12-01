@@ -90,6 +90,52 @@ export function BoxSection(): ReactNode {
         {ratioBox({ aspectRatio: 1 }, "#37b24d", "1 : 1")}
         {ratioBox({ aspectRatio: 3 / 4 }, accents.box, "3 : 4")}
       </View>
+      <Text style={styles.caption}>
+        marginLeft: "auto" pushes the last box to the row's end
+      </Text>
+      <View
+        style={{ flexDirection: "row", gap: 4, backgroundColor: "#ebfbee" }}
+      >
+        <View style={{ width: 24, height: 18, backgroundColor: "#8ce99a" }} />
+        <View style={{ width: 24, height: 18, backgroundColor: "#51cf66" }} />
+        <View
+          style={{
+            width: 24,
+            height: 18,
+            marginLeft: "auto",
+            backgroundColor: accents.box,
+          }}
+        />
+      </View>
+      <Text style={styles.caption}>
+        marginHorizontal: "auto" centres an 80 pt box
+      </Text>
+      <View style={{ backgroundColor: "#ebfbee" }}>
+        <View
+          style={{
+            width: 80,
+            height: 18,
+            marginHorizontal: "auto",
+            backgroundColor: "#40c057",
+          }}
+        />
+      </View>
+      <Text style={styles.caption}>
+        marginLeft: "auto" in a column: own width, not stretched
+      </Text>
+      <View style={{ backgroundColor: "#ebfbee" }}>
+        <View
+          style={{
+            height: 18,
+            paddingHorizontal: 6,
+            justifyContent: "center",
+            marginLeft: "auto",
+            backgroundColor: accents.box,
+          }}
+        >
+          <Text style={{ fontSize: 10, color: "#ffffff" }}>own width</Text>
+        </View>
+      </View>
     </Card>
   );
 }

@@ -356,6 +356,55 @@ test("2 · Box: a square and a 3:4 box derive their widths from a fixed-height r
   expect(runtime.realm.errors).toEqual([]);
 });
 
+const PUSH_CAPTION = 'marginLeft: "auto" pushes the last box to the row\'s end';
+const CENTRE_CAPTION = 'marginHorizontal: "auto" centres an 80 pt box';
+const UNSTRETCHED_CAPTION =
+  'marginLeft: "auto" in a column: own width, not stretched';
+
+test.each([1280, 300])(
+  "2 · Box: the last box of a row declares an auto left margin and no spacer pushes it at %i pt",
+  (width) => {
+    const runtime = realm(width);
+    const demo = captioned(runtime, BOX_CARD, PUSH_CAPTION);
+    expect(demo.style).toMatchObject({ direction: "row" });
+    expect(demo.style).not.toHaveProperty("justify");
+    expect(demo.children).toHaveLength(3);
+    const [first, second, pushed] = demo.children;
+    for (const box of [first, second]) {
+      expect(box).not.toHaveProperty("margin");
+      expect(box).not.toHaveProperty("grow");
+      expect(points(box?.width)).toBeGreaterThan(0);
+    }
+    expect(pushed?.margin).toEqual([0, 0, 0, "auto"]);
+    expect(points(pushed?.width)).toBeGreaterThan(0);
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
+
+test("2 · Box: an 80 pt box declares auto horizontal margins and points vertical ones", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, BOX_CARD, CENTRE_CAPTION);
+  expect(demo.style?.direction ?? "column").toBe("column");
+  expect(demo.children).toHaveLength(1);
+  const [centred] = demo.children;
+  expect(centred?.margin).toEqual([0, "auto", 0, "auto"]);
+  expect(centred?.width).toEqual({ points: 80 });
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("2 · Box: a column child with an auto left margin declares no width in a stretching column", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, BOX_CARD, UNSTRETCHED_CAPTION);
+  expect(demo.style?.direction ?? "column").toBe("column");
+  expect(demo.style).not.toHaveProperty("align");
+  expect(demo.children).toHaveLength(1);
+  const [own] = demo.children;
+  expect(own?.margin).toEqual([0, 0, 0, "auto"]);
+  expect(own?.width ?? "auto").toBe("auto");
+  expect(own).not.toHaveProperty("align_self");
+  expect(runtime.realm.errors).toEqual([]);
+});
+
 test("29 · File drop: the preview Image declares its width and a 16:10 ratio, no height", () => {
   const runtime = realm(1280);
   const zone = nodes(runtime).label.get("Outer file drop zone");
