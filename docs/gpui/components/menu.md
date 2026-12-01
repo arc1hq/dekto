@@ -154,9 +154,16 @@ so the release completes no press. JS decides what opens, usually a `Menu` ancho
 that point.
 
 A toolbar's overflow menu is the same kind of client: activating a bar's » posts
-`toolbar_overflow` instead of `press`, JS mounts a `Menu` anchored to the » (tb-4), and
-native posts one `request_close` to it whenever an overflow decision changes the bar's
-hidden set, so the open menu never lists a stale set ([toolbar](toolbar.md#overflow)).
+`toolbar_overflow` instead of `press`, and `Toolbar` mounts an `AnchoredMenu` anchored
+to the » through its anchor token, in one batch with the »'s `expanded: true`. Its rows
+are ordinary `Menu.Item`s, one per hidden item in child order: the item's label as the
+title (its icon before it in a custom row), its accessibility label, its disabled
+state, and no `checked`, since `NSToolbar` shows no checkmark for an item's own state.
+A row's press runs the item's `onPress`, then the menu's `onRequestClose`, in one batch.
+It keeps `Menu`'s default `bottom-start` placement, where AppKit pops the menu up over
+the » (a divergence `toolbar.md` records). Native posts one `request_close` to it
+whenever an overflow decision changes the bar's hidden set, so the open menu never
+lists a stale set ([toolbar](toolbar.md#js-side)).
 
 `context_menu` gives a node hover interest (`Interest::new`), so a context-menu-only
 View gets a region and occludes hover and the cursor below it, as press interest does;

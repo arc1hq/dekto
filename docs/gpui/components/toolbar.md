@@ -29,10 +29,14 @@ AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
 
 `ToolbarSpacer` is non-interactive space, 8 points or flexible (`flexGrow: 1`); empty
 space stays part of the bar's drag region. App title text is the app's own Text child,
-which takes no press, focus or selection, so a press on it drags the window. The
-package declares no overflow roles yet (tb-4), so items still shrink with flex to their
-30 or 36 point minimum; the native pass that hides whole items is described under
-[Overflow](#overflow).
+which takes no press, focus or selection, so a press on it drags the window.
+
+By default the bar overflows as `NSToolbar` does: items that do not fit leave the bar
+whole and a trailing » button lists them in a menu ([JS side](#js-side), and the
+native pass under [Overflow](#overflow)). `<Toolbar overflow={false}>` opts out and
+emits exactly the batches of the bar before overflow existed
+(`fixtures/reconciler/toolbar-squeeze.json`): items then shrink with flex to their 30
+or 36 point minimum, which is where the label rule below matters.
 
 An item's label is one line, cut with a tail ellipsis inside the item instead of
 painting past its sides when a crowded bar squeezes it (pk-1: at a 300 point gallery
@@ -49,7 +53,100 @@ declared values.
 
 Bundle cost is a test bound: `toolbar.test.ts` fails if forcing the toolbar into a
 bundle adds more gzip bytes than the `toolbar` entry of
-`packages/tansy/src/bundle-budgets.json`, or if an unused toolbar leaves any bytes.
+`packages/tansy/src/bundle-budgets.json` (the barrel, which already carries Menu), if an
+app of `View`, `render`, `Toolbar`, `ToolbarItem` and `ToolbarSpacer` costs more over
+the minimal app than the `toolbarApp` entry (that one prices the Menu and popover code
+the » menu pulls in), or if an unused toolbar leaves any bytes.
+
+## JS side
+
+With `overflow` on (the default), `toolbar.ts` emits:
+
+- **The bar:** `toolbar: {"bar": {}}` and `minWidth: 0`, so the bar's width never
+  derives from its items, which do not shrink.
+- **Each `ToolbarItem`:** `toolbar: {"item": {}}`, or `{"item": {"priority": …}}` for
+  `visibilityPriority` `"low"` or `"high"` (`"standard"` is the default and is
+  omitted), and `flexShrink: 0`: an item keeps its natural width and leaves the bar
+  whole instead of being squeezed. Any other `visibilityPriority` throws
+  `TypeError: visibilityPriority must be "low", "standard" or "high": …` at render, so
+  nothing reaches native. pk-1's label rules stay; they decide the look only with
+  `overflow={false}`.
+- **A flexible `ToolbarSpacer`:** `toolbar: {"space": {}}` with `flexGrow: 1` and
+  `minWidth: 8`. desk-15 measured `NSToolbar`'s flexible space shrinking to 8 points
+  and then leaving in its own trailing-first turn with no menu row; the native pass
+  counts it at those 8 points. A fixed (8 point) spacer stays an ordinary child that
+  never leaves; desk-15 measured no fixed space, so that choice is not checked
+  against AppKit.
+- **The » button,** the bar's last child: a round, unlabelled Pressable (role
+  `button`, label `overflowLabel`, default `"more toolbar items"`, AppKit's
+  `AXDescription` exactly; `expanded` true while its menu is open, false otherwise)
+  declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, the items' hover, pressed
+  and focus-ring looks, and the native `double_right` [chevron](chevron.md), two
+  stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey 111
+  in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour in
+  `appkit-palette.ts` is near either, and a chevron colour is a wire channel tuple,
+  not a palette hex. In a unified bar (strip at least 52 points) it is AppKit's
+  icon-and-label size, 38 x 38 points with radius 19, which the 52 point strip holds
+  with 7 points above and below; in the compact 40 point bar, whose items are 24
+  points tall, it takes the icon-only item size, 30 x 24 with radius 12, because 38
+  would nearly fill the bar and dwarf the items (AppKit's label-only » is 26 x 26).
+  Press interest comes from its private `onToolbarOverflow` host prop, as from
+  `onPress`; the » has no `onPress`.
+- **Private host props, never wire:** `toolbarItemHandle` on each item (a stable
+  object holding the item's committed props, written in a layout effect, so a
+  discarded render never reaches the menu) and `onToolbarOverflow` on the ». Both are
+  View-only, rejected on any other host type with `<Type> cannot take part in a
+  toolbar`, like `toolbar` itself.
+
+With `overflow={false}` none of these declarations, styles or nodes exist, and no menu
+is mounted. Switching overflow at run time is one batch: the » is removed and the bar,
+items and spacer patch their roles and styles back.
+
+**The menu.** The renderer's `toolbar_overflow` case resolves each listed id through
+the live map and keeps only Views that are still siblings of the » and carry a
+`toolbarItemHandle`; a destroyed, moved or foreign id is skipped (as `split_change`
+skips foreign panes), and with none left nothing opens. Like `press`, the event is
+dropped while the » is hidden by JS. `Toolbar` then mounts the existing `Menu`
+(`AnchoredMenu`, anchored to the » through its anchor token) in one batch, with the »'s
+`expanded: true`:
+
+- one row per item in child order, titled with the item's `label`, labelled for
+  assistive technology with its `accessibilityLabel ?? label`, disabled when the item
+  is, and with the item's 16 point icon before the title when it has one;
+- no checkmark for an item's own `selected` state: a toggle's row is a plain
+  `menuitem`, as `NSToolbar`'s overflow menu draws no checkmark for a menu form's
+  state (desk-15). Toolbar has no group item, so there are no submenus.
+
+Choosing a row calls the item's `onPress` as it was last committed, once, and closes
+the menu, in one batch with whatever the handler changed. Native's `request_close`
+(Escape, an outside press, or the native close rule below) closes it in one batch.
+While the menu is open each item tells its bar, at commit, when its row's label,
+accessibility label, icon or disabled state changes or when it unmounts; the bar then
+re-renders the menu, so such a change reaches the menu one commit later in the same JS
+turn (two batches: the item's, then the row's). A row whose item unmounted is
+removed, and the menu closes when no row is left. A change no row shows (a toggle's
+`selected`) costs the open menu nothing.
+
+**Divergences from AppKit** (desk-15 measured each):
+
+- _Placement._ The menu opens with `Menu`'s default placement, below the » and
+  aligned to its start, where AppKit opens a pop-up over and beside the » with its first
+  row pre-selected. Matching it needs a pop-up placement Menu lacks (tb-5).
+- _Where the slack goes._ AppKit pins the » 7 points inside the trailing edge with the
+  slack before it. Tansy's » follows the last shown item at the bar's 8 point gap: a
+  flexible gap before it would need an auto margin, which the wire does not have
+  (`margin` takes numbers), and a growing View before it would split the free space
+  with the app's flexible spacer while every item fits, moving the items. So while a
+  flexible `ToolbarSpacer` before the items is shown, as in the gallery, the spacer
+  takes the slack and the » sits 8 points (the bar's trailing padding) inside the
+  edge, one point more than AppKit's 7; once that spacer has left too, or in a bar
+  without one, the slack lies after the ».
+- _Role._ The » is a `button` with `expanded`; AppKit's is an `AXPopUpButton` with
+  `AXShowMenu` ([Accessibility](#overflow) below).
+- _Inactive window._ The » declares no inactive dimming: a chevron's colour is a
+  declaration, not a style field an `inactiveStyle` could change.
+- _Item-anchored menus._ An item that opens its own popover anchored to itself cannot
+  open it from the » menu: its anchor is concealed, so the popover closes at once.
 
 ## Overflow
 
@@ -61,8 +158,8 @@ commit and no JS, and writes core's concealed set (`Tree::set_toolbar_concealed`
 concealed nodes are hidden like a collapsed split pane, so paint, hit regions, focus
 traversal, popover anchors and accessibility skip them with no change of their own.
 Activating the » posts `toolbar_overflow`, focus on a concealed item moves to the », and
-an open menu on the » closes when the hidden set changes (below); the package turns
-overflow on in tb-4.
+an open menu on the » closes when the hidden set changes (below); `toolbar.ts` declares
+the roles by default ([JS side](#js-side)).
 
 **Order.** Members leave priority first (`low`, then `standard`, then `high`; a `space`
 is standard) and trailing first within a priority, the order desk-15 measured on a real
@@ -94,7 +191,7 @@ children whose shrink factors sum below 1: Taffy then distributes only that frac
 the deficit, a child stays above its minimum, and M is learned too large, which hides
 more than needed until the next trigger. A row that fits refreshes only members that
 neither grow nor shrink, so a grown flexible space never counts at its grown width: a
-space with `flexGrow: 1` and an 8 point minimum (tb-4's flexible spacer) counts 8
+space with `flexGrow: 1` and an 8 point minimum (a flexible `ToolbarSpacer`) counts 8
 points in every need that keeps it, never in M. Concealed members and the » are
 detached Taffy roots; one whose width is unknown is laid out alone at max-content
 (`compute_intrinsic_island`), with its style and text kept current by the commit that
@@ -149,7 +246,7 @@ it does today.
 content-sized bar in a row that shrinks it) freezes: it decides nothing more until the
 next commit or window resize, so it cannot alternate across frames. Toolbar's documented
 placement, first in the root column, stretches and never freezes. JS declares
-`minWidth: 0` on the bar (tb-4) so its width never derives from its items.
+`minWidth: 0` on the bar so its width never derives from its items.
 
 **Cost.** A window without bars pays one `is_empty` check per frame and per commit; a
 bar with no trigger O(1) per frame (a bit compare of its width). A decision is
@@ -167,7 +264,7 @@ not the order they left in) and never a space; on any other node, or on a » wit
 to list, it is `press`, as before. It reads core at the moment of activation, so a
 commit that ends the bar or unconceals everything makes the » press again. The cost is
 one declaration read for every press, O(bar children) for the ». `toolbar.ts` mounts the
-menu from the event (tb-4).
+menu from the event ([JS side](#js-side)).
 
 **Focus.** Concealed members leave the toolbar's focus group with no code of their own
 (`can_focus`, `descends` and `is_group` honour `natively_concealed`), so Left and Right
@@ -202,7 +299,7 @@ other frames.
 
 **Accessibility.** Concealed members carry the hidden bit and are absent from the
 snapshot; the » publishes while shown with the role, label and `expanded` state JS
-declares (tb-4: `button`, the overflow label, expanded while its menu is open) and
+declares (`button`, the overflow label, expanded while its menu is open) and
 supports Click (AXPress). AppKit's » is an `AXPopUpButton` with `AXShowMenu` and
 `AXPress` (desk-15). Tansy's `combobox` role already publishes as accesskit's
 `ComboBox`, which the pinned macOS adapter (accesskit_macos 0.26.3) maps to
@@ -222,7 +319,11 @@ cost, no loop under hover and the margin-animation limitation),
 press after the bar ends, accessibility) and `tests::toolbar_overflow_focus` (handoff
 both ways with and without focus-visible, from inside an item, a focus style that
 resizes, held presses, arrows and the menu close rule); `render_timing --toolbar-only`
-times the gallery's bar.
+times the gallery's bar as `toolbar.ts` emits it, alone, beside a gallery-sized tree
+and above a scrolling windowed list. JS: `toolbar.test.ts` (declarations, priorities,
+the opt-out's pre-overflow batches, bundle budgets) and `toolbar-overflow.test.ts` (the
+menu from the event, row presses, rows that follow or lose their items, stale ids,
+golden `toolbar-overflow-menu`).
 
 ## Inactive dimming
 
@@ -271,9 +372,14 @@ zero restyles for a window that declares none.
 ## Gallery toolbar
 
 The gallery's toolbar (`Gallery` title, a press counter, a flexible spacer, then
-`Count`, `Pin` and a disabled `Share`, labelled "Gallery toolbar") is tested by
-`examples/gallery/src/toolbar.test.tsx` in both titlebar environments and full screen,
-each case in at most one batch; card 28's "Zoom" focus group has the toolbar role but
+`Count`, `Pin` and a disabled `Share`, labelled "Gallery toolbar") uses Toolbar's
+defaults, so it overflows. A headless probe of the gallery with CoreText text in the
+standard titlebar (tb-4) hides nothing at 1,280, 700 and 400 points (the » stays
+concealed) and all three items at 300 points, where Count alone would need one more
+point once Share and Pin have left; the » then sits 8 points inside the trailing edge
+and the flexible spacer takes the rest. No node escapes its card at any of those
+widths. It is tested by `examples/gallery/src/toolbar.test.tsx` in both titlebar
+environments and full screen, including the » menu, each case in at most one batch; card 28's "Zoom" focus group has the toolbar role but
 no `window_drag`. Its title and counter declare AppKit's inactive title ink,
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }`, so they dim with the items
 while the window is not key. The
@@ -283,9 +389,9 @@ rules from the bar.
 
 ## Accessibility
 
-The published tree has the toolbar role, its items in order with their labels, the
-disabled item, and the horizontal focus group; the accessibility unit tests cover the
-native role and orientation mapping. VoiceOver output and the selected background's
+The published tree has the toolbar role, its shown items in order with their labels,
+the disabled item, the » while an item is hidden, and the horizontal focus group; the
+accessibility unit tests cover the native role and orientation mapping. VoiceOver output and the selected background's
 inactive face have not been checked.
 
 ## Invariants
@@ -294,4 +400,4 @@ inactive face have not been checked.
   that declares none; no per-frame work, no commit, no JS.
 - A disabled item never moves the window.
 
-Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1, tb-2
+Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1, tb-2, tb-3, tb-4

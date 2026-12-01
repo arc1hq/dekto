@@ -422,9 +422,9 @@ CoreText font fallback and line-box metrics.
   pair: an up chevron above a down one, centres 6 pt apart, 7.5 x 10.5 pt. The
   measurements are in [chevron](gpui/components/chevron.md#measured-targets).
   `double_right` (v58) is the mark of a toolbar's overflow button
-  ([Toolbars](#toolbars)): the `down` chevron turned to point right, twice, 6 pt apart,
-  10.5 x 7.5 pt. `NSToolbar` draws two stroked chevrons of about 15.5 x 14 pt of ink
-  (desk-15); fitting that is the overflow button's own stage, so this size may change.
+  ([Toolbars](#toolbars)): two right chevrons with the same 1.5 pt stroke, 45 degree
+  arms and round caps and join, each 7.75 x 14 pt, the second 7.75 pt after the first,
+  so the mark is 15.5 x 14 pt, the ink box desk-15 measured on `NSToolbar`'s » button.
 - **Layout.** On each axis its style leaves auto, the View takes the ink box's size as
   its size and minimum, as a Stepper takes its native frame, so a childless chevron
   View needs no font. A declared width or height wins.
@@ -2022,8 +2022,12 @@ than squeezing them, an overflow (») button lists the hidden ones, and they ret
 there is room. Native decides which children fit after layout, with no commit and no
 JS. Version 58 carries the declaration, the concealed set in `tansy-core`, the event
 and the `double_right` [chevron](#chevron). tansy-gpui's native pass writes the set
-([toolbar](gpui/components/toolbar.md#overflow)); JS's `Toolbar` declares nothing
-yet, so apps see no change.
+([toolbar](gpui/components/toolbar.md#overflow)). JS's `Toolbar` declares the roles by
+default: the bar, each `ToolbarItem` as an `item` (its `visibilityPriority` as
+`priority`), a flexible `ToolbarSpacer` as a `space`, and a last `overflow` child, the »
+button, whose `toolbar_overflow` opens a `Menu` of the listed items
+([toolbar](gpui/components/toolbar.md#js-side)). `<Toolbar overflow={false}>` declares
+none of them and emits what the bar emitted before version 58's roles were used.
 
 ```json
 "toolbar": {"bar": {}}

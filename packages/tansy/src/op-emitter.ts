@@ -421,7 +421,7 @@ const KIND_ONLY = {
       message: (type) => `${type} cannot draw a chevron`,
     },
     {
-      props: ["toolbar"],
+      props: ["toolbar", "toolbarItemHandle", "onToolbarOverflow"],
       kinds: VIEW,
       falsyIsAbsent: true,
       message: (type) => `${type} cannot take part in a toolbar`,
@@ -478,6 +478,11 @@ function sameOutlineRow(
  */
 function chevronKey(chevron: Chevron | undefined): string | undefined {
   return chevron && (chevron.direction ?? "down") + chevron.color;
+}
+
+/** Native press interest: `onPress`, or a toolbar's » activation (`toolbar_overflow`). */
+function pressable(props: HostProps): boolean {
+  return Boolean(props.onPress || props.onToolbarOverflow);
 }
 
 /** Compares by value: the role and, for an item, its priority (omitted is standard). */
@@ -1005,7 +1010,7 @@ export function createEmitter(
         }
         if (current.type === "Text" && current.props.selectable)
           props.selectable = true;
-        if (current.props.onPress) props.press = true;
+        if (pressable(current.props)) props.press = true;
         if (current.type === "View") {
           if (current.props.windowDrag) props.window_drag = true;
           if (current.props.onFileDrop) props.drop = { files: true };
@@ -1411,8 +1416,7 @@ export function createEmitter(
       props.focusable !== instance.props.focusable &&
       focusableOf(instance.type, props) !==
         focusableOf(instance.type, instance.props);
-    const pressChanged =
-      Boolean(props.onPress) !== Boolean(instance.props.onPress);
+    const pressChanged = pressable(props) !== pressable(instance.props);
     validateTextLines(instance.type, props);
     const numberOfLinesChanged =
       props.numberOfLines !== instance.props.numberOfLines;
@@ -1702,7 +1706,7 @@ export function createEmitter(
         patch.inactive_style = Object.keys(inactiveStyle).length
           ? { set: inactiveStyle }
           : "reset";
-      if (pressChanged) patch.press = { set: Boolean(props.onPress) };
+      if (pressChanged) patch.press = { set: pressable(props) };
       if (numberOfLinesChanged)
         patch.number_of_lines =
           props.numberOfLines === undefined

@@ -1,0 +1,848 @@
+{
+  "scenario": "toolbar-overflow-menu",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "focus_group": {
+                "orientation": "horizontal",
+                "wrap": false,
+                "activation": "manual"
+              },
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "gap": 8,
+                "min_height": {
+                  "points": 40
+                },
+                "min_width": {
+                  "points": 0
+                },
+                "padding": [0, 8, 0, 8]
+              },
+              "accessibility": {
+                "role": "toolbar",
+                "label": "Editor"
+              },
+              "window_drag": true,
+              "toolbar": {
+                "bar": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "Presses: 0"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "min_width": {
+                  "points": 8
+                }
+              },
+              "toolbar": {
+                "space": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "justify": "center",
+                "gap": 8,
+                "min_width": {
+                  "points": 30
+                },
+                "height": {
+                  "points": 24
+                },
+                "border_radius": 6,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "opacity": 1,
+                "shrink": 0,
+                "padding": [0, 0, 0, 0]
+              },
+              "hover_style": {
+                "background": [229, 229, 234, 255]
+              },
+              "focus_style": {
+                "border_color": [153, 202, 255, 255]
+              },
+              "pressed_style": {
+                "background": [198, 198, 200, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Count a press"
+              },
+              "press": true,
+              "toolbar": {
+                "item": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13,
+                "color": [29, 29, 31, 255],
+                "max_width": {
+                  "percent": 100
+                },
+                "text_align": "center",
+                "margin": [0, 8, 0, 8]
+              },
+              "inactive_style": {
+                "color": [178, 178, 178, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "Count"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "justify": "center",
+                "gap": 8,
+                "min_width": {
+                  "points": 30
+                },
+                "height": {
+                  "points": 24
+                },
+                "border_radius": 6,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "opacity": 1,
+                "shrink": 0,
+                "padding": [0, 0, 0, 0]
+              },
+              "hover_style": {
+                "background": [229, 229, 234, 255]
+              },
+              "focus_style": {
+                "border_color": [153, 202, 255, 255]
+              },
+              "pressed_style": {
+                "background": [198, 198, 200, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Pin",
+                "state": {
+                  "checked": false
+                }
+              },
+              "press": true,
+              "toolbar": {
+                "item": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13,
+                "color": [29, 29, 31, 255],
+                "max_width": {
+                  "percent": 100
+                },
+                "text_align": "center",
+                "margin": [0, 8, 0, 8]
+              },
+              "inactive_style": {
+                "color": [178, 178, 178, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "raw": "Pin"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "justify": "center",
+                "gap": 8,
+                "min_width": {
+                  "points": 30
+                },
+                "height": {
+                  "points": 24
+                },
+                "border_radius": 6,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "opacity": 0.2917,
+                "shrink": 0,
+                "padding": [0, 0, 0, 0]
+              },
+              "accessibility": {
+                "role": "button",
+                "label": "Share",
+                "state": {
+                  "disabled": true
+                }
+              },
+              "toolbar": {
+                "item": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "text": {
+              "style": {
+                "font_size": 13,
+                "color": [29, 29, 31, 255],
+                "max_width": {
+                  "percent": 100
+                },
+                "text_align": "center",
+                "margin": [0, 8, 0, 8]
+              },
+              "inactive_style": {
+                "color": [178, 178, 178, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              },
+              "number_of_lines": 1
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "raw": "Share"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65546
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "justify": "center",
+                "gap": 8,
+                "min_width": {
+                  "points": 30
+                },
+                "height": {
+                  "points": 24
+                },
+                "border_radius": 6,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "opacity": 1,
+                "shrink": 0,
+                "padding": [0, 0, 0, 0]
+              },
+              "hover_style": {
+                "background": [229, 229, 234, 255]
+              },
+              "focus_style": {
+                "border_color": [153, 202, 255, 255]
+              },
+              "pressed_style": {
+                "background": [198, 198, 200, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Star"
+              },
+              "press": true,
+              "toolbar": {
+                "item": {
+                  "priority": "low"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "image": {
+              "style": {
+                "width": {
+                  "points": 16
+                },
+                "height": {
+                  "points": 16
+                }
+              },
+              "inactive_style": {
+                "opacity": 0.4
+              },
+              "accessibility": {
+                "hidden": true
+              },
+              "source": {
+                "request": 1,
+                "value": {
+                  "bundle": "star.png"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65549
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 30
+                },
+                "height": {
+                  "points": 24
+                },
+                "border_radius": 12,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "shrink": 0
+              },
+              "hover_style": {
+                "background": [229, 229, 234, 255]
+              },
+              "focus_style": {
+                "border_color": [153, 202, 255, 255]
+              },
+              "pressed_style": {
+                "background": [198, 198, 200, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "more toolbar items",
+                "state": {
+                  "expanded": false
+                }
+              },
+              "press": true,
+              "chevron": {
+                "direction": "double_right",
+                "color": [111, 111, 111, 255]
+              },
+              "toolbar": {
+                "overflow": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65551
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65551,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "button",
+                "label": "more toolbar items",
+                "state": {
+                  "expanded": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "border_radius": 6,
+                "min_width": {
+                  "points": 160
+                },
+                "padding": [4, 4, 4, 4]
+              },
+              "focusable": true,
+              "accessibility": {
+                "label": "more toolbar items"
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65551
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": false,
+                  "navigation": "menu"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "padding": [3, 12, 3, 0]
+              },
+              "focus_style": {
+                "background": [213, 227, 251, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "menuitem",
+                "label": "Pin"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65553,
+          "child": 65554
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [0, 0, 0, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "raw": "Pin"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65556
+        },
+        {
+          "op": "append",
+          "parent": 65553,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "opacity": 0.2917,
+                "padding": [3, 12, 3, 0]
+              },
+              "accessibility": {
+                "role": "menuitem",
+                "label": "Share",
+                "state": {
+                  "disabled": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "create",
+          "id": 65559,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [0, 0, 0, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65560,
+          "kind": {
+            "raw": "Share"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65559,
+          "child": 65560
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65559
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65557
+        },
+        {
+          "op": "create",
+          "id": 65561,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "padding": [3, 12, 3, 0]
+              },
+              "focus_style": {
+                "background": [213, 227, 251, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "menuitem",
+                "label": "Star"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65562,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65561,
+          "child": 65562
+        },
+        {
+          "op": "create",
+          "id": 65563,
+          "kind": {
+            "image": {
+              "style": {
+                "width": {
+                  "points": 16
+                },
+                "height": {
+                  "points": 16
+                },
+                "margin": [0, 6, 0, 0]
+              },
+              "accessibility": {
+                "hidden": true
+              },
+              "source": {
+                "request": 1,
+                "value": {
+                  "bundle": "star.png"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65561,
+          "child": 65563
+        },
+        {
+          "op": "create",
+          "id": 65564,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [0, 0, 0, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65565,
+          "kind": {
+            "raw": "Star"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65564,
+          "child": 65565
+        },
+        {
+          "op": "append",
+          "parent": 65561,
+          "child": 65564
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65561
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65552
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65551,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "button",
+                "label": "more toolbar items",
+                "state": {
+                  "expanded": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65552
+        },
+        {
+          "op": "destroy",
+          "id": 65552
+        }
+      ]
+    }
+  ]
+}

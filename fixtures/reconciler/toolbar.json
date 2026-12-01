@@ -21,13 +21,19 @@
                 "min_height": {
                   "points": 52
                 },
+                "min_width": {
+                  "points": 0
+                },
                 "padding": [0, 8, 0, 78]
               },
               "accessibility": {
                 "role": "toolbar",
                 "label": "Editor"
               },
-              "window_drag": true
+              "window_drag": true,
+              "toolbar": {
+                "bar": {}
+              }
             }
           }
         },
@@ -52,6 +58,7 @@
                 "border_color": [0, 0, 0, 0],
                 "background": [229, 229, 234, 255],
                 "opacity": 1,
+                "shrink": 0,
                 "padding": [0, 0, 0, 0]
               },
               "hover_style": {
@@ -70,6 +77,9 @@
                 "state": {
                   "checked": true
                 }
+              },
+              "toolbar": {
+                "item": {}
               }
             }
           }
@@ -139,33 +149,84 @@
           "child": 65540
         },
         {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 38
+                },
+                "height": {
+                  "points": 38
+                },
+                "border_radius": 19,
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "background": [0, 0, 0, 0],
+                "shrink": 0
+              },
+              "hover_style": {
+                "background": [229, 229, 234, 255]
+              },
+              "focus_style": {
+                "border_color": [153, 202, 255, 255]
+              },
+              "pressed_style": {
+                "background": [198, 198, 200, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "more toolbar items",
+                "state": {
+                  "expanded": false
+                }
+              },
+              "press": true,
+              "chevron": {
+                "direction": "double_right",
+                "color": [111, 111, 111, 255]
+              },
+              "toolbar": {
+                "overflow": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
           "op": "append",
           "parent": 0,
           "child": 65536
         },
         {
           "op": "create",
-          "id": 65541,
+          "id": 65542,
           "kind": {
             "text": {}
           }
         },
         {
           "op": "create",
-          "id": 65542,
+          "id": 65543,
           "kind": {
             "raw": "Sibling"
           }
         },
         {
           "op": "append",
-          "parent": 65541,
-          "child": 65542
+          "parent": 65542,
+          "child": 65543
         },
         {
           "op": "append",
           "parent": 0,
-          "child": 65541
+          "child": 65542
         }
       ]
     },
@@ -192,6 +253,7 @@
                 "border_color": [0, 0, 0, 0],
                 "background": [0, 0, 0, 0],
                 "opacity": 0.2917,
+                "shrink": 0,
                 "padding": [0, 0, 0, 0]
               }
             },

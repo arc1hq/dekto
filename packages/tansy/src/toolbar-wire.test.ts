@@ -4,7 +4,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 // The v58 `toolbar` host prop through the real reconciler and op emitter: a View sends
 // it in the wire shape (the per-variant create, patch and reset cases are in
 // wire-prop-cases.test-helper.ts), and any other host type throws at render before
-// anything reaches native. `toolbar.ts` declares none of it until native overflow lands.
+// anything reaches native. `toolbar.ts` declares the roles (toolbar.test.ts).
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render } from "./src/index.ts";

@@ -154,6 +154,7 @@ const TYPES = [
   "ToolbarItemProps",
   "ToolbarProps",
   "ToolbarSpacerProps",
+  "ToolbarVisibilityPriority",
   "UpdateCheck",
   "UpdateStatus",
   "ViewProps",

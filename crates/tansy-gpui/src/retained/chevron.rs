@@ -5,7 +5,9 @@
 //! The mark's geometry is fitted to `NSComboBox` and `NSPopUpButton` rendered offscreen
 //! at 2x (CHEV-1 probe): each chevron's ink box is 7.5 x 4.5 pt, its arms leave the apex
 //! at 45 degrees, the stroke is 1.5 pt across with round caps and a round join, and the
-//! pop-up pair's chevrons sit 6 pt apart, centre to centre.
+//! pop-up pair's chevrons sit 6 pt apart, centre to centre. `NSToolbar`'s overflow (»)
+//! button draws two right chevrons with the same 45 degree arms in about 15.5 x 14 pt of
+//! ink (desk-15, on screen at 2x), which the `DoubleRight` mark keeps with the same stroke.
 use gpui::{Bounds, ContentMask, Path, PathVertex, Pixels, Point, Size, point, px, size};
 use std::cmp;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -53,6 +55,19 @@ const MARK: Stroke = Stroke {
 
 /// Distance between the two chevrons' centres in the `UpDown` mark.
 const PAIR_PITCH: f32 = 6.0;
+
+/// One chevron of `NSToolbar`'s overflow mark: the combo-box stroke (1.5 pt, round caps
+/// and join, 45 degree arms) reaching far enough that a chevron turned to point right is
+/// 14 pt tall, the height desk-15 measured. Each is then 7.75 pt across.
+const OVERFLOW_MARK: Stroke = Stroke {
+    reach: 6.25,
+    radius: 0.75,
+};
+
+/// Distance between the overflow mark's two chevrons, left edge to left edge: one
+/// chevron's width, so the pair spans desk-15's 15.5 pt (it read about 7 pt at 2x, with
+/// a slightly heavier stroke).
+const OVERFLOW_PITCH: f32 = OVERFLOW_MARK.size().height;
 
 /// One mark chevron's ink box (7.5 x 4.5 pt).
 const SINGLE: Size<f32> = MARK.size();
@@ -162,6 +177,8 @@ fn template(direction: ChevronDirection) -> &'static Template {
 pub(super) static TEMPLATES: LazyLock<Templates> = LazyLock::new(|| {
     let down = chevron(MARK, 1.0, Join::Round);
     let up = chevron(MARK, -1.0, Join::Round);
+    let overflow = chevron(OVERFLOW_MARK, 1.0, Join::Round);
+    let overflow_single = OVERFLOW_MARK.size();
     Templates {
         down: Template::boxed(down.iter().copied(), SINGLE),
         // The up chevron's box above the down chevron's, `PAIR_PITCH` apart.
@@ -174,16 +191,20 @@ pub(super) static TEMPLATES: LazyLock<Templates> = LazyLock::new(|| {
                 height: SINGLE.height + PAIR_PITCH,
             },
         ),
-        // The down chevron turned to point right (x and y swapped), twice, `PAIR_PITCH`
-        // apart. Its stroke is the mark's until a desk check fits `NSToolbar`'s glyph.
+        // The overflow chevron turned to point right (x and y swapped), twice,
+        // `OVERFLOW_PITCH` apart: a 15.5 x 14 pt box.
         double_right: Template::boxed(
-            down.iter().map(|vertex| point(vertex.y, vertex.x)).chain(
-                down.iter()
-                    .map(|vertex| point(vertex.y + PAIR_PITCH, vertex.x)),
-            ),
+            overflow
+                .iter()
+                .map(|vertex| point(vertex.y, vertex.x))
+                .chain(
+                    overflow
+                        .iter()
+                        .map(|vertex| point(vertex.y + OVERFLOW_PITCH, vertex.x)),
+                ),
             Size {
-                width: SINGLE.height + PAIR_PITCH,
-                height: SINGLE.width,
+                width: overflow_single.height + OVERFLOW_PITCH,
+                height: overflow_single.width,
             },
         ),
         numeric: [-1.0, 1.0].map(numeric),
@@ -198,7 +219,7 @@ pub(super) struct Templates {
     down: Template,
     /// The `UpDown` mark: an up chevron above a down one.
     up_down: Template,
-    /// The `DoubleRight` mark (v58): two right chevrons side by side.
+    /// The `DoubleRight` mark (v58): `NSToolbar`'s overflow button's two right chevrons.
     double_right: Template,
     /// The numeric Stepper's Up and Down chevrons.
     pub(super) numeric: [Template; 2],

@@ -26,7 +26,8 @@ fn marks_measure_appkit_ink_boxes_and_vertices_reach_every_edge() {
     for (direction, width, height) in [
         (ChevronDirection::Down, 7.5, 4.5),
         (ChevronDirection::UpDown, 7.5, 10.5),
-        (ChevronDirection::DoubleRight, 10.5, 7.5),
+        // NSToolbar's overflow mark as desk-15 measured its ink on screen.
+        (ChevronDirection::DoubleRight, 15.5, 14.0),
     ] {
         let natural = intrinsic(direction);
         assert_eq!(natural, size(px(width), px(height)));
@@ -41,19 +42,26 @@ fn marks_measure_appkit_ink_boxes_and_vertices_reach_every_edge() {
 #[test]
 fn stroke_is_one_and_a_half_points_across_each_arm() {
     // The arm's inner and outer edges: each half's first triangle is
-    // (inner apex, inner end, outer end); the edges are parallel 45 degree lines.
-    let vertices = &template(ChevronDirection::Down).vertices;
-    let (Some(inner_apex), Some(inner_end), Some(outer_end)) =
-        (vertices.first(), vertices.get(1), vertices.get(2))
-    else {
-        unreachable!("a chevron has triangles");
-    };
-    let edge = *inner_end - *inner_apex;
-    let length = edge.x.hypot(edge.y);
-    let across = cross(*inner_apex, *inner_end, *outer_end).abs() / length;
-    assert!(near(across, 2.0 * MARK.radius), "{across}");
+    // (inner apex, inner end, outer end); the edges are parallel 45 degree lines. The
+    // overflow mark keeps the combo-box stroke at its longer reach.
+    for direction in [ChevronDirection::Down, ChevronDirection::DoubleRight] {
+        let vertices = &template(direction).vertices;
+        let (Some(inner_apex), Some(inner_end), Some(outer_end)) =
+            (vertices.first(), vertices.get(1), vertices.get(2))
+        else {
+            unreachable!("a chevron has triangles");
+        };
+        let edge = *inner_end - *inner_apex;
+        let length = edge.x.hypot(edge.y);
+        let across = cross(*inner_apex, *inner_end, *outer_end).abs() / length;
+        assert!(near(across, 1.5), "{direction:?} {across}");
+        assert!(
+            near(edge.x.abs(), edge.y.abs()),
+            "{direction:?}: 45 degree arm"
+        );
+    }
     assert!(near(2.0 * MARK.radius, 1.5));
-    assert!(near(edge.x.abs(), edge.y.abs()), "45 degree arm");
+    assert!(near(OVERFLOW_MARK.radius, MARK.radius));
 }
 
 #[test]
@@ -77,13 +85,13 @@ fn triangles_tile_without_overlap() {
         let step = 0.01;
         let mut covered = 0.0;
         let mut doubled = 0usize;
-        // Sample centres on a 0.01 pt grid; the boxes are at most 10.5 x 10.5 pt.
-        for row in 0..1100_u16 {
+        // Sample centres on a 0.01 pt grid; the boxes are at most 15.5 x 14 pt.
+        for row in 0..1600_u16 {
             let y = (f32::from(row) + 0.5) * step;
             if y >= template.size().height {
                 break;
             }
-            for column in 0..1100_u16 {
+            for column in 0..1600_u16 {
                 let x = (f32::from(column) + 0.5) * step;
                 if x >= template.size().width {
                     break;
@@ -114,13 +122,16 @@ fn triangles_tile_without_overlap() {
             "{covered} vs {summed}"
         );
         // The stroked area: two 1.5 pt arms, caps and join, as fitted to AppKit's
-        // 2x coverage (about 14 pt² a chevron).
-        let per_chevron = summed
-            / match direction {
-                ChevronDirection::Down => 1.0,
-                ChevronDirection::UpDown | ChevronDirection::DoubleRight => 2.0,
-            };
-        assert!((12.5..14.5).contains(&per_chevron), "{per_chevron}");
+        // 2x coverage (about 14 pt² a combo-box chevron). An overflow chevron's arms
+        // reach 6.25 pt: 2 x 6.25 x √2 x 1.5 pt of arm, plus one cap circle and the join,
+        // about 28 pt², where desk-15's 2x capture inks about 31 with its fringe.
+        let (chevrons, area) = match direction {
+            ChevronDirection::Down => (1.0, 12.5..14.5),
+            ChevronDirection::UpDown => (2.0, 12.5..14.5),
+            ChevronDirection::DoubleRight => (2.0, 27.0..30.0),
+        };
+        let per_chevron = summed / chevrons;
+        assert!(area.contains(&per_chevron), "{direction:?} {per_chevron}");
     }
 }
 
@@ -184,12 +195,15 @@ fn the_double_mark_points_right_twice() {
         |part: &[Point<f32>]| part.iter().map(|vertex| vertex.x).fold(f32::MIN, f32::max);
     let leftmost =
         |part: &[Point<f32>]| part.iter().map(|vertex| vertex.x).fold(f32::MAX, f32::min);
-    // Each chevron's apex is its rightmost point, on the horizontal axis.
+    // Each chevron's apex is its rightmost point, on the horizontal axis of the 14 pt
+    // box, and the second starts where the first ends: 7.75 pt apart.
     let apex = |part: &[Point<f32>], x: f32| {
         part.iter()
-            .any(|vertex| near(vertex.y, 3.75) && near(vertex.x, x))
+            .any(|vertex| near(vertex.y, 7.0) && near(vertex.x, x))
     };
     assert!(apex(first, rightmost(first)));
     assert!(apex(second, rightmost(second)));
-    assert!(near(leftmost(second) - leftmost(first), PAIR_PITCH));
+    assert!(near(leftmost(second) - leftmost(first), OVERFLOW_PITCH));
+    assert!(near(OVERFLOW_PITCH, 7.75));
+    assert!(near(rightmost(first) - leftmost(first), OVERFLOW_PITCH));
 }

@@ -185,6 +185,7 @@ export {
   type ToolbarProps,
   ToolbarSpacer,
   type ToolbarSpacerProps,
+  type ToolbarVisibilityPriority,
 } from "./toolbar.js";
 export {
   type RunningPackage,

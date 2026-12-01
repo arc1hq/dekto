@@ -37,6 +37,14 @@ function realm(
     press(node: number) {
       realm.event({ node, kind: "press", priority: "discrete" });
     },
+    overflow(node: number, items: number[]) {
+      realm.event({
+        node,
+        kind: "toolbar_overflow",
+        items,
+        priority: "discrete",
+      });
+    },
     titlebar(next: Titlebar) {
       realm.publish({ titlebar: next });
     },
@@ -123,6 +131,13 @@ function item(runtime: Runtime, label: string): number {
   return id;
 }
 
+/** The create props of the bar's child `id`. */
+function declared(bar: ReturnType<typeof toolbar>, id: number | undefined) {
+  const props = bar.nodes.get(id ?? -1);
+  if (!props) throw new Error(`Missing toolbar child: ${String(id)}`);
+  return props;
+}
+
 /** The raw text inside the Text node `id`. */
 function textOf(runtime: Runtime, id: number): string | undefined {
   const [child] = shape(runtime).children.get(id) ?? [];
@@ -150,6 +165,9 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
     window_drag: true,
     accessibility: { role: "toolbar", label: "Gallery toolbar" },
     focus_group: { orientation: "horizontal", wrap: false },
+    // The defaults: the bar overflows as NSToolbar does.
+    toolbar: { bar: {} },
+    style: { min_width: { points: 0 } },
   });
   const [title, counter, spacer, ...items] = bar.children;
   expect(textOf(runtime, title ?? -1)).toBe("Gallery");
@@ -162,7 +180,13 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
     for (const key of ["press", "focusable", "selectable", "context_menu"])
       expect(declared).not.toHaveProperty(key);
   }
-  expect(bar.nodes.get(spacer ?? -1)).toEqual({ style: { grow: 1 } });
+  // The title and counter never leave; the flexible space keeps 8 pt until its turn.
+  expect(declared(bar, title).toolbar).toBeUndefined();
+  expect(declared(bar, counter).toolbar).toBeUndefined();
+  expect(bar.nodes.get(spacer ?? -1)).toEqual({
+    toolbar: { space: {} },
+    style: { grow: 1, min_width: { points: 8 } },
+  });
   expect(
     items.map((id) => {
       const declared = bar.nodes.get(id);
@@ -172,6 +196,8 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
         state: declared?.accessibility?.state,
         press: declared?.press ?? false,
         focusable: declared?.focusable ?? false,
+        toolbar: declared?.toolbar,
+        shrink: declared?.style?.shrink,
       };
     }),
   ).toEqual([
@@ -182,6 +208,8 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
       state: undefined,
       press: true,
       focusable: true,
+      toolbar: { item: {} },
+      shrink: 0,
     },
     {
       role: "button",
@@ -189,6 +217,8 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
       state: { checked: false },
       press: true,
       focusable: true,
+      toolbar: { item: {} },
+      shrink: 0,
     },
     {
       role: "button",
@@ -196,6 +226,18 @@ test("the specimen publishes one horizontal toolbar with its items in order", ()
       state: { disabled: true },
       press: false,
       focusable: false,
+      toolbar: { item: {} },
+      shrink: 0,
+    },
+    // Last, the » button native shows while an item is hidden.
+    {
+      role: "button",
+      label: "more toolbar items",
+      state: { expanded: false },
+      press: true,
+      focusable: true,
+      toolbar: { overflow: {} },
+      shrink: 0,
     },
   ]);
   expect(runtime.errors).toEqual([]);
@@ -307,5 +349,58 @@ test("full screen drops the leading inset in one batch that touches only the bar
       },
     },
   ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+// Native hides items and posts `toolbar_overflow` to the »; the gallery uses Toolbar's
+// defaults, so its » opens a Menu of the hidden items, and a row acts as the item does.
+test("the » menu lists hidden items and Count from it updates the counter in one batch", () => {
+  const runtime = realm(STANDARD);
+  const button = item(runtime, "more toolbar items");
+  const hidden = [
+    "Count a toolbar press",
+    "Pin the gallery toolbar",
+    "Share gallery",
+  ];
+  const before = runtime.batches.length;
+  runtime.overflow(
+    button,
+    hidden.map((label) => item(runtime, label)),
+  );
+  expect(runtime.batches).toHaveLength(before + 1);
+  const rows = creates(runtime)
+    .flatMap((op) =>
+      "view" in op.kind ? [{ id: op.id, ...op.kind.view }] : [],
+    )
+    .filter((row) => row.accessibility?.role?.startsWith("menuitem"));
+  // Pin is selected-able, but its row shows no checkmark, as NSToolbar's does not.
+  expect(
+    rows.map((row) => [row.accessibility?.role, row.accessibility?.label]),
+  ).toEqual([
+    ["menuitem", "Count a toolbar press"],
+    ["menuitem", "Pin the gallery toolbar"],
+    ["menuitem", "Share gallery"],
+  ]);
+  expect(rows.map((row) => row.press ?? false)).toEqual([true, true, false]);
+  const counter = raw(runtime, "Toolbar presses: 0");
+  runtime.press(rows[0]?.id ?? -1);
+  expect(runtime.batches).toHaveLength(before + 2);
+  const ops = runtime.batches.at(-1)?.ops ?? [];
+  expect(ops).toContainEqual({
+    op: "text",
+    id: counter,
+    text: "Toolbar presses: 1",
+  });
+  expect(ops).toContainEqual(
+    expect.objectContaining({
+      op: "patch",
+      id: button,
+      props: {
+        accessibility: {
+          set: expect.objectContaining({ state: { expanded: false } }),
+        },
+      },
+    }),
+  );
   expect(runtime.errors).toEqual([]);
 });

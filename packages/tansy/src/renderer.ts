@@ -38,6 +38,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
+import type { ToolbarItemHandle } from "./toolbar.js";
 import { boundedInput } from "./wire-text.js";
 
 // Development props can contain React's non-enumerable key warning accessor,
@@ -762,6 +763,22 @@ function session(host: Host) {
         case "press":
           handler = props.onPress;
           break;
+        case "toolbar_overflow": {
+          const callback = props.onToolbarOverflow;
+          if (instance.type !== "View" || !callback) break;
+          const items: ToolbarItemHandle[] = [];
+          // Only items that are still this button's siblings; a moved, destroyed or
+          // foreign node is skipped, as split_change skips foreign panes.
+          for (const node of event.items) {
+            const item = live.get(node);
+            if (item?.type !== "View" || item.parent !== instance.parent)
+              continue;
+            const handle = item.props.toolbarItemHandle;
+            if (handle) items.push(handle);
+          }
+          if (items.length) handler = () => callback(items);
+          break;
+        }
         case "context_menu": {
           const callback = props.onContextMenu;
           if (callback)

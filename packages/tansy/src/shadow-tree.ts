@@ -131,6 +131,16 @@ export interface HostProps
   chevron?: import("./protocol.js").Chevron;
   /** View only: the `toolbar` overflow role (v58). */
   toolbar?: import("./protocol.js").Toolbar;
+  /** Set by ToolbarItem (View only): what its row in the bar's » menu shows and does. */
+  toolbarItemHandle?: import("./toolbar.js").ToolbarItemHandle;
+  /**
+   * Set by Toolbar on its » (View only): receives, on a native `toolbar_overflow`, the
+   * handles of the listed items that are still this node's siblings, in child order.
+   * Its presence also declares press interest, as `onPress` does.
+   */
+  onToolbarOverflow?: (
+    items: readonly import("./toolbar.js").ToolbarItemHandle[],
+  ) => void;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;

@@ -179,6 +179,7 @@ export const BUDGET_NAMES = [
   "stepper",
   "table",
   "toolbar",
+  "toolbarApp",
   "updatesFacade",
   "windowHooks",
 ] as const;

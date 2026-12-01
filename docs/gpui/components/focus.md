@@ -21,7 +21,9 @@ A View with `focus_group` is one native Tab stop. Entry picks, in this order:
 Hidden subtrees, closed layers, natively concealed nodes (a collapsed split pane, a
 toolbar member hidden by overflow) and unfocusable members are skipped. A focus target
 that native layout conceals is cleared, except that a toolbar overflow decision hands it
-to the bar's » or back to its last item ([toolbar](toolbar.md#overflow)). A nested group is
+to the bar's » or back to its last item ([toolbar](toolbar.md#overflow)). `Toolbar`'s »
+is a focusable `button`, the last cell of the bar's manual group, so Left and Right reach
+it from the last shown item and Enter or Space opens its menu. A nested group is
 one stop whose own selection is resolved only when entry reaches it. Tab from any
 member leaves its outermost group within the current blocking scope, with no JS
 round trip. One link walk serves nodes and group stops alike. Modal initial focus, tab-popover initial focus and pending

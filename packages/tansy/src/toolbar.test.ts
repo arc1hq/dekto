@@ -5,6 +5,7 @@ import { created } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
+  MINIMAL_APP,
   measure,
 } from "./bundle.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
@@ -197,6 +198,7 @@ test("leading changes rerender only Toolbar; unrelated environment changes do no
             align: "center",
             gap: 8,
             min_height: { points: 52 },
+            min_width: { points: 0 },
             padding: [0, 8, 0, 8],
           },
         },
@@ -290,10 +292,11 @@ for (const scheme of ["light", "dark"] as const)
       created(runtime.batches).some((node) => node.props.style?.grow === 1),
     ).toBe(true);
     runtime.page({}, { label: "Share" }, false);
+    // A fixed space is no overflow member: it stays in the bar.
     expect(runtime.batches[1]?.ops).toContainEqual(
       expect.objectContaining({
         op: "patch",
-        props: { style: { set: { width: { points: 8 } } } },
+        props: { toolbar: "reset", style: { set: { width: { points: 8 } } } },
       }),
     );
   });
@@ -399,6 +402,171 @@ test("toolbar reconciler golden", () => {
   expectGolden("toolbar", runtime.batches);
 });
 
+// overflow={false} emits exactly what Toolbar emitted before overflow existed:
+// toolbar-squeeze.json holds the pre-overflow toolbar.json's batches (a887104d), and this
+// test never rewrites it.
+test("overflow={false} emits the pre-overflow toolbar batches unchanged", () => {
+  const runtime = realm({ style: "transparent", height: 52, leading: 78 });
+  runtime.page(
+    { accessibilityLabel: "Editor", overflow: false },
+    { label: "Bold", selected: true, visibilityPriority: "high" },
+  );
+  runtime.page(
+    { accessibilityLabel: "Editor", windowDrag: false, overflow: false },
+    { label: "Bold", disabled: true, visibilityPriority: "high" },
+  );
+  expect(runtime.errors).toEqual([]);
+  expectGolden("toolbar-squeeze", runtime.batches, { update: false });
+});
+
+/** The ordered children of `parent` after every batch so far. */
+function childrenOf(batches: (Batch | undefined)[], parent: number): number[] {
+  const children: number[] = [];
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op === "append" && op.parent === parent) children.push(op.child);
+      if (op.op === "insert" && op.parent === parent)
+        children.splice(children.indexOf(op.before), 0, op.child);
+      if (op.op === "remove" && op.parent === parent)
+        children.splice(children.indexOf(op.child), 1);
+    }
+  return children;
+}
+
+for (const [titlebar, unified] of [
+  [{ style: "transparent", height: 52, leading: 78 }, true],
+  [{ style: "standard", height: 0, leading: 0 }, false],
+] as const)
+  for (const scheme of ["light", "dark"] as const)
+    test(`${unified ? "a unified" : "a compact"} ${scheme} bar declares its overflow roles and ends in the » button`, () => {
+      const runtime = realm(titlebar, scheme);
+      runtime.page({}, { label: "Share" }, true);
+      expect(runtime.errors).toEqual([]);
+      expect(runtime.batches).toHaveLength(1);
+      const nodes = new Map(
+        created(runtime.batches).map((node) => [node.id, node.props]),
+      );
+      const bar = withRole(runtime.batches, "toolbar")[0];
+      expect(bar?.props.toolbar).toEqual({ bar: {} });
+      // The bar's width never derives from its items, which keep their width.
+      expect(bar?.props.style?.min_width).toEqual({ points: 0 });
+      const [item, space, button, ...rest] = childrenOf(
+        runtime.batches,
+        bar?.id ?? -1,
+      );
+      expect(rest).toEqual([]);
+      expect(nodes.get(item ?? -1)?.toolbar).toEqual({ item: {} });
+      expect(nodes.get(item ?? -1)?.style?.shrink).toBe(0);
+      // A flexible space is a member that keeps 8 pt until its turn (desk-15).
+      expect(nodes.get(space ?? -1)).toEqual({
+        toolbar: { space: {} },
+        style: { grow: 1, min_width: { points: 8 } },
+      });
+      const hover =
+        scheme === "dark" ? [48, 48, 51, 255] : [229, 229, 234, 255];
+      const pressed =
+        scheme === "dark" ? [85, 85, 88, 255] : [198, 198, 200, 255];
+      expect(nodes.get(button ?? -1)).toEqual({
+        toolbar: { overflow: {} },
+        press: true,
+        focusable: true,
+        accessibility: {
+          role: "button",
+          label: "more toolbar items",
+          state: { expanded: false },
+        },
+        chevron: {
+          direction: "double_right",
+          color:
+            scheme === "dark" ? [141, 141, 141, 255] : [111, 111, 111, 255],
+        },
+        hover_style: { background: hover },
+        pressed_style: { background: pressed },
+        focus_style: { border_color: [153, 202, 255, 255] },
+        style: {
+          width: { points: unified ? 38 : 30 },
+          height: { points: unified ? 38 : 24 },
+          border_radius: unified ? 19 : 12,
+          border_width: 2,
+          border_color: [0, 0, 0, 0],
+          background: [0, 0, 0, 0],
+          shrink: 0,
+        },
+      });
+    });
+
+test("a fixed space stays an ordinary child and overflowLabel names the » button", () => {
+  const runtime = realm();
+  runtime.page({ overflowLabel: "More tools" }, { label: "Share" }, false);
+  const bar = withRole(runtime.batches, "toolbar")[0];
+  const [, space, button] = childrenOf(runtime.batches, bar?.id ?? -1);
+  const nodes = new Map(
+    created(runtime.batches).map((node) => [node.id, node.props]),
+  );
+  expect(nodes.get(space ?? -1)).toEqual({ style: { width: { points: 8 } } });
+  expect(nodes.get(button ?? -1)?.accessibility?.label).toBe("More tools");
+});
+
+test("visibilityPriority maps to the item's role and a change patches it", () => {
+  const runtime = realm();
+  runtime.page({}, { label: "Share", visibilityPriority: "low" });
+  const item = withRole(runtime.batches, "button")[0];
+  expect(item?.props.toolbar).toEqual({ item: { priority: "low" } });
+  runtime.page({}, { label: "Share", visibilityPriority: "high" });
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: item?.id,
+      props: { toolbar: { set: { item: { priority: "high" } } } },
+    },
+  ]);
+  // "standard" is the default, which the wire omits.
+  runtime.page({}, { label: "Share", visibilityPriority: "standard" });
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: item?.id, props: { toolbar: { set: { item: {} } } } },
+  ]);
+  runtime.page({}, { label: "Share" });
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("an unknown visibilityPriority throws a TypeError at render and sends nothing", () => {
+  const runtime = realm();
+  runtime.page({}, { label: "Share", visibilityPriority: "medium" });
+  expect(runtime.batches).toEqual([]);
+  expect(runtime.errors.flat().map(String)).toContain(
+    'TypeError: visibilityPriority must be "low", "standard" or "high": medium',
+  );
+});
+
+test("turning overflow off removes the » and every declaration in one batch", () => {
+  const runtime = realm();
+  runtime.page({}, { label: "Share", visibilityPriority: "low" }, true);
+  const bar = withRole(runtime.batches, "toolbar")[0];
+  const [item, space, button] = childrenOf(runtime.batches, bar?.id ?? -1);
+  runtime.page({ overflow: false }, { label: "Share" }, true);
+  expect(runtime.batches).toHaveLength(2);
+  const ops = runtime.batches[1]?.ops ?? [];
+  expect(ops).toContainEqual({
+    op: "remove",
+    parent: bar?.id,
+    child: button,
+  });
+  expect(ops).toContainEqual({ op: "destroy", id: button });
+  for (const id of [bar?.id, item, space])
+    expect(ops).toContainEqual(
+      expect.objectContaining({
+        op: "patch",
+        id,
+        props: expect.objectContaining({ toolbar: "reset" }),
+      }),
+    );
+  expect(childrenOf(runtime.batches, bar?.id ?? -1)).toEqual([item, space]);
+  runtime.page({ overflow: false }, { label: "Share" }, true);
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.errors).toEqual([]);
+});
+
 test("toolbar forced bundle stays within its gzip budget, leaves 0 B when unused, and imports no new runtime dependency", async () => {
   const full = await measure("export * from './index.ts'", { level: 9 });
   const baseline = await measure("export * from './index.ts'", {
@@ -422,6 +590,22 @@ test("toolbar forced bundle stays within its gzip budget, leaves 0 B when unused
   // The package is side-effect free, so unused toolbar and titlebar modules
   // leave nothing behind, not even their React import wrappers.
   await expectUnused(full, ["toolbar.ts", "titlebar.ts"], "ToolbarSpacer");
+});
+
+// What an app that adds Toolbar pays over the smallest app: the barrel measurement above
+// already carries Menu, which a toolbar app without one now loads for the » menu.
+test("a toolbar app's gzip cost over the minimal app, Menu included, stays within its budget", async () => {
+  const minimal = await measure(MINIMAL_APP, { level: 9 });
+  const app = await measure(
+    "export { View, render, Toolbar, ToolbarItem, ToolbarSpacer } from './index.ts'",
+    { level: 9 },
+  );
+  expect(app.bytesFrom("menu.ts")).toBeGreaterThan(0);
+  expectWithinBudget(
+    "toolbarApp",
+    app.gzip - minimal.gzip,
+    `gzip level 9 app=${app.gzip} minimal=${minimal.gzip}`,
+  );
 });
 
 test("height changes update item sizing without rerendering app siblings", () => {

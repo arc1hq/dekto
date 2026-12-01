@@ -58,8 +58,10 @@ boolean nor `"mixed"`, a TextInput `editable`, `useWindowTitle`'s `edited`, a me
 item's `checked` or `disabled`, a Modal or Sheet `visible` and a ToolbarItem
 `selected` that is not a boolean (for example `accessibilityState.selected must be a
 boolean`, `selected must be a boolean`); an unknown
-`accessibilityRole`, menu item `role`, standard menu name or Modal `animationType`
-throws naming the value too (`Unknown accessibilityRole "heading"`). `null` in an
+`accessibilityRole`, menu item `role`, standard menu name, Modal `animationType` or
+ToolbarItem `visibilityPriority` throws naming the value too (`Unknown
+accessibilityRole "heading"`, `visibilityPriority must be "low", "standard" or "high":
+medium`). `null` in an
 `accessibilityState` field declares nothing, as `undefined` does, and a `null`
 `edited`, menu item `checked` or `disabled`, Modal or Sheet `visible`, Modal
 `animationType` or ToolbarItem `selected` takes its default (for `selected`, a plain

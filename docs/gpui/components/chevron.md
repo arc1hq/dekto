@@ -3,7 +3,7 @@
 A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`down`) or
 pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it. Since
 v58 it also draws `double_right`, two right chevrons for a toolbar's overflow button,
-which nothing declares yet.
+which `Toolbar`'s » declares ([toolbar](toolbar.md#js-side)).
 `tansy_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
 all from one stroke builder (`chevron::Stroke`);
@@ -34,12 +34,17 @@ vertices lie on the box's extreme points, so the path bounds are the true ink bo
 is also the View's intrinsic size on auto axes (`chevron::intrinsic` through
 `layout::native_intrinsic`).
 
-`double_right` is the `down` chevron with x and y swapped, so it points right, twice,
-`PAIR_PITCH` apart: a 10.5 × 7.5 pt box. It reuses the combo-box stroke only so that the
-v58 value draws something correct in shape. `NSToolbar`'s overflow button draws two
-stroked chevrons of about 15.5 × 14 pt of ink on a 38 pt round button (26 pt
-label-only), grey 111 in Light and 141 in Dark (desk-15); the stage that builds the
-button fits stroke, size and pitch to that, and this box changes then.
+`double_right` is `NSToolbar`'s overflow mark: two right chevrons of about 15.5 × 14 pt
+of ink on a 38 pt round button (26 pt label-only), grey 111 in Light and 141 in Dark
+(desk-15, on screen at 2x). It keeps the stroke rule of the other marks (1.5 pt across,
+45 degree arms, round caps and join) and fits the box with a longer reach:
+`OVERFLOW_MARK` reaches 6.25 pt, so one chevron turned to point right is 7.75 × 14 pt,
+and the second follows `OVERFLOW_PITCH` (one chevron's width, 7.75 pt) later, so the
+pair spans exactly 15.5 × 14 pt, the View's intrinsic size. desk-15's capture reads a
+pitch of about 7 pt and about 31 pt² of ink a chevron with its antialiasing fringe, where
+this mark has about 28 pt² of exact area: AppKit's stroke looks about a tenth heavier,
+which the shared stroke rule does not follow. The mark is the same size in the compact
+bar's smaller » (AppKit's label-only glyph is smaller; not fitted).
 
 ## Placement on device pixels
 
@@ -71,4 +76,4 @@ opacity. The mark adds nothing to accessibility. Still to check on screen: antia
 of the 1.5 pt stroke against AppKit at 1x and 2x (GPUI uses 4x MSAA for paths), the Dark
 inks, and whether the active pop-up's accent box and white chevrons should be built.
 
-Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7
+Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7, tb-4
