@@ -8,9 +8,9 @@
 //! drawn in insertion order, but sprites are a different primitive kind and draw
 //! after all quads of the same order. So a layer is exact only around primitives of one
 //! kind: the pass groups each maximal run of consecutive quads, with no sprites between
-//! them, into one layer over the run's union bounds. Everything a quad overlapped before
-//! the run is also overlapped by the union, and everything painted later that overlaps a
-//! quad also overlaps the union, so every visible order relation is preserved.
+//! them, into one layer over the run's union bounds. The union meets everything any quad
+//! of the run meets, so every visible order relation holds, except against text ink
+//! outside its line's box, which GPUI orders by that box (workarounds §9).
 //!
 //! Clipping. A `View` with `overflow: hidden` or a scroll axis clips its descendants to
 //! its padding box, intersected with every clip around it. Each primitive carries the

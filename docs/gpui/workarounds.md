@@ -352,10 +352,28 @@ op ends a run (`retained::paint::Scratch::quad`): text, images, inputs, date row
 overlap or order calculation, or primitive tie ordering, can move borders and backgrounds
 across text and images.
 
+The union keeps every order relation only between primitives that GPUI orders by their own
+bounds. GPUI paints each text line inside a layer over the line's box
+(crates/gpui/src/text_system/line.rs:556, `line_paint_bounds`), so the line's glyphs and
+underlines take that box's order wherever they land. A line height below the font's ascent
+and descent puts ink outside the box. A quad that meets that ink but not the box then has
+no order against it: its order comes from the other primitives it meets. A lone later quad
+can get the line's own order and then draws under the ink (an order's quads draw before its
+sprites and underlines). A run's union layer that also meets the box draws the quad over
+it. The element renderer draws each quad alone, so the two renderers can differ there.
+Neither keeps tree order for a later sibling that meets only the ink: its background can
+draw under the earlier paragraph's ink when no quad in its layer meets the line's box. The
+differential oracle therefore leaves underlines outside their row's box out of its
+stacking comparison (`tests::oracle::escaped_ink`). Checked by
+`tests::differential::ink_outside_its_line_box_is_left_out_of_the_stacking_comparison`
+(diff-2).
+
 Upgrade check: the stacking comparison of the differential oracle (`tests::oracle`) and
-`tests::images::ready_image_scene_geometry_radius_opacity_order_and_reuse`. Upstream ask:
-documented painter-order layer semantics, or a bulk quad API that preserves arbitrary
-insertion order.
+`tests::images::ready_image_scene_geometry_radius_opacity_order_and_reuse`. If
+`paint_line` stops layering a line over its box, or orders its ink by where it lands,
+the ink test above fails: drop `escaped_ink`. Upstream ask: documented painter-order
+layer semantics, or a bulk quad API that preserves arbitrary insertion order; a line
+layer over the line's ink, not its box.
 
 ### 10. Layout rounding and rectangular clipping are mirrored
 

@@ -8,7 +8,9 @@
 //! into layers and so assigns different draw-order numbers; every paragraph's text-leaf
 //! bounds, line height and wrapped line layouts; and, with the underline probe, every
 //! visible text run's painted origin, width and colour. Glyph sprites are not comparable:
-//! GPUI's headless text system rasterizes nothing, so the scene records no glyphs.
+//! GPUI's headless text system rasterizes nothing, so the scene records no glyphs. Which
+//! of two overlapping primitives is on top is compared too, except for run ink that
+//! leaves its line's box, which GPUI does not order (`escaped_ink`).
 use super::{legacy::LegacySurface, *};
 use gpui::{Entity, VisualTestContext};
 use tansy_core::ApplyError;
@@ -79,14 +81,77 @@ fn painted_runs(cx: &mut VisualTestContext) -> Vec<String> {
     runs
 }
 
+/// A horizontal strip of the frame, in device pixels.
+struct Band {
+    top: gpui::ScaledPixels,
+    bottom: gpui::ScaledPixels,
+}
+
+impl Band {
+    fn meets(&self, bounds: &gpui::Bounds<gpui::ScaledPixels>) -> bool {
+        bounds.top() < self.bottom && bounds.bottom() > self.top
+    }
+}
+
+/// What the retained renderer painted for one paragraph, which `compare_node` asserts the
+/// element renderer painted too.
+struct Paragraph {
+    bounds: gpui::Bounds<gpui::Pixels>,
+    line_height: gpui::Pixels,
+    lines: Vec<std::sync::Arc<gpui::WrappedLineLayout>>,
+}
+
+/// The strips holding the probe underlines of every painted row whose underline leaves
+/// the row's box.
+///
+/// GPUI paints each line inside `Window::paint_layer` over the line's box
+/// (`crates/gpui/src/text_system/line.rs:556`), so the line's glyphs and underlines
+/// take that box's draw order wherever they land. A line height below the font's ascent
+/// and descent puts the underline below its row, and a quad that meets the underline
+/// but not the box has no order against it: which is on top depends on which other
+/// primitives each renderer's layers happen to meet (the retained renderer's quad runs
+/// share one layer). Underlines in these strips are left out of the stacking
+/// comparison. Every other underline lies within its own row's height, and the line's
+/// box spans from the paragraph's left edge past every row's end, so a quad that meets
+/// the underline meets the box and is ordered by tree order in both renderers. One
+/// device pixel of slack on each side covers GPUI's rounding of the underline, so a row
+/// whose underline comes that close to its edge counts as leaving it.
+fn escaped_ink(paragraphs: &[Paragraph], scale: f32) -> Vec<Band> {
+    let thickness = probe::underline()
+        .expect("the oracle enables the probe")
+        .thickness;
+    let slack = px(1.0 / scale);
+    let mut bands = Vec::new();
+    for paragraph in paragraphs {
+        let line_height = paragraph.line_height;
+        let mut row_top = paragraph.bounds.origin.y;
+        for line in &paragraph.lines {
+            let layout = &line.unwrapped_layout;
+            let offset = gpui::underline_y_offset(line_height, layout.ascent, layout.descent);
+            let inside = offset >= slack && offset + thickness <= line_height - slack;
+            for _ in 0..=line.wrap_boundaries.len() {
+                if !inside {
+                    bands.push(Band {
+                        top: (row_top + offset - slack).scale(scale),
+                        bottom: (row_top + offset + thickness + slack).scale(scale),
+                    });
+                }
+                row_top += line_height;
+            }
+        }
+    }
+    bands
+}
+
 /// For every pair of overlapping primitives, which is drawn on top, keyed by content so
 /// the two renderers' scenes can be compared although their order numbers differ.
+/// Underlines meeting `escaped` are left out (`escaped_ink`).
 ///
 /// GPUI sorts each primitive kind by order, keeping insertion order among equals, and
 /// draws an order's quads before its underlines (glyph sprites follow underlines). So a
 /// quad's position in the sorted list is its draw position among quads, and an underline
 /// covers a quad exactly when its order is not lower.
-fn stacking(cx: &mut VisualTestContext) -> Vec<(String, String, bool)> {
+fn stacking(cx: &mut VisualTestContext, escaped: &[Band]) -> Vec<(String, String, bool)> {
     let (quads, underlines) =
         cx.update(|window, _| (window.painted_quads(), window.painted_underlines()));
     let quads: Vec<(String, gpui::Bounds<gpui::ScaledPixels>, u32)> = quads
@@ -116,10 +181,9 @@ fn stacking(cx: &mut VisualTestContext) -> Vec<(String, String, bool)> {
             }
         }
     }
-    for underline in underlines
-        .iter()
-        .filter(|underline| underline.color.a > 0.0)
-    {
+    for underline in underlines.iter().filter(|underline| {
+        underline.color.a > 0.0 && !escaped.iter().any(|band| band.meets(&underline.bounds))
+    }) {
         let line = key(&(underline.bounds, underline.color));
         for (quad, bounds, order) in &quads {
             if unique(quad) && bounds.intersects(&underline.bounds) {
@@ -139,6 +203,24 @@ fn ordered(first: &str, second: &str, second_on_top: bool) -> (String, String, b
     } else {
         (second.to_owned(), first.to_owned(), !second_on_top)
     }
+}
+
+/// The quads and underlines of one renderer's latest frame.
+pub(super) struct Primitives {
+    pub(super) quads: Vec<gpui::Quad>,
+    pub(super) underlines: Vec<gpui::Underline>,
+}
+
+/// Both renderers' latest frames.
+pub(super) struct Frames {
+    pub(super) retained: Primitives,
+    pub(super) legacy: Primitives,
+}
+
+fn primitives(cx: &mut VisualTestContext) -> Primitives {
+    let (quads, underlines) =
+        cx.update(|window, _| (window.painted_quads(), window.painted_underlines()));
+    Primitives { quads, underlines }
 }
 
 pub(super) struct Oracle {
@@ -213,9 +295,10 @@ impl Oracle {
             let (cx, view) = &mut self.retained;
             cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
         };
-        for node in ids {
+        for &node in &ids {
             self.compare_node(context, node);
         }
+        let escaped = self.escaped_ink(&ids);
         assert_eq!(
             painted_quads(&mut self.retained.0),
             painted_quads(&mut self.legacy.0),
@@ -227,10 +310,40 @@ impl Oracle {
             "{context}: painted text runs"
         );
         assert_eq!(
-            stacking(&mut self.retained.0),
-            stacking(&mut self.legacy.0),
+            stacking(&mut self.retained.0, &escaped),
+            stacking(&mut self.legacy.0, &escaped),
             "{context}: which of two overlapping primitives is drawn on top"
         );
+    }
+
+    /// Whether the stacking comparison of the latest frames takes in an underline at
+    /// `bounds`, which it leaves out when `escaped_ink` finds it outside its row's box.
+    pub(super) fn stacks_underline(&mut self, bounds: &gpui::Bounds<gpui::ScaledPixels>) -> bool {
+        let ids: Vec<NodeId> = {
+            let (cx, view) = &mut self.retained;
+            cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
+        };
+        !self.escaped_ink(&ids).iter().any(|band| band.meets(bounds))
+    }
+
+    /// `escaped_ink` of the paragraphs the retained renderer painted, which
+    /// `compare_node` has asserted the element renderer painted alike.
+    fn escaped_ink(&mut self, ids: &[NodeId]) -> Vec<Band> {
+        let (cx, view) = &mut self.retained;
+        let (paragraphs, scale) = cx.update(|window, cx| {
+            let renderer = &view.read(cx).renderer;
+            let paragraphs: Vec<Paragraph> = ids
+                .iter()
+                .filter_map(|&node| renderer.painted_lines(node))
+                .map(|painted| Paragraph {
+                    bounds: painted.bounds,
+                    line_height: painted.line_height,
+                    lines: painted.lines,
+                })
+                .collect();
+            (paragraphs, window.scale_factor())
+        });
+        escaped_ink(&paragraphs, scale)
     }
 
     fn compare_node(&mut self, context: &str, node: NodeId) {
@@ -273,6 +386,14 @@ impl Oracle {
             }),
             "{context}: wrapped lines of {number}"
         );
+    }
+
+    /// The primitives each renderer drew in its latest frame.
+    pub(super) fn frames(&mut self) -> Frames {
+        Frames {
+            retained: primitives(&mut self.retained.0),
+            legacy: primitives(&mut self.legacy.0),
+        }
     }
 
     pub(super) fn tree<R>(&mut self, read: impl FnOnce(&Tree) -> R) -> R {

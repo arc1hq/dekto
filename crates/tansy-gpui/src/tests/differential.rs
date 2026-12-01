@@ -68,6 +68,77 @@ fn a_percent_basis_row_measures_its_text_unwrapped_after_a_narrower_probe() {
     }
 }
 
+/// GPUI paints each line inside a layer over the line's box, so ink outside that box
+/// takes the box's draw order, and a later sibling's background that meets the ink but
+/// not the box has no order against it: the element renderer ties them (an order's
+/// underlines draw after its quads, so the text is on top), while the retained renderer's
+/// quad run, the paragraph's border and the sibling's background in one layer, meets the
+/// box and draws the background on top. The oracle leaves such ink out of its stacking
+/// comparison and still compares the sibling's own paragraph's ink, which stays in its
+/// box over that background.
+#[::core::prelude::v1::test]
+fn ink_outside_its_line_box_is_left_out_of_the_stacking_comparison() {
+    use super::fixtures::{LATER_BACKGROUND, TIGHT_BORDER, TIGHT_INK};
+    let mut oracle = Oracle::new();
+    for ops in fixtures::ink_below_line_box() {
+        oracle.commit(&ops).expect("the fixture is valid");
+    }
+    oracle.compare("ink_below_line_box");
+    let frames = oracle.frames();
+    let mut orders = Vec::new();
+    for frame in [&frames.retained, &frames.legacy] {
+        let quad = |keep: &dyn Fn(&gpui::Quad) -> bool| {
+            frame
+                .quads
+                .iter()
+                .find(|quad| keep(quad))
+                .expect("the quad is painted")
+        };
+        let border = quad(&|quad| quad.border_color == style::color(TIGHT_BORDER.into()));
+        let background =
+            quad(&|quad| quad.background == style::color(LATER_BACKGROUND.into()).into());
+        let tight = style::color(TIGHT_INK.into());
+        let underline = |tight_ink: bool| {
+            frame
+                .underlines
+                .iter()
+                .find(|underline| (underline.color == tight) == tight_ink)
+                .expect("each paragraph's run is underlined")
+        };
+        let (ink, inside) = (underline(true), underline(false));
+        assert!(
+            !oracle.stacks_underline(&ink.bounds),
+            "the escaped ink is left out"
+        );
+        assert!(
+            oracle.stacks_underline(&inside.bounds),
+            "ink in its box is compared"
+        );
+        assert!(
+            inside.bounds.intersects(&background.bounds),
+            "the compared ink meets the later background"
+        );
+        assert!(
+            ink.bounds.origin.y >= border.bounds.bottom(),
+            "the ink lies below the tight paragraph's box"
+        );
+        assert!(
+            ink.bounds.intersects(&background.bounds),
+            "the ink meets the later background"
+        );
+        orders.push((ink.order, background.order));
+    }
+    let (retained, legacy) = (orders[0], orders[1]);
+    assert!(
+        retained.1 > retained.0,
+        "the retained renderer draws the background on top"
+    );
+    assert_eq!(
+        legacy.0, legacy.1,
+        "the element renderer ties them, so the text is on top"
+    );
+}
+
 /// One generated intention, resolved against the tree it is applied to.
 #[derive(Clone, Debug)]
 enum Action {

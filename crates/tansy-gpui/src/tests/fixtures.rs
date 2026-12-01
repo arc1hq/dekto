@@ -672,6 +672,45 @@ pub(super) fn percent_basis_text() -> Vec<Vec<Op>> {
     vec![ops]
 }
 
+/// The colour of `ink_below_line_box`'s tight paragraph.
+pub(super) const TIGHT_INK: [u8; 4] = [9, 0, 0, 255];
+
+/// The border colour of `ink_below_line_box`'s tight paragraph.
+pub(super) const TIGHT_BORDER: [u8; 4] = [7, 0, 0, 255];
+
+/// The background of `ink_below_line_box`'s later sibling.
+pub(super) const LATER_BACKGROUND: [u8; 4] = [200, 0, 0, 255];
+
+/// A paragraph whose 0.5pt line height leaves its run's ink (the probe underline) far
+/// below its line box, with a 0.25pt border, followed by a sibling View with a
+/// background, holding a paragraph whose leaf covers that ink. The underline overlaps
+/// the sibling's background but not the line box GPUI orders the line's primitives by.
+pub(super) fn ink_below_line_box() -> Vec<Vec<Op>> {
+    let tight = Style {
+        line_height: Some(number(0.5)),
+        border_width: Some(number(0.25)),
+        border_color: Some(tansy_core::Color::from(TIGHT_BORDER)),
+        color: Some(tansy_core::Color::from(TIGHT_INK)),
+        ..Default::default()
+    };
+    let later = Style {
+        background: Some(tansy_core::Color::from(LATER_BACKGROUND)),
+        ..Default::default()
+    };
+    vec![vec![
+        text(65536, styled(tight)),
+        raw(65537, "a"),
+        append(65536, 65537),
+        append(0, 65536),
+        view(65538, styled(later)),
+        text(65539, Props::default()),
+        raw(65540, "a"),
+        append(65539, 65540),
+        append(65538, 65539),
+        append(0, 65538),
+    ]]
+}
+
 /// Every fixture above with a name for failure messages.
 pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
     vec![
@@ -698,6 +737,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("wrapping_row", wrapping_row()),
         ("wrapping_lines", wrapping_lines()),
         ("percent_basis_text", percent_basis_text()),
+        ("ink_below_line_box", ink_below_line_box()),
         ("aspect_ratios", aspect_ratios()),
         ("ratio_chain", ratio_chain(false)),
         ("ratio_chain percentages", ratio_chain(true)),
