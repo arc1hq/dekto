@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "tansy";
-import { accents, Button, Card, useStyles } from "../kit.js";
+import { accents, Button, Card, counted, useStyles } from "../kit.js";
 
 // Every row stays mounted (about 8 KB of heap each), so the count is only as large
 // as the card needs: far more rows than its viewport while keeping the gallery's
@@ -61,7 +61,7 @@ export function ListSection(): ReactNode {
       listRow(
         0,
         edits > 0
-          ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
+          ? `Row 0, edited ${counted(edits, "time")}, now long enough to wrap onto another line and push every row below it down`
           : "Row 0",
       ),
     [edits],

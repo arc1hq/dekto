@@ -19,6 +19,14 @@ export const FIELD_LINE = 18;
 export const FIELD_PADDING = 6;
 export const FIELD_BORDER = 1;
 
+/**
+ * A disabled field's opacity, the framework's own disabled-control factor: AppKit's
+ * disabledControlTextColor (black or white at 63/255) over labelColor (216/255). The
+ * field's unset label ink then draws in the disabled ink, and its frame and fill fade
+ * with it. TextInput has no `disabled` prop to dim itself.
+ */
+const DISABLED_OPACITY = 0.2917;
+
 /** NSBox's Dark fill over the Dark window, read offscreen: 40 on 30. */
 const DARK_CARD = "#282828";
 /** Secondary text on Dark cards, the gallery header's Dark muted grey. */
@@ -115,6 +123,8 @@ export const lightStyles = StyleSheet.create({
     backgroundColor: "#fffdf8",
   },
   fieldFocus: { borderColor: "#5c940d" },
+  // After `field`: a field whose accessibility state is disabled, in either sheet.
+  fieldDisabled: { opacity: DISABLED_OPACITY },
   // A fixed, unshrinking label column: no readout change can move a stepper.
   stepperValue: { fontSize: 13, width: 120, flexShrink: 0 },
   // After its stepper, so its changing width moves nothing that sits before it.
@@ -203,6 +213,18 @@ export const darkStyles = StyleSheet.create({
     backgroundColor: DARK_FIELD,
   },
 });
+
+/**
+ * `count` and its noun in agreement: `singular` for exactly 1, otherwise `plural`
+ * (by default `singular` with an "s").
+ */
+export function counted(
+  count: number,
+  singular: string,
+  plural = `${singular}s`,
+): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
 
 /** The gallery sheet for the window's appearance; no scheme reads as Light. */
 export function useStyles(): typeof lightStyles | typeof darkStyles {

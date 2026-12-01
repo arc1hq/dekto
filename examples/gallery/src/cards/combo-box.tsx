@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { ComboBox, Text } from "tansy";
-import { accents, Card, useStyles } from "../kit.js";
+import { accents, Card, counted, useStyles } from "../kit.js";
 
 const comboFruits = [
   "Apple",
@@ -78,7 +78,7 @@ export function ComboBoxSection(): ReactNode {
         }}
         style={{ width: 240 }}
       />
-      <Text>{`Catalogue: ${matches.length} matches · picked ${picked}`}</Text>
+      <Text>{`Catalogue: ${counted(matches.length, "match", "matches")} · picked ${picked}`}</Text>
     </Card>
   );
 }

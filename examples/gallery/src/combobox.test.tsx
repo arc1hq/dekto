@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
-import type { Batch, Event, Op } from "../../../packages/tansy/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import type { Batch, Op } from "../../../packages/tansy/src/protocol.js";
+import {
+  compileGallery,
+  createGalleryRealm,
+  textInputNamed,
+  typed,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
@@ -26,16 +31,8 @@ const NONE = {
   function: false,
 };
 
-function creates(runtime: ReturnType<typeof realm>) {
-  return runtime.batches.flatMap((batch) => opsOf(batch, "create"));
-}
-
 function field(runtime: ReturnType<typeof realm>, label: string): number {
-  const found = creates(runtime).find(
-    (op) => op.kind.text_input?.accessibility?.label === label,
-  );
-  if (!found) throw new Error(`Missing ${label} field`);
-  return found.id;
+  return textInputNamed(runtime.batches, label);
 }
 
 /** The popup list created in the latest batch. */
@@ -45,19 +42,6 @@ function popupList(runtime: ReturnType<typeof realm>) {
   );
   if (!list) throw new Error("Missing popup list");
   return list;
-}
-
-function typed(node: number, text: string, revision: number): Event {
-  return {
-    node,
-    kind: "change_text",
-    priority: "discrete",
-    text,
-    revision,
-    selection: { anchor: text.length, head: text.length },
-    composing: null,
-    sync: false,
-  };
 }
 
 test("ComboBox card: Down opens the fruit popup and a click commits", () => {

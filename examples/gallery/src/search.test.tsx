@@ -36,7 +36,7 @@ test("Search card mounts, filters names, submits, and counts clears", () => {
     composing: null,
     sync: false,
   });
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain("1 matches: Ada");
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("1 match: Ada");
   runtime.event({ node: field.id, kind: "submit", priority: "discrete" });
   expect(JSON.stringify(runtime.batches.at(-1))).toContain("Submitted: Ada");
   const cancel = runtime.batches

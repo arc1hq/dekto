@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { SearchField, Text } from "tansy";
-import { accents, Card } from "../kit.js";
+import { accents, Card, counted } from "../kit.js";
 
 const searchNames = [
   "Ada",
@@ -52,7 +52,7 @@ export function SearchSection(): ReactNode {
         onClear={() => setClears((count) => count + 1)}
       />
       <Text>{`Submitted: ${submitted || "none"} · Clears: ${clears}`}</Text>
-      <Text>{`${matches.length} matches: ${matches.join(", ")}`}</Text>
+      <Text>{`${counted(matches.length, "match", "matches")}: ${matches.join(", ")}`}</Text>
     </Card>
   );
 }

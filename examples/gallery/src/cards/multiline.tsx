@@ -3,6 +3,7 @@ import { Text, TextInput, View } from "tansy";
 import {
   accents,
   Card,
+  counted,
   FIELD_BORDER,
   FIELD_LINE,
   FIELD_PADDING,
@@ -57,14 +58,16 @@ export function MultilineSection(): ReactNode {
         focusStyle={styles.fieldFocus}
       />
       <Text style={styles.caption}>
-        {`${paragraphs} paragraphs · ${notes.length} characters`}
+        {`${counted(paragraphs, "paragraph")} · ${counted(notes.length, "character")}`}
       </Text>
       <Text style={styles.caption}>
         Chat: Enter sends, Shift+Enter adds a line, at most 4 lines.
       </Text>
       <View style={styles.messages}>
         {hidden > 0 && (
-          <Text style={styles.caption}>{`${hidden} earlier messages`}</Text>
+          <Text style={styles.caption}>
+            {counted(hidden, "earlier message")}
+          </Text>
         )}
         {messages.length === 0 && (
           <Text style={styles.caption}>No messages yet.</Text>
@@ -109,7 +112,7 @@ export function MultilineSection(): ReactNode {
         defaultValue="Disabled value"
         accessibilityLabel="Disabled field"
         accessibilityState={{ disabled: true }}
-        style={styles.field}
+        style={[styles.field, styles.fieldDisabled]}
         focusStyle={styles.fieldFocus}
       />
     </Card>

@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import type { Batch } from "../../../packages/tansy/src/protocol.js";
+import type { Batch, Event } from "../../../packages/tansy/src/protocol.js";
 import {
   createRealm,
   type Realm,
@@ -89,4 +89,39 @@ export function cardSubtree(
     for (const child of children.get(id) ?? []) pending.push(child);
   }
   return ids;
+}
+
+/**
+ * The id of the first TextInput created in `batches` whose accessibility label is
+ * `label`. Throws "Missing <label> field" when none was created.
+ */
+export function textInputNamed(
+  batches: readonly Batch[],
+  label: string,
+): number {
+  for (const batch of batches)
+    for (const op of batch.ops)
+      if (
+        op.op === "create" &&
+        op.kind.text_input?.accessibility?.label === label
+      )
+        return op.id;
+  throw new Error(`Missing ${label} field`);
+}
+
+/**
+ * The discrete change_text event the host sends when typing leaves `text` in input
+ * `node` at `revision`, with the caret at its end and no composition.
+ */
+export function typed(node: number, text: string, revision: number): Event {
+  return {
+    node,
+    kind: "change_text",
+    priority: "discrete",
+    text,
+    revision,
+    selection: { anchor: text.length, head: text.length },
+    composing: null,
+    sync: false,
+  };
 }
