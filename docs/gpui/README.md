@@ -513,7 +513,7 @@ surface's private state.
 `headless::Headless`. Each mode family has its own module (`existing`, `lists`, `a11y`,
 `text_input`, `list_measured`, `list_windowed`, `list_scroll`, `sticky`,
 `sticky_focus`, `placement`, `menus_pickers`, `steppers_dates`, `focus_groups`,
-`window`, `selection`, `drag`, `tables`, `wrap_grid`), selected by one mode flag such as
+`window`, `selection`, `drag`, `tables`, `wrap_grid`, `toolbars`), selected by one mode flag such as
 `--table-only`. `main.rs`'s header lists every flag; with none the example runs the
 default rows. Run it in release:
 `cargo run --release -p tansy-gpui --features test-support --example render_timing`.

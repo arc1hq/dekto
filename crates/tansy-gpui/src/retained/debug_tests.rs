@@ -3,6 +3,34 @@
 
 use super::*;
 
+impl std::ops::Sub for Counters {
+    type Output = Self;
+
+    /// Work done between two readings, `later - earlier`.
+    fn sub(self, earlier: Self) -> Self {
+        Self {
+            a11y_builds: self.a11y_builds - earlier.a11y_builds,
+            a11y_listeners: self.a11y_listeners - earlier.a11y_listeners,
+            styled: self.styled - earlier.styled,
+            split_computes: self.split_computes - earlier.split_computes,
+            toolbar_computes: self.toolbar_computes - earlier.toolbar_computes,
+            layout_writes: self.layout_writes - earlier.layout_writes,
+            child_reads: self.child_reads - earlier.child_reads,
+            paragraphs: self.paragraphs - earlier.paragraphs,
+            shapes: self.shapes - earlier.shapes,
+            measures: self.measures - earlier.measures,
+            painted: self.painted - earlier.painted,
+            growth: self.growth - earlier.growth,
+            extent_reads: self.extent_reads - earlier.extent_reads,
+            list_rebuilds: self.list_rebuilds - earlier.list_rebuilds,
+            list_rows: self.list_rows - earlier.list_rows,
+            growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
+            input_reveals: self.input_reveals - earlier.input_reveals,
+            layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
+        }
+    }
+}
+
 /// Paint ops and quads one recording queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PaintOps {

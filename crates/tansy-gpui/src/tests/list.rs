@@ -5,7 +5,7 @@ use tansy_core::{Color, ItemExtent, ListAxis, ListConfig, Overscan, Patch, Props
 pub(super) const LIST: u64 = 65_536;
 pub(super) const FIRST: u64 = 65_537;
 
-fn config(
+pub(super) fn config(
     axis: ListAxis,
     extent: f64,
     overscan: Option<f64>,

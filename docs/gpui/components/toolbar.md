@@ -29,9 +29,10 @@ AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
 
 `ToolbarSpacer` is non-interactive space, 8 points or flexible (`flexGrow: 1`); empty
 space stays part of the bar's drag region. App title text is the app's own Text child,
-which takes no press, focus or selection, so a press on it drags the window. There is
-no overflow menu: items shrink with flex to their 30 or 36 point minimum, and an app
-hides items by width itself.
+which takes no press, focus or selection, so a press on it drags the window. The
+package declares no overflow roles yet (tb-4), so items still shrink with flex to their
+30 or 36 point minimum; the native pass that hides whole items is described under
+[Overflow](#overflow).
 
 An item's label is one line, cut with a tail ellipsis inside the item instead of
 painting past its sides when a crowded bar squeezes it (pk-1: at a 300 point gallery
@@ -49,6 +50,120 @@ declared values.
 Bundle cost is a test bound: `toolbar.test.ts` fails if forcing the toolbar into a
 bundle adds more gzip bytes than the `toolbar` entry of
 `packages/tansy/src/bundle-budgets.json`, or if an unused toolbar leaves any bytes.
+
+## Overflow
+
+A View declaring `toolbar.bar` ([protocol](../../protocol.md#toolbars)) hides whole
+`item` and `space` children ("members"), as `NSToolbar` does, when its content box
+cannot hold them, and shows its `overflow` child (the » button) while an item is
+hidden. `retained/toolbar.rs` decides after the frame's base or split compute, with no
+commit and no JS, and writes core's concealed set (`Tree::set_toolbar_concealed`);
+concealed nodes are hidden like a collapsed split pane, so paint, hit regions, focus
+traversal, popover anchors and accessibility skip them with no change of their own.
+Activation of the » (`toolbar_overflow`) and focus handoff to it are tb-3; the package
+turns overflow on in tb-4.
+
+**Order.** Members leave priority first (`low`, then `standard`, then `high`; a `space`
+is standard) and trailing first within a priority, the order desk-15 measured on a real
+`NSToolbar`. So the hidden set is always a prefix of that order. Concealing only spaces
+keeps the » hidden.
+
+**The decision.** In unrounded device pixels, with W the bar's content width, g its
+column gap, `w` a member's margin-box width when space is short, b the »'s and M what
+the other in-flow children need at their minimum plus one g each, hiding k members
+needs
+
+```
+M + Σ shown members (w + g) + (an item among the k ? b + g : 0) − g
+```
+
+and the bar hides the smallest k whose need is at most W + 0.01 pt. The » term makes
+one hidden item cost more than none when the » is wider than that item; the bar then
+skips straight to two. For fixed widths each need is a fixed threshold, so k is a
+non-increasing step function of W alone: a resize back and forth across a threshold
+toggles once per crossing and never oscillates, and there is no hysteresis band
+(desk-15 found none in AppKit either).
+
+**What is read.** After a compute the row's length T (in-flow margin boxes plus gaps)
+overflows when it exceeds W + 0.01 pt. Taffy 0.15's single-line flexbox
+(`resolve_flexible_lengths`) freezes every shrinking child at its minimum before a row
+can stay overflowing, so an overflowing row gives each attached member's width and M
+(T + g minus the attached members and the » with their gaps) exactly. The exception is
+children whose shrink factors sum below 1: Taffy then distributes only that fraction of
+the deficit, a child stays above its minimum, and M is learned too large, which hides
+more than needed until the next trigger. A row that fits refreshes only members that
+neither grow nor shrink, so a grown flexible space never counts at its grown width: a
+space with `flexGrow: 1` and an 8 point minimum (tb-4's flexible spacer) counts 8
+points in every need that keeps it, never in M. Concealed members and the » are
+detached Taffy roots; one whose width is unknown is laid out alone at max-content
+(`compute_intrinsic_island`), with its style and text kept current by the commit that
+changed them.
+
+**Triggers.** A bar decides only when a commit (any live change, anywhere) or a scale
+change made it stale, when its content width changed, or when an Image inside it
+changed natural size. Hover, focus, pressed and inactive overlays and animation frames
+never trigger a decision, so an overlay that widens an item at a threshold cannot loop;
+a resize while it is active decides with the widened item.
+
+**Known limitation.** A sampled margin animation or a style transition that resizes a
+member changes neither a commit nor the bar's width, so the bar decides only at the
+next trigger: a commit frame decides with the size the animation starts from, and the
+row overflows until then (`toolbar_overflow_passes::a_margin_transition_that_widens_an_item_is_seen_at_the_next_trigger`).
+A width change of the bar caused by an overlay elsewhere (a sibling's hover style, for
+example) is a trigger like any other width change.
+
+**One frame.** Every triggered bar decides in the same passes, within
+`MAX_TOOLBAR_PASSES` (3) extra computes per frame shared by all bars and separate from
+splits' own budget:
+
+1. Read W and T, refresh widths, learn M from an overflowing row.
+2. A stale bar that conceals something and whose row fits probes: Taffy alone attaches
+   every member and detaches the », one shared compute measures them, and if the row
+   then fits nothing is hidden. A probe is admitted only while two passes remain, and
+   the final state is applied and computed before anything reads layout, so paint and
+   hit regions never see it.
+3. Decide, measuring concealed members and the » alone where their widths are unknown.
+4. Apply: write core's set, re-derive the changed members' and the »'s hidden bits
+   through `refresh_props`, and re-read the bar's children once.
+5. Compute once for all applied bars (`Counters::toolbar_computes`).
+6. A bar whose row still overflows learns M again and decides again: a fixed child
+   with a percentage minimum, learned at another width, is corrected here. A bar whose
+   width another bar's decision changed (a nested bar) decides again.
+7. A bar the budget leaves unsettled keeps its last applied, fully computed state and
+   asks for an animation frame, which finishes it. Then one
+   `Renderer::after_native_concealment` closes popovers anchored to what concealed,
+   re-arms those whose anchor came back, and clears an ineligible focus target (the
+   split rule; handoff to the » is tb-3).
+
+**Inert bars.** These hide nothing and keep their » concealed, from the bar's base
+style and declarations: a column bar, a wrapping bar (`flexWrap: "wrap"` adds lines
+instead), a bar whose » is missing, hidden or absolutely positioned (a hidden item must
+stay reachable), and a bar inside a list (its rows are laid out as islands, outside the
+pass). A hidden or absolutely positioned member is no member. When every member is
+hidden and the » and the other children still do not fit, the row overflows its edge as
+it does today.
+
+**Freezing.** A bar whose own content width changes as a result of its decision (a
+content-sized bar in a row that shrinks it) freezes: it decides nothing more until the
+next commit or window resize, so it cannot alternate across frames. Toolbar's documented
+placement, first in the root column, stretches and never freezes. JS declares
+`minWidth: 0` on the bar (tb-4) so its width never derives from its items.
+
+**Cost.** A window without bars pays one `is_empty` check per frame and per commit; a
+bar with no trigger O(1) per frame (a bit compare of its width). A decision is
+O(children): one read of the row, the arithmetic over members and one child-list
+re-read when the set changes. A live resize that changes no set costs no extra compute,
+one that changes it one; a commit on a bar that hides something costs a probe and a
+final compute, on a bar that fits nothing. Nothing is quadratic in a bar's children,
+and nothing is added to `retained/paint.rs`.
+
+Tests: `tests::toolbar_overflow` (thresholds in both directions and at device pixels,
+jitter, order, fixed children, spaces, the » wider than an item, concealed items
+unpainted and unpressable, arrows passing over them, popovers and focus) and
+`tests::toolbar_overflow_passes` (extra computes, the probe and alone-measured widths,
+the verify pass, the budget and its continuation frame, inert bars, freezing, 50-item
+cost, no loop under hover and the margin-animation limitation); `render_timing
+--toolbar-only` times the gallery's bar.
 
 ## Inactive dimming
 
@@ -120,4 +235,4 @@ inactive face have not been checked.
   that declares none; no per-frame work, no commit, no JS.
 - A disabled item never moves the window.
 
-Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1
+Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1, tb-2

@@ -854,7 +854,7 @@ impl Renderer {
                 break;
             }
             self.convert_styles(tree, scale);
-            self.compute_split_layout(bounds, scale, window);
+            self.compute_full_layout(bounds, scale, window);
             self.counters.split_computes += 1;
             self.splits.passes += 1;
         }
@@ -990,7 +990,14 @@ impl Renderer {
         }
     }
 
-    fn compute_split_layout(&mut self, bounds: Bounds<Pixels>, scale: f32, window: &Window) {
+    /// Lays the whole tree out again at the frame's bounds after split or toolbar
+    /// passes changed styles or child lists; Taffy reuses every result they left clean.
+    pub(super) fn compute_full_layout(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        window: &Window,
+    ) {
         let root = self.nodes.get(self.root).layout;
         let Self {
             layout,

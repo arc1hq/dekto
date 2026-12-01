@@ -1,10 +1,10 @@
-//! The v58 `toolbar` declaration before native overflow exists (tb-1b): a bar, an item
-//! and an overflow button built by hand go through create, attach, a `bar` patch both
-//! ways, the button moving out of its bar and back, pointer and keyboard input and a
-//! native write of the concealed set without a panic and with accessibility's focus
-//! always published, and core's visibility rule conceals the button while nothing is
-//! concealed.
-use super::{fixtures::*, support::TestWindow, *};
+//! The v58 `toolbar` declaration's derived state (tb-1b, tb-2): a bar, an item and an
+//! overflow button built by hand go through create, attach, a `bar` patch both ways,
+//! native concealment of the item, the button moving out of its bar and back, and
+//! pointer and keyboard input; after each step layout and paint agree with core's
+//! visibility rule (which conceals the button while nothing is concealed) and
+//! accessibility's focus is published.
+use super::{fixtures::*, support::TestWindow, toolbar_overflow::restyle, *};
 use tansy_core::{
     Chevron, ChevronDirection, Color, Patch, PropsPatch, Toolbar, ToolbarPriority,
     ViewDeclarations, ViewPatch,
@@ -134,36 +134,27 @@ fn a_declared_button_is_concealed_and_input_reaches_only_the_item() -> TestResul
 }
 
 #[test]
-fn patches_moves_and_a_native_write_keep_accessibility_focus_published() -> TestResult {
+fn patches_moves_and_native_concealment_keep_layout_in_step_with_core() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = mounted(&mut app)?;
-    // Without native overflow, nothing re-derives the button's or the items' hidden
-    // bits when a commit or a native write changes what core conceals (tb-2 adds
-    // that). Until then these steps must stay panic-free and keep accessibility's
-    // focus on a published node: core answers, and input, paint and the snapshot carry
-    // on.
+    // A reset bar's button is an ordinary child: painted and reachable by Tab.
     window.commit(vec![bar_patch(Patch::Reset)])?;
     window.draw();
     assert!(!concealed(&mut window, BUTTON));
+    assert!(window.painted(BUTTON).is_some());
     window.key("tab");
+    window.key("tab");
+    assert_eq!(window.focus_target(), Some(id(BUTTON)));
     assert_published_focus(&mut window);
+    // A bar again: the button conceals at once and gives up focus.
     window.commit(vec![bar_patch(Patch::Set(Toolbar::Bar))])?;
     window.draw();
     assert!(concealed(&mut window, BUTTON));
+    assert_eq!(window.painted(BUTTON), None);
+    assert_ne!(window.focus_target(), Some(id(BUTTON)));
     assert_published_focus(&mut window);
-    window.update(|_, tree| {
-        tree.set_toolbar_concealed(id(BAR), &[id(ITEM)])
-            .expect("a live item of a live bar");
-    });
-    window.draw();
-    assert!(concealed(&mut window, ITEM));
-    assert!(!concealed(&mut window, BUTTON));
-    window.click((25.0, 15.0));
-    window.key("tab");
-    window.key("enter");
-    window.draw();
-    assert_published_focus(&mut window);
-    // Moving the button out of its bar and back in, as JS may.
+    // Moved out while concealed, the button is an ordinary child of the root at once;
+    // moved back, it conceals again.
     window.commit(vec![
         Op::Remove {
             parent: id(BAR),
@@ -171,9 +162,8 @@ fn patches_moves_and_a_native_write_keep_accessibility_focus_published() -> Test
         },
         append(0, BUTTON),
     ])?;
-    window.draw();
-    window.key("tab");
-    assert_published_focus(&mut window);
+    assert!(!concealed(&mut window, BUTTON));
+    assert!(window.painted(BUTTON).is_some());
     window.commit(vec![
         Op::Remove {
             parent: id(0),
@@ -181,7 +171,64 @@ fn patches_moves_and_a_native_write_keep_accessibility_focus_published() -> Test
         },
         append(BAR, BUTTON),
     ])?;
-    window.draw();
+    assert!(concealed(&mut window, BUTTON));
+    assert_eq!(window.painted(BUTTON), None);
+    // Too narrow for the item, which no longer shrinks, the bar conceals it natively
+    // and shows the button.
+    window.commit(vec![
+        restyle(
+            BAR,
+            Style {
+                direction: Some(tansy_core::Direction::Row),
+                ..sized(40.0, 40.0)
+            },
+        ),
+        restyle(
+            ITEM,
+            Style {
+                shrink: Some(NonNegative::ZERO),
+                ..sized(50.0, 30.0)
+            },
+        ),
+    ])?;
+    assert!(concealed(&mut window, ITEM));
+    assert!(!concealed(&mut window, BUTTON));
+    assert_eq!(window.painted(ITEM), None);
+    assert!(window.painted(BUTTON).is_some());
+    window.take_events();
+    window.click((25.0, 15.0));
+    assert!(
+        window
+            .take_events()
+            .iter()
+            .all(|event| event.node == id(BUTTON))
+    );
+    assert_published_focus(&mut window);
+    // Moved out, the button is an ordinary child of the root, and the bar, which has
+    // no button, conceals nothing.
+    window.commit(vec![
+        Op::Remove {
+            parent: id(BAR),
+            child: id(BUTTON),
+        },
+        append(0, BUTTON),
+    ])?;
+    assert!(!concealed(&mut window, ITEM));
+    assert!(window.painted(ITEM).is_some());
+    assert!(window.painted(BUTTON).is_some());
+    window.key("tab");
+    assert_published_focus(&mut window);
+    // Moved back, both conceal as before.
+    window.commit(vec![
+        Op::Remove {
+            parent: id(0),
+            child: id(BUTTON),
+        },
+        append(BAR, BUTTON),
+    ])?;
+    assert!(concealed(&mut window, ITEM));
+    assert_eq!(window.painted(ITEM), None);
+    assert!(window.painted(BUTTON).is_some());
     window.key("tab");
     assert_published_focus(&mut window);
     Ok(())

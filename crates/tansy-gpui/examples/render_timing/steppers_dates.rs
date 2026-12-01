@@ -259,6 +259,7 @@ fn work_since(
         shapes: later.shapes - earlier.shapes,
         painted: later.painted - earlier.painted,
         extent_reads: later.extent_reads - earlier.extent_reads,
+        toolbar_computes: later.toolbar_computes - earlier.toolbar_computes,
     }
 }
 

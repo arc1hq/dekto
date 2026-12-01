@@ -32,10 +32,10 @@ pub(super) fn anchors_may_change(changes: &ChangeSet) -> bool {
 
 impl Renderer {
     /// Brings popovers and focus in step after native state concealed or revealed nodes
-    /// outside a commit (a divider drag), once the concealed nodes' own derived state is
-    /// synced. Popovers are revalidated in layer order as a commit does: one
-    /// `request_close` per valid-to-invalid transition, and an anchor shown again re-arms
-    /// its popover. Focus then returns from a blocking popover that stopped drawing, and
+    /// outside a commit (a divider drag, a toolbar overflow decision), once the concealed
+    /// nodes' own derived state is synced. Popovers are revalidated in layer order as a
+    /// commit does: one `request_close` per valid-to-invalid transition, and an anchor
+    /// shown again re-arms its popover. Focus then returns from a blocking popover that stopped drawing, and
     /// a focus target that is no longer eligible is cleared. A path that hands focus on
     /// itself does so before calling this. O(popovers) anchor walks, none without
     /// popovers; called on a change of concealment, never per frame.

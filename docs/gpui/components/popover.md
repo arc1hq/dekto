@@ -26,7 +26,8 @@ including for widths painted after layout in the current frame.
 ## Anchor validity
 
 Validity is decided natively after every applied batch (`Renderer::validate_popovers`,
-`popover::valid_anchor`) and after a divider drag collapses or restores a split pane
+`popover::valid_anchor`), after a divider drag collapses or restores a split pane, and
+after a toolbar bar's overflow decision conceals or reveals members
 (`Renderer::after_native_concealment`), with no commit. A point anchor is always valid. A node anchor is invalid when
 it is:
 
@@ -36,7 +37,7 @@ it is:
 - hidden, or inside a hidden subtree;
 - inside a closed modal or a closed sheet (`layer_closed`), at once at apply, even while
   the modal's exit fade still paints;
-- inside a collapsed split pane (`NodeRef::natively_concealed`);
+- inside a collapsed split pane or an overflowed toolbar member, or a bar's concealed » (`NodeRef::natively_concealed`);
 - inside the same or a later popover layer, or inside an earlier popover that is itself
   invalid (`Renderer::anchor_layer_valid`).
 

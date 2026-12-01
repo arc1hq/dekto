@@ -2021,8 +2021,9 @@ A View may declare `toolbar` (v58), its role in a toolbar that overflows as
 than squeezing them, an overflow (») button lists the hidden ones, and they return when
 there is room. Native decides which children fit after layout, with no commit and no
 JS. Version 58 carries the declaration, the concealed set in `tansy-core`, the event
-and the `double_right` [chevron](#chevron). Until the native pass lands nothing writes
-the set, so no item is hidden, and JS's `Toolbar` declares nothing yet.
+and the `double_right` [chevron](#chevron). tansy-gpui's native pass writes the set
+([toolbar](gpui/components/toolbar.md#overflow)); JS's `Toolbar` declares nothing
+yet, so apps see no change.
 
 ```json
 "toolbar": {"bar": {}}
@@ -2060,18 +2061,21 @@ the set, so no item is hidden, and JS's `Toolbar` declares nothing yet.
   most 257 children of each such bar, so a wide parent costs no more. The cap bounds the
   event's payload and native's pass over a bar.
 - **Inert placements.** An `item`, `space` or `overflow` whose parent is not a bar is an
-  ordinary View, and so is a detached one; these are not errors.
+  ordinary View, and so is a detached one; these are not errors. A bar also conceals
+  nothing, and keeps its `overflow` child concealed, while its base style is not a
+  single-line row (`direction` other than `row`, or `flex_wrap: "wrap"`), while it has no
+  `overflow` child or that child is hidden or absolutely positioned, or while it sits
+  inside a list; a hidden or absolutely positioned `item` or `space` is never concealed.
+  These follow the bar's base style, not its overlays.
 - **Native concealment.** `tansy-core` keeps the concealed set beside split pane state,
   outside the tree revision, and `NodeRef::natively_concealed` answers it for every
   visibility walk: an `item` or `space` child of a bar that native concealed, and the
   bar's `overflow` child while no `item` child is concealed, from its creation on, so a
   bar that fits never shows its button. A concealed node is treated as hidden: no
-  layout, paint, hit region, focus or accessibility. Until the native pass lands,
-  layout re-derives a node's hidden state only when that node's own props change, so
-  a bar patched to or from `bar`, a button moved into or out of a bar, or a native
-  write leaves layout and paint on the old state while focus already follows core;
-  the accessibility snapshot then publishes the window as focused. No JS emits these
-  yet. Native writes the set with
+  layout, paint, hit region, focus or accessibility. Layout re-derives the hidden state of a bar's `item`, `space` and `overflow`
+  children whenever the bar's declaration or children change, one of them moves, or
+  the native pass writes the set, so layout, paint, focus and accessibility always
+  follow core. Native writes the set with
   `Tree::set_toolbar_concealed(bar, children)`, which accepts only live `item` and
   `space` children of a live bar and otherwise fails with `missing`, `kind` or
   `not_child`, changing nothing. JS can neither read nor write the set except through

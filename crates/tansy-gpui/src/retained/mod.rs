@@ -56,6 +56,7 @@ mod split;
 pub(crate) mod stepper;
 mod table;
 mod text;
+mod toolbar;
 mod tooltip;
 pub(crate) mod window_drag;
 
@@ -195,6 +196,8 @@ pub(crate) struct Counters {
     pub(crate) styled: u64,
     /// Additional root computes used to promote split holding tiers.
     pub(crate) split_computes: u64,
+    /// Additional root computes toolbar overflow decisions used (`MAX_TOOLBAR_PASSES`).
+    pub(crate) toolbar_computes: u64,
     /// Taffy writes that dirty layout: changed styles, child lists, text leaves.
     pub(crate) layout_writes: u64,
     /// Children enumerated while re-reading changed child lists.
@@ -223,34 +226,6 @@ pub(crate) struct Counters {
     /// Root children examined to derive the root's layer paint order. Only a commit that
     /// re-reads the root's children while it has layers does this; a frame never does.
     pub(crate) layer_order_reads: u64,
-}
-
-#[cfg(test)]
-impl std::ops::Sub for Counters {
-    type Output = Self;
-
-    /// Work done between two readings, `later - earlier`.
-    fn sub(self, earlier: Self) -> Self {
-        Self {
-            a11y_builds: self.a11y_builds - earlier.a11y_builds,
-            a11y_listeners: self.a11y_listeners - earlier.a11y_listeners,
-            styled: self.styled - earlier.styled,
-            split_computes: self.split_computes - earlier.split_computes,
-            layout_writes: self.layout_writes - earlier.layout_writes,
-            child_reads: self.child_reads - earlier.child_reads,
-            paragraphs: self.paragraphs - earlier.paragraphs,
-            shapes: self.shapes - earlier.shapes,
-            measures: self.measures - earlier.measures,
-            painted: self.painted - earlier.painted,
-            growth: self.growth - earlier.growth,
-            extent_reads: self.extent_reads - earlier.extent_reads,
-            list_rebuilds: self.list_rebuilds - earlier.list_rebuilds,
-            list_rows: self.list_rows - earlier.list_rows,
-            growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
-            input_reveals: self.input_reveals - earlier.input_reveals,
-            layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
-        }
-    }
 }
 
 /// Which derived state a core node needs: fixed by its own kind and its parent's kind.
@@ -417,6 +392,8 @@ pub(crate) struct Renderer {
     splits: split::Splits,
     /// Registered tables and their active cells; empty without tables.
     tables: table::Tables,
+    /// Toolbar bars and their overflow decisions; empty without bars.
+    toolbars: toolbar::Toolbars,
     /// List state only list code writes, apart from `lists.measurement` (see there);
     /// `lists.is_empty()` keeps list checks off the ordinary paths.
     lists: list::Lists,
@@ -496,6 +473,7 @@ impl Renderer {
             scrollers: HashSet::new(),
             splits: split::Splits::default(),
             tables: table::Tables::default(),
+            toolbars: toolbar::Toolbars::default(),
             lists: list::Lists::default(),
             list_indices: list::ListIndices::default(),
             dormant_scroll: HashMap::new(),
@@ -1004,6 +982,7 @@ impl Renderer {
         if !self.tables.is_empty() {
             self.commit_tables(tree, changes);
         }
+        self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.settle_modal_focus(tree);
@@ -1231,6 +1210,7 @@ impl Renderer {
         } else if !self.tables.is_empty() {
             self.unregister_table(slot);
         }
+        self.toolbars.declare(slot, node.id(), props);
         self.refresh_style(slot, node);
         let preserved_scroll = self.dormant_scroll.remove(&node.id());
         let state = self.nodes.get_mut(slot);
@@ -1542,6 +1522,7 @@ impl Renderer {
         if !self.tables.is_empty() {
             self.retire_table_state(slot);
         }
+        self.toolbars.retire(slot);
         self.scrollers.remove(&slot);
         let state = self.nodes.remove(slot);
         if let Content::Paragraph(paragraph) = &state.content {
@@ -1687,6 +1668,7 @@ impl Renderer {
                 self.mirror_tables(tree);
             }
         }
+        self.layout_toolbars(tree, bounds, scale, window);
         self.invalidate_resized_images(tree);
         self.layout_lists(tree, scale, window);
         if !self.tables.is_empty() && self.tables.take_unresolved() {

@@ -108,6 +108,8 @@ pub struct RenderWork {
     /// Child subtree extents read by culled paint: binary-search probes, order checks
     /// and the per-child clip test.
     pub extent_reads: u64,
+    /// Extra root computes toolbar overflow decisions spent.
+    pub toolbar_computes: u64,
 }
 
 /// Per-decision placement work, separate from ordinary layout selections.
@@ -656,6 +658,7 @@ impl Headless {
             shapes: counters.shapes,
             painted: counters.painted,
             extent_reads: counters.extent_reads,
+            toolbar_computes: counters.toolbar_computes,
         }
     }
 

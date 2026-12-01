@@ -412,6 +412,47 @@ impl LayoutTree {
         self.taffy.unrounded_layout(node.0).border
     }
 
+    fn style(&self, node: LayoutNode) -> &taffy::Style {
+        self.taffy
+            .style(node.0)
+            .unwrap_or_else(|error| unreachable!("live layout node style: {error}"))
+    }
+
+    /// The device-pixel gap between the columns of a row container, a percentage
+    /// resolved against its content width `inner`.
+    pub(super) fn column_gap(&self, node: LayoutNode, inner: f32) -> f32 {
+        match self.style(node).gap.width.expand() {
+            taffy::style::ExpandedLengthPercentage::Length(value) => value,
+            taffy::style::ExpandedLengthPercentage::Percent(fraction) => fraction * inner,
+        }
+    }
+
+    /// Whether `node` takes part in its parent's flex line: it is not absolutely
+    /// positioned.
+    pub(super) fn in_flow(&self, node: LayoutNode) -> bool {
+        self.style(node).position != taffy::Position::Absolute
+    }
+
+    /// Whether `node` neither grows nor shrinks, so any layout of its parent gives it
+    /// the same main size.
+    pub(super) fn inflexible(&self, node: LayoutNode) -> bool {
+        let style = self.style(node);
+        style.flex_grow == 0.0 && style.flex_shrink == 0.0
+    }
+
+    /// The device-pixel horizontal margin box width of `node` from its last layout:
+    /// its border box plus its declared left and right margins, a percentage resolved
+    /// against `inner` and an automatic margin counted as zero.
+    pub(super) fn outer_width(&self, node: LayoutNode, inner: f32) -> f32 {
+        let margin = self.style(node).margin;
+        let edge = |edge: LengthPercentageAuto| match edge.expand() {
+            taffy::style::ExpandedLengthPercentageAuto::Length(value) => value,
+            taffy::style::ExpandedLengthPercentageAuto::Percent(fraction) => fraction * inner,
+            taffy::style::ExpandedLengthPercentageAuto::Auto => 0.0,
+        };
+        self.taffy.unrounded_layout(node.0).size.width + edge(margin.left) + edge(margin.right)
+    }
+
     /// How far a scroll container's content reaches past its padding box, in device
     /// pixels per axis. Taffy includes the container's end padding.
     pub(super) fn scroll_extent(&self, node: LayoutNode, row_root: bool) -> taffy::Size<f32> {
