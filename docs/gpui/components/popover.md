@@ -48,7 +48,9 @@ popovers anchored inside each other are both invalid; a later submenu anchored i
 earlier valid menu stays valid and still matches its width.
 
 A popover posts one `request_close` when it is mounted invalid and on each
-valid-to-invalid transition. Making the anchor valid again (for example reopening the
+valid-to-invalid transition. A popover anchored to a toolbar bar's » also gets one when
+a native overflow decision changes that bar's concealed set while the » stays shown
+([toolbar](toolbar.md#overflow)). Making the anchor valid again (for example reopening the
 modal, or dragging its collapsed pane back out) re-arms the transition. An invalid popover and its descendants paint nothing,
 record no hits, block nothing and stop scheduling width continuations.
 

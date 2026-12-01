@@ -448,21 +448,27 @@ fn a_space_leaves_in_its_turn_and_alone_keeps_the_button_concealed() -> TestResu
     Ok(())
 }
 
-/// A focus group bar of five items where 281 points hide the last.
-fn crowded() -> Vec<Op> {
-    let mut ops = five();
-    if let Some(Op::Create {
+/// Makes the bar `ops` creates first a horizontal focus group without wrap, with
+/// `activation`, as `Toolbar` declares one.
+pub(super) fn grouped(mut ops: Vec<Op>, activation: tansy_core::FocusGroupActivation) -> Vec<Op> {
+    let Some(Op::Create {
         kind: Kind::View(props),
         ..
     }) = ops.first_mut()
-    {
-        props.focus_group = Some(tansy_core::FocusGroup::new(
-            tansy_core::FocusGroupOrientation::Horizontal,
-            false,
-            tansy_core::FocusGroupActivation::Manual,
-        ));
-    }
+    else {
+        panic!("a bar's ops create the bar first");
+    };
+    props.focus_group = Some(tansy_core::FocusGroup::new(
+        tansy_core::FocusGroupOrientation::Horizontal,
+        false,
+        activation,
+    ));
     ops
+}
+
+/// A focus group bar of five items where 281 points hide the last.
+pub(super) fn crowded() -> Vec<Op> {
+    grouped(five(), tansy_core::FocusGroupActivation::Manual)
 }
 
 #[test]
@@ -490,7 +496,7 @@ fn a_concealed_item_takes_no_press_and_arrows_pass_over_it() -> TestResult {
 }
 
 /// A passive 50 × 20 popover below `anchor`, at the root.
-fn anchored(popover: u64, anchor: u64) -> Vec<Op> {
+pub(super) fn anchored(popover: u64, anchor: u64) -> Vec<Op> {
     let layer = Props {
         view: Layer::Popover(PopoverLayer {
             anchor: PopoverAnchor::Node(id(anchor)),
@@ -509,7 +515,7 @@ fn anchored(popover: u64, anchor: u64) -> Vec<Op> {
 }
 
 /// Focus events and close requests since the last take, as `kind:node`.
-fn focus_and_closes(window: &mut Window) -> Vec<String> {
+pub(super) fn focus_and_closes(window: &mut Window) -> Vec<String> {
     window
         .take_events()
         .into_iter()
@@ -526,7 +532,8 @@ fn focus_and_closes(window: &mut Window) -> Vec<String> {
 }
 
 #[test]
-fn concealing_an_item_closes_its_popovers_and_clears_its_focus_in_the_same_frame() -> TestResult {
+fn concealing_an_item_closes_its_popovers_and_hands_its_focus_to_the_button_in_the_same_frame()
+-> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, 300.0, crowded())?;
     window.click((257.0, 15.0));
@@ -538,17 +545,29 @@ fn concealing_an_item_closes_its_popovers_and_clears_its_focus_in_the_same_frame
     focus_and_closes(&mut window);
     window.resize(281.0);
     assert_eq!(window.hidden(), [4]);
+    // Focus moves on before the popovers are revalidated, so it is never cleared.
     assert_eq!(
         focus_and_closes(&mut window),
-        ["close:70000", format!("blur:{}", CHILD + 4).as_str()]
+        [
+            format!("blur:{}", CHILD + 4).as_str(),
+            format!("focus:{}", CHILD + 5).as_str(),
+            "close:70000"
+        ]
     );
     assert_eq!(window.painted(70_000), None);
     assert!(window.painted(70_001).is_some());
-    assert_eq!(window.focus_target(), None);
-    // Shown again before JS closed it, the popover re-arms and draws.
+    assert_eq!(window.focus_target(), Some(id(CHILD + 5)));
+    // Shown again before JS closed it, the popover re-arms and draws, and focus
+    // returns from the concealed button to the last item.
     window.resize(282.0);
     assert_eq!(window.hidden(), [5]);
-    assert_eq!(focus_and_closes(&mut window), Vec::<String>::new());
+    assert_eq!(
+        focus_and_closes(&mut window),
+        [
+            format!("blur:{}", CHILD + 5).as_str(),
+            format!("focus:{}", CHILD + 4).as_str()
+        ]
+    );
     window.draw();
     assert!(window.painted(70_000).is_some());
     Ok(())

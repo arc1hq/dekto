@@ -410,19 +410,23 @@ impl Renderer {
             self.focus.reveal = target;
             return;
         }
-        let target = returned.filter(|id| self.eligible(tree, *id)).or_else(|| {
-            let root = tree.get(self.layers.topmost_blocking?)?;
-            let mut cursor = root;
-            loop {
-                if let Some(target) = self.stop_target(cursor, false) {
-                    return Some(target);
+        let target = returned
+            .filter(|id| self.eligible(tree, *id))
+            // A return target toolbar overflow concealed while the layer was open.
+            .or_else(|| returned.and_then(|id| self.overflow_focus_destination(tree, id)))
+            .or_else(|| {
+                let root = tree.get(self.layers.topmost_blocking?)?;
+                let mut cursor = root;
+                loop {
+                    if let Some(target) = self.stop_target(cursor, false) {
+                        return Some(target);
+                    }
+                    cursor = next(cursor, root, Walk::Stops);
+                    if cursor.id() == root.id() {
+                        return None;
+                    }
                 }
-                cursor = next(cursor, root, Walk::Stops);
-                if cursor.id() == root.id() {
-                    return None;
-                }
-            }
-        });
+            });
         // A sheet's initial text field is an editing destination, like pointer
         // focus on TextInput, even when the opener did not use the keyboard.
         let sheet_input = self
@@ -532,7 +536,7 @@ impl Renderer {
                         {
                             self.focus.events.push(Event {
                                 node: destination,
-                                kind: EventKind::Press,
+                                kind: Self::activation(tree, destination),
                             });
                         }
                     }
@@ -1445,7 +1449,7 @@ impl Renderer {
                 if name == "enter" && !repeat {
                     self.focus.events.push(Event {
                         node,
-                        kind: EventKind::Press,
+                        kind: Self::activation(tree, node),
                     });
                 } else if name == "space" && !repeat {
                     self.focus.space = Some(node);
@@ -1471,7 +1475,7 @@ impl Renderer {
                 }) {
                     self.focus.events.push(Event {
                         node,
-                        kind: EventKind::Press,
+                        kind: Self::activation(tree, node),
                     });
                 }
                 self.keyboard_pressed(tree);

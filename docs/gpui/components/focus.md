@@ -18,7 +18,10 @@ A View with `focus_group` is one native Tab stop. Entry picks, in this order:
 3. Otherwise the first member for Tab and the last member for Shift+Tab.
 4. An empty group is skipped, or focuses itself when its own `focusable` is true.
 
-Hidden subtrees, closed layers and unfocusable members are skipped. A nested group is
+Hidden subtrees, closed layers, natively concealed nodes (a collapsed split pane, a
+toolbar member hidden by overflow) and unfocusable members are skipped. A focus target
+that native layout conceals is cleared, except that a toolbar overflow decision hands it
+to the bar's » or back to its last item ([toolbar](toolbar.md#overflow)). A nested group is
 one stop whose own selection is resolved only when entry reaches it. Tab from any
 member leaves its outermost group within the current blocking scope, with no JS
 round trip. One link walk serves nodes and group stops alike. Modal initial focus, tab-popover initial focus and pending
@@ -72,7 +75,8 @@ reveal.
 
 With `activation: "automatic"` a move posts exactly key_down(old), blur(old),
 focus(new), press(new). The press is posted only when the destination is pressable and
-is not an editing control. Key-up keeps the original key-down
+is not an editing control; on a toolbar's » it is `toolbar_overflow`, as at every press
+site ([toolbar](toolbar.md#overflow)). Key-up keeps the original key-down
 target. The consumed-key branch skips Slider and input defaults and stops GPUI
 propagation, so a group key that lands on a Slider cannot also adjust its value.
 

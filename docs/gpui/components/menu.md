@@ -153,6 +153,11 @@ interested span comes before the paragraph (ranges built like press ranges in
 so the release completes no press. JS decides what opens, usually a `Menu` anchored at
 that point.
 
+A toolbar's overflow menu is the same kind of client: activating a bar's » posts
+`toolbar_overflow` instead of `press`, JS mounts a `Menu` anchored to the » (tb-4), and
+native posts one `request_close` to it whenever an overflow decision changes the bar's
+hidden set, so the open menu never lists a stale set ([toolbar](toolbar.md#overflow)).
+
 `context_menu` gives a node hover interest (`Interest::new`), so a context-menu-only
 View gets a region and occludes hover and the cursor below it, as press interest does;
 regions carry no context-menu flag. A paragraph's context-menu ranges sit behind an

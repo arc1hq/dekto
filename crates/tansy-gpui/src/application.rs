@@ -915,7 +915,7 @@ impl Surface {
                 (
                     Event {
                         node,
-                        kind: EventKind::Press,
+                        kind: Renderer::activation(&self.tree, node),
                     },
                     self.event.clone(),
                 )

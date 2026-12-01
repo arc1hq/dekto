@@ -2080,6 +2080,17 @@ yet, so apps see no change.
   `space` children of a live bar and otherwise fails with `missing`, `kind` or
   `not_child`, changing nothing. JS can neither read nor write the set except through
   the event.
+- **Focus and menus.** When a native decision conceals the focus target, or an `item`
+  or `space` holding it, focus moves to the bar's `overflow` button with the same
+  focus-visible state, one `blur`/`focus` pair; when a decision conceals the button while
+  it is focused, focus moves to the bar's last `item` that can take focus. With no such
+  destination (an unfocusable button), focus is cleared as for a collapsed split pane.
+  A blocking popover that closes because its anchor, the button, concealed returns focus
+  the same way when the button was its return target. A popover anchored to the button
+  receives one `request_close` each time a native decision changes the bar's concealed
+  set while the button stays shown, and one when the button conceals (its anchor becomes
+  invalid). What a commit prunes from the set (a hidden item destroyed or re-roled) posts
+  nothing; a decision that commit triggers does.
 - **Pruning.** Apply unconceals a child when it is removed from its bar or destroyed,
   when its role changes (a new `item` priority keeps it), and every child of a bar that
   stops being one. A failed batch restores what it unconcealed.
@@ -2100,7 +2111,9 @@ yet, so apps see no change.
   empty or longer array, an entry that is not a node ID, a missing or extra field and a
   contradictory priority. `EventKind::payload_bytes` reports 8 bytes per item; like
   every ordered event it is bounded by the queue's count ([host.md](host.md)), and a
-  full ordered queue refuses it with `QueueFull` like press.
+  full ordered queue refuses it with `QueueFull` like press. Every native press site posts it: a pointer release, Enter, a Space release, an
+  assistive Press and an automatic focus group's move onto the button. A button with no
+  concealed `item` to list (its bar ended, or it left its bar) posts `press`.
 - **Changes.** A real change of `toolbar` sets the shared `NodeChange::split` bit
   ([Split views](#split-views)); native concealment is not a declaration and reports
   nothing, as pane state does.

@@ -16,8 +16,7 @@ use super::super::{
 };
 use gpui::accesskit::{self, Action, ActionData, Node};
 use tansy_core::{
-    DisclosureAction, Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, TextInputProps,
-    Tree,
+    DisclosureAction, Event, Kind, NodeId, NodeKind, Props, SliderProps, TextInputProps, Tree,
 };
 
 /// A semantic identity and delayed action destination. Placeholder and divider keys
@@ -562,7 +561,7 @@ impl Renderer {
         if press {
             self.focus.post(Event {
                 node: target,
-                kind: EventKind::Press,
+                kind: Self::activation(tree, target),
             });
         }
         focus || press

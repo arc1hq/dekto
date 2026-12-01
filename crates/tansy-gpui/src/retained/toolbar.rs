@@ -40,8 +40,16 @@
 //! re-derives the changed members' and the button's hidden bits through `refresh_props`
 //! and re-reads the bar's children once, as a divider drag's collapse does. A bar left
 //! unsettled by the budget keeps its last applied, fully computed state and asks for an
-//! animation frame. After all bars, one `after_native_concealment` closes popovers
-//! anchored to what concealed and clears an ineligible focus target.
+//! animation frame. After all bars, a frame that changed a concealed set hands focus on
+//! from what concealed (to the bar's » from a concealed member, to the bar's last
+//! focusable item from a concealed »), then one `after_native_concealment` closes
+//! popovers anchored to what concealed and clears a focus target nothing took over,
+//! then every popover anchored to the » of a bar whose set differs from the frame's
+//! start gets one `request_close`, so an open overflow menu never lists a stale set.
+//!
+//! Activation. Every press site posts `Renderer::activation`: `toolbar_overflow`,
+//! listing the concealed items in child order, for a bar's » while its bar conceals an
+//! item, and `press` otherwise.
 //!
 //! Inert bars hide nothing and keep their button concealed: a column or wrapping bar
 //! (base style), a bar whose button is missing, hidden by JS or absolutely positioned,
@@ -53,8 +61,8 @@ use super::{Pending, Renderer, layout::TextLeaf, live, nodes::Slot, props};
 use gpui::{Bounds, Pixels, Window};
 use std::collections::HashMap;
 use tansy_core::{
-    ChangeSet, Direction, FlexWrap, NodeId, NodeRef, Position, Props, Toolbar, ToolbarPriority,
-    Tree,
+    ChangeSet, Direction, Event, EventKind, FlexWrap, NodeId, NodeRef, PopoverAnchor, Position,
+    Props, Toolbar, ToolbarOverflow, ToolbarPriority, Tree,
 };
 
 /// Extra layout computes one frame spends on every toolbar bar together.
@@ -288,7 +296,67 @@ impl Bar {
     }
 }
 
+/// The `toolbar` role `node` declares, if any.
+fn toolbar_role(node: NodeRef<'_>) -> Option<Toolbar> {
+    props(node).and_then(|props| props.toolbar)
+}
+
+/// The children of `bar` core conceals, in child order. O(children).
+fn concealed_children(tree: &Tree, bar: NodeId) -> Vec<NodeId> {
+    live(tree, bar)
+        .children()
+        .map(NodeRef::id)
+        .filter(|&child| tree.toolbar_concealed(child))
+        .collect()
+}
+
+/// A bar's set as it was before the first change a frame made to it.
+struct Changed {
+    bar: NodeId,
+    before: Vec<NodeId>,
+}
+
 impl Renderer {
+    /// The event activating `node` posts, at every press site (a pointer release,
+    /// Enter, a Space release, an assistive Press and an automatic focus group):
+    /// `toolbar_overflow` when `node` is a bar's `overflow` child and the bar conceals
+    /// at least one `item`, listing those items in child order and never a space;
+    /// otherwise `press`. Read from core at the moment of activation, so a commit that
+    /// leaves nothing concealed makes it a press again. One declaration read for any
+    /// other node, O(bar children) for a ».
+    pub(crate) fn activation(tree: &Tree, node: NodeId) -> EventKind {
+        let Some(button) = tree
+            .get(node)
+            .filter(|node| toolbar_role(*node) == Some(Toolbar::Overflow))
+        else {
+            return EventKind::Press;
+        };
+        let Some(bar) = button
+            .parent()
+            .filter(|parent| toolbar_role(*parent) == Some(Toolbar::Bar))
+        else {
+            return EventKind::Press;
+        };
+        let items: Box<[NodeId]> = bar
+            .children()
+            .filter(|child| {
+                matches!(toolbar_role(*child), Some(Toolbar::Item { .. }))
+                    && tree.toolbar_concealed(child.id())
+            })
+            .map(NodeRef::id)
+            .collect();
+        if items.is_empty() {
+            return EventKind::Press;
+        }
+        match ToolbarOverflow::new(items) {
+            Ok(overflow) => EventKind::ToolbarOverflow(Box::new(overflow)),
+            Err(error) => unreachable!(
+                "a bar holds at most MAX_TOOLBAR_CHILDREN children at every batch end, one of \
+                 them its button: {error}"
+            ),
+        }
+    }
+
     /// Follows a commit: re-derives the hidden bit of role children whose bar's
     /// declaration or children changed, or that moved, because core's pruning changes
     /// their concealment with no change flag on them, and makes every bar stale on a
@@ -408,7 +476,7 @@ impl Renderer {
                 bar.phase = Phase::Decide;
             }
         }
-        let mut changed = false;
+        let mut changed: Vec<Changed> = Vec::new();
         let mut continuing = false;
         loop {
             let mut actions = Vec::new();
@@ -432,7 +500,14 @@ impl Renderer {
                         bar.phase = Phase::Probed;
                     }
                     Action::Apply(count) if left >= 1 => {
-                        changed |= self.apply_bar(tree, bar, count, &mut pending);
+                        if let Some(before) = self.apply_bar(tree, bar, count, &mut pending)
+                            && !changed.iter().any(|entry| entry.bar == bar.id)
+                        {
+                            changed.push(Changed {
+                                bar: bar.id,
+                                before,
+                            });
+                        }
                         bar.phase = Phase::Applied {
                             width: self.content(bar.slot).width.to_bits(),
                         };
@@ -475,8 +550,112 @@ impl Renderer {
             window.request_animation_frame();
         }
         self.toolbars.bars = bars;
-        if changed {
-            self.after_native_concealment(tree);
+        if !changed.is_empty() {
+            self.after_toolbar_concealment(tree, &changed, window);
+        }
+    }
+
+    /// Follows a frame that changed core's concealed set: hands focus on from what
+    /// concealed, then lets `after_native_concealment` revalidate popovers (a blocking
+    /// popover that closes returns focus past a concealed return target the same way)
+    /// and clear a focus target nothing took over, then closes the menus anchored to the
+    /// » of each bar whose set now differs from the frame's start.
+    fn after_toolbar_concealment(&mut self, tree: &Tree, changed: &[Changed], window: &Window) {
+        let focused = self.focus.target;
+        self.hand_focus_on(tree);
+        self.after_native_concealment(tree);
+        if self.focus.target.is_some() && self.focus.target != focused && !self.restyle.is_empty() {
+            // The new target's focus style reaches layout, and this frame's last compute
+            // is done: the next frame lays it out.
+            window.request_animation_frame();
+        }
+        if !self.layers.popovers.is_empty() {
+            self.close_overflow_menus(tree, changed);
+        }
+    }
+
+    /// Moves focus off a node the pass concealed to its `overflow_focus_destination`,
+    /// keeping focus-visible, with one blur/focus pair. With no destination, focus stays
+    /// for `after_native_concealment` to clear. Only records the target and queues
+    /// events, as every focus change does.
+    fn hand_focus_on(&mut self, tree: &Tree) {
+        let Some(destination) = self
+            .focus
+            .target
+            .filter(|&id| !self.eligible(tree, id))
+            .and_then(|target| self.overflow_focus_destination(tree, target))
+        else {
+            return;
+        };
+        let visible = self.focus.visible;
+        self.change_focus(tree, Some(destination), visible);
+    }
+
+    /// Where focus belongs instead of `target` when native overflow concealed it or a
+    /// member holding it: from a concealed member to its bar's », from a concealed » to
+    /// the bar's last item that can take focus. The innermost concealed toolbar node on
+    /// the target's path whose destination can take focus decides; `None` when none
+    /// has one (a split pane on the path has no toolbar role). O(depth) walk, plus
+    /// O(bar children) per concealed toolbar node on it.
+    pub(super) fn overflow_focus_destination(&self, tree: &Tree, target: NodeId) -> Option<NodeId> {
+        std::iter::successors(tree.get(target), |node| node.parent())
+            .filter(|node| node.natively_concealed())
+            .find_map(|concealed| {
+                let mut siblings = concealed.parent()?.children().map(NodeRef::id);
+                match toolbar_role(concealed)? {
+                    Toolbar::Item { .. } | Toolbar::Space => siblings
+                        .find(|&sibling| {
+                            tree.get(sibling).and_then(toolbar_role) == Some(Toolbar::Overflow)
+                        })
+                        .filter(|&button| self.eligible(tree, button)),
+                    Toolbar::Overflow => siblings.rfind(|&sibling| {
+                        matches!(
+                            tree.get(sibling).and_then(toolbar_role),
+                            Some(Toolbar::Item { .. })
+                        ) && self.eligible(tree, sibling)
+                    }),
+                    Toolbar::Bar => None,
+                }
+            })
+    }
+
+    /// Posts one `request_close`, in layer order, to every popover that is valid and not
+    /// natively dismissed whose anchor is the » of a bar whose concealed set differs from
+    /// what it was when the frame began. A popover whose » concealed was invalidated, and
+    /// asked to close, by `after_native_concealment`, so it gets nothing more here.
+    /// O(popovers + changed bars' children).
+    fn close_overflow_menus(&mut self, tree: &Tree, changed: &[Changed]) {
+        let buttons: Vec<NodeId> = changed
+            .iter()
+            .filter(|entry| concealed_children(tree, entry.bar) != entry.before)
+            .filter_map(|entry| {
+                live(tree, entry.bar)
+                    .children()
+                    .find(|child| toolbar_role(*child) == Some(Toolbar::Overflow))
+                    .map(NodeRef::id)
+            })
+            .collect();
+        if buttons.is_empty() {
+            return;
+        }
+        let mut menus: Vec<NodeId> = self
+            .layers
+            .popovers
+            .iter()
+            .filter(|(_, state)| {
+                state.valid
+                    && !state.dismissed
+                    && matches!(state.declaration.anchor,
+                        PopoverAnchor::Node(anchor) if buttons.contains(&anchor))
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        menus.sort_unstable_by_key(|id| self.layers.order.get(id).copied());
+        for node in menus {
+            self.focus.post(Event {
+                node,
+                kind: EventKind::RequestClose,
+            });
         }
     }
 
@@ -791,20 +970,17 @@ impl Renderer {
 
     /// Makes core conceal exactly `order[..count]` of `bar`, re-derives the hidden bit
     /// of every child whose concealment changed and of the button, and queues the bar's
-    /// children for one re-read. Returns whether core's set changed. O(children).
+    /// children for one re-read. Returns the set core concealed before, in child order,
+    /// when it changed. O(children).
     fn apply_bar(
         &mut self,
         tree: &mut Tree,
         bar: &mut Bar,
         count: usize,
         pending: &mut Pending,
-    ) -> bool {
+    ) -> Option<Vec<NodeId>> {
         let count = if bar.eligible { count } else { 0 };
-        let before: Vec<NodeId> = live(tree, bar.id)
-            .children()
-            .map(NodeRef::id)
-            .filter(|&child| tree.toolbar_concealed(child))
-            .collect();
+        let before = concealed_children(tree, bar.id);
         let wanted: Vec<NodeId> = bar.leaving(count).map(|member| member.id).collect();
         let changed = tree
             .set_toolbar_concealed(bar.id, &wanted)
@@ -824,7 +1000,7 @@ impl Renderer {
         bar.concealed = count;
         bar.strays = 0;
         self.queue_resync(bar.slot, pending);
-        changed
+        changed.then_some(before)
     }
 
     /// Moves `bar` on after a shared compute that no probe shaped. An applied bar whose

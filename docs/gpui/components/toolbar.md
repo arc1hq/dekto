@@ -60,8 +60,9 @@ hidden. `retained/toolbar.rs` decides after the frame's base or split compute, w
 commit and no JS, and writes core's concealed set (`Tree::set_toolbar_concealed`);
 concealed nodes are hidden like a collapsed split pane, so paint, hit regions, focus
 traversal, popover anchors and accessibility skip them with no change of their own.
-Activation of the » (`toolbar_overflow`) and focus handoff to it are tb-3; the package
-turns overflow on in tb-4.
+Activating the » posts `toolbar_overflow`, focus on a concealed item moves to the », and
+an open menu on the » closes when the hidden set changes (below); the package turns
+overflow on in tb-4.
 
 **Order.** Members leave priority first (`low`, then `standard`, then `high`; a `space`
 is standard) and trailing first within a priority, the order desk-15 measured on a real
@@ -130,10 +131,11 @@ splits' own budget:
    with a percentage minimum, learned at another width, is corrected here. A bar whose
    width another bar's decision changed (a nested bar) decides again.
 7. A bar the budget leaves unsettled keeps its last applied, fully computed state and
-   asks for an animation frame, which finishes it. Then one
-   `Renderer::after_native_concealment` closes popovers anchored to what concealed,
-   re-arms those whose anchor came back, and clears an ineligible focus target (the
-   split rule; handoff to the » is tb-3).
+   asks for an animation frame, which finishes it. Then, when a set changed, focus is
+   handed on (below), one `Renderer::after_native_concealment` closes popovers anchored
+   to what concealed, re-arms those whose anchor came back and clears a focus target
+   nothing took over, and the menus on the » of each bar whose set differs from the
+   frame's start get their `request_close`.
 
 **Inert bars.** These hide nothing and keep their » concealed, from the bar's base
 style and declarations: a column bar, a wrapping bar (`flexWrap: "wrap"` adds lines
@@ -157,13 +159,70 @@ one that changes it one; a commit on a bar that hides something costs a probe an
 final compute, on a bar that fits nothing. Nothing is quadratic in a bar's children,
 and nothing is added to `retained/paint.rs`.
 
+**Activation.** Every press site posts `Renderer::activation` (`retained/toolbar.rs`):
+a pointer release, Enter, a Space release, an assistive Press and an automatic focus
+group's move. On a bar's `overflow` child while the bar conceals at least one `item` it
+is `toolbar_overflow`, listing the concealed items in child order (AppKit's menu order,
+not the order they left in) and never a space; on any other node, or on a » with nothing
+to list, it is `press`, as before. It reads core at the moment of activation, so a
+commit that ends the bar or unconceals everything makes the » press again. The cost is
+one declaration read for every press, O(bar children) for the ». `toolbar.ts` mounts the
+menu from the event (tb-4).
+
+**Focus.** Concealed members leave the toolbar's focus group with no code of their own
+(`can_focus`, `descends` and `is_group` honour `natively_concealed`), so Left and Right
+pass over them, and the », the group's last cell, is reached from the last shown item.
+When a decision conceals the focus target or a member holding it, focus moves to the
+bar's » with the same focus-visible state, one blur/focus pair, before
+`after_native_concealment` runs, so it is never cleared; when a decision conceals the »
+while it is focused (everything fits again), focus moves to the bar's last item that can
+take focus. The innermost concealed member or » on the target's ancestor path whose
+destination can take focus decides; with none (a » JS made unfocusable), the split rule
+clears focus. The same destination serves a blocking popover that closes: when the »
+conceals under its open menu, revalidation closes the menu once and focus returns past
+the concealed » (its return target) to the bar's last item instead of being dropped
+(`Renderer::overflow_focus_destination`, used by `settle_modal_focus`). The handoff runs from layout, after the frame's last compute: like every
+focus change it records the target and queues the events, with no layout and no wait on
+JS; a focus style that reaches layout is laid out by an animation frame it requests,
+while its paint applies in the same frame. A commit that conceals the » (JS removed the
+last hidden item) goes through the commit's focus validation and clears, as any commit
+that hides the focus target does. A held press on a node that conceals fires nothing:
+Space completes only on the focus target, which moved, and a pointer release on a
+concealed press target is not delivered.
+
+**The » menu's close rule.** An open menu lists the set it was opened with. When a
+frame's decisions leave a bar's concealed set (items and spaces) different from the
+frame's start, every popover still drawn whose anchor is that bar's » gets one
+`request_close`, in layer order; reopening shows the new set. When the » itself
+conceals, revalidation's valid-to-invalid close is the one close. A commit that
+removes a hidden item changes nothing native closes; JS's menu drops the row itself.
+The rule is post-only, like revalidation: a menu JS has not closed gets one more close
+on the next change. It costs O(popovers) on a frame whose set changed and nothing on
+other frames.
+
+**Accessibility.** Concealed members carry the hidden bit and are absent from the
+snapshot; the » publishes while shown with the role, label and `expanded` state JS
+declares (tb-4: `button`, the overflow label, expanded while its menu is open) and
+supports Click (AXPress). AppKit's » is an `AXPopUpButton` with `AXShowMenu` and
+`AXPress` (desk-15). Tansy's `combobox` role already publishes as accesskit's
+`ComboBox`, which the pinned macOS adapter (accesskit_macos 0.26.3) maps to
+`AXPopUpButton`; but that adapter implements no `accessibilityPerformShowMenu`, so no
+role can expose `AXShowMenu`, and `combobox` also implies a value (the chosen row) that
+the » does not have until AppKit's first open. Mirroring AppKit exactly needs an adapter
+change for `AXShowMenu` and a decision on which role JS declares; neither changes the
+wire.
+
 Tests: `tests::toolbar_overflow` (thresholds in both directions and at device pixels,
 jitter, order, fixed children, spaces, the » wider than an item, concealed items
 unpainted and unpressable, arrows passing over them, popovers and focus) and
 `tests::toolbar_overflow_passes` (extra computes, the probe and alone-measured widths,
 the verify pass, the budget and its continuation frame, inert bars, freezing, 50-item
-cost, no loop under hover and the margin-animation limitation); `render_timing
---toolbar-only` times the gallery's bar.
+cost, no loop under hover and the margin-animation limitation),
+`tests::toolbar_overflow_activation` (each press site, child order, spaces, the plain
+press after the bar ends, accessibility) and `tests::toolbar_overflow_focus` (handoff
+both ways with and without focus-visible, from inside an item, a focus style that
+resizes, held presses, arrows and the menu close rule); `render_timing --toolbar-only`
+times the gallery's bar.
 
 ## Inactive dimming
 
