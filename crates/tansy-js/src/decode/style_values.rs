@@ -3,8 +3,8 @@
 use super::{DecodeError, Reason, fail, text};
 use rquickjs::Value;
 use tansy_core::{
-    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontWeight, Justify,
-    Overflow, Position, TextAlign,
+    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontStyle, FontWeight,
+    Justify, Overflow, Position, TextAlign, TextDecorationLine,
 };
 
 pub(super) fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
@@ -83,6 +83,24 @@ pub(super) fn font_family(value: Value<'_>) -> Result<FontFamily, DecodeError> {
     match text(value, 32)?.as_str() {
         "system" => Ok(FontFamily::System),
         "monospace" => Ok(FontFamily::Monospace),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn font_style(value: Value<'_>) -> Result<FontStyle, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "normal" => Ok(FontStyle::Normal),
+        "italic" => Ok(FontStyle::Italic),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn text_decoration_line(value: Value<'_>) -> Result<TextDecorationLine, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(TextDecorationLine::None),
+        "underline" => Ok(TextDecorationLine::Underline),
+        "line_through" => Ok(TextDecorationLine::LineThrough),
+        "underline_line_through" => Ok(TextDecorationLine::UnderlineLineThrough),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

@@ -9,12 +9,25 @@ thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The underline every paragraph run carries while the probe is enabled.
-pub(crate) fn underline() -> Option<gpui::UnderlineStyle> {
-    ENABLED.get().then(|| gpui::UnderlineStyle {
-        thickness: gpui::px(1.0),
-        ..Default::default()
-    })
+/// A paragraph run's strokes: while the probe is enabled, the probe underline alone,
+/// so every run paints exactly one underline and no declared stroke reaches the oracle;
+/// otherwise the declared ones.
+pub(crate) fn strokes(
+    underline: Option<gpui::UnderlineStyle>,
+    strikethrough: Option<gpui::StrikethroughStyle>,
+) -> (
+    Option<gpui::UnderlineStyle>,
+    Option<gpui::StrikethroughStyle>,
+) {
+    if ENABLED.get() {
+        let probe = gpui::UnderlineStyle {
+            thickness: gpui::px(1.0),
+            ..Default::default()
+        };
+        (Some(probe), None)
+    } else {
+        (underline, strikethrough)
+    }
 }
 
 /// Enables the probe on this thread until the guard drops.

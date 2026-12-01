@@ -363,6 +363,35 @@ fn maybe<T: std::fmt::Debug>(
     prop::option::weighted(0.25, strategy)
 }
 
+/// Italic and declared strokes, each about one style in eight. The probe replaces every
+/// declared stroke with its own underline, so strokes reach both renderers' runs but
+/// never their scenes; `text_emphasis` checks the strokes themselves.
+fn emphasis() -> impl Strategy<
+    Value = (
+        Option<tansy_core::FontStyle>,
+        Option<tansy_core::TextDecorationLine>,
+        Option<tansy_core::Color>,
+    ),
+> {
+    use tansy_core::{FontStyle, TextDecorationLine};
+    (
+        prop::option::weighted(
+            0.125,
+            prop_oneof![Just(FontStyle::Normal), Just(FontStyle::Italic)],
+        ),
+        prop::option::weighted(
+            0.125,
+            prop_oneof![
+                Just(TextDecorationLine::None),
+                Just(TextDecorationLine::Underline),
+                Just(TextDecorationLine::LineThrough),
+                Just(TextDecorationLine::UnderlineLineThrough),
+            ],
+        ),
+        prop::option::weighted(0.125, color()),
+    )
+}
+
 fn font_weight() -> impl Strategy<Value = FontWeight> {
     prop_oneof![
         Just(FontWeight::Normal),
@@ -466,7 +495,7 @@ fn style() -> impl Strategy<Value = Style> {
     );
     // `row_gap` and `column_gap`, each winning over `gap` on its own axis.
     let gaps = (maybe(nonnegative(0..96)), maybe(nonnegative(0..96)));
-    (layout, flex(), gaps, sizes, paint, text).prop_map(
+    (layout, flex(), gaps, sizes, paint, text, emphasis()).prop_map(
         |(
             (direction, justify, align, gap, padding, margin),
             (flex_wrap, align_content, align_self, aspect_ratio),
@@ -474,6 +503,7 @@ fn style() -> impl Strategy<Value = Style> {
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
+            (font_style, text_decoration_line, text_decoration_color),
         )| Style {
             direction,
             justify,
@@ -505,8 +535,11 @@ fn style() -> impl Strategy<Value = Style> {
             font_size,
             font_weight,
             font_family,
+            font_style,
             line_height,
             text_align,
+            text_decoration_line,
+            text_decoration_color,
             // The element renderer predates clipping, so it is no oracle for overflow,
             // and it predates cursors.
             overflow: None,

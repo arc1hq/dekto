@@ -638,3 +638,155 @@ fn over(top: Hsla, bottom: Hsla) -> gpui::Rgba {
 pub(crate) fn margins(edges: [tansy_core::Finite; 4]) -> tansy_core::Edges<tansy_core::MarginEdge> {
     edges.map(tansy_core::MarginEdge::from).into()
 }
+
+/// b6's fake text system, shared by the font family and text emphasis tests. GPUI's test
+/// shaper advances every glyph the same in every font; this one gives the system,
+/// monospace and italic faces different advances.
+pub(crate) mod faces {
+    use crate::style::MONOSPACE_FAMILY;
+    use gpui::{
+        Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, GlyphId, LineLayout,
+        NoopTextSystem, PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, Size,
+        TestAppContext, TestDispatcher, TextRenderingMode, point, px, size,
+    };
+    use std::{borrow::Cow, sync::Arc};
+
+    /// `NoopTextSystem`'s units per em, which `FamilyAdvances` keeps.
+    const EM: f32 = 1000.0;
+
+    /// The upright system face.
+    pub(crate) const SYSTEM: FontId = FontId(0);
+    /// The upright monospace face.
+    pub(crate) const MONOSPACE: FontId = FontId(1);
+    /// The system family's italic face.
+    pub(crate) const ITALIC: FontId = FontId(2);
+    /// The monospace family's italic face.
+    pub(crate) const MONOSPACE_ITALIC: FontId = FontId(3);
+
+    /// Logical width of one glyph at the protocol's default 14 pt.
+    pub(crate) fn advance(font: FontId, glyph: char) -> f32 {
+        14.0 * units(font, glyph) / EM
+    }
+
+    /// Advance in font units: proportional for the system faces, one width for every
+    /// glyph of a monospace face. Each italic is wider than its upright face, so a width
+    /// that follows the declared face proves the face reached GPUI.
+    fn units(font: FontId, glyph: char) -> f32 {
+        match (font, glyph) {
+            (MONOSPACE, _) => 600.0,
+            (MONOSPACE_ITALIC, _) => 640.0,
+            (ITALIC, 'i') => 300.0,
+            (ITALIC, 'W') => 1000.0,
+            (ITALIC, _) => 650.0,
+            (_, 'i') => 250.0,
+            (_, 'W') => 950.0,
+            _ => 600.0,
+        }
+    }
+
+    /// A text system that tells the two families and their italics apart by the family
+    /// name and style GPUI is given.
+    pub(crate) struct FamilyAdvances;
+
+    impl PlatformTextSystem for FamilyAdvances {
+        fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui::Result<()> {
+            NoopTextSystem.add_fonts(fonts)
+        }
+
+        fn all_font_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn font_id(&self, font: &Font) -> gpui::Result<FontId> {
+            let italic = font.style == FontStyle::Italic;
+            Ok(match (font.family.as_ref() == MONOSPACE_FAMILY, italic) {
+                (true, false) => MONOSPACE,
+                (true, true) => MONOSPACE_ITALIC,
+                (false, false) => SYSTEM,
+                (false, true) => ITALIC,
+            })
+        }
+
+        fn font_metrics(&self, font: FontId) -> FontMetrics {
+            NoopTextSystem.font_metrics(font)
+        }
+
+        fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Bounds<f32>> {
+            NoopTextSystem.typographic_bounds(font, glyph)
+        }
+
+        fn advance(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Size<f32>> {
+            let glyph = char::from_u32(glyph.0).unwrap();
+            Ok(size(units(font, glyph), 0.0))
+        }
+
+        fn glyph_for_char(&self, _font: FontId, glyph: char) -> Option<GlyphId> {
+            Some(GlyphId(u32::from(glyph)))
+        }
+
+        fn glyph_raster_bounds(
+            &self,
+            params: &RenderGlyphParams,
+        ) -> gpui::Result<Bounds<DevicePixels>> {
+            NoopTextSystem.glyph_raster_bounds(params)
+        }
+
+        fn rasterize_glyph(
+            &self,
+            params: &RenderGlyphParams,
+            raster_bounds: Bounds<DevicePixels>,
+        ) -> gpui::Result<(Size<DevicePixels>, Vec<u8>)> {
+            NoopTextSystem.rasterize_glyph(params, raster_bounds)
+        }
+
+        fn layout_line(&self, text: &str, font_size: gpui::Pixels, runs: &[FontRun]) -> LineLayout {
+            let metrics = NoopTextSystem.font_metrics(SYSTEM);
+            let mut x = px(0.0);
+            let mut start = 0;
+            let mut shaped = Vec::new();
+            for run in runs {
+                let end = start + run.len;
+                let mut glyphs = Vec::new();
+                for (offset, glyph) in text[start..end].char_indices() {
+                    glyphs.push(ShapedGlyph {
+                        id: GlyphId(u32::from(glyph)),
+                        position: point(x, px(0.0)),
+                        index: start + offset,
+                        is_emoji: false,
+                    });
+                    x += font_size * (units(run.font_id, glyph) / EM);
+                }
+                shaped.push(ShapedRun {
+                    font_id: run.font_id,
+                    glyphs,
+                });
+                start = end;
+            }
+            LineLayout {
+                font_size,
+                width: x,
+                ascent: font_size * (metrics.ascent / EM),
+                descent: font_size * (metrics.descent / EM),
+                runs: shaped,
+                len: text.len(),
+            }
+        }
+
+        fn recommended_rendering_mode(
+            &self,
+            font: FontId,
+            size: gpui::Pixels,
+        ) -> TextRenderingMode {
+            NoopTextSystem.recommended_rendering_mode(font, size)
+        }
+    }
+
+    /// A test app whose text system is [`FamilyAdvances`].
+    pub(crate) fn app() -> TestAppContext {
+        TestAppContext::build_with_text_system(
+            TestDispatcher::new(0),
+            None,
+            Arc::new(FamilyAdvances),
+        )
+    }
+}

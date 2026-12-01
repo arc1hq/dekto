@@ -310,6 +310,30 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.FontStyle] extends [Exact<z.infer<typeof Schema.fontStyle>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.fontStyle>>] extends [Wire.FontStyle]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.TextDecorationLine] extends [
+      Exact<z.infer<typeof Schema.textDecorationLine>>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.textDecorationLine>>] extends [
+      Wire.TextDecorationLine,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.Length] extends [Exact<z.infer<typeof Schema.length>>] ? true : false
   >,
   Assert<

@@ -292,6 +292,7 @@ mod regression;
 mod slider;
 mod stacks;
 mod tasks;
+mod text_emphasis;
 mod toolbar;
 mod uncaught;
 mod unsafe_scope;

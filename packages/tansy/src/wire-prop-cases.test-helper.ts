@@ -138,25 +138,59 @@ export const press = () => {};
 const translucent = { opacity: 0.5 };
 const fainter = { opacity: 0.25 };
 
+/** Variants of one field each, from the first host style to the second, in `prop`. */
+const fieldVariants = (
+  prop: string,
+  pairs: readonly (readonly [HostProps, HostProps])[],
+): Variant[] =>
+  pairs.map(([from, to]) => ({ from: { [prop]: from }, to: { [prop]: to } }));
+
 /**
  * A style overlay: declared, changed and reset like any other style. A margin edge going
- * between points and `"auto"` (v60) patches the overlay alone, as any field change does.
+ * between points and `"auto"` (v60) patches the overlay alone, as any field change does,
+ * and so does each of `extra`.
  */
-const overlay = (prop: string): WireCase => ({
+const overlay = (prop: string, extra: readonly Variant[] = []): WireCase => ({
   declared: { [prop]: translucent },
   sends: "patch",
   changed: { [prop]: fainter },
   variants: [
-    {
-      from: { [prop]: { marginLeft: 8 } },
-      to: { [prop]: { marginLeft: "auto" } },
-    },
-    {
-      from: { [prop]: { margin: "auto" } },
-      to: { [prop]: { marginTop: 0, margin: "auto" } },
-    },
+    ...fieldVariants(prop, [
+      [{ marginLeft: 8 }, { marginLeft: "auto" }],
+      [{ margin: "auto" }, { marginTop: 0, margin: "auto" }],
+    ]),
+    ...extra,
   ],
 });
+
+/**
+ * A Text style overlay: `fontStyle` and each decoration key (v61) changing alone, a
+ * nested span's `"none"` included, patch the overlay alone. A `textDecorationStyle`
+ * beside a changed colour sends the colour only.
+ */
+const textOverlay = (prop: string): WireCase =>
+  overlay(
+    prop,
+    fieldVariants(prop, [
+      [{ fontStyle: "normal" }, { fontStyle: "italic" }],
+      [{ textDecorationLine: "underline" }, { textDecorationLine: "none" }],
+      [
+        { textDecorationLine: "line-through" },
+        { textDecorationLine: "underline line-through" },
+      ],
+      [
+        { textDecorationColor: "#000" },
+        { textDecorationColor: "#fff", textDecorationStyle: "solid" },
+      ],
+    ]),
+  );
+
+/** A TextInput style overlay: `fontStyle` changing alone patches it (v61). */
+const inputOverlay = (prop: string): WireCase =>
+  overlay(
+    prop,
+    fieldVariants(prop, [[{ fontStyle: "italic" }, { fontStyle: "normal" }]]),
+  );
 
 /** A flag the emitter always sends as a boolean, so removal patches `false`. */
 const flag = (prop: string, value: unknown = press): WireCase => ({
@@ -516,8 +550,12 @@ export const CASES: {
   },
   text: {
     ...LEAF,
-    inactive_style: overlay("inactiveStyle"),
-    selected_style: overlay("selectedStyle"),
+    style: textOverlay("style"),
+    hover_style: textOverlay("hoverStyle"),
+    focus_style: textOverlay("focusStyle"),
+    pressed_style: textOverlay("pressedStyle"),
+    inactive_style: textOverlay("inactiveStyle"),
+    selected_style: textOverlay("selectedStyle"),
     context_menu: { declared: { onContextMenu: press }, sends: "patch" },
     selectable: { declared: { selectable: true }, sends: "patch" },
     number_of_lines: {
@@ -533,8 +571,12 @@ export const CASES: {
   },
   text_input: {
     ...LEAF,
+    style: inputOverlay("style"),
+    hover_style: inputOverlay("hoverStyle"),
+    focus_style: inputOverlay("focusStyle"),
+    pressed_style: inputOverlay("pressedStyle"),
     focusable: DEFAULT_FOCUSABLE,
-    inactive_style: overlay("inactiveStyle"),
+    inactive_style: inputOverlay("inactiveStyle"),
     default_value: {
       declared: { defaultValue: "a" },
       sends: "nothing",

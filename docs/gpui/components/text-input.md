@@ -30,9 +30,13 @@ input's shapes and multiline rows.
 
 `font_family: "monospace"` on a TextInput (and so on SearchField's input) shapes the
 value, placeholder, reorder preview and multiline rows with the macOS monospaced system
-font ([text](text.md#monospace-family)). `Look::of` builds the `gpui::Font` once per
-restyle from the family and weight, and every shaping and line-wrapper site clones it,
-so caret, selection and hit testing read the same glyph positions as paint.
+font ([text](text.md#monospace-family)). `font_style: "italic"` (v61) selects the family's
+italic face the same way ([text](text.md#italic-underline-and-strikethrough)).
+`Look::of` builds the `gpui::Font` once per restyle from the family, weight and face
+(`style::font_of`), and every shaping and line-wrapper site clones it, so caret,
+selection and hit testing read the same glyph positions as paint. An input draws no
+declared underline or strikethrough: JS refuses the decoration keys on TextInput, and
+core's stored fields have no effect on it.
 
 ## Selection emphasis
 

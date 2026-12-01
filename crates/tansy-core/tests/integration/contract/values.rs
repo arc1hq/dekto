@@ -1012,3 +1012,85 @@ fn margin_edges_are_finite_points_or_auto_and_numbers_keep_their_bytes() {
     let error = serde_json::from_value::<MarginEdge>(json!("Auto")).unwrap_err();
     assert!(error.to_string().contains("unknown variant"), "{error}");
 }
+
+#[test]
+fn font_styles_are_exactly_normal_and_italic() {
+    for (face, spelling) in [(FontStyle::Normal, "normal"), (FontStyle::Italic, "italic")] {
+        assert_eq!(json!(face), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<FontStyle>(json!(spelling)).unwrap(),
+            face
+        );
+    }
+    for invalid in [
+        json!("oblique"),
+        json!("Italic"),
+        json!(""),
+        json!(null),
+        json!(0),
+    ] {
+        assert!(serde_json::from_value::<FontStyle>(invalid).is_err());
+    }
+}
+
+#[test]
+fn text_decoration_lines_take_snake_case_spellings_only() {
+    for (line, spelling) in [
+        (TextDecorationLine::None, "none"),
+        (TextDecorationLine::Underline, "underline"),
+        (TextDecorationLine::LineThrough, "line_through"),
+        (
+            TextDecorationLine::UnderlineLineThrough,
+            "underline_line_through",
+        ),
+    ] {
+        assert_eq!(json!(line), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<TextDecorationLine>(json!(spelling)).unwrap(),
+            line
+        );
+    }
+    // React Native's spellings are the JS layer's; the wire takes only its own.
+    for invalid in [
+        json!("line-through"),
+        json!("underline line-through"),
+        json!("Underline"),
+        json!("overline"),
+        json!(null),
+        json!(1),
+    ] {
+        assert!(serde_json::from_value::<TextDecorationLine>(invalid).is_err());
+    }
+}
+
+#[test]
+fn style_takes_the_three_emphasis_fields_and_refuses_null() {
+    let style: Style = serde_json::from_value(json!({
+        "font_style": "italic",
+        "text_decoration_line": "underline",
+        "text_decoration_color": [1, 2, 3, 4],
+    }))
+    .unwrap();
+    assert_eq!(style.font_style, Some(FontStyle::Italic));
+    assert_eq!(
+        style.text_decoration_line,
+        Some(TextDecorationLine::Underline)
+    );
+    assert_eq!(style.text_decoration_color, Some([1, 2, 3, 4].into()));
+    for field in [
+        "font_style",
+        "text_decoration_line",
+        "text_decoration_color",
+    ] {
+        let error = serde_json::from_value::<Style>(json!({ field: null })).unwrap_err();
+        assert!(error.to_string().contains(field), "{field}: {error}");
+    }
+    // An unset line differs from a declared none: only the declaration cancels a parent's.
+    assert_ne!(
+        Style::default(),
+        Style {
+            text_decoration_line: Some(TextDecorationLine::None),
+            ..Style::default()
+        }
+    );
+}

@@ -333,6 +333,8 @@ mod input_caret;
 
 mod font_family;
 
+mod text_emphasis;
+
 mod kerned_truncation;
 
 mod session;

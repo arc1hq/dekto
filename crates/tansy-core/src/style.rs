@@ -180,6 +180,34 @@ pub enum FontFamily {
     Monospace,
 }
 
+/// Whether text takes the upright or the italic face of its family. There is no
+/// oblique: React Native has none.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FontStyle {
+    /// The upright face.
+    Normal,
+    /// The family's italic face at the same weight.
+    Italic,
+}
+
+/// The lines drawn across text. `None` is a value, not an absence: a nested span that
+/// declares it draws no line where its parent span draws one.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TextDecorationLine {
+    /// No line, even where an enclosing span draws one.
+    None,
+    /// A line under the text.
+    Underline,
+    /// A line through the text.
+    LineThrough,
+    /// Both lines.
+    UnderlineLineThrough,
+}
+
 /// Dimensions use points, finite nonnegative percentages, or intrinsic sizing.
 #[derive(Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -423,10 +451,16 @@ style! {
     pub font_weight: Option<FontWeight> => decode_style_font_weight => "decode_style_font_weight",
     /// Generic text family; inherits, otherwise system.
     pub font_family: Option<FontFamily> => decode_style_font_family => "decode_style_font_family",
+    /// Upright or italic face; inherits, otherwise normal.
+    pub font_style: Option<FontStyle> => decode_style_font_style => "decode_style_font_style",
     /// Text line height in logical points; inherits, otherwise 1.2 times font size.
     pub line_height: Option<NonNegative> => decode_style_line_height => "decode_style_line_height",
     /// Paragraph inline alignment; inherits, otherwise start.
     pub text_align: Option<TextAlign> => decode_style_text_align => "decode_style_text_align",
+    /// Lines under or through text; inherits, otherwise none.
+    pub text_decoration_line: Option<TextDecorationLine> => decode_style_text_decoration_line => "decode_style_text_decoration_line",
+    /// Straight RGBA paint of those lines; inherits, otherwise the text's colour.
+    pub text_decoration_color: Option<Color> => decode_style_text_decoration_color => "decode_style_text_decoration_color",
     /// View clipping of descendants to the padding box; defaults to visible. No effect on Text.
     pub overflow: Option<Overflow> => decode_style_overflow => "decode_style_overflow",
     /// Pointer cursor over this node and its descendants, innermost first; defaults to the arrow.
@@ -525,9 +559,14 @@ impl Style {
             font_size,
             font_weight,
             font_family,
+            // Selects another face: reshapes.
+            font_style,
             line_height,
             // Paint only: positions glyphs within lines already broken.
             text_align: _,
+            // Paint only: strokes over glyphs already placed.
+            text_decoration_line: _,
+            text_decoration_color: _,
             // Hidden overflow drops the automatic minimum size to zero.
             overflow,
             // Paint only: the pointer image.
@@ -560,6 +599,7 @@ impl Style {
             && *font_size == other.font_size
             && *font_weight == other.font_weight
             && *font_family == other.font_family
+            && *font_style == other.font_style
             && *line_height == other.line_height
             && *overflow == other.overflow
     }

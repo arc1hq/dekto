@@ -199,7 +199,8 @@ fn line_box(
 /// without a layer, so its ink is ordered by its own bounds, and its rows are not listed.
 /// Line tops advance as both renderers advance them, so each box is GPUI's to the bit.
 fn escaped_ink(paragraphs: &[Paragraph], scale: f32) -> Vec<EscapedRow> {
-    let thickness = probe::underline()
+    let thickness = probe::strokes(None, None)
+        .0
         .expect("the oracle enables the probe")
         .thickness;
     let slack = px(1.0 / scale);

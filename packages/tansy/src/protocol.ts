@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 60 as const;
+export const PROTOCOL_VERSION = 61 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -33,6 +33,14 @@ export type AlignSelf = "auto" | "start" | "center" | "end" | "stretch";
 export type TextAlign = "start" | "center" | "end";
 export type FontWeight = "normal" | "medium" | "semibold" | "bold";
 export type FontFamily = "system" | "monospace";
+/** Upright or italic face (v61); there is no oblique. */
+export type FontStyle = "normal" | "italic";
+/** Lines under or through text (v61); `none` cancels an enclosing span's. */
+export type TextDecorationLine =
+  | "none"
+  | "underline"
+  | "line_through"
+  | "underline_line_through";
 export type Overflow = "visible" | "hidden";
 /** Pointer cursor over a node and its descendants, innermost first. */
 export type Cursor = "default" | "pointer" | "text";
@@ -211,8 +219,11 @@ export interface Style {
   font_size?: number;
   font_weight?: FontWeight;
   font_family?: FontFamily;
+  font_style?: FontStyle;
   line_height?: number;
   text_align?: TextAlign;
+  text_decoration_line?: TextDecorationLine;
+  text_decoration_color?: Color;
   overflow?: Overflow;
   cursor?: Cursor;
 }

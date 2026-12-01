@@ -2,7 +2,9 @@
 
 This file covers three parts of Text's native rendering: line limits (`number_of_lines`,
 `ellipsize_mode`, protocol v41), the default ink of text that declares no colour
-(protocol v51) and the monospace family (`font_family`, protocol v54). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
+(protocol v51), the monospace family (`font_family`, protocol v54) and italic, underline
+and strikethrough (`font_style`, `text_decoration_line`, `text_decoration_color`, protocol
+v61). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
 [protocol](../../protocol.md#text-props).
@@ -128,6 +130,50 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
   `restyle_overlay` invalidates list rows as for `font_weight`).
 - The run's font is built when the paragraph is rebuilt, never per frame; the family is a
   static string, and GPUI caches the face it resolves per `Font`.
-- Tests shape through `tests::font_family::FamilyAdvances`, a text system whose
+- Tests shape through `tests::support::faces::FamilyAdvances`, a text system whose
   monospace face has one advance for every glyph and whose system face does not,
   because GPUI's test shaper advances every glyph alike in every font.
+
+## Italic, underline and strikethrough
+
+- `font_style: "italic"` sets the run's `gpui::Font::style` to `FontStyle::Italic` in
+  `style::font`, beside the family and weight, so measurement, wrapping, truncation and
+  paint shape the italic face, and the ellipsis advance cache (keyed by `Font`) keeps its
+  own italic entry. GPUI's macOS text system picks the face with font-kit's
+  `find_best_match` on style and weight from the family's CoreText collection, which
+  holds an italic at every weight of both `.AppleSystemUIFont` and
+  `.AppleSystemUIFontMonospaced` (st-d's CoreText listing). That the platform renders the
+  selected italic face was not run: the tests shape through a fake text system.
+  A `font_style` change changes a run's `Font`, so it remeasures like a family change.
+- `text_decoration_line` and `text_decoration_color` become the run's
+  `TextRun::underline` and `strikethrough` (`style::decorations`), 1 logical point thick
+  (`style::DECORATION_THICKNESS`), solid. GPUI draws both while painting the line
+  (`WrappedLine::paint`): an underline at the line's top padding plus ascent plus 0.618 of
+  its descent, a strikethrough a quarter of the ascent below the midpoint between the
+  line's top and its baseline. Its
+  painter extends a stroke into the next run only while the next run's stroke style
+  equals the one it resolved, which carries `Some(colour)`. So a declared colour (times
+  the span's nested opacity, applied in `push_run`) merges adjacent runs into one stroke,
+  and a line without a colour, which GPUI resolves to each run's own text colour, is
+  stroked once per run. A wrapped run is stroked on each row, and the ellipsis copies the
+  run it replaces, line included. Ancestor opacity reaches the strokes through GPUI's
+  element opacity, as it reaches glyphs.
+- Spans carry the line whole and the colour on their own (`paragraph::Span`), so a
+  nested `"none"` cancels the parent's line for its runs and their descendants unless one
+  declares a line again.
+- Decorations are paint-only: `Style::same_layout` ignores them and `ParagraphState`
+  compares only each run's length and `Font` for shaping, so a change or a hover overlay
+  is `Rebuild::Repaint`. The repaint reshapes the cached line once with the new runs (as
+  for a colour change) and keeps the measured size: no Taffy measure runs
+  (`tests::text_emphasis`).
+- While the oracle's underline probe is on (`tests::probe::strokes`), every run carries
+  the probe underline and no declared stroke, so the differential compares exactly one
+  underline per run; `tests::text_emphasis` checks the declared strokes with the probe off.
+- TextInput applies `font_style` only. Its one underline is the marked-text underline.
+- Accessibility: a paragraph publishes as a label with its text as the value, with no
+  text-range nodes, and accesskit_macos reports italic, underline and strikethrough only
+  from text-range nodes. VoiceOver announces none of them, as it does not announce bold.
+  A strikethrough that carries meaning needs an `accessibilityLabel` or state from the
+  app.
+- Not measured against AppKit: the 1 pt thickness and GPUI's underline position against
+  an `NSTextField` with `NSUnderlineStyleSingle`.

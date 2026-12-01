@@ -900,6 +900,19 @@ fn paint_only_styles() -> Vec<Style> {
             cursor: Some(Cursor::Pointer),
             ..Style::default()
         },
+        // A stroke over glyphs already placed changes neither shaping nor line breaks.
+        Style {
+            text_decoration_line: Some(TextDecorationLine::UnderlineLineThrough),
+            ..Style::default()
+        },
+        Style {
+            text_decoration_line: Some(TextDecorationLine::None),
+            ..Style::default()
+        },
+        Style {
+            text_decoration_color: red,
+            ..Style::default()
+        },
     ]
 }
 
@@ -924,6 +937,15 @@ fn layout_styles() -> Vec<Style> {
         },
         Style {
             font_family: Some(FontFamily::Monospace),
+            ..Style::default()
+        },
+        // Another face reshapes, even where it keeps every advance.
+        Style {
+            font_style: Some(FontStyle::Italic),
+            ..Style::default()
+        },
+        Style {
+            font_style: Some(FontStyle::Normal),
             ..Style::default()
         },
         Style {

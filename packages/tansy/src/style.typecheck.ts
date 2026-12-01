@@ -66,8 +66,12 @@ const textKeys: TextStyle = {
   fontSize: 12,
   fontWeight: "semibold",
   fontFamily: "monospace",
+  fontStyle: "italic",
   lineHeight: 14,
   textAlign: "center",
+  textDecorationLine: "underline line-through",
+  textDecorationColor: "#00f",
+  textDecorationStyle: "solid",
 };
 // Supported keys still pass through a spread conditional and `StyleSheet.create`.
 const supportedSpread: ViewProps = {
@@ -93,8 +97,32 @@ const inlineView: ViewProps = {
   style: { height: 30, borderTopColor: "#000" },
 };
 const inlineText: TextProps = {
-  // @ts-expect-error: fontStyle is unsupported in an inline object.
-  style: { color: "#000", fontStyle: "italic" },
+  // @ts-expect-error: fontVariant is unsupported in an inline object.
+  style: { color: "#000", fontVariant: ["tabular-nums"] },
+};
+// fontStyle and the decoration keys (v61) take React Native's values, Text only.
+const obliqueFace: TextProps = {
+  // @ts-expect-error: fontStyle has no "oblique".
+  style: { color: "#000", fontStyle: "oblique" },
+};
+const wireLine: TextProps = {
+  // @ts-expect-error: textDecorationLine takes React Native's spelling, not the wire's.
+  style: { color: "#000", textDecorationLine: "line_through" },
+};
+const dashedLine: TextProps = {
+  // @ts-expect-error: "solid" is the only decoration style.
+  style: { color: "#000", textDecorationStyle: "dashed" },
+};
+const viewFace: ViewProps = {
+  // @ts-expect-error: fontStyle is a text key, so View rejects it.
+  style: { height: 30, fontStyle: "italic" },
+};
+const viewLine: ViewProps = {
+  // @ts-expect-error: textDecorationLine is a text key, so View rejects it.
+  style: { height: 30, textDecorationLine: "underline" },
+};
+const hoverLine: TextProps = {
+  hoverStyle: { textDecorationLine: "underline", textDecorationColor: "#00f" },
 };
 const fontName: TextProps = {
   // @ts-expect-error: fontFamily takes a generic family, never a font name.
@@ -206,6 +234,12 @@ export const styleTypeChecks = [
   reported,
   inlineView,
   inlineText,
+  obliqueFace,
+  wireLine,
+  dashedLine,
+  viewFace,
+  viewLine,
+  hoverLine,
   fontName,
   viewFamily,
   inlineHover,

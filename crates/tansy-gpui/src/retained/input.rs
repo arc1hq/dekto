@@ -57,7 +57,7 @@ struct Look {
     color: Hsla,
     /// The placeholder colour, before opacity.
     placeholder_color: Hsla,
-    /// Family and weight, built once per restyle: value, placeholder and caret shape with it.
+    /// Family, weight and face, built once per restyle: value, placeholder and caret shape with it.
     font: Font,
     placeholder: SharedString,
 }
@@ -75,7 +75,7 @@ impl Look {
             color: explicit.unwrap_or(ink.label),
             placeholder_color: explicit
                 .map_or(ink.placeholder, |color| color.opacity(PLACEHOLDER_ALPHA)),
-            font: style::font(style.font_family, style::weight(style.font_weight)),
+            font: style::font_of(&style),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
     }

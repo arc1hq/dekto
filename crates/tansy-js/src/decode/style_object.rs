@@ -1,7 +1,7 @@
 //! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
 use super::style_values::{
-    align, align_content, align_self, cursor, direction, flex_wrap, font_family, font_weight,
-    justify, overflow, position, text_align,
+    align, align_content, align_self, cursor, direction, flex_wrap, font_family, font_style,
+    font_weight, justify, overflow, position, text_align, text_decoration_line,
 };
 use super::{
     At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, finite, nonnegative,
@@ -56,6 +56,9 @@ impl Decoder<'_> {
                 align_content,
                 row_gap,
                 column_gap,
+                font_style,
+                text_decoration_line,
+                text_decoration_color,
             }
         }
 
@@ -243,6 +246,22 @@ impl Decoder<'_> {
         if present.has(style::column_gap) {
             result.column_gap =
                 Some(nonnegative(self.get(&object, &self.keys.column_gap)?).field("column_gap")?);
+        }
+        if present.has(style::font_style) {
+            result.font_style =
+                Some(font_style(self.get(&object, &self.keys.font_style)?).field("font_style")?);
+        }
+        if present.has(style::text_decoration_line) {
+            result.text_decoration_line = Some(
+                text_decoration_line(self.get(&object, &self.keys.text_decoration_line)?)
+                    .field("text_decoration_line")?,
+            );
+        }
+        if present.has(style::text_decoration_color) {
+            result.text_decoration_color = Some(
+                self.color(self.get(&object, &self.keys.text_decoration_color)?)
+                    .field("text_decoration_color")?,
+            );
         }
         Ok(result)
     }

@@ -1,4 +1,7 @@
-use gpui::{Font, FontWeight, Hsla, SharedString, TextAlign, rgba};
+use gpui::{
+    Font, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
+    px, rgba,
+};
 use tansy_core as core;
 
 #[expect(
@@ -27,12 +30,21 @@ pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
 /// "SF Mono" name is not installed system-wide, so Menlo is not needed as a stand-in.
 pub(crate) const MONOSPACE_FAMILY: &str = ".AppleSystemUIFontMonospaced";
 
-/// The GPUI font of a run: the system UI font unless the style names `monospace`.
-/// The family is a static name, so building a font allocates no string, and GPUI's
-/// text system caches the face it resolves per `Font`.
-pub(crate) fn font(family: Option<core::FontFamily>, weight: FontWeight) -> Font {
+/// The GPUI font of a run: the system UI font unless the style names `monospace`, in
+/// its italic face when the style names `italic`. The family is a static name, so
+/// building a font allocates no string, and GPUI's text system caches the face it
+/// resolves per `Font`.
+pub(crate) fn font(
+    family: Option<core::FontFamily>,
+    weight: FontWeight,
+    face: Option<core::FontStyle>,
+) -> Font {
     let font = Font {
         weight,
+        style: match face {
+            None | Some(core::FontStyle::Normal) => gpui::FontStyle::Normal,
+            Some(core::FontStyle::Italic) => gpui::FontStyle::Italic,
+        },
         ..Font::default()
     };
     match family {
@@ -42,6 +54,41 @@ pub(crate) fn font(family: Option<core::FontFamily>, weight: FontWeight) -> Font
             ..font
         },
     }
+}
+
+/// The font of one style's text: its family, weight and face.
+pub(crate) fn font_of(style: &core::Style) -> Font {
+    font(
+        style.font_family,
+        weight(style.font_weight),
+        style.font_style,
+    )
+}
+
+/// Logical thickness of every declared underline and strikethrough. Native, not
+/// declared, so no wire number sizes a stroke; GPUI snaps it to device pixels.
+pub(crate) const DECORATION_THICKNESS: Pixels = px(1.0);
+
+/// The strokes `line` declares, in `color`, or in the run's own colour when `None`
+/// (GPUI resolves an absent stroke colour to the run's).
+pub(crate) fn decorations(
+    line: Option<core::TextDecorationLine>,
+    color: Option<Hsla>,
+) -> (Option<UnderlineStyle>, Option<StrikethroughStyle>) {
+    use core::TextDecorationLine::{LineThrough, Underline, UnderlineLineThrough};
+    let under = matches!(line, Some(Underline | UnderlineLineThrough));
+    let through = matches!(line, Some(LineThrough | UnderlineLineThrough));
+    (
+        under.then_some(UnderlineStyle {
+            thickness: DECORATION_THICKNESS,
+            color,
+            wavy: false,
+        }),
+        through.then_some(StrikethroughStyle {
+            thickness: DECORATION_THICKNESS,
+            color,
+        }),
+    )
 }
 
 pub(crate) fn text_align(value: Option<core::TextAlign>) -> TextAlign {

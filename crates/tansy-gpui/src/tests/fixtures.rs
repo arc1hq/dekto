@@ -244,6 +244,56 @@ pub(super) fn span_styles() -> Vec<Vec<Op>> {
     ]]
 }
 
+/// An underlined paragraph whose spans are italic, struck through in blue, and a nested
+/// span that cancels the underline with `none`: under the probe every run still paints
+/// one probe underline, and the italic run shapes in its own face.
+pub(super) fn emphasis() -> Vec<Vec<Op>> {
+    use tansy_core::{FontStyle, TextDecorationLine};
+    vec![vec![
+        text(
+            65536,
+            styled(Style {
+                text_decoration_line: Some(TextDecorationLine::Underline),
+                ..Default::default()
+            }),
+        ),
+        raw(65537, "plain "),
+        text(
+            65538,
+            styled(Style {
+                font_style: Some(FontStyle::Italic),
+                ..Default::default()
+            }),
+        ),
+        raw(65539, "italic "),
+        text(
+            65540,
+            styled(Style {
+                text_decoration_line: Some(TextDecorationLine::LineThrough),
+                text_decoration_color: Some([0, 0, 255, 255].into()),
+                ..Default::default()
+            }),
+        ),
+        raw(65541, "struck "),
+        text(
+            65542,
+            styled(Style {
+                text_decoration_line: Some(TextDecorationLine::None),
+                ..Default::default()
+            }),
+        ),
+        raw(65543, "none"),
+        append(65538, 65539),
+        append(65540, 65541),
+        append(65542, 65543),
+        append(65540, 65542),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(65536, 65540),
+        append(0, 65536),
+    ]]
+}
+
 /// Half opacity on a view, its paragraph and a nested span.
 pub(super) fn opacity_chain() -> Vec<Vec<Op>> {
     let half = || {
@@ -1015,6 +1065,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("nested_utf8", nested_utf8()),
         ("span_styles", span_styles()),
         ("opacity_chain", opacity_chain()),
+        ("emphasis", emphasis()),
         ("extreme 0", extreme(0.0, false)),
         ("extreme max", extreme(tansy_core::MAX_MAGNITUDE, false)),
         ("extreme 0 negative", extreme(0.0, true)),

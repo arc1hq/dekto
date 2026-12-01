@@ -1377,12 +1377,12 @@ test("every golden has a scenario", () => {
   // combobox-open-commit by combo-box.test.ts; date-picker by date-picker.test.ts;
   // date-picker-overlay and date-calendar-edge-page by date-calendar.test.ts; toolbar
   // and toolbar-squeeze by toolbar.test.ts, and toolbar-overflow-menu by
-  // toolbar-overflow.test.ts.
+  // toolbar-overflow.test.ts; text-emphasis by text-emphasis.test.ts.
   expect(
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(73);
+  ).toHaveLength(74);
 });
 
 test("dependency probe folding preserves application globals", async () => {

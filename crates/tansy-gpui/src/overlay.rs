@@ -254,8 +254,11 @@ pub(crate) fn reach(style: &Style) -> Reach {
         font_size,
         font_weight,
         font_family,
+        font_style,
         line_height,
         text_align,
+        text_decoration_line,
+        text_decoration_color,
         overflow,
         cursor,
         // Timing declarations alone change neither target geometry nor paint.
@@ -295,8 +298,11 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || font_size.is_some()
             || font_weight.is_some()
             || font_family.is_some()
+            || font_style.is_some()
             || line_height.is_some()
             || text_align.is_some()
+            || text_decoration_line.is_some()
+            || text_decoration_color.is_some()
             || opacity.is_some(),
         paint: background.is_some()
             || border_color.is_some()

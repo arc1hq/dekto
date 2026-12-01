@@ -212,6 +212,25 @@ const invalid: [string, unknown][] = [
   ["fontFamily", "Monospace"],
   ["fontFamily", null],
   ["fontFamily", 1],
+  ...["oblique", "Italic", "", "constructor", null, 1].map(
+    (value) => ["fontStyle", value] as [string, unknown],
+  ),
+  ...[
+    "line_through",
+    "line-through underline",
+    "underline-line-through",
+    "Underline",
+    "overline",
+    "toString",
+    null,
+    1,
+  ].map((value) => ["textDecorationLine", value] as [string, unknown]),
+  ...["red", "#12", null, 1].map(
+    (value) => ["textDecorationColor", value] as [string, unknown],
+  ),
+  ...["dashed", "dotted", "double", "Solid", null].map(
+    (value) => ["textDecorationStyle", value] as [string, unknown],
+  ),
   ["textAlign", "left"],
   ["flexDirection", "reverse"],
   ["alignItems", "baseline"],
@@ -528,7 +547,6 @@ const unsupportedKeys = [
   "end",
   "experimental_backgroundImage",
   "filter",
-  "fontStyle",
   "fontVariant",
   "includeFontPadding",
   "insetBlock",
@@ -573,9 +591,6 @@ const unsupportedKeys = [
   "shadowRadius",
   "start",
   "textAlignVertical",
-  "textDecorationColor",
-  "textDecorationLine",
-  "textDecorationStyle",
   "textShadowColor",
   "textShadowOffset",
   "textShadowRadius",
@@ -699,8 +714,12 @@ const supportedValues = {
   fontSize: 1,
   fontWeight: "bold",
   fontFamily: "monospace",
+  fontStyle: "italic",
   lineHeight: 1,
   textAlign: "center",
+  textDecorationLine: "underline",
+  textDecorationColor: "#000",
+  textDecorationStyle: "solid",
 } as const satisfies Record<Declared, unknown>;
 test("every declared style key has a runtime handler", () => {
   for (const [key, value] of Object.entries(supportedValues)) {
@@ -709,8 +728,12 @@ test("every declared style key has a runtime handler", () => {
       "fontSize",
       "fontWeight",
       "fontFamily",
+      "fontStyle",
       "lineHeight",
       "textAlign",
+      "textDecorationLine",
+      "textDecorationColor",
+      "textDecorationStyle",
     ].includes(key)
       ? "Text"
       : "View";
@@ -745,6 +768,69 @@ test("fontFamily normalizes for text, inputs and interaction overlays", () => {
   expect(() =>
     normalizeStyle({ fontFamily: "monospace" } as never, "View"),
   ).toThrow(new TypeError("View style.fontFamily: unsupported on View"));
+});
+
+test("fontStyle and the decoration keys normalize for Text and its overlays", () => {
+  for (const [value, wire] of [
+    ["none", "none"],
+    ["underline", "underline"],
+    ["line-through", "line_through"],
+    ["underline line-through", "underline_line_through"],
+  ] as const) {
+    expect(normalizeStyle({ textDecorationLine: value }, "Text")).toEqual({
+      text_decoration_line: wire,
+    });
+    expect(
+      normalizeOverlay({}, { textDecorationLine: value }, "Text", "hoverStyle"),
+    ).toEqual({ text_decoration_line: wire });
+  }
+  expect(
+    normalizeStyle(
+      {
+        fontStyle: "italic",
+        textDecorationColor: "#ff000080",
+        textDecorationStyle: "solid",
+      },
+      "Text",
+    ),
+  ).toEqual({ font_style: "italic", text_decoration_color: [255, 0, 0, 128] });
+  // "solid" is the only style GPUI draws, so it is validated and sends nothing.
+  expect(normalizeStyle({ textDecorationStyle: "solid" }, "Text")).toEqual({});
+  expect(normalizeStyle({ fontStyle: "normal" }, "TextInput")).toEqual({
+    font_style: "normal",
+  });
+  expect(
+    normalizeOverlay({}, { fontStyle: "italic" }, "TextInput", "focusStyle"),
+  ).toEqual({ font_style: "italic" });
+});
+
+test("View refuses all four keys and TextInput the decoration keys", () => {
+  for (const [key, value] of [
+    ["fontStyle", "italic"],
+    ["textDecorationLine", "underline"],
+    ["textDecorationColor", "#000"],
+    ["textDecorationStyle", "solid"],
+  ] as const) {
+    expect(() => normalizeStyle({ [key]: value } as never, "View")).toThrow(
+      new TypeError(`View style.${key}: unsupported on View`),
+    );
+    if (key === "fontStyle") continue;
+    expect(() =>
+      normalizeStyle({ [key]: value } as never, "TextInput"),
+    ).toThrow(
+      new TypeError(`TextInput style.${key}: unsupported on TextInput`),
+    );
+    expect(() =>
+      normalizeOverlay(
+        {},
+        { [key]: value } as never,
+        "TextInput",
+        "hoverStyle",
+      ),
+    ).toThrow(
+      new TypeError(`TextInput hoverStyle.${key}: unsupported on TextInput`),
+    );
+  }
 });
 
 test("flexWrap and alignSelf normalize on Views, in styles and overlays", () => {

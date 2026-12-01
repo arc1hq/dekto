@@ -1,133 +1,18 @@
 //! b6: `font_family: "monospace"` shapes with the macOS monospaced system font, in
 //! measurement, layout and paint alike. GPUI's test shaper advances every glyph the
-//! same in every font, so these tests shape through `FamilyAdvances`: its system face
-//! is proportional and its monospace face is not, so a width that follows the declared
-//! family proves the family reached GPUI on that path.
-use super::{fixtures::*, support::TestWindow, *};
-use crate::style::MONOSPACE_FAMILY;
-use gpui::{
-    DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, NoopTextSystem,
-    PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, Size, TestDispatcher,
-    TextRenderingMode, point,
+//! same in every font, so these tests shape through `support::faces::FamilyAdvances`:
+//! its system face is proportional and its monospace face is not, so a width that
+//! follows the declared family proves the family reached GPUI on that path.
+use super::{
+    fixtures::*,
+    support::{
+        TestWindow,
+        faces::{MONOSPACE, SYSTEM, advance, app},
+    },
+    *,
 };
-use std::{borrow::Cow, sync::Arc};
+use gpui::{FontId, point};
 use tansy_core::{FontFamily, Overlay, Patch, PropsPatch, TextInputProps};
-
-/// `NoopTextSystem`'s units per em, which `FamilyAdvances` keeps.
-const EM: f32 = 1000.0;
-
-const SYSTEM: FontId = FontId(0);
-const MONOSPACE: FontId = FontId(1);
-
-/// Logical width of one glyph at the protocol's default 14 pt.
-fn advance(font: FontId, glyph: char) -> f32 {
-    14.0 * units(font, glyph) / EM
-}
-
-/// Advance in font units: proportional for the system face, one width
-/// for every glyph of the monospace face.
-fn units(font: FontId, glyph: char) -> f32 {
-    match (font, glyph) {
-        (MONOSPACE, _) => 600.0,
-        (_, 'i') => 250.0,
-        (_, 'W') => 950.0,
-        _ => 600.0,
-    }
-}
-
-/// A text system that tells the two families apart by the family name GPUI is given.
-struct FamilyAdvances;
-
-impl PlatformTextSystem for FamilyAdvances {
-    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui::Result<()> {
-        NoopTextSystem.add_fonts(fonts)
-    }
-
-    fn all_font_names(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    fn font_id(&self, font: &Font) -> gpui::Result<FontId> {
-        Ok(if font.family.as_ref() == MONOSPACE_FAMILY {
-            MONOSPACE
-        } else {
-            SYSTEM
-        })
-    }
-
-    fn font_metrics(&self, font: FontId) -> FontMetrics {
-        NoopTextSystem.font_metrics(font)
-    }
-
-    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Bounds<f32>> {
-        NoopTextSystem.typographic_bounds(font, glyph)
-    }
-
-    fn advance(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Size<f32>> {
-        let glyph = char::from_u32(glyph.0).unwrap();
-        Ok(size(units(font, glyph), 0.0))
-    }
-
-    fn glyph_for_char(&self, _font: FontId, glyph: char) -> Option<GlyphId> {
-        Some(GlyphId(u32::from(glyph)))
-    }
-
-    fn glyph_raster_bounds(
-        &self,
-        params: &RenderGlyphParams,
-    ) -> gpui::Result<Bounds<DevicePixels>> {
-        NoopTextSystem.glyph_raster_bounds(params)
-    }
-
-    fn rasterize_glyph(
-        &self,
-        params: &RenderGlyphParams,
-        raster_bounds: Bounds<DevicePixels>,
-    ) -> gpui::Result<(Size<DevicePixels>, Vec<u8>)> {
-        NoopTextSystem.rasterize_glyph(params, raster_bounds)
-    }
-
-    fn layout_line(&self, text: &str, font_size: gpui::Pixels, runs: &[FontRun]) -> LineLayout {
-        let metrics = NoopTextSystem.font_metrics(SYSTEM);
-        let mut x = px(0.0);
-        let mut start = 0;
-        let mut shaped = Vec::new();
-        for run in runs {
-            let end = start + run.len;
-            let mut glyphs = Vec::new();
-            for (offset, glyph) in text[start..end].char_indices() {
-                glyphs.push(ShapedGlyph {
-                    id: GlyphId(u32::from(glyph)),
-                    position: point(x, px(0.0)),
-                    index: start + offset,
-                    is_emoji: false,
-                });
-                x += font_size * (units(run.font_id, glyph) / EM);
-            }
-            shaped.push(ShapedRun {
-                font_id: run.font_id,
-                glyphs,
-            });
-            start = end;
-        }
-        LineLayout {
-            font_size,
-            width: x,
-            ascent: font_size * (metrics.ascent / EM),
-            descent: font_size * (metrics.descent / EM),
-            runs: shaped,
-            len: text.len(),
-        }
-    }
-
-    fn recommended_rendering_mode(&self, font: FontId, size: gpui::Pixels) -> TextRenderingMode {
-        NoopTextSystem.recommended_rendering_mode(font, size)
-    }
-}
-
-fn app() -> TestAppContext {
-    TestAppContext::build_with_text_system(TestDispatcher::new(0), None, Arc::new(FamilyAdvances))
-}
 
 /// A column that sizes each child to its content, so a paragraph's box is its text.
 fn column() -> Op {

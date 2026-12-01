@@ -203,17 +203,9 @@ export interface UnsupportedStyle {
   /** Unsupported in Tansy. */
   experimental_backgroundImage?: never;
   /** Unsupported in Tansy. */
-  fontStyle?: never;
-  /** Unsupported in Tansy. */
   fontVariant?: never;
   /** Unsupported in Tansy. */
   letterSpacing?: never;
-  /** Unsupported in Tansy. */
-  textDecorationLine?: never;
-  /** Unsupported in Tansy. */
-  textDecorationStyle?: never;
-  /** Unsupported in Tansy. */
-  textDecorationColor?: never;
   /** Unsupported in Tansy. */
   textShadowColor?: never;
   /** Unsupported in Tansy. */
@@ -320,8 +312,12 @@ export interface ViewStyle extends LayoutStyle {
   fontSize?: never;
   fontWeight?: never;
   fontFamily?: never;
+  fontStyle?: never;
   lineHeight?: never;
   textAlign?: never;
+  textDecorationLine?: never;
+  textDecorationColor?: never;
+  textDecorationStyle?: never;
 }
 export interface TextStyle extends LayoutStyle {
   overflow?: never;
@@ -332,8 +328,23 @@ export interface TextStyle extends LayoutStyle {
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
   /** A generic family, not a font name: "monospace" is the system monospaced font. */
   fontFamily?: "system" | "monospace";
+  /** The family's italic face at the same weight; there is no "oblique". */
+  fontStyle?: "normal" | "italic";
   lineHeight?: number;
   textAlign?: "start" | "center" | "end";
+  /**
+   * Lines under or through the text, 1 pt thick; nested Text inherits them and "none"
+   * cancels an enclosing span's. Text only: TextInput refuses the decoration keys.
+   */
+  textDecorationLine?:
+    | "none"
+    | "underline"
+    | "line-through"
+    | "underline line-through";
+  /** The lines' colour; the text's own colour when absent. */
+  textDecorationColor?: string;
+  /** "solid" only: the one style the lines are drawn in. */
+  textDecorationStyle?: "solid";
 }
 export type StyleInput<T> =
   | T
@@ -694,6 +705,27 @@ handlers.fontFamily = (output, value, component, key) => {
     invalid(component, key, value);
   output.font_family = value;
 };
+handlers.fontStyle = (output, value, component, key) => {
+  if (value !== "normal" && value !== "italic") invalid(component, key, value);
+  output.font_style = value;
+};
+handlers.textDecorationLine = (output, value, component, key) => {
+  output.text_decoration_line =
+    value === "none" || value === "underline"
+      ? value
+      : value === "line-through"
+        ? "line_through"
+        : value === "underline line-through"
+          ? "underline_line_through"
+          : invalid(component, key, value);
+};
+handlers.textDecorationColor = (output, value, component, key) => {
+  output.text_decoration_color = parseColor(value, component, key);
+};
+// Solid is the only stroke GPUI draws, so the key is checked and sends nothing.
+handlers.textDecorationStyle = (_, value, component, key) => {
+  if (value !== "solid") invalid(component, key, value);
+};
 handlers.textAlign = (output, value, component, key) => {
   switch (value) {
     case "start":
@@ -776,8 +808,12 @@ const textKeys = new Set([
   "fontSize",
   "fontWeight",
   "fontFamily",
+  "fontStyle",
   "lineHeight",
   "textAlign",
+  "textDecorationLine",
+  "textDecorationColor",
+  "textDecorationStyle",
 ]);
 const edgeKeys = new Set([
   "padding",
@@ -884,7 +920,8 @@ function normalizeUncached(
       (component === "View" && textKeys.has(key)) ||
       (component === "Text" && key === "overflow") ||
       ((component === "Text" || component === "TextInput") &&
-        key === "flexWrap")
+        key === "flexWrap") ||
+      (component === "TextInput" && key.startsWith("textDecoration"))
     )
       unsupported(component, label, `on ${component}`);
     handler(output, value, component, label);

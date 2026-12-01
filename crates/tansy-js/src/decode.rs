@@ -2,7 +2,7 @@ use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
     Acknowledgement, Batch, Checked, Color, Finite, FocusGroup, FocusGroupActivation,
-    FocusGroupOrientation, ItemExtent, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
+    FocusGroupOrientation, ItemExtent, Kind, Layer, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
     NodeId, NonNegative, Op, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
     PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Scroll,
@@ -14,6 +14,13 @@ use tansy_core::{
 mod style_values;
 
 use style_values::direction;
+
+#[path = "decode/layer_values.rs"]
+mod layer_values;
+
+use layer_values::{
+    layer_animation, popover_align, popover_initial_focus, popover_navigation, popover_side,
+};
 
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
@@ -559,7 +566,10 @@ keys! {
     opacity,
     font_weight,
     font_family,
+    font_style,
     text_align,
+    text_decoration_line,
+    text_decoration_color,
     overflow,
     transition_duration,
     transition_easing,
@@ -3413,51 +3423,6 @@ fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
         "vertical" => Ok(Scroll::Vertical),
         "horizontal" => Ok(Scroll::Horizontal),
         "both" => Ok(Scroll::Both),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn layer_animation(value: Value<'_>) -> Result<LayerAnimation, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "none" => Ok(LayerAnimation::None),
-        "fade" => Ok(LayerAnimation::Fade),
-        "slide" => Ok(LayerAnimation::Slide),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn popover_side(value: Value<'_>) -> Result<PopoverSide, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "top" => Ok(PopoverSide::Top),
-        "bottom" => Ok(PopoverSide::Bottom),
-        "left" => Ok(PopoverSide::Left),
-        "right" => Ok(PopoverSide::Right),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn popover_align(value: Value<'_>) -> Result<PopoverAlign, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "start" => Ok(PopoverAlign::Start),
-        "center" => Ok(PopoverAlign::Center),
-        "end" => Ok(PopoverAlign::End),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn popover_navigation(value: Value<'_>) -> Result<PopoverNavigation, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "menu" => Ok(PopoverNavigation::Menu),
-        "tab" => Ok(PopoverNavigation::Tab),
-        "none" => Ok(PopoverNavigation::None),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn popover_initial_focus(value: Value<'_>) -> Result<PopoverInitialFocus, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "first" => Ok(PopoverInitialFocus::First),
-        "checked" => Ok(PopoverInitialFocus::Checked),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

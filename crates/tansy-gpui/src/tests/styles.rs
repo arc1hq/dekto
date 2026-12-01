@@ -42,8 +42,11 @@ fn style_defaults_and_families() -> TestResult {
         font_size: Some(number),
         font_weight: Some(tansy_core::FontWeight::Bold),
         font_family: Some(tansy_core::FontFamily::Monospace),
+        font_style: Some(tansy_core::FontStyle::Italic),
         line_height: Some(number),
         text_align: Some(tansy_core::TextAlign::End),
+        text_decoration_line: Some(tansy_core::TextDecorationLine::Underline),
+        text_decoration_color: Some([1, 2, 3, 255].into()),
         overflow: None,
         cursor: None,
         transition_duration: None,
@@ -81,6 +84,7 @@ fn style_defaults_and_families() -> TestResult {
     assert_eq!(text.color, Some(style::color([7, 8, 9, 255].into())));
     assert_eq!(text.font_size, Some(px(12.0).into()));
     assert_eq!(text.font_weight, Some(gpui::FontWeight::BOLD));
+    assert_eq!(text.font_style, Some(gpui::FontStyle::Italic));
     assert_eq!(text.line_height, Some(px(12.0).into()));
     assert_eq!(text.text_align, Some(gpui::TextAlign::Right));
     assert!(style::number(tansy_core::MAX_MAGNITUDE).is_finite());

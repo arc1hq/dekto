@@ -35,6 +35,12 @@ struct Span<'a> {
     weight: gpui::FontWeight,
     /// Inherited like `weight`; `None` is the system family.
     family: Option<tansy_core::FontFamily>,
+    /// Inherited like `weight`; `None` is the upright face.
+    face: Option<tansy_core::FontStyle>,
+    /// Inherited whole, so a nested `None` line cancels its parent's.
+    decoration: Option<tansy_core::TextDecorationLine>,
+    /// Inherited apart from the line, before span opacity; `None` strokes in the run's colour.
+    decoration_color: Option<gpui::Hsla>,
     target: Option<NodeId>,
     hover: Option<NodeId>,
     context_menu: Option<NodeId>,
@@ -78,6 +84,9 @@ pub(crate) fn styled(
         color: ink,
         weight: gpui::FontWeight::NORMAL,
         family: None,
+        face: None,
+        decoration: None,
+        decoration_color: None,
         target: None,
         hover: None,
         context_menu: None,
@@ -101,6 +110,13 @@ pub(crate) fn styled(
                     .map_or(span.weight, |value| style::weight(Some(value)));
                 let family =
                     overlay::field(props, active, |style| style.font_family).or(span.family);
+                let face = overlay::field(props, active, |style| style.font_style).or(span.face);
+                let decoration = overlay::field(props, active, |style| style.text_decoration_line)
+                    .or(span.decoration);
+                let decoration_color =
+                    overlay::field(props, active, |style| style.text_decoration_color)
+                        .map(style::color)
+                        .or(span.decoration_color);
                 let target = innermost(props.press, node.id(), span.target);
                 let context_menu = innermost(props.context_menu, node.id(), span.context_menu);
                 // The paragraph itself is hovered through its own region, not a range.
@@ -123,6 +139,9 @@ pub(crate) fn styled(
                     color,
                     weight,
                     family,
+                    face,
+                    decoration,
+                    decoration_color,
                     target,
                     hover,
                     context_menu,
@@ -152,13 +171,21 @@ impl Paragraph {
     fn push_run(&mut self, span: &Span<'_>, content: &str) {
         let start = self.content.len();
         self.content.push_str(content);
+        let (underline, strikethrough) = style::decorations(
+            span.decoration,
+            span.decoration_color
+                .map(|color| color.opacity(span.opacity)),
+        );
+        // The oracle's probe replaces every declared stroke with its own underline.
+        #[cfg(test)]
+        let (underline, strikethrough) = crate::tests::probe::strokes(underline, strikethrough);
         self.runs.push(TextRun {
             len: content.len(),
             color: span.color.opacity(span.opacity),
-            font: style::font(span.family, span.weight),
-            #[cfg(test)]
-            underline: crate::tests::probe::underline(),
-            ..Default::default()
+            font: style::font(span.family, span.weight, span.face),
+            background_color: None,
+            underline,
+            strikethrough,
         });
         let range = start..self.content.len();
         let interests = [

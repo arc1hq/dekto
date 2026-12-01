@@ -565,6 +565,7 @@ impl Renderer {
             || overlay.font_size.is_some()
             || overlay.font_weight.is_some()
             || overlay.font_family.is_some()
+            || overlay.font_style.is_some()
             || overlay.line_height.is_some()
         {
             self.invalidate_row_ancestry(node, &mut HashSet::new());
