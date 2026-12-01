@@ -110,6 +110,12 @@ do a move without the primary button, a press during the drag and cancel-held-pr
 (deactivation, alert sheets). A commit that destroys, detaches or hides the split or a
 pane, removes the declaration or resets a pane ends it silently.
 
+A move that collapses or restores a pane brings popovers and focus in step as a commit
+would (`Renderer::after_native_concealment`): a popover anchored inside a pane the drag
+collapses posts one `request_close` and stops drawing, focus returns from it if it was
+a blocking layer, and the restore re-arms it ([popover](popover.md#anchor-validity)).
+A collapse command, a revealed pane and a removed declaration revalidate at commit.
+
 ## Snapshots
 
 `split_change` is posted at the end of layout's split resolution, never from pointer

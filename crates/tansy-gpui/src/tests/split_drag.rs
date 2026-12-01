@@ -1362,3 +1362,215 @@ fn under_last_a_grip_restores_its_collapsed_pane_and_never_collapses_it_again() 
     );
     Ok(())
 }
+
+/// A 50 × 20 popover below `anchor`, at the root, passive unless `navigation` says
+/// otherwise.
+fn anchored(popover: u64, anchor: u64, navigation: PopoverNavigation) -> Vec<Op> {
+    let layer = Props {
+        view: Layer::Popover(PopoverLayer {
+            anchor: PopoverAnchor::Node(id(anchor)),
+            side: PopoverSide::Bottom,
+            align: PopoverAlign::Start,
+            offset: NonNegative::ZERO,
+            match_width: false,
+            navigation,
+            initial_focus: if navigation == PopoverNavigation::None {
+                PopoverInitialFocus::Checked
+            } else {
+                PopoverInitialFocus::First
+            },
+        })
+        .into(),
+        style: sized(50.0, 20.0).into(),
+        ..Props::default()
+    };
+    vec![view(popover, layer), append(0, popover)]
+}
+
+/// The popovers that requested close since the last take, in posting order.
+fn closes(window: &mut Window) -> Vec<u64> {
+    window
+        .take_events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::RequestClose)
+        .map(|event| event.node.get())
+        .collect()
+}
+
+const INNER: u64 = 65_540;
+
+const OUTER: u64 = 65_541;
+
+/// FIRST and SECOND, both collapsible at half their 100-point minimum, across 601
+/// points, each holding a 10-point box: INNER in FIRST, OUTER in SECOND.
+fn collapsible_with_boxes() -> Vec<Op> {
+    let mut ops = mount(
+        split(Direction::Row, 601.0, 100.0),
+        vec![
+            pane(200.0, 100.0, OPEN, true, false),
+            pane(400.0, 100.0, OPEN, true, false),
+        ],
+    );
+    for (node, parent) in [(INNER, FIRST), (OUTER, SECOND)] {
+        ops.extend([view(node, styled(sized(10.0, 10.0))), append(parent, node)]);
+    }
+    ops
+}
+
+#[test]
+fn a_drag_that_collapses_a_pane_closes_the_popovers_anchored_in_it_once_per_collapse() -> TestResult
+{
+    let mut app = TestAppContext::single();
+    let mut ops = collapsible_with_boxes();
+    // Anchored to the pane itself: a press on the band inside the pane's box is an
+    // anchor press, which does not light-dismiss it.
+    ops.extend(anchored(70_000, FIRST, PopoverNavigation::None));
+    let mut window = Window::new(&mut app, ops)?;
+    assert_eq!(window.painted(70_000), Some(rect(0.0, 100.0, 50.0, 20.0)));
+    // The band's leading edge follows the pointer 2 points right of where it pressed.
+    window.press((198.0, 50.0));
+    assert_eq!(window.phase(), Some("active"));
+    // Opened while the drag is held: no press ever reached them.
+    let mut opened = anchored(70_001, INNER, PopoverNavigation::None);
+    opened.extend(anchored(70_002, OUTER, PopoverNavigation::None));
+    window.commit(opened)?;
+    assert_eq!(window.painted(70_001), Some(rect(0.0, 10.0, 50.0, 20.0)));
+    assert_eq!(window.painted(70_002), Some(rect(201.0, 10.0, 50.0, 20.0)));
+    window.take_events();
+    window.drag((40.0, 50.0));
+    assert_eq!(window.pane(FIRST), Some((200.0, true)));
+    assert_eq!(closes(&mut window), [70_000, 70_001]);
+    assert_eq!(window.painted(70_000), None);
+    assert_eq!(window.painted(70_001), None);
+    assert_eq!(window.painted(70_002), Some(rect(0.0, 10.0, 50.0, 20.0)));
+    // Still collapsed: nothing more to post.
+    window.drag((30.0, 50.0));
+    assert_eq!(closes(&mut window), [0_u64; 0]);
+    // The restore shows the anchors again before JS closed the popovers, which
+    // re-arms them: they paint at their anchors and post nothing.
+    window.drag((70.0, 50.0));
+    assert_eq!(window.pane(FIRST), Some((100.0, false)));
+    assert_eq!(closes(&mut window), [0_u64; 0]);
+    assert_eq!(window.painted(70_000), Some(rect(0.0, 100.0, 50.0, 20.0)));
+    assert_eq!(window.painted(70_001), Some(rect(0.0, 10.0, 50.0, 20.0)));
+    // A second collapse is a second transition.
+    window.drag((40.0, 50.0));
+    assert_eq!(window.pane(FIRST), Some((100.0, true)));
+    assert_eq!(closes(&mut window), [70_000, 70_001]);
+    window.release((40.0, 50.0));
+    assert_eq!(closes(&mut window), [0_u64; 0]);
+    Ok(())
+}
+
+/// Focus events and close requests since the last take, as `kind:node`.
+fn focus_and_closes(window: &mut Window) -> Vec<String> {
+    window
+        .take_events()
+        .into_iter()
+        .filter_map(|event| {
+            let kind = match event.kind {
+                EventKind::Focus => "focus",
+                EventKind::Blur => "blur",
+                EventKind::RequestClose => "close",
+                _ => return None,
+            };
+            Some(format!("{kind}:{}", event.node.get()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_drag_that_collapses_the_anchor_of_a_dialog_popover_returns_focus_from_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, collapsible_with_boxes())?;
+    window.click((400.0, 50.0));
+    assert_eq!(focus_and_closes(&mut window), ["focus:65538"]);
+    window.press((198.0, 50.0));
+    // A dialog popover anchored in the leading pane opens while the drag is held and
+    // takes focus to its first Tab stop.
+    let mut opened = anchored(70_000, INNER, PopoverNavigation::Tab);
+    opened.extend([view(70_001, stop()), append(70_000, 70_001)]);
+    window.commit(opened)?;
+    assert_eq!(focus_and_closes(&mut window), ["blur:65538", "focus:70001"]);
+    window.drag((40.0, 50.0));
+    assert_eq!(window.pane(FIRST), Some((200.0, true)));
+    // Closing is JS's, but focus leaves the layer that stopped drawing at once, for
+    // the node it returns to.
+    assert_eq!(
+        focus_and_closes(&mut window),
+        ["close:70000", "blur:70001", "focus:65538"]
+    );
+    assert_eq!(window.painted(70_000), None);
+    // The restore shows the anchor again before JS closed the popover: it draws and
+    // is the blocking layer again, as when a commit shows its anchor.
+    window.drag((70.0, 50.0));
+    assert_eq!(focus_and_closes(&mut window), ["blur:65538", "focus:70001"]);
+    assert!(window.painted(70_000).is_some());
+    // A collapse and the release in one frame: the move changes the blocking layer
+    // with no paint between, and the release still ends the drag.
+    window.turn(vec![moved(40.0, 50.0), released(40.0, 50.0)], vec![])?;
+    assert_eq!(
+        focus_and_closes(&mut window),
+        ["close:70000", "blur:70001", "focus:65538"]
+    );
+    assert_eq!(window.dragged(), None);
+    assert_eq!(window.pane(FIRST), Some((100.0, true)));
+    Ok(())
+}
+
+#[test]
+fn a_drag_that_collapses_the_focused_pane_clears_focus() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, collapsible_with_boxes())?;
+    window.click((100.0, 50.0));
+    assert_eq!(focus_and_closes(&mut window), ["focus:65537"]);
+    window.press((198.0, 50.0));
+    window.drag((40.0, 50.0));
+    assert_eq!(window.pane(FIRST), Some((200.0, true)));
+    assert_eq!(focus_and_closes(&mut window), ["blur:65537"]);
+    window.release((40.0, 50.0));
+    Ok(())
+}
+
+/// A focusable 20-point box.
+fn stop() -> Props {
+    Props {
+        focusable: true,
+        ..styled(sized(20.0, 20.0))
+    }
+}
+
+#[test]
+fn a_collapse_command_closes_the_popovers_anchored_in_its_pane() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = collapsible_with_boxes();
+    ops.extend(anchored(70_000, INNER, PopoverNavigation::None));
+    ops.extend(anchored(70_001, OUTER, PopoverNavigation::None));
+    let mut window = Window::new(&mut app, ops)?;
+    window.take_events();
+    window.commit(vec![request(FIRST, None, Some(true))?])?;
+    assert_eq!(window.pane(FIRST), Some((200.0, true)));
+    assert_eq!(closes(&mut window), [70_000]);
+    assert_eq!(window.painted(70_000), None);
+    assert_eq!(window.painted(70_001), Some(rect(0.0, 10.0, 50.0, 20.0)));
+    window.commit(vec![request(FIRST, None, Some(false))?])?;
+    assert_eq!(closes(&mut window), [0_u64; 0]);
+    assert_eq!(window.painted(70_000), Some(rect(0.0, 10.0, 50.0, 20.0)));
+    window.commit(vec![request(FIRST, None, Some(true))?])?;
+    assert_eq!(closes(&mut window), [70_000]);
+    // Dropping the split declaration reveals the collapsed pane, which re-arms it.
+    window.commit(vec![Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            view: tansy_core::ViewPatch {
+                split: Patch::Reset,
+                ..tansy_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert_eq!(closes(&mut window), [0_u64; 0]);
+    assert!(window.painted(70_000).is_some());
+    Ok(())
+}

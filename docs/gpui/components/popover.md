@@ -26,7 +26,8 @@ including for widths painted after layout in the current frame.
 ## Anchor validity
 
 Validity is decided natively after every applied batch (`Renderer::validate_popovers`,
-`popover::valid_anchor`). A point anchor is always valid. A node anchor is invalid when
+`popover::valid_anchor`) and after a divider drag collapses or restores a split pane
+(`Renderer::after_native_concealment`), with no commit. A point anchor is always valid. A node anchor is invalid when
 it is:
 
 - missing or detached;
@@ -47,7 +48,7 @@ earlier valid menu stays valid and still matches its width.
 
 A popover posts one `request_close` when it is mounted invalid and on each
 valid-to-invalid transition. Making the anchor valid again (for example reopening the
-modal) re-arms the transition. An invalid popover and its descendants paint nothing,
+modal, or dragging its collapsed pane back out) re-arms the transition. An invalid popover and its descendants paint nothing,
 record no hits, block nothing and stop scheduling width continuations.
 
 ## Placement
@@ -107,11 +108,12 @@ nothing more.
 ### Committed scope
 
 The element records the blocking layer each completed paint represented
-(`popover::Layers::painted_blocking`). When a commit has changed the topmost blocking layer
-since the last paint, pointer-down and its release are consumed whole before any other
-handling; no light dismissal is guessed from stale geometry. Surface release also checks
-the current scope, so a background press begun before a popover or modal opened cannot
-activate through it. Keys need no such guard; see
+(`popover::Layers::painted_blocking`). When a commit, or a divider drag that collapses or
+restores a pane, has changed the topmost blocking layer since the last paint, pointer-down
+and its release are consumed whole before any other handling; no light dismissal is
+guessed from stale geometry. A divider drag's own release still ends the drag. Surface
+release also checks the current scope, so a background press begun before a popover or
+modal opened cannot activate through it. Keys need no such guard; see
 [MENU-FIX2](../../decisions/MENU-FIX2.md).
 
 ## Focus

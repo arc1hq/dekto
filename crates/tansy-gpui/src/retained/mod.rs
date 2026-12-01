@@ -816,13 +816,7 @@ impl Renderer {
         }) {
             self.refresh_layers(tree);
             self.queue_resync(self.root, pending);
-        } else if !self.layers.popovers.is_empty()
-            && (!changes.destroyed.is_empty()
-                || changes
-                    .live
-                    .iter()
-                    .any(|change| change.hidden || change.parent))
-        {
+        } else if !self.layers.popovers.is_empty() && concealment::anchors_may_change(changes) {
             self.validate_popovers(tree);
         }
     }

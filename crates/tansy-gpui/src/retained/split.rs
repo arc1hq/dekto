@@ -1190,6 +1190,9 @@ impl Renderer {
         if trailing.concealment {
             self.sync_concealment(tree, drag.trailing);
         }
+        if leading.concealment || trailing.concealment {
+            self.after_native_concealment(tree);
+        }
         let changed = leading.changed || trailing.changed;
         if changed {
             let Some(slot) = self.nodes.slot(drag.split) else {
@@ -1322,8 +1325,9 @@ impl Renderer {
             && pane(trailing)
     }
 
-    /// Applies a drag's native collapse or restore of `pane` to derived state as a
-    /// commit would: its hidden bit, its parent's Taffy children, focus inside it.
+    /// Applies a drag's native collapse or restore of `pane` to its own derived state as
+    /// a commit would: its hidden bit and its parent's Taffy children. Popovers and focus
+    /// follow once per move, in `after_native_concealment`.
     fn sync_concealment(&mut self, tree: &Tree, pane: NodeId) {
         let node = live(tree, pane);
         let Some(slot) = self.nodes.slot(pane) else {
@@ -1338,10 +1342,6 @@ impl Renderer {
             self.queue_paragraph(slot, &mut pending);
         }
         self.finish(tree, pending, &[]);
-        if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
-            self.change_focus(tree, None, false);
-        }
-        self.a11y_dirty = true;
     }
 
     /// The semantics of every divider of split `split`, in order, from its band list

@@ -25,7 +25,8 @@ pub(super) struct Layers {
     pub(super) passive: Vec<NodeId>,
     /// Rooted sheet layers and the window size their caps were converted for.
     pub(super) sheets: super::sheet::Sheets,
-    /// Last shown open layer in root child order, refreshed only by relevant commits.
+    /// Last shown open layer in root child order, refreshed only by relevant commits
+    /// and by a native change of concealment (`Renderer::after_native_concealment`).
     pub(super) topmost_blocking: Option<NodeId>,
     /// Scope represented by the last completed paint, independent of later commits.
     pub(super) painted_blocking: Option<NodeId>,
@@ -124,7 +125,8 @@ impl Renderer {
                 .valid
     }
 
-    /// Posts close only for valid-to-invalid transitions after an applied batch.
+    /// Posts close only for valid-to-invalid transitions after an applied batch or a
+    /// native change of concealment (`Renderer::after_native_concealment`).
     pub(super) fn validate_popovers(&mut self, tree: &Tree) {
         let root = self.nodes.get(self.root).id;
         let previous = self.layers.topmost_blocking;
