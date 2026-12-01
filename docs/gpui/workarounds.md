@@ -362,18 +362,35 @@ can get the line's own order and then draws under the ink (an order's quads draw
 sprites and underlines). A run's union layer that also meets the box draws the quad over
 it. The element renderer draws each quad alone, so the two renderers can differ there.
 Neither keeps tree order for a later sibling that meets only the ink: its background can
-draw under the earlier paragraph's ink when no quad in its layer meets the line's box. The
-differential oracle therefore leaves underlines outside their row's box out of its
-stacking comparison (`tests::oracle::escaped_ink`). Checked by
+draw under the earlier paragraph's ink when no quad in its layer meets the line's box. A
+quad that meets the line's box is ordered against everything the line paints by tree
+order in both renderers, wherever the ink lands. The differential oracle therefore leaves
+out of its stacking comparison only the pairs of an underline outside its row's box and a
+quad that misses the line's box (`tests::oracle::escaped_ink`, `EscapedRow::orders`; the
+box is GPUI's private `line_paint_bounds`, copied as `tests::oracle::line_box`), and
+compares the same underline against every quad that meets the box. Checked by
 `tests::differential::ink_outside_its_line_box_is_left_out_of_the_stacking_comparison`
-(diff-2).
+(diff-2) and `tests::differential::ink_is_compared_against_quads_that_meet_its_line_box`
+(diff-3).
+
+GPUI orders each primitive by its bounds within its content mask
+(crates/gpui/src/scene.rs:87), and draws a quad without a fill as its edge strips, each
+masked to its strip (`Window::paint_quad`, crates/gpui/src/window.rs:4956). A run's union
+layer orders the run's whole boxes, while the element renderer orders each strip alone,
+so two primitives whose drawn areas do not meet can be ordered differently by the two
+renderers. They share no pixel. The oracle compares only primitives whose drawn areas
+meet, and keys a quad by its content mask too, so a border's strips are compared one by
+one. Checked by `tests::differential::quads_are_stacked_only_where_they_are_drawn`
+(diff-3).
 
 Upgrade check: the stacking comparison of the differential oracle (`tests::oracle`) and
 `tests::images::ready_image_scene_geometry_radius_opacity_order_and_reuse`. If
 `paint_line` stops layering a line over its box, or orders its ink by where it lands,
-the ink test above fails: drop `escaped_ink`. Upstream ask: documented painter-order
-layer semantics, or a bulk quad API that preserves arbitrary insertion order; a line
-layer over the line's ink, not its box.
+the ink test above fails: drop `escaped_ink`. If `line_paint_bounds` changes, change
+`tests::oracle::line_box` with it. If `paint_quad` stops drawing a quad without a fill as
+strips, the strip test above fails at its one-strip assertion. Upstream ask: documented
+painter-order layer semantics, or a bulk quad API that preserves arbitrary insertion
+order; a line layer over the line's ink, not its box.
 
 ### 10. Layout rounding and rectangular clipping are mirrored
 

@@ -57,6 +57,10 @@ fn number(value: f64) -> NonNegative {
     NonNegative::new(value).expect("fixture number")
 }
 
+fn finite(value: f64) -> tansy_core::Finite {
+    tansy_core::Finite::new(value).expect("fixture margin")
+}
+
 fn opacity(value: f64) -> tansy_core::Opacity {
     tansy_core::Opacity::new(value).expect("fixture opacity")
 }
@@ -711,6 +715,125 @@ pub(super) fn ink_below_line_box() -> Vec<Vec<Op>> {
     ]]
 }
 
+/// The colour of `small_text_between_quads`'s paragraph.
+pub(super) const SMALL_INK: [u8; 4] = [11, 0, 0, 255];
+
+/// The background of the View holding `small_text_between_quads`'s paragraph.
+pub(super) const UNDER_BACKGROUND: [u8; 4] = [0, 200, 0, 255];
+
+/// The background of `small_text_between_quads`'s later sibling.
+pub(super) const OVER_BACKGROUND: [u8; 4] = [0, 0, 200, 255];
+
+/// A 10pt paragraph at its default line height, whose probe underline ends within a
+/// device pixel of its row's bottom, inside a View with a background, followed by a
+/// sibling View whose background a negative margin pulls up over the paragraph's
+/// underline and line box.
+pub(super) fn small_text_between_quads() -> Vec<Vec<Op>> {
+    let under = Style {
+        background: Some(tansy_core::Color::from(UNDER_BACKGROUND)),
+        ..Default::default()
+    };
+    let small = Style {
+        font_size: Some(number(10.0)),
+        color: Some(tansy_core::Color::from(SMALL_INK)),
+        ..Default::default()
+    };
+    let over = Style {
+        background: Some(tansy_core::Color::from(OVER_BACKGROUND)),
+        margin: Some([finite(-4.0), finite(0.0), finite(0.0), finite(0.0)].into()),
+        height: Some(points(6.0)),
+        ..Default::default()
+    };
+    vec![vec![
+        view(65536, styled(under)),
+        text(65537, styled(small)),
+        raw(65538, "a"),
+        append(65537, 65538),
+        append(65536, 65537),
+        append(0, 65536),
+        view(65539, styled(over)),
+        append(0, 65539),
+    ]]
+}
+
+/// The background of `clipped_to_one_strip`'s clipped View in its first step.
+pub(super) const CLIPPED_FILL: [u8; 4] = [0, 0, 90, 255];
+
+/// The border colour of `clipped_to_one_strip`'s clipped View from its second step.
+pub(super) const CLIPPED_BORDER: [u8; 4] = [0, 0, 7, 255];
+
+/// The background of `clipped_to_one_strip`'s later sibling.
+pub(super) const OVERLAPPING_FILL: [u8; 4] = [0, 7, 0, 255];
+
+/// A paragraph; then an 800x600pt View at x -80 whose top lies 8pt down, in the
+/// paragraph's line box, so the window clips away all of its box but its top edge; then a
+/// later sibling whose background overlaps the clipped View's box 200pt below that edge.
+/// GPUI draws a quad without a fill as its edge strips, each masked to its strip, so the
+/// clipped View is drawn as its top strip alone. Step 0: the clipped View has a
+/// background under opacity 0. Step 1: no background, a visible 0.5pt border. Step 2: the
+/// later sibling moves up over the top strip. Step 3: the bordered View shrinks to
+/// 100x100pt at x 20, inside the window, so all four strips are drawn, and the later
+/// sibling, still over its top strip, also crosses its side strips.
+pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
+    let clipped = |style: Style| Style {
+        margin: Some([finite(-9.0), finite(0.0), finite(0.0), finite(-80.0)].into()),
+        width: Some(points(800.0)),
+        height: Some(points(600.0)),
+        ..style
+    };
+    let border = Style {
+        border_width: Some(number(0.5)),
+        border_color: Some(tansy_core::Color::from(CLIPPED_BORDER)),
+        ..Default::default()
+    };
+    let overlapping = |top: f64| Style {
+        background: Some(tansy_core::Color::from(OVERLAPPING_FILL)),
+        margin: Some([finite(top), finite(0.0), finite(0.0), finite(0.0)].into()),
+        height: Some(points(20.0)),
+        ..Default::default()
+    };
+    let restyle = |node: u64, style: Style| Op::Patch {
+        id: id(node),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(style.into()),
+            ..Default::default()
+        },
+    };
+    vec![
+        vec![
+            text(65536, Props::default()),
+            raw(65537, "a"),
+            append(65536, 65537),
+            append(0, 65536),
+            view(
+                65538,
+                styled(clipped(Style {
+                    background: Some(tansy_core::Color::from(CLIPPED_FILL)),
+                    opacity: Some(opacity(0.0)),
+                    ..Default::default()
+                })),
+            ),
+            append(0, 65538),
+            view(65539, styled(overlapping(-400.0))),
+            append(0, 65539),
+        ],
+        vec![restyle(65538, clipped(border.clone()))],
+        vec![restyle(65539, overlapping(-600.0))],
+        vec![
+            restyle(
+                65538,
+                Style {
+                    margin: Some([finite(-9.0), finite(0.0), finite(0.0), finite(20.0)].into()),
+                    width: Some(points(100.0)),
+                    height: Some(points(100.0)),
+                    ..border
+                },
+            ),
+            restyle(65539, overlapping(-100.0)),
+        ],
+    ]
+}
+
 /// Every fixture above with a name for failure messages.
 pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
     vec![
@@ -738,6 +861,8 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("wrapping_lines", wrapping_lines()),
         ("percent_basis_text", percent_basis_text()),
         ("ink_below_line_box", ink_below_line_box()),
+        ("small_text_between_quads", small_text_between_quads()),
+        ("clipped_to_one_strip", clipped_to_one_strip()),
         ("aspect_ratios", aspect_ratios()),
         ("ratio_chain", ratio_chain(false)),
         ("ratio_chain percentages", ratio_chain(true)),

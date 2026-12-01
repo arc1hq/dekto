@@ -73,12 +73,14 @@ fn a_percent_basis_row_measures_its_text_unwrapped_after_a_narrower_probe() {
 /// not the box has no order against it: the element renderer ties them (an order's
 /// underlines draw after its quads, so the text is on top), while the retained renderer's
 /// quad run, the paragraph's border and the sibling's background in one layer, meets the
-/// box and draws the background on top. The oracle leaves such ink out of its stacking
-/// comparison and still compares the sibling's own paragraph's ink, which stays in its
-/// box over that background.
+/// box and draws the background on top. The oracle leaves that pair out of its stacking
+/// comparison, and still compares the same ink against the window's background, which
+/// meets the line's box, and the sibling's own paragraph's ink, which stays in its box
+/// over that background.
 #[::core::prelude::v1::test]
 fn ink_outside_its_line_box_is_left_out_of_the_stacking_comparison() {
     use super::fixtures::{LATER_BACKGROUND, TIGHT_BORDER, TIGHT_INK};
+    use super::oracle::{quad_key, underline_key};
     let mut oracle = Oracle::new();
     for ops in fixtures::ink_below_line_box() {
         oracle.commit(&ops).expect("the fixture is valid");
@@ -97,6 +99,8 @@ fn ink_outside_its_line_box_is_left_out_of_the_stacking_comparison() {
         let border = quad(&|quad| quad.border_color == style::color(TIGHT_BORDER.into()));
         let background =
             quad(&|quad| quad.background == style::color(LATER_BACKGROUND.into()).into());
+        let window =
+            quad(&|quad| quad.background == style::color([255, 255, 255, 255].into()).into());
         let tight = style::color(TIGHT_INK.into());
         let underline = |tight_ink: bool| {
             frame
@@ -106,12 +110,17 @@ fn ink_outside_its_line_box_is_left_out_of_the_stacking_comparison() {
                 .expect("each paragraph's run is underlined")
         };
         let (ink, inside) = (underline(true), underline(false));
+        assert!(oracle.escapes(&ink.bounds), "the tight row leaves its box");
         assert!(
-            !oracle.stacks_underline(&ink.bounds),
-            "the escaped ink is left out"
+            !oracle.compares(&quad_key(background), &underline_key(ink)),
+            "the escaped ink is left out against the later background"
         );
         assert!(
-            oracle.stacks_underline(&inside.bounds),
+            oracle.compares(&quad_key(window), &underline_key(ink)),
+            "the escaped ink is compared against the window's background"
+        );
+        assert!(
+            oracle.compares(&quad_key(background), &underline_key(inside)),
             "ink in its box is compared"
         );
         assert!(
@@ -137,6 +146,131 @@ fn ink_outside_its_line_box_is_left_out_of_the_stacking_comparison() {
         legacy.0, legacy.1,
         "the element renderer ties them, so the text is on top"
     );
+}
+
+/// A 10pt paragraph at its default line height ends its probe underline within the
+/// device pixel of slack `escaped_ink` allows at its row's bottom, so the row counts as
+/// leaving its box. Its parent's background under it and a later sibling's background
+/// over it both meet the line's box, which GPUI orders by tree order against everything
+/// the line paints, so the oracle compares both against the underline.
+#[::core::prelude::v1::test]
+fn ink_is_compared_against_quads_that_meet_its_line_box() {
+    use super::fixtures::{OVER_BACKGROUND, SMALL_INK, UNDER_BACKGROUND};
+    use super::oracle::{quad_key, underline_key};
+    let mut oracle = Oracle::new();
+    for ops in fixtures::small_text_between_quads() {
+        oracle.commit(&ops).expect("the fixture is valid");
+    }
+    oracle.compare("small_text_between_quads");
+    let frames = oracle.frames();
+    for frame in [&frames.retained, &frames.legacy] {
+        let quad = |colour: [u8; 4]| {
+            frame
+                .quads
+                .iter()
+                .find(|quad| quad.background == style::color(colour.into()).into())
+                .expect("the quad is painted")
+        };
+        let (under, over) = (quad(UNDER_BACKGROUND), quad(OVER_BACKGROUND));
+        let ink = frame
+            .underlines
+            .iter()
+            .find(|underline| underline.color == style::color(SMALL_INK.into()))
+            .expect("the run is underlined");
+        assert!(
+            oracle.escapes(&ink.bounds),
+            "the row counts as leaving its box"
+        );
+        assert!(
+            ink.bounds.intersects(&under.bounds) && ink.bounds.intersects(&over.bounds),
+            "both backgrounds meet the ink"
+        );
+        assert!(
+            under.order <= ink.order && over.order > ink.order,
+            "tree order: the parent's background, the ink, the later background"
+        );
+        assert!(
+            oracle.compares(&quad_key(under), &underline_key(ink)),
+            "the ink is compared against the background under it"
+        );
+        assert!(
+            oracle.compares(&quad_key(over), &underline_key(ink)),
+            "the ink is compared against the background over it"
+        );
+    }
+}
+
+/// GPUI draws a quad without a fill as its edge strips, each masked to its strip, and
+/// orders each strip by the area it draws; the retained renderer's quad run orders the
+/// run's whole boxes. A View the window clips to its top strip and a later sibling that
+/// overlaps its box but not that strip draw no pixel in common, and the two renderers
+/// order them differently, whether the clipped View's quad is an invisible background or
+/// a visible border: the oracle compares only primitives whose drawn areas meet. Once the
+/// later sibling covers the strip, both renderers order it by tree order and the oracle
+/// compares it, and once all four strips are drawn it compares each strip on its own.
+#[::core::prelude::v1::test]
+fn quads_are_stacked_only_where_they_are_drawn() {
+    use super::fixtures::OVERLAPPING_FILL;
+    use super::oracle::quad_key;
+    let mut oracle = Oracle::new();
+    for (step, ops) in fixtures::clipped_to_one_strip().into_iter().enumerate() {
+        oracle.commit(&ops).expect("the fixture is valid");
+        oracle.compare(&format!("clipped_to_one_strip step {step}"));
+        let frames = oracle.frames();
+        let mut orders = Vec::new();
+        for frame in [&frames.retained, &frames.legacy] {
+            let window = style::color([255, 255, 255, 255].into()).into();
+            let fill = style::color(OVERLAPPING_FILL.into()).into();
+            let later = frame
+                .quads
+                .iter()
+                .find(|quad| quad.background == fill)
+                .expect("the later sibling is painted");
+            // Every other quad but the window's background is one of the View's strips.
+            let strips: Vec<&gpui::Quad> = frame
+                .quads
+                .iter()
+                .filter(|quad| quad.background != fill && quad.background != window)
+                .collect();
+            assert_eq!(
+                strips.len(),
+                [1, 1, 1, 4][step],
+                "step {step}: strips drawn"
+            );
+            let drawn = |quad: &gpui::Quad| quad.bounds.intersect(&quad.content_mask.bounds);
+            let mut meeting = 0;
+            for strip in &strips {
+                assert!(
+                    strip.bounds.intersects(&later.bounds),
+                    "step {step}: the boxes overlap"
+                );
+                let meet = drawn(strip).intersects(&drawn(later));
+                meeting += usize::from(meet);
+                assert_eq!(
+                    oracle.compares(&quad_key(strip), &quad_key(later)),
+                    meet,
+                    "step {step}: a strip is compared exactly when the drawn areas meet"
+                );
+            }
+            assert_eq!(
+                meeting,
+                [0, 0, 1, 3][step],
+                "step {step}: strips under the later sibling"
+            );
+            orders.push((strips[0].order, later.order));
+        }
+        let (retained, legacy) = (orders[0], orders[1]);
+        if step < 2 {
+            assert_eq!(
+                retained.0, retained.1,
+                "step {step}: the retained renderer's quad run orders both alike, the strip first"
+            );
+            assert!(
+                legacy.0 > legacy.1,
+                "step {step}: the element renderer orders the strip after the later sibling"
+            );
+        }
+    }
 }
 
 /// One generated intention, resolved against the tree it is applied to.

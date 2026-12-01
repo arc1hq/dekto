@@ -9,8 +9,9 @@
 //! bounds, line height and wrapped line layouts; and, with the underline probe, every
 //! visible text run's painted origin, width and colour. Glyph sprites are not comparable:
 //! GPUI's headless text system rasterizes nothing, so the scene records no glyphs. Which
-//! of two overlapping primitives is on top is compared too, except for run ink that
-//! leaves its line's box, which GPUI does not order (`escaped_ink`).
+//! of two primitives whose drawn areas overlap is on top is compared too, except for run
+//! ink that leaves its line's box against a quad that misses the box, which GPUI does not
+//! order (`escaped_ink`).
 use super::{legacy::LegacySurface, *};
 use gpui::{Entity, VisualTestContext};
 use tansy_core::ApplyError;
@@ -99,72 +100,176 @@ struct Paragraph {
     bounds: gpui::Bounds<gpui::Pixels>,
     line_height: gpui::Pixels,
     lines: Vec<std::sync::Arc<gpui::WrappedLineLayout>>,
+    align: gpui::TextAlign,
 }
 
-/// The strips holding the probe underlines of every painted row whose underline leaves
-/// the row's box.
+/// A painted row whose probe underline leaves the row's box: the strip the underline can
+/// occupy, and the box of the row's line rounded outward to device pixels.
+struct EscapedRow {
+    strip: Band,
+    line_box: gpui::Bounds<gpui::ScaledPixels>,
+}
+
+impl EscapedRow {
+    /// Whether GPUI orders a quad drawn at `quad` against this row's ink by tree order.
+    /// The line's layer is its box within the line's content mask, rounded outward to
+    /// device pixels. `mask` is that content mask as the underline carries it, already
+    /// rounded outward, so one device pixel in from each of its sides lies within the
+    /// mask itself, and the rounded box within that lies within the layer. A quad that
+    /// meets it meets the layer, and is ordered against the line like any two
+    /// overlapping primitives.
+    fn orders(
+        &self,
+        quad: &gpui::Bounds<gpui::ScaledPixels>,
+        mask: &gpui::Bounds<gpui::ScaledPixels>,
+    ) -> bool {
+        let inset = gpui::point(gpui::ScaledPixels(1.0), gpui::ScaledPixels(1.0));
+        let within_mask =
+            gpui::Bounds::from_corners(mask.origin + inset, mask.bottom_right() - inset);
+        let layer = self.line_box.intersect(&within_mask);
+        !layer.is_empty() && quad.intersects(&layer)
+    }
+}
+
+/// GPUI's private `Window::cover_bounds`: `bounds` in device pixels, rounded outward.
+fn cover(bounds: gpui::Bounds<gpui::Pixels>, scale: f32) -> gpui::Bounds<gpui::ScaledPixels> {
+    let left = (f32::from(bounds.left()) * scale).floor();
+    let top = (f32::from(bounds.top()) * scale).floor();
+    let right = (f32::from(bounds.right()) * scale).ceil().max(left);
+    let bottom = (f32::from(bounds.bottom()) * scale).ceil().max(top);
+    gpui::Bounds::from_corners(
+        gpui::point(gpui::ScaledPixels(left), gpui::ScaledPixels(top)),
+        gpui::point(gpui::ScaledPixels(right), gpui::ScaledPixels(bottom)),
+    )
+}
+
+/// GPUI's private `line_paint_bounds` (`crates/gpui/src/text_system/line.rs`): the box
+/// `paint_line` layers a line's glyphs and underlines over, from `origin`, with each row
+/// aligned in `align_width`.
+fn line_box(
+    origin: gpui::Point<gpui::Pixels>,
+    line: &gpui::WrappedLineLayout,
+    line_height: gpui::Pixels,
+    align: gpui::TextAlign,
+    align_width: gpui::Pixels,
+) -> gpui::Bounds<gpui::Pixels> {
+    let layout = &line.unwrapped_layout;
+    let rows = line.wrap_boundaries.len() + 1;
+    let mut bounds = gpui::Bounds::new(origin, size(layout.width, line_height * rows));
+    if align == gpui::TextAlign::Left || layout.len == 0 {
+        return bounds;
+    }
+    let row_ends = line
+        .wrap_boundaries
+        .iter()
+        .map(|wrap| layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x)
+        .chain([layout.width]);
+    let mut row_start = gpui::Pixels::ZERO;
+    for (row, row_end) in row_ends.enumerate() {
+        let width = row_end - row_start;
+        let offset = match align {
+            gpui::TextAlign::Left => gpui::Pixels::ZERO,
+            gpui::TextAlign::Center => (align_width - width) / 2.,
+            gpui::TextAlign::Right => align_width - width,
+        };
+        bounds = bounds.union(&gpui::Bounds::new(
+            gpui::point(origin.x + offset, origin.y + line_height * row),
+            size(width, line_height),
+        ));
+        row_start = row_end;
+    }
+    bounds
+}
+
+/// Every painted row whose probe underline leaves the row's box.
 ///
 /// GPUI paints each line inside `Window::paint_layer` over the line's box
 /// (`crates/gpui/src/text_system/line.rs:556`), so the line's glyphs and underlines
 /// take that box's draw order wherever they land. A line height below the font's ascent
-/// and descent puts the underline below its row, and a quad that meets the underline
+/// and descent puts the underline outside its row, and a quad that meets the underline
 /// but not the box has no order against it: which is on top depends on which other
 /// primitives each renderer's layers happen to meet (the retained renderer's quad runs
-/// share one layer). Underlines in these strips are left out of the stacking
-/// comparison. Every other underline lies within its own row's height, and the line's
-/// box spans from the paragraph's left edge past every row's end, so a quad that meets
-/// the underline meets the box and is ordered by tree order in both renderers. One
-/// device pixel of slack on each side covers GPUI's rounding of the underline, so a row
-/// whose underline comes that close to its edge counts as leaving it.
-fn escaped_ink(paragraphs: &[Paragraph], scale: f32) -> Vec<Band> {
+/// share one layer). Such pairs are left out of the stacking comparison; a quad that
+/// meets the box is ordered against the line's ink by tree order in both renderers,
+/// wherever the ink lies (`EscapedRow::orders`). Every other underline lies within its
+/// own row's height, and the line's box spans from the paragraph's left edge past every
+/// row's end, so a quad that meets such an underline meets the box. One device pixel of
+/// slack on each side covers GPUI's rounding of the underline, so a row whose underline
+/// comes that close to its edge counts as leaving it. A line whose box has no area paints
+/// without a layer, so its ink is ordered by its own bounds, and its rows are not listed.
+/// Line tops advance as both renderers advance them, so each box is GPUI's to the bit.
+fn escaped_ink(paragraphs: &[Paragraph], scale: f32) -> Vec<EscapedRow> {
     let thickness = probe::underline()
         .expect("the oracle enables the probe")
         .thickness;
     let slack = px(1.0 / scale);
-    let mut bands = Vec::new();
+    let mut escaped = Vec::new();
     for paragraph in paragraphs {
         let line_height = paragraph.line_height;
-        let mut row_top = paragraph.bounds.origin.y;
+        let mut line_top = paragraph.bounds.origin.y;
         for line in &paragraph.lines {
             let layout = &line.unwrapped_layout;
             let offset = gpui::underline_y_offset(line_height, layout.ascent, layout.descent);
             let inside = offset >= slack && offset + thickness <= line_height - slack;
-            for _ in 0..=line.wrap_boundaries.len() {
-                if !inside {
-                    bands.push(Band {
-                        top: (row_top + offset - slack).scale(scale),
-                        bottom: (row_top + offset + thickness + slack).scale(scale),
+            let rows = line.wrap_boundaries.len() + 1;
+            let paint_box = line_box(
+                gpui::point(paragraph.bounds.origin.x, line_top),
+                line,
+                line_height,
+                paragraph.align,
+                paragraph.bounds.size.width,
+            );
+            if !inside && !paint_box.is_empty() {
+                let line_box = cover(paint_box, scale);
+                for row in 0..rows {
+                    let row_top = line_top + line_height * row;
+                    escaped.push(EscapedRow {
+                        strip: Band {
+                            top: (row_top + offset - slack).scale(scale),
+                            bottom: (row_top + offset + thickness + slack).scale(scale),
+                        },
+                        line_box,
                     });
                 }
-                row_top += line_height;
             }
+            line_top += line_height * rows;
         }
     }
-    bands
+    escaped
 }
 
-/// For every pair of overlapping primitives, which is drawn on top, keyed by content so
-/// the two renderers' scenes can be compared although their order numbers differ.
-/// Underlines meeting `escaped` are left out (`escaped_ink`).
+/// The part of a primitive its content mask lets through, which GPUI orders it by
+/// (`Scene::insert_primitive`).
+fn drawn(
+    bounds: &gpui::Bounds<gpui::ScaledPixels>,
+    mask: &gpui::ContentMask<gpui::ScaledPixels>,
+) -> gpui::Bounds<gpui::ScaledPixels> {
+    bounds.intersect(&mask.bounds)
+}
+
+/// For every pair of primitives whose drawn areas overlap, which is drawn on top, keyed
+/// by content so the two renderers' scenes can be compared although their order numbers
+/// differ. An underline in an `escaped` row is compared only against quads its line
+/// orders (`escaped_ink`).
 ///
-/// GPUI sorts each primitive kind by order, keeping insertion order among equals, and
-/// draws an order's quads before its underlines (glyph sprites follow underlines). So a
-/// quad's position in the sorted list is its draw position among quads, and an underline
-/// covers a quad exactly when its order is not lower.
-fn stacking(cx: &mut VisualTestContext, escaped: &[Band]) -> Vec<(String, String, bool)> {
+/// GPUI orders each primitive by its bounds within its content mask, and draws a quad
+/// without a fill as its edge strips, each masked to its strip (`Window::paint_quad`).
+/// Two primitives whose drawn areas do not meet share no pixel, and no order holds
+/// between them: the retained renderer's quad runs order whole boxes, the element
+/// renderer orders each strip alone. GPUI sorts each primitive kind by order, keeping
+/// insertion order among equals, and draws an order's quads before its underlines (glyph
+/// sprites follow underlines). So a quad's position in the sorted list is its draw
+/// position among quads, and an underline covers a quad exactly when its order is not
+/// lower.
+fn stacking(cx: &mut VisualTestContext, escaped: &[EscapedRow]) -> Vec<(String, String, bool)> {
     let (quads, underlines) =
         cx.update(|window, _| (window.painted_quads(), window.painted_underlines()));
     let quads: Vec<(String, gpui::Bounds<gpui::ScaledPixels>, u32)> = quads
         .iter()
         .map(|quad| {
             (
-                key(&(
-                    quad.bounds,
-                    quad.background,
-                    quad.border_color,
-                    quad.border_widths,
-                )),
-                quad.bounds,
+                quad_key(quad),
+                drawn(&quad.bounds, &quad.content_mask),
                 quad.order,
             )
         })
@@ -181,12 +286,23 @@ fn stacking(cx: &mut VisualTestContext, escaped: &[Band]) -> Vec<(String, String
             }
         }
     }
-    for underline in underlines.iter().filter(|underline| {
-        underline.color.a > 0.0 && !escaped.iter().any(|band| band.meets(&underline.bounds))
-    }) {
-        let line = key(&(underline.bounds, underline.color));
+    for underline in underlines
+        .iter()
+        .filter(|underline| underline.color.a > 0.0)
+    {
+        let line = underline_key(underline);
+        let ink = drawn(&underline.bounds, &underline.content_mask);
+        let rows: Vec<&EscapedRow> = escaped
+            .iter()
+            .filter(|row| row.strip.meets(&underline.bounds))
+            .collect();
         for (quad, bounds, order) in &quads {
-            if unique(quad) && bounds.intersects(&underline.bounds) {
+            if unique(quad)
+                && bounds.intersects(&ink)
+                && rows
+                    .iter()
+                    .all(|row| row.orders(bounds, &underline.content_mask.bounds))
+            {
                 relations.push(ordered(quad, &line, underline.order >= *order));
             }
         }
@@ -194,6 +310,23 @@ fn stacking(cx: &mut VisualTestContext, escaped: &[Band]) -> Vec<(String, String
     relations.sort_unstable();
     relations.dedup();
     relations
+}
+
+/// The stacking comparison's key of a quad. The content mask tells apart the edge strips
+/// GPUI draws for one quad without a fill.
+pub(super) fn quad_key(quad: &gpui::Quad) -> String {
+    key(&(
+        quad.bounds,
+        quad.content_mask.bounds,
+        quad.background,
+        quad.border_color,
+        quad.border_widths,
+    ))
+}
+
+/// The stacking comparison's key of an underline.
+pub(super) fn underline_key(underline: &gpui::Underline) -> String {
+    key(&(underline.bounds, underline.color))
 }
 
 /// `(a, b, b_on_top)` with `a` and `b` in a canonical order.
@@ -291,10 +424,7 @@ impl Oracle {
 
     /// Asserts that the latest frames agree; `context` names the step in failures.
     pub(super) fn compare(&mut self, context: &str) {
-        let ids: Vec<NodeId> = {
-            let (cx, view) = &mut self.retained;
-            cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
-        };
+        let ids = self.ids();
         for &node in &ids {
             self.compare_node(context, node);
         }
@@ -316,19 +446,35 @@ impl Oracle {
         );
     }
 
-    /// Whether the stacking comparison of the latest frames takes in an underline at
-    /// `bounds`, which it leaves out when `escaped_ink` finds it outside its row's box.
-    pub(super) fn stacks_underline(&mut self, bounds: &gpui::Bounds<gpui::ScaledPixels>) -> bool {
-        let ids: Vec<NodeId> = {
-            let (cx, view) = &mut self.retained;
-            cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
-        };
-        !self.escaped_ink(&ids).iter().any(|band| band.meets(bounds))
+    /// Whether the stacking comparison of the latest frames orders the primitives keyed
+    /// `first` and `second` (`quad_key`, `underline_key`) against each other.
+    pub(super) fn compares(&mut self, first: &str, second: &str) -> bool {
+        let ids = self.ids();
+        let escaped = self.escaped_ink(&ids);
+        stacking(&mut self.retained.0, &escaped)
+            .iter()
+            .any(|(one, other, _)| {
+                (one == first && other == second) || (one == second && other == first)
+            })
+    }
+
+    /// Whether `escaped_ink` counts the row of the underline at `bounds` as leaving its box.
+    pub(super) fn escapes(&mut self, bounds: &gpui::Bounds<gpui::ScaledPixels>) -> bool {
+        let ids = self.ids();
+        self.escaped_ink(&ids)
+            .iter()
+            .any(|row| row.strip.meets(bounds))
+    }
+
+    /// Every node of the retained renderer's tree.
+    fn ids(&mut self) -> Vec<NodeId> {
+        let (cx, view) = &mut self.retained;
+        cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
     }
 
     /// `escaped_ink` of the paragraphs the retained renderer painted, which
     /// `compare_node` has asserted the element renderer painted alike.
-    fn escaped_ink(&mut self, ids: &[NodeId]) -> Vec<Band> {
+    fn escaped_ink(&mut self, ids: &[NodeId]) -> Vec<EscapedRow> {
         let (cx, view) = &mut self.retained;
         let (paragraphs, scale) = cx.update(|window, cx| {
             let renderer = &view.read(cx).renderer;
@@ -339,6 +485,7 @@ impl Oracle {
                     bounds: painted.bounds,
                     line_height: painted.line_height,
                     lines: painted.lines,
+                    align: painted.align,
                 })
                 .collect();
             (paragraphs, window.scale_factor())
