@@ -11,6 +11,8 @@ mod accessibility_value;
 
 mod activity_indicator;
 
+mod chevron;
+
 mod civil;
 
 mod combobox;

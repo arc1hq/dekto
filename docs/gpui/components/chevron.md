@@ -3,7 +3,8 @@
 A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`down`) or
 pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it. Since
 v58 it also draws `double_right`, two right chevrons for a toolbar's overflow button,
-which `Toolbar`'s » declares ([toolbar](toolbar.md#js-side)).
+which `Toolbar`'s » declares ([toolbar](toolbar.md#js-side)), and since v59 it may
+declare an `inactive_color` drawn while the window is not key.
 `tansy_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
 all from one stroke builder (`chevron::Stroke`);
@@ -72,8 +73,13 @@ triangles through DP-FIX-7's 4x MSAA emulator against AppKit's coverage maps.
 branch ([paint loop](paint-loop.md#native-content)). The out-of-line `record_chevron`
 pushes one `PaintOp::Path` in the declared colour times the inherited opacity, after the
 background and before children and border, under the clip in effect, and nothing at zero
-opacity. The mark adds nothing to accessibility. Still to check on screen: antialiasing
+opacity. While the window is not key, a declared `inactive_color` (v59) replaces the
+colour (`chevron::ink`): paint reads the traversal's `inactive` flag, which the Stepper
+and date arrows already read, and the surface's activation change notifies, so the next
+frame repaints the mark with no commit and no JS. A mark without one keeps its colour
+in both states. `Toolbar`'s » declares one ([toolbar](toolbar.md#inactive-dimming));
+ComboBox and Picker do not, since no inactive ink of theirs has been measured. The mark adds nothing to accessibility. Still to check on screen: antialiasing
 of the 1.5 pt stroke against AppKit at 1x and 2x (GPUI uses 4x MSAA for paths), the Dark
 inks, and whether the active pop-up's accent box and white chevrons should be built.
 
-Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7, tb-4
+Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7, tb-4, tb-6

@@ -479,6 +479,9 @@ for (const [titlebar, unified] of [
           direction: "double_right",
           color:
             scheme === "dark" ? [141, 141, 141, 255] : [111, 111, 111, 255],
+          // AppKit's » dims while the window is not key, as its items do (desk-16).
+          inactive_color:
+            scheme === "dark" ? [98, 98, 98, 255] : [181, 181, 181, 255],
         },
         hover_style: { background: hover },
         pressed_style: { background: pressed },

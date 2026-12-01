@@ -192,10 +192,12 @@ export function Toolbar({
     toolbar: OVERFLOW,
     onToolbarOverflow: bar.show,
     // NSToolbar's two stroked chevrons, about 15.5 x 14 pt of grey ink: 111 in Light
-    // and 141 in Dark, as desk-15 read them on screen.
+    // and 141 in Dark, as desk-15 read them on screen, dimming to 181 and 98 while the
+    // window is not key (desk-16), as its bordered items do.
     chevron: {
       direction: "double_right",
       color: dark ? [141, 141, 141, 255] : [111, 111, 111, 255],
+      inactive_color: dark ? [98, 98, 98, 255] : [181, 181, 181, 255],
     } satisfies Chevron,
     ...interaction(dark),
     style: {

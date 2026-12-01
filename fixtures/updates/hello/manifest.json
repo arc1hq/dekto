@@ -2,7 +2,7 @@
   "format": 1,
   "app": "dev.tansy.test",
   "sequence": 1,
-  "protocol": 58,
+  "protocol": 59,
   "hostInterface": 6,
   "bundle": {
     "path": "bundle.js",

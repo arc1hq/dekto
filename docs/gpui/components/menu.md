@@ -155,7 +155,8 @@ that point.
 
 A toolbar's overflow menu is the same kind of client: activating a bar's » posts
 `toolbar_overflow` instead of `press`, and `Toolbar` mounts an `AnchoredMenu` anchored
-to the » through its anchor token, in one batch with the »'s `expanded: true`. Its rows
+to the » through its anchor token, in one batch with the »'s declared `expanded: true`
+(which macOS accessibility does not show; [toolbar](toolbar.md#overflow)). Its rows
 are ordinary `Menu.Item`s, one per hidden item in child order: the item's label as the
 title (its icon before it in a custom row), its accessibility label, its disabled
 state, and no `checked`, since `NSToolbar` shows no checkmark for an item's own state.

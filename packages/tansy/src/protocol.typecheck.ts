@@ -205,6 +205,18 @@ export type SchemaAgreement = [
       ? true
       : false
   >,
+  // The chevron's field types (v50; `inactive_color` since v59). An optional key one side
+  // lacks still passes; the shared fixture's decode outcomes catch that.
+  Assert<
+    [Wire.Chevron] extends [Exact<z.infer<typeof Schema.chevron>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.chevron>>] extends [Wire.Chevron]
+      ? true
+      : false
+  >,
   Assert<
     [Wire.NodeId] extends [Exact<z.infer<typeof Schema.id>>] ? true : false
   >,

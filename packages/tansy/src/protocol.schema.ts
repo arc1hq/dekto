@@ -407,6 +407,7 @@ export const table = z
 export const chevron = z.strictObject({
   direction: z.enum(["down", "up_down", "double_right"]).optional(),
   color,
+  inactive_color: color.optional(),
 });
 /** A toolbar role (v58): exactly one key, each body an object; only `item` has a field. */
 export const toolbar = z.union([

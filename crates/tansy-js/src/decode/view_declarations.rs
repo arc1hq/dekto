@@ -85,10 +85,11 @@ impl Decoder<'_> {
             .field("column")
     }
 
-    /// A `{direction?, color}` object: `color` is required, `direction` defaults to
-    /// `down`.
+    /// A `{direction?, color, inactive_color?}` object: `color` is required, `direction`
+    /// defaults to `down`, and `inactive_color` (v59), when present, is a colour like
+    /// `color`.
     fn chevron(&self, value: Value<'_>) -> Result<tansy_core::Chevron, DecodeError> {
-        scan_list! { chevron { direction, color } }
+        scan_list! { chevron { direction, color, inactive_color } }
 
         let (object, present) = self.scan(value, &chevron::keys(self.keys))?;
         if present.lacks(chevron::color) {
@@ -102,7 +103,19 @@ impl Decoder<'_> {
         let color = self
             .color(self.get(&object, &self.keys.color)?)
             .field("color")?;
-        Ok(tansy_core::Chevron { direction, color })
+        let inactive_color = if present.has(chevron::inactive_color) {
+            Some(
+                self.color(self.get(&object, &self.keys.inactive_color)?)
+                    .field("inactive_color")?,
+            )
+        } else {
+            None
+        };
+        Ok(tansy_core::Chevron {
+            direction,
+            color,
+            inactive_color,
+        })
     }
 
     /// Decodes the rare View declaration patches: `split` through `outline_row`,

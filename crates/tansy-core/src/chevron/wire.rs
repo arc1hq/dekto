@@ -9,6 +9,12 @@ pub(super) struct ChevronWire {
     #[serde(default)]
     direction: ChevronDirection,
     color: Color,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::protocol::wire::present"
+    )]
+    inactive_color: Option<Color>,
 }
 
 impl From<crate::protocol::wire::MapOnly<ChevronWire>> for Chevron {
@@ -18,6 +24,7 @@ impl From<crate::protocol::wire::MapOnly<ChevronWire>> for Chevron {
         Self {
             direction: wire.direction,
             color: wire.color,
+            inactive_color: wire.inactive_color,
         }
     }
 }
@@ -27,6 +34,7 @@ impl From<Chevron> for ChevronWire {
         Self {
             direction: chevron.direction,
             color: chevron.color,
+            inactive_color: chevron.inactive_color,
         }
     }
 }

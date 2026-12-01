@@ -379,7 +379,6 @@ keys! {
     load_start,
     load,
     error,
-
     row_metadata,
     sticky,
     index,
@@ -556,6 +555,7 @@ keys! {
     background,
     border_color,
     color,
+    inactive_color,
     opacity,
     font_weight,
     font_family,

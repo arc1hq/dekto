@@ -1,6 +1,7 @@
-//! View-only `chevron` declaration (protocol v50; `double_right` since v58): a native
-//! chevron mark, drawn by the renderer from a cached template in the declared ink, with
-//! an intrinsic size so layout needs no font. It replaces text glyphs that depended on font fallback.
+//! View-only `chevron` declaration (protocol v50; `double_right` since v58,
+//! `inactive_color` since v59): a native chevron mark, drawn by the renderer from a cached
+//! template in the declared ink, with an intrinsic size so layout needs no font. It
+//! replaces text glyphs that depended on font fallback.
 use crate::Color;
 
 #[cfg(feature = "serde")]
@@ -22,8 +23,10 @@ pub enum ChevronDirection {
 }
 
 /// View-only `chevron` declaration: the View draws `direction`'s mark in `color`,
-/// centred in its content box. On the wire `color` is required and `direction`
-/// defaults to `down`; serialization writes both.
+/// centred in its content box, or in `inactive_color` while its window is not key when
+/// one is declared. On the wire `color` is required, `direction` defaults to `down` and
+/// `inactive_color` is optional (never `null`); serialization writes the first two and
+/// `inactive_color` only when present.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -38,4 +41,7 @@ pub struct Chevron {
     pub direction: ChevronDirection,
     /// The mark's ink, multiplied by the View's inherited opacity.
     pub color: Color,
+    /// The ink while the View's window is not key (v59), multiplied by the inherited
+    /// opacity like `color`; `None` draws `color` in both states.
+    pub inactive_color: Option<Color>,
 }

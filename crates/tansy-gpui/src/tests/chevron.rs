@@ -25,7 +25,11 @@ const INK: Color = Color {
 };
 
 fn chevron(direction: ChevronDirection, color: Color) -> Chevron {
-    Chevron { direction, color }
+    Chevron {
+        direction,
+        color,
+        inactive_color: None,
+    }
 }
 
 fn declaring(chevron: Chevron, style: Style) -> Props {
@@ -328,5 +332,106 @@ fn accessibility_publishes_nothing_for_the_mark() -> TestResult {
     assert_eq!(published.label(), Some("Show suggestions"));
     assert!(published.children().is_empty(), "the mark adds no child");
     assert_eq!(published.value(), None);
+    Ok(())
+}
+
+/// The ink desk-16 measured on `NSToolbar`'s overflow button in a Light window that is
+/// not key, which `Toolbar`'s » declares as its `inactive_color`.
+const INACTIVE: Color = Color {
+    r: 181,
+    g: 181,
+    b: 181,
+    a: 255,
+};
+
+fn dimming(direction: ChevronDirection) -> Chevron {
+    Chevron {
+        inactive_color: Some(INACTIVE),
+        ..chevron(direction, INK)
+    }
+}
+
+fn inks(window: &mut TestWindow) -> Vec<gpui::Hsla> {
+    window.paths().into_iter().map(|path| path.color).collect()
+}
+
+fn activate(window: &mut TestWindow) {
+    window
+        .cx
+        .update(|gpui_window, _| gpui_window.activate_window());
+    window.cx.run_until_parked();
+}
+
+fn deactivate(window: &mut TestWindow) {
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+}
+
+#[test]
+fn an_inactive_window_draws_the_inactive_ink_and_activation_restores_the_ink() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = TestWindow::new(
+        &mut app,
+        vec![
+            parent(&Style::default())?,
+            view(
+                MARK,
+                declaring(dimming(ChevronDirection::DoubleRight), Style::default()),
+            ),
+            view(
+                OTHER,
+                declaring(chevron(ChevronDirection::Down, INK), Style::default()),
+            ),
+            append(PARENT, MARK),
+            append(PARENT, OTHER),
+            append(0, PARENT),
+        ],
+    )?;
+    activate(&mut window);
+    let ink = crate::style::color(INK);
+    assert_eq!(inks(&mut window), [ink, ink]);
+    // No node declares `inactive_style` and nothing has focus, so the activation change
+    // restyles nothing: its notify alone repaints, with no commit. A mark that declares
+    // no inactive ink keeps its ink.
+    assert_eq!(window.read(|surface| surface.renderer.inactive_styled()), 0);
+    deactivate(&mut window);
+    assert_eq!(inks(&mut window), [crate::style::color(INACTIVE), ink]);
+    // The ink is paint only: the mark keeps its box.
+    assert_eq!(window.painted(MARK), Some(bounds(10.0, 10.0, 15.5, 14.0)));
+    activate(&mut window);
+    assert_eq!(inks(&mut window), [ink, ink]);
+    Ok(())
+}
+
+#[test]
+fn patches_of_the_inactive_ink_repaint_an_inactive_window_under_inherited_opacity() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = TestWindow::new(
+        &mut app,
+        vec![
+            parent(&Style {
+                opacity: Some(Opacity::new(0.5)?),
+                ..Style::default()
+            })?,
+            view(
+                MARK,
+                declaring(chevron(ChevronDirection::Down, INK), Style::default()),
+            ),
+            append(PARENT, MARK),
+            append(0, PARENT),
+        ],
+    )?;
+    activate(&mut window);
+    deactivate(&mut window);
+    let half = |color: Color| vec![crate::style::color(color).opacity(0.5)];
+    assert_eq!(inks(&mut window), half(INK));
+    window.commit(vec![patch(Patch::Set(dimming(ChevronDirection::Down)))])?;
+    assert_eq!(inks(&mut window), half(INACTIVE));
+    // Removing the inactive ink alone draws the ink again, still inactive.
+    window.commit(vec![patch(Patch::Set(chevron(
+        ChevronDirection::Down,
+        INK,
+    )))])?;
+    assert_eq!(inks(&mut window), half(INK));
     Ok(())
 }

@@ -582,6 +582,7 @@ mod tests {
                         b: 0,
                         a: 255,
                     },
+                    inactive_color: None,
                 }),
                 ..tansy_core::ViewDeclarations::default()
             }

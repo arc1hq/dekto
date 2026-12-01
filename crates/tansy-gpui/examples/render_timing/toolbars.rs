@@ -359,6 +359,7 @@ fn toolbar_batch(root: NodeId) -> Result<tansy_core::Batch> {
                     chevron: Some(Chevron {
                         direction: ChevronDirection::DoubleRight,
                         color: color(111, 111, 111, 255),
+                        inactive_color: Some(color(181, 181, 181, 255)),
                     }),
                     ..ViewDeclarations::default()
                 }

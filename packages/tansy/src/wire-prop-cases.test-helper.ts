@@ -478,6 +478,7 @@ export const CASES: {
       {
         direction: { direction: "up_down", color: black },
         color: { color: white },
+        inactive_color: { color: black, inactive_color: white },
       },
     ),
     toolbar: compound<Toolbar>(

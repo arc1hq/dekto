@@ -1,6 +1,6 @@
-# Tansy protocol version 58
+# Tansy protocol version 59
 
-This is the wire contract between the JS bundle and the native host at protocol version 58
+This is the wire contract between the JS bundle and the native host at protocol version 59
 (`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":58}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":59}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 58,
+  "version": 59,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -397,26 +397,36 @@ CoreText font fallback and line-box metrics.
 
 ```json
 "chevron": {"direction": "up_down", "color": [34, 34, 34, 255]}
+"chevron": {"direction": "double_right", "color": [111, 111, 111, 255], "inactive_color": [181, 181, 181, 255]}
 ```
 
-| Field       | Value                                     | Default |
-| ----------- | ----------------------------------------- | ------- |
-| `direction` | `"down"`, `"up_down"` or `"double_right"` | `down`  |
-| `color`     | Color: four integer channels in `0..=255` | none    |
+| Field                  | Value                                     | Default        |
+| ---------------------- | ----------------------------------------- | -------------- |
+| `direction`            | `"down"`, `"up_down"` or `"double_right"` | `down`         |
+| `color`                | Color: four integer channels in `0..=255` | none           |
+| `inactive_color` (v59) | Color, as `color`                         | `color` itself |
 
-- **Decode.** `color` is required and `direction` optional; serialization writes both.
-  Any other key, another direction (`"Down"`, `"up-down"`, `"left"`, a trailing
-  space), `null` for the declaration or either field, a non-object, and a colour that
-  is not exactly four integers in `0..=255` fail decode, in create props and in a patch
-  `set`. The patch is `"keep"`, `"reset"` (no mark) or `{"set": …}`.
+- **Decode.** `color` is required, `direction` and `inactive_color` optional;
+  serialization writes `direction` and `color` always and `inactive_color` only when
+  declared. Any other key (`inactiveColor` included), another direction (`"Down"`,
+  `"up-down"`, `"left"`, a trailing space), `null` for the declaration or any field, a
+  non-object, and a `color` or `inactive_color` that is not exactly four integers in
+  `0..=255` fail decode, in create props and in a patch `set`. The patch is `"keep"`,
+  `"reset"` (no mark) or `{"set": …}`; a `set` without `inactive_color` removes it.
 - **Kinds.** View only. Text props have no `chevron` key, so a Text create naming one
   fails decode; a patch that sets or resets it on any kind but View is an apply `kind`
   error, as for `table`. JS throws `Text cannot draw a chevron` before anything is sent.
 - **Paint.** The mark is centred in the View's content box (inside border and padding)
   after the View's background and before its children and border, in `color` times the
-  inherited opacity. Its ink box is snapped to whole device pixels. Hover, pressed,
-  focus and selected overlays do not change `color`; a component that needs another
-  ink patches the declaration.
+  inherited opacity. While the View's window is not key (the state `inactive_style`
+  follows, [Inactive-window overlay](#inactive-window-overlay)) a declared
+  `inactive_color` replaces `color`, times the same opacity; without one the mark keeps
+  `color`. When the window gains or loses key status the frame that activation change
+  draws repaints the mark, with no commit and no JS, so it follows activation while JS
+  is blocked. Its ink box is snapped to whole device pixels. Hover, pressed, focus,
+  selected and inactive overlays do not change either ink, since they style fields the
+  declaration does not read; a component that needs another ink patches the
+  declaration.
 - **Geometry.** `down` is NSComboBox's chevron: a 7.5 x 4.5 pt ink box, 45 degree
   arms, a 1.5 pt stroke with round caps and a round join. `up_down` is NSPopUpButton's
   pair: an up chevron above a down one, centres 6 pt apart, 7.5 x 10.5 pt. The
@@ -429,7 +439,7 @@ CoreText font fallback and line-box metrics.
   its size and minimum, as a Stepper takes its native frame, so a childless chevron
   View needs no font. A declared width or height wins.
 - **Changes.** A new `direction` is a layout change (the intrinsic size); a new
-  `color` alone is a paint-only style change.
+  `color` or `inactive_color` alone is a paint-only style change.
 - **Accessibility.** The mark publishes nothing. A chevron View is published only by
   its own declaration, like any View: without one it is transparent, and on a labelled
   button the button keeps its label and gains no child.
@@ -440,10 +450,15 @@ CoreText font fallback and line-box metrics.
   render sends nothing until a field changes. `ComboBox` declares it on its button
   (`{color}`, Light 34, Dark 230). `Picker` draws `up_down` in its value ink: `labelColor`,
   black at 216/255 in Light and white at 216/255 in Dark (opaque black on a disabled Light
-  trigger), or the colour its `itemStyle` sets.
+  trigger), or the colour its `itemStyle` sets. Neither declares `inactive_color`: no
+  inactive ink of theirs has been measured. `Toolbar`'s » declares `double_right` in
+  grey 111 (Light) or 141 (Dark) with `inactive_color` 181 or 98, `NSToolbar`'s »
+  measured on screen with the window key and not key
+  ([toolbar](gpui/components/toolbar.md#inactive-dimming)).
 - **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
-  `reset` and `keep`, the Text apply error and every decode reject in create and in
-  patch `set`. Rust serde, QuickJS and the TypeScript schema all run it.
+  `reset` and `keep` with and without `inactive_color`, a `set` that removes it, the
+  Text apply error and every decode reject in create and in patch `set`. Rust serde,
+  QuickJS and the TypeScript schema all run it.
 
 ### Style overlays
 
@@ -512,7 +527,9 @@ no change, and serde output omits it.
   span), TextInput and Image, completed from `style` like the other overlays. A Slider,
   Stepper or ActivityIndicator host node carrying it throws `<type> does not support
   inactiveStyle`; an Image's may not set padding. `ToolbarItem` declares the measured
-  dimming ([toolbar](gpui/components/toolbar.md#inactive-dimming)).
+  dimming ([toolbar](gpui/components/toolbar.md#inactive-dimming)); the toolbar's »
+  dims through its chevron's `inactive_color` ([Chevron](#chevron)), which an overlay
+  cannot change.
 - **Shared fixture.** `fixtures/protocol/inactive-style.json` creates the overlay on all
   four kinds, sets, keeps and resets it, rolls back a batch whose last op patches an
   ActivityIndicator (`kind`), and rejects null, array, string, number, boolean and
@@ -3510,7 +3527,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":58,"ops":[]}`. Both fields are required.
+A Batch is `{"version":59,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3540,7 +3557,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 58,
+  "version": 59,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3740,7 +3757,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":58}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":59}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3826,7 +3843,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 58 run with host interface 6.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 59 run with host interface 6.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3886,3 +3903,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 56      | The `aspect_ratio` style field ([Style values](#style-values))                                                                                                                                                                           | No                                                                                            |
 | 57      | The `row_gap`, `column_gap` and `align_content` style fields ([Style values](#style-values))                                                                                                                                             | No                                                                                            |
 | 58      | View `toolbar`, the `toolbar_overflow` event, the `toolbar` error and `toolbar_children` limit, and the `double_right` chevron ([Toolbars](#toolbars), [Chevron](#chevron))                                                              | No                                                                                            |
+| 59      | The chevron's optional `inactive_color` ([Chevron](#chevron))                                                                                                                                                                            | No                                                                                            |

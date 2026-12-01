@@ -474,10 +474,13 @@ function sameOutlineRow(
 
 /**
  * Components rebuild the declaration each render, so it compares by value: the
- * direction (omitted is `down`) and the channels, as one string.
+ * direction (omitted is `down`), the channels and the inactive channels, as one string.
  */
 function chevronKey(chevron: Chevron | undefined): string | undefined {
-  return chevron && (chevron.direction ?? "down") + chevron.color;
+  return (
+    chevron &&
+    `${chevron.direction ?? "down"}${chevron.color}/${chevron.inactive_color ?? ""}`
+  );
 }
 
 /** Native press interest: `onPress`, or a toolbar's » activation (`toolbar_overflow`). */

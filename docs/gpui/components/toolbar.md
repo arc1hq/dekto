@@ -5,7 +5,8 @@ window toolbar from ordinary View, Pressable, Text and Image nodes, in the style
 macOS 26 unified `NSToolbar`. There is no native toolbar object. Native code adds window
 dragging from the bar ([window](window.md#window-drag)), a disabled item that takes its
 press ([window](window.md#disabled-controls)), and the inactive-window dimming that
-`inactive_style` declares ([TL-5 decision](../../decisions/TL-5.md)).
+`inactive_style` and the »'s chevron `inactive_color` declare ([TL-5
+decision](../../decisions/TL-5.md)).
 
 ## Component
 
@@ -79,13 +80,17 @@ With `overflow` on (the default), `toolbar.ts` emits:
   against AppKit.
 - **The » button,** the bar's last child: a round, unlabelled Pressable (role
   `button`, label `overflowLabel`, default `"more toolbar items"`, AppKit's
-  `AXDescription` exactly; `expanded` true while its menu is open, false otherwise)
-  declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, the items' hover, pressed
-  and focus-ring looks, and the native `double_right` [chevron](chevron.md), two
-  stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey 111
-  in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour in
-  `appkit-palette.ts` is near either, and a chevron colour is a wire channel tuple,
-  not a palette hex. In a unified bar (strip at least 52 points) it is AppKit's
+  `AXDescription` exactly; it declares `expanded` true while its menu is open and false
+  otherwise, which macOS accessibility never shows, see [Accessibility](#overflow)
+  below) declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, the items' hover,
+  pressed and focus-ring looks, and the native `double_right` [chevron](chevron.md),
+  two stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey
+  111 in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour
+  in `appkit-palette.ts` is near either, and a chevron colour is a wire channel tuple,
+  not a palette hex. While the window is not key it draws the chevron's
+  `inactive_color`, 181 (`#b5b5b5`) in Light and 98 (`#626262`) in Dark, the inks
+  desk-16 measured on AppKit's » ([Inactive dimming](#inactive-dimming)). In a
+  unified bar (strip at least 52 points) it is AppKit's
   icon-and-label size, 38 x 38 points with radius 19, which the 52 point strip holds
   with 7 points above and below; in the compact 40 point bar, whose items are 24
   points tall, it takes the icon-only item size, 30 x 24 with radius 12, because 38
@@ -141,10 +146,8 @@ removed, and the menu closes when no row is left. A change no row shows (a toggl
   takes the slack and the » sits 8 points (the bar's trailing padding) inside the
   edge, one point more than AppKit's 7; once that spacer has left too, or in a bar
   without one, the slack lies after the ».
-- _Role._ The » is a `button` with `expanded`; AppKit's is an `AXPopUpButton` with
-  `AXShowMenu` ([Accessibility](#overflow) below).
-- _Inactive window._ The » declares no inactive dimming: a chevron's colour is a
-  declaration, not a style field an `inactiveStyle` could change.
+- _Role._ The » is a `button`; AppKit's is an `AXPopUpButton` with `AXShowMenu`
+  ([Accessibility](#overflow) below). Neither exposes an expanded state on screen.
 - _Item-anchored menus._ An item that opens its own popover anchored to itself cannot
   open it from the » menu: its anchor is concealed, so the popover closes at once.
 
@@ -298,9 +301,16 @@ on the next change. It costs O(popovers) on a frame whose set changed and nothin
 other frames.
 
 **Accessibility.** Concealed members carry the hidden bit and are absent from the
-snapshot; the » publishes while shown with the role, label and `expanded` state JS
-declares (`button`, the overflow label, expanded while its menu is open) and
-supports Click (AXPress). AppKit's » is an `AXPopUpButton` with `AXShowMenu` and
+snapshot; the » publishes while shown with the role and label JS declares (`button`,
+the overflow label, as `AXTitle`) and supports Click (AXPress). JS also declares
+`expanded` (false, or true while its menu is open) and the accesskit node carries it,
+but VoiceOver can never read it: the pinned macOS adapter (accesskit_macos 0.26.3)
+publishes no `AXExpanded` for any role, so the closed » has no such attribute, and
+while the menu is open the » is not published at all, because the menu is a blocking
+layer and the snapshot then holds only the topmost blocking layer and the layers after
+it, not the page or the bar (desk-16 read both on screen). AppKit's » publishes no
+`AXExpanded` either; its open menu is the »'s `AXMenu` child. It is an
+`AXPopUpButton` with `AXShowMenu` and
 `AXPress` (desk-15). Tansy's `combobox` role already publishes as accesskit's
 `ComboBox`, which the pinned macOS adapter (accesskit_macos 0.26.3) maps to
 `AXPopUpButton`; but that adapter implements no `accessibilityPerformShowMenu`, so no
@@ -362,6 +372,16 @@ nothing; the bezel change belongs to AppKit's glass bezel, which Tansy's items d
 draw. Title text is app-owned and dims only when the app declares it, for example
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }` (AppKit's 86 and 183).
 
+The » dims too. desk-16 measured AppKit's overflow button, a bordered button that dims
+like the bordered symbol: its chevrons go from 111 to 181 in Light (on a 242 face) and
+from 141 to 98 in Dark (on a 45 face) when the window is not key. A chevron's colour is
+a declaration that `inactiveStyle` cannot change, so the » declares the chevron's
+`inactive_color` (protocol v59), `#b5b5b5` (181) in Light and `#626262` (98) in Dark,
+AppKit's values rather than the item text's 178 and 110. Paint reads the window's key
+state, as the Stepper's arrows do ([chevron](chevron.md#paint-and-accessibility)), so
+the activation change repaints it in the same frame as the overlays, with no commit,
+no JS and no index of its own.
+
 The wire rule is protocol [Style overlays](../../protocol.md#style-overlays).
 Its index is `inactive_styled` (`retained::Renderer`), fed at commit by
 `NodeChange::inactive_style` and by destruction. `Renderer::window_active` restyles the
@@ -400,4 +420,4 @@ inactive face have not been checked.
   that declares none; no per-frame work, no commit, no JS.
 - A disabled item never moves the window.
 
-Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1, tb-2, tb-3, tb-4
+Stage IDs: TL-0, TL-5, TL-7, TL-9, CUA-1, DARK-1, tb-2, tb-3, tb-4, tb-6

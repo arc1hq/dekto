@@ -1035,9 +1035,9 @@ struct Traversal<'a> {
     focus_target: Option<tansy_core::NodeId>,
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<tansy_core::NodeId>,
-    /// The window is inactive: Stepper and date arrows draw their chevrons grey
-    /// (CUA-3 C3-3). Activation notifies the surface, so the next frame repaints them
-    /// with no JS batch.
+    /// The window is inactive: Stepper and date arrows draw their chevrons grey (CUA-3
+    /// C3-3), and a `chevron` View draws its `inactive_color` (v59). Activation notifies
+    /// the surface, so the next frame repaints them with no JS batch.
     inactive: bool,
     /// The node that shows its focus style: the focus target of an active window while
     /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws
@@ -2149,9 +2149,9 @@ fn record_stepper(
     record_chrome(scratch, bounds, visible, look, traversal.scale, clip);
 }
 
-/// Queues a `chevron` View's mark, centred in its content box, after its background
-/// and before its children and border, in the declared ink times `opacity`, under the
-/// clip in effect. The template is cached; recording only translates it.
+/// Queues a `chevron` View's mark, centred in its content box, after its background and
+/// before its children and border, in its ink for the window's state (`chevron::ink`)
+/// times `opacity`, under the clip in effect. The template is cached; recording only translates it.
 #[inline(never)]
 fn record_chevron(
     traversal: &Traversal<'_>,
@@ -2183,7 +2183,7 @@ fn record_chevron(
         .intersect(&viewport);
     scratch.ops.push(PaintOp::Path {
         path: super::chevron::path(chevron.direction, content, traversal.scale),
-        color: crate::style::color(chevron.color).opacity(opacity),
+        color: super::chevron::ink(chevron, traversal.inactive).opacity(opacity),
         clip: visible,
     });
 }

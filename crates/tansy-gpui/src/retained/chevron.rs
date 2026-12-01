@@ -144,6 +144,18 @@ pub(super) fn intrinsic(direction: ChevronDirection) -> gpui::Size<Pixels> {
     size(px(ink.width), px(ink.height))
 }
 
+/// The ink a declared mark draws: `inactive_color` while its window is not key, when
+/// declared (v59), else `color`. Activation notifies the surface, so the next frame
+/// repaints the mark with no commit and no JS, as it does the Stepper's arrows.
+pub(super) fn ink(chevron: tansy_core::Chevron, inactive: bool) -> gpui::Hsla {
+    crate::style::color(
+        chevron
+            .inactive_color
+            .filter(|_| inactive)
+            .unwrap_or(chevron.color),
+    )
+}
+
 /// `direction`'s mark centred in `content`, its box origin snapped to the device pixel
 /// grid so that at 2x the 15 x 9 px chevron box lies on whole pixels, as `AppKit`'s
 /// does. The path's bounds are exactly the ink box.

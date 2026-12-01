@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 58 as const;
+export const PROTOCOL_VERSION = 59 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -814,12 +814,14 @@ export interface TableCell {
  * Native chevron mark (v50): `down` (the default) is NSComboBox's 7.5 x 4.5 pt
  * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair, and `double_right` (v58) two
  * right chevrons side by side, 15.5 x 14 pt, for a toolbar's overflow button. Native
- * draws it centred in the View's content box in `color`; auto sides take the mark's
- * size. Accessibility sees nothing of it.
+ * draws it centred in the View's content box in `color`, or in `inactive_color` (v59)
+ * while the window is not key when one is declared; auto sides take the mark's size.
+ * Accessibility sees nothing of it.
  */
 export interface Chevron {
   direction?: "down" | "up_down" | "double_right";
   color: Color;
+  inactive_color?: Color;
 }
 /** Most children of one toolbar `bar` View, checked at batch end (v58). */
 export const MAX_TOOLBAR_CHILDREN = 256;

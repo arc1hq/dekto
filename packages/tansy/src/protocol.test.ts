@@ -1196,16 +1196,16 @@ describe("stepper wire v38", () => {
     }
   });
   test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(58);
+    expect(PROTOCOL_VERSION).toBe(59);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 57 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 58 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 58, ops: [] })).toBe(true);
+    expect(isBatch({ version: 59, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });
@@ -1510,6 +1510,65 @@ describe("chevron declaration v50", () => {
       { color: [0, 0, 0, 255], extra: true },
     ])
       expect(chevronSchema.safeParse(value).success).toBe(false);
+  });
+
+  test("inactive_color (v59) is optional, a colour when present, and patched on its own change", () => {
+    const black = [0, 0, 0, 255] as const;
+    const grey = [181, 181, 181, 255] as const;
+    expect(
+      chevronSchema.safeParse({ color: black, inactive_color: grey }).success,
+    ).toBe(true);
+    for (const inactive_color of [null, [0, 0, 0], [0, 0, 256, 255], "#b5b5b5"])
+      expect(
+        chevronSchema.safeParse({ color: black, inactive_color }).success,
+      ).toBe(false);
+    expect(
+      chevronSchema.safeParse({ color: black, inactiveColor: grey }).success,
+    ).toBe(false);
+    const runtime = emitter();
+    runtime.render("View", { chevron: { color: [...black] } });
+    runtime.render("View", {
+      chevron: { color: [...black], inactive_color: [...grey] },
+    });
+    // An equal declaration, rebuilt, sends nothing.
+    runtime.render("View", {
+      chevron: { color: [...black], inactive_color: [...grey] },
+    });
+    // Only the inactive channels change.
+    runtime.render("View", {
+      chevron: { color: [...black], inactive_color: [98, 98, 98, 255] },
+    });
+    runtime.render("View", { chevron: { color: [...black] } });
+    expect(runtime.batches.slice(1).map((batch) => batch.ops)).toEqual([
+      [
+        {
+          op: "patch",
+          id: NODE,
+          props: {
+            chevron: { set: { color: black, inactive_color: grey } },
+          },
+        },
+      ],
+      [
+        {
+          op: "patch",
+          id: NODE,
+          props: {
+            chevron: {
+              set: { color: black, inactive_color: [98, 98, 98, 255] },
+            },
+          },
+        },
+      ],
+      [
+        {
+          op: "patch",
+          id: NODE,
+          props: { chevron: { set: { color: black } } },
+        },
+      ],
+    ]);
+    expect(runtime.caught).toEqual([]);
   });
 });
 

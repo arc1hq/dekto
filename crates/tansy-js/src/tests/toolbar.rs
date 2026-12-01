@@ -178,6 +178,81 @@ fn a_malformed_role_is_a_decode_error_naming_its_path() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn the_overflow_marks_inactive_ink_decodes_and_a_malformed_one_names_its_path() -> TestResult {
+    let batch = decoded(
+        "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{chevron:{direction:'double_right',color:[111,111,111,255],inactive_color:[181,181,181,255]}}}},{op:'patch',id:65536,props:{chevron:{set:{color:[141,141,141,255],inactive_color:[98,98,98,255]}}}},{op:'patch',id:65536,props:{chevron:{set:{color:[141,141,141,255]}}}}]}",
+    )?;
+    let grey = |level: u8| tansy_core::Color {
+        r: level,
+        g: level,
+        b: level,
+        a: 255,
+    };
+    let [
+        Op::Create {
+            kind: Kind::View(created),
+            ..
+        },
+        Op::Patch { props: dark, .. },
+        Op::Patch { props: plain, .. },
+    ] = batch.ops.as_slice()
+    else {
+        return Err(format!("unexpected ops {:?}", batch.ops).into());
+    };
+    assert_eq!(
+        created.chevron.and_then(|chevron| chevron.inactive_color),
+        Some(grey(181))
+    );
+    let tansy_core::Patch::Set(dark) = dark.chevron else {
+        return Err("the first patch sets the chevron".into());
+    };
+    assert_eq!(dark.inactive_color, Some(grey(98)));
+    let tansy_core::Patch::Set(plain) = plain.chevron else {
+        return Err("the second patch sets the chevron".into());
+    };
+    assert_eq!(plain.inactive_color, None);
+    // A channel's error names its index after the field (`inactive_color[2]: …`).
+    for (value, message) in [
+        ("null", "chevron.inactive_color: "),
+        ("[0,0,0]", "chevron.inactive_color: "),
+        ("[0,0,256,255]", "chevron.inactive_color[2]: "),
+        ("'#b5b5b5'", "chevron.inactive_color: "),
+    ] {
+        for (expression, path) in [
+            (
+                format!(
+                    "{{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{chevron:{{color:[0,0,0,255],inactive_color:{value}}}}}}}}}]}}"
+                ),
+                format!("ops[0].kind.view.{message}"),
+            ),
+            (
+                format!(
+                    "{{version:__tansy.startup.version,ops:[{{op:'patch',id:65536,props:{{chevron:{{set:{{color:[0,0,0,255],inactive_color:{value}}}}}}}}}]}}"
+                ),
+                format!("ops[0].props.chevron.set.{}", &message[8..]),
+            ),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            ))?;
+            assert!(
+                outputs.iter().any(
+                    |output| matches!(output, Output::Console { text, .. } if text.starts_with(&path))
+                ),
+                "{expression}: expected {path}: {outputs:?}"
+            );
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !matches!(output, Output::Batch(_))),
+                "{expression}: {outputs:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn overflow(node: u64, items: &[u64]) -> Result<Event, Box<dyn StdError>> {
     Ok(Event {
         node: NodeId::new(node)?,
