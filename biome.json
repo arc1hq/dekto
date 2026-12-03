@@ -6,7 +6,8 @@
       "!**/target",
       "!**/node_modules",
       "!**/pnpm-lock.yaml",
-      "!**/dist"
+      "!**/dist",
+      "!.claude"
     ]
   },
   "formatter": {
@@ -16,12 +17,30 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "suspicious": {
-        "noExplicitAny": "error",
-        "noTsIgnore": "error"
+      "correctness": {
+        "noUnusedFunctionParameters": "error",
+        "noUnusedImports": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "noUnusedVariables": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
+        "noUselessAssignment": "error",
+        "usePromiseRejectErrors": "error"
       },
       "style": {
-        "noNonNullAssertion": "error"
+        "noNonNullAssertion": "error",
+        "useNodejsImportProtocol": "error",
+        "useReadonlyClassProperties": "error"
+      },
+      "suspicious": {
+        "noEvolvingTypes": "error",
+        "noExplicitAny": "error",
+        "noImportCycles": "error",
+        "noSkippedTests": "error",
+        "noTsIgnore": "error",
+        "useErrorMessage": "error"
       }
     }
   },

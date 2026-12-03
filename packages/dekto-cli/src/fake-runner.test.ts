@@ -61,7 +61,7 @@ async function startUnread() {
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (JSON.parse(line).type === "window") resolve();
     });
-    exited.then(() => reject(new Error(`no window:\n${errorOutput}`)));
+    void exited.then(() => reject(new Error(`no window:\n${errorOutput}`)));
   });
   child.stdout.destroy();
   await once(child.stdout, "close");

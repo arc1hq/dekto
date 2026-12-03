@@ -76,6 +76,20 @@ taffy = { version = "=0.15.0", default-features = false, features = ["std", "taf
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
+# Dead weight the compiler can prove: casts to the same type, lifetimes and macro arms
+# nothing uses, macro fragments bound to the wrong kind.
+trivial_numeric_casts = "deny"
+unused_lifetimes = "deny"
+redundant_lifetimes = "deny"
+unused_macro_rules = "deny"
+meta_variable_misuse = "deny"
+
+# `cargo doc` (run by `pnpm check`) fails on a doc link that does not resolve, a public
+# doc that links a private item, or text rustdoc reads as an unclosed HTML tag.
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_html_tags = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -86,6 +100,20 @@ todo = "deny"
 unimplemented = "deny"
 indexing_slicing = "deny"
 allow_attributes_without_reason = "deny"
+# Every unsafe block carries a `// SAFETY:` comment, and only unsafe code carries one.
+undocumented_unsafe_blocks = "deny"
+unnecessary_safety_comment = "deny"
+# A JS bundle, a file or the network must get a reported error: `.ok()` used as a
+# statement drops one, and a loop with no exit hangs.
+unused_result_ok = "deny"
+infinite_loop = "deny"
+# Pushing an absolute path onto a PathBuf replaces it, which escapes a root the code
+# meant to stay under (update store, image roots).
+path_buf_push_overwrite = "deny"
+dbg_macro = "deny"
+collection_is_never_read = "deny"
+format_push_string = "deny"
+set_contains_or_insert = "deny"
 
 # The model-based property test walks wide trees thousands of times; unoptimised it
 # takes 40 s. Optimise only the crates on that path so other test builds stay fast.
@@ -96,6 +124,13 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.serde_json]
+opt-level = 2
+
+# QuickJS is C that the cc crate compiles at the profile's opt-level. Unoptimised, the
+# interpreter runs React about 4x slower: dekto-js's unit tests took 22.7 s at opt-level 0
+# and 6.0 s at 2. Release runners build it optimised too, so tests run the engine closer
+# to how apps do.
+[profile.test.package.rquickjs-sys]
 opt-level = 2
 
 # One codegen unit per dekto-gpui module (PF-4). At the default 16, rustc merges units by

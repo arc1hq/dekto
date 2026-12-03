@@ -39,149 +39,93 @@ working around it.
 crates/dekto-core     node arena, style and prop schema, op protocol, events
 crates/dekto-gpui     the only crate that depends on gpui
 crates/dekto-js       the only crate that depends on rquickjs; owns the JS thread
-crates/dekto-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app; `dekto_runner::main(Modules)` is that binary's whole entry, which an app's own runner calls with its native modules (one worker thread per module)
+crates/dekto-runner   the runner binary; dekto_runner::main(Modules) is the whole entry an app's own runner calls
 crates/dekto-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
-crates/dekto-updates  signed update packages (app id, manifest formats 1 and 2, the native modules a format 2 manifest needs, checked against the runner's by the module name rule and MAX_MODULES of dekto-module, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
-crates/dekto-module   engine-neutral values, the Module trait, the Context and Emitter a call gets (events go through an EventSink the host supplies) and the limits native modules are held to; no engine, GPUI or dekto-core dependency
-packages/dekto        npm package: components, React reconciler host config
-packages/dekto-cli    the `dekto` command: bundler, `dekto dev`, `dekto build`/`keygen`/`publish` for updates, `dekto package` for macOS apps, `dekto notarize` to have Apple notarize one, and `dekto native init`, which writes an app's own runner crate (with `"dekto".native`, `dekto dev` and `dekto package` build that crate with cargo and check its modules); `pnpm build` writes its dist/, with byte copies of the root rust-toolchain.toml, .cargo/config.toml and Cargo.toml in dist/build-settings/ for `dekto native init` outside a checkout
+crates/dekto-updates  signed update packages, the update store, launch choice and trials; the only crate that names an HTTP or TLS crate
+crates/dekto-module   the Module trait, values, Context, Emitter and limits for native modules; no engine, GPUI or dekto-core dependency
+packages/dekto        npm package: components, hooks, host APIs, React reconciler host config
+packages/dekto-cli    the `dekto` command: bundler, dev, build/keygen/publish, package, notarize, native init
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
-examples/             runnable example apps; examples/native has its own runner crate (native/, a Cargo workspace of its own, committed Cargo.lock)
+examples/             runnable apps; examples/native/native is an app runner crate with its own workspace and Cargo.lock
+docs/protocol.md      the JS <-> Rust contract; code and this file change together
 docs/host.md          embedded JS host functions and scheduling contract
 docs/host-apis.md     the host APIs apps import from `dekto`
-docs/dev.md           `dekto dev`: what it does, and its line protocol with the runner
+docs/dev.md           `dekto dev` and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
-docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, --embed for apps that update, signing and notarizing
-docs/native-modules.md  native modules: the dekto-module crate, calls, events, errors, updates and the app's own runner's build times
+docs/packaging.md     packaged macOS apps, launch.json, signing and notarizing
+docs/native-modules.md  native modules: calls, events, errors, updates, build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
-docs/decisions/       decision records, named after the stage ID code comments cite or a short name
-scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs
-fixtures/reconciler/  golden batches emitted by the real React reconciler
-docs/protocol.md      the JS <-> Rust contract; code and this file change together
-fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
-fixtures/updates/     update packages dekto build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them; ed25519.json (keys and signatures with the runner's verdict on each) and sources.json (update sources the runner takes or refuses, by LaunchError), against which both suites check the CLI and the runner
-fixtures/packaging/   the launch.json files dekto package writes for fixed configs: without and with updates, and with a minimum window size; both suites check them
-packages/dekto-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
-packages/dekto-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
+docs/decisions/       decision records, named after the stage ID code comments cite
+scripts/              bundler, benchmark, and the repository checks `pnpm check` runs
+fixtures/             golden batches and packages both the TypeScript and Rust suites check
+.claude/skills/       how-to guides for agents, indexed below
 ```
+
+## Skills
+
+Load the one that matches your task before you start. Each is short and specific to this
+repo.
+
+- [dekto-rust](.claude/skills/dekto-rust/SKILL.md): writing or reviewing Rust in `crates/`.
+- [dekto-typescript](.claude/skills/dekto-typescript/SKILL.md): writing or reviewing
+  TypeScript in `packages/` or `examples/`.
+- [dekto-testing](.claude/skills/dekto-testing/SKILL.md): adding tests, choosing a
+  harness, placing test code.
+- [dekto-checks](.claude/skills/dekto-checks/SKILL.md): running checks, fixing a failing
+  `pnpm check`, reviewing work before you report it.
 
 ## Quality bar
 
 The bar is strict. Work that does not meet it is sent back.
 
-- `pnpm check` at the repo root must pass before you report. It runs formatting, lints,
-  type checks and every test for both languages. It also formats, lints (clippy defaults,
-  `-D warnings`) and tests `examples/native/native`, an app's own runner crate with a
-  workspace of its own, which the workspace's `cargo` commands do not reach. Its lint and
-  test run with `--locked`: when a change to the workspace's crates no longer matches its
-  committed Cargo.lock, the check fails; run
-  `cargo update --offline --workspace --manifest-path examples/native/native/Cargo.toml` and
-  commit the lock with the change. Paste its real final output in your report. Never report
-  a check you did not run.
-- `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
-  docs/code consistency, invariants 4 and 5 by name (and that dekto-gpui's list math,
-  `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only
-  dekto-updates names an HTTP or TLS crate (the ureq, rustls, webpki and httparse
-  families, and ring in manifests), that crates/dekto-module/Cargo.toml names no engine,
-  GPUI or dekto-core crate in any dependency table (gpui*, rquickjs*, dekto-core,
-  dekto-gpui, dekto-js), a 2,000-line file-size ratchet, a ratchet on
-  dekto-gpui's production test hooks (`#[cfg(test)]` attributes and `test_count!` call
-  sites, each under its own ceiling), `#![cfg(test)]` on
-  every `tests/*.rs` crate root, and that fixtures state no protocol version except the
-  counted version-test files (`FIXTURE_VERSIONS`). Its allowlist,
-  `scripts/check-repo.allow.json`, may only shrink; only the manager raises an entry. It
-  also reports test helpers copied between test files (report-only).
-- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. Builds take their
-  flags from `.cargo/config.toml` (64-byte function alignment,
-  [PF-5](docs/decisions/PF-5.md)); never set `RUSTFLAGS`, which replaces them. `cargo fmt`. Clippy
-  with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
-  `panic!` or indexing that can panic outside test code (see "Test code may panic"), and
-  no `todo!` or `unimplemented!` anywhere. Errors are
-  typed enums (`thiserror`), not strings. `unsafe` is forbidden unless a crate needs it,
-  and then every block carries a `// SAFETY:` comment that proves the claim. Every public
-  item has a doc comment that says what it guarantees. dekto-core's `serde` feature is
-  test-only (dev-dependencies and the integration test's `required-features`); a serde
-  shim goes in `<module>/wire.rs`, never in the production file.
+- `pnpm check` at the repo root must pass before you report. Paste its real final output.
+  Never report a check you did not run.
+- `pnpm check:repo` enforces invariants 4 and 5 by name, crate boundaries, file-size and
+  test-hook ceilings and docs/code consistency. Its allowlist,
+  `scripts/check-repo.allow.json`, may only shrink; only the manager raises an entry.
+- **Rust:** no `unwrap`, `expect`, `panic!` or panicking indexing outside test code, and
+  no `todo!` or `unimplemented!` anywhere (clippy enforces both). Builds take their
+  flags from `.cargo/config.toml` ([PF-5](docs/decisions/PF-5.md)); never set
+  `RUSTFLAGS`, which replaces them. Errors are typed enums (`thiserror`), not strings.
+  `unsafe` only where a crate needs it. Every public item's doc comment says what it
+  guarantees. dekto-core's `serde` feature is
+  test-only; a serde shim goes in `<module>/wire.rs`, never in the production file.
 - **Panics versus invariants:** the no-panic rule is about input. Nothing a JS bundle,
-  a file or the network can send may panic. Internal invariants are different: do not
-  "handle" a broken invariant by silently skipping work (`if let Some(..)` with no
-  else, `filter_map` that drops the impossible case) or by returning an unrelated error.
-  Put storage behind a small private type whose methods uphold the invariant, suppress
-  `indexing_slicing` there with a narrow `#[expect(.., reason = "…")]` whose reason
-  states the invariant, and add `debug_assert!` where a check is cheap.
-  For a case the types cannot rule out and no input can reach, `unreachable!("<the
-  invariant>")` is the accepted form; its message names the invariant. Prefer a type that
-  makes the case unrepresentable when that is small.
-- **Test code may panic.** The root `clippy.toml` allows `unwrap`, `expect`, `panic!` and
-  indexing inside `#[test]` fns and under a bare `#[cfg(test)]` item only. In tests write
-  `.unwrap()`, `.expect("why")` and plain indexing, never `unwrap_or_else(|| unreachable!(..))`
-  or an `#[allow]`/`#[expect]` of those lints. Still denied: production code, `cfg(feature = "test-support")`,
-  `cfg(any(test, ..))` and `cfg(all(test, ..))` code, examples, benches, and helpers in a
-  `tests/*.rs` crate whose root lacks `#![cfg(test)]`. A test module that needs a feature
-  is declared with a bare `#[cfg(test)] mod name;` and carries the feature gate as its
-  file's inner attribute (`#![cfg(feature = "serde")]`), so clippy still treats it as test
-  code.
-- **Readability:** descriptive names (no `s`, `p`, `c`, `j`, `n` for anything that lives
-  longer than three lines), named fields instead of positional tuples when a type has
-  more than one field of the same type, distinct newtypes for distinct index spaces,
-  and a blank line between items. `rustfmt` does not format macro bodies; format them
-  by hand to the same standard.
-- **TypeScript:** `strict` plus `noUncheckedIndexedAccess` and
-  `exactOptionalPropertyTypes`. No `any`, no non-null `!`, no `@ts-ignore`. Lint and
-  format with `biome check` (format, lints and assists such as import order); `pnpm fix`
-  applies them. The `dekto` entry exports components, hooks, host APIs and the types in
-  their public signatures, never the wire protocol or a limit; `public-api.test.ts` pins
-  the list ([docs/host-apis.md](docs/host-apis.md#what-the-dekto-entry-exports)).
-- **Lint suppressions** (`#[allow]`, `#[expect]`, `// biome-ignore` and the like) need a
-  one-line reason and must be as narrow as possible. In Rust the reason goes in the
-  attribute (`reason = "…"`), and `#[expect]` replaces `#[allow]` where the lint fires in
-  every build configuration ([LINT-REASONS](docs/decisions/LINT-REASONS.md)); clippy
-  denies a suppression without a reason (`allow_attributes_without_reason`). Never weaken
-  a workspace-level lint to make code pass.
+  a file or the network can send may panic. A broken internal invariant is not "handled"
+  by silently skipping work or returning an unrelated error: put the storage behind a
+  small private type that upholds it, with a narrow `#[expect(.., reason = "…")]` that
+  states the invariant and a `debug_assert!` where cheap. For a case no input can reach,
+  `unreachable!("<the invariant>")` is the accepted form. Prefer a type that makes the
+  case unrepresentable.
+- **Test code may panic.** `clippy.toml` allows `unwrap`, `expect`, `panic!` and indexing
+  inside `#[test]` fns and under a bare `#[cfg(test)]` item only. Write `.unwrap()` there,
+  never a suppression. Every `tests/*.rs` crate root carries `#![cfg(test)]`.
+- **Readability:** descriptive names (no one-letter names for anything that lives longer
+  than three lines), named fields instead of positional tuples of one type, distinct
+  newtypes for distinct index spaces. Format macro bodies by hand; `rustfmt` does not.
+- **TypeScript:** no `any`, no non-null `!`, no `@ts-ignore`. The `dekto` entry exports
+  components, hooks, host APIs and their types, never the wire protocol or a limit
+  ([public API](docs/host-apis.md#what-the-dekto-entry-exports)).
+- **Lint suppressions** carry their reason in the attribute and are as narrow as possible
+  ([LINT-REASONS](docs/decisions/LINT-REASONS.md)). Never weaken a workspace-level lint
+  or a `biome.json` rule to make code pass.
 - **Tests:** every behaviour you add has a test that fails without it. Test invariants
-  and error paths, not only the happy path. Tests must be deterministic: no sleeps as
-  synchronisation, no reliance on wall-clock timing.
-  - Reuse the shared harnesses instead of copying helpers: `TestWindow`
-    (`crates/dekto-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
-    session, `headless::Sessions` for replacing one, dekto-runner's `tests/stage.rs` for whole
-    processes and its `tests/dev.rs` (`Runner`) for `--dev` over real pipes,
-    `crates/dekto-core/tests/integration/support.rs`, `createRealm`
-    (`packages/dekto/src/realm.test-helper.ts`), and for fixtures, whose batches state no
-    version, `fixture::parse` (`crates/dekto-core/tests/integration/support/fixture.rs`)
-    and `readFixture` / `expectGolden` (`packages/dekto/src/fixture.test-helper.ts`).
-    For the op emitter, `wire-prop-cases.test-helper.ts` (one case per kind and wire key)
-    and `native-node.test-helper.ts` (what core retains for one element).
-  - dekto-gpui production code reaches its tests through one-line hooks: work counters
-    through `test_count!`, oracle bodies in `<module>/oracle_tests.rs`, and test-only
-    accessors in `debug_tests.rs` that return named-field structs
-    ([Test hooks](docs/gpui/README.md#test-hooks-in-production-files)).
-  - TS test helpers are `*.test-helper.ts` files beside the code they serve; nothing the
-    package entry reaches imports one.
-  - Test placement, in every crate: a test that needs a module's private items lives in
-    `<module>/tests.rs` or `<module>/<topic>_tests.rs`, and a production file holds no
-    inline test module over about 150 lines. Every `tests/*.rs` crate root has
-    `#![cfg(test)]` among its leading inner attributes (a feature gate may come first).
-    Layout: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
-    dekto-core has one integration test binary, `tests/integration/main.rs`; a new core
-    integration test is a module there, not a new file in `tests/`.
-  - A TS limit or wire default that mirrors a Rust constant gets a row in
-    `packages/dekto/src/rust-constants.test.ts` in the same change, and the Rust side is a
-    named `pub const` ([LIMIT-PINS](docs/decisions/LIMIT-PINS.md)).
+  and error paths. Tests are deterministic: no sleeps as synchronisation, no wall-clock
+  timing. Reuse the shared harnesses; never copy a helper between test files. A test
+  that needs a module's private items lives in `<module>/tests.rs` or
+  `<module>/<topic>_tests.rs`; a production file holds no inline test module over about
+  150 lines. dekto-core has one integration test binary, `tests/integration/main.rs`.
+  TS test helpers are `*.test-helper.ts` files that nothing the package entry reaches
+  imports. A TS limit or wire default that mirrors a Rust constant gets a row in
+  `rust-constants.test.ts` in the same change
+  ([LIMIT-PINS](docs/decisions/LIMIT-PINS.md)).
 - **Comments** explain why, not what. No commented-out code, no placeholder
   implementations, no speculative abstractions for features nobody asked for.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,
-  and say why in your report. Everything the `dekto` npm package imports at runtime ends
-  up in every app's JS bundle, is downloaded over the air and is parsed by an
-  interpreter at cold start, so its runtime dependencies are React and the reconciler
-  only (`dekto-cli` runs in Node on a developer's machine and depends on esbuild only, and
-  optionally on its platform's runner package). Validation libraries, test helpers and
-  tooling are dev-only and must not be reachable from the package entry point. Every
-  bundle-size ceiling is in
-  `packages/dekto/src/bundle-budgets.json`: the measured gzip bytes plus max(5 %, 128 B),
-  rounded up to 10 B; outgrowing one means editing that file in the same change. Shared
-  code is priced by the `minimalApp` budget, a component by the gzip delta it adds, and
-  "unused leaves nothing" by the esbuild metafile. Measure with
-  `packages/dekto/src/bundle.test-helper.ts`.
+  and say why in your report. The `dekto` package's runtime dependencies are React and
+  the reconciler only, and every bundle-size ceiling in `bundle-budgets.json` holds.
+  `dekto-cli` depends on esbuild only, plus its platform's runner package as an
+  optional one.
 - **Complexity:** no operation on the tree may be quadratic in the number of children
   of one parent. Lists with tens of thousands of siblings are a normal workload.
 - Keep changes inside the scope you were given. If you find a problem elsewhere, report

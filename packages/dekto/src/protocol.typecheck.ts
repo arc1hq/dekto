@@ -582,7 +582,7 @@ const typedRows: ListProps<{ id: string }> = {
   keyExtractor: (item, index) => `${item.id}-${index}`,
   renderItem: ({ item, index }) => `${item.id}-${index}`,
 };
-List(typedRows);
+void List(typedRows);
 createElement(List<{ id: string }>, typedRows);
 export type ListTypeChecks = [
   Reject<
@@ -716,7 +716,7 @@ const measuredRows: ListProps<{ id: string }> = {
   keyExtractor: typedRows.keyExtractor,
   renderItem: typedRows.renderItem,
 };
-List(measuredRows);
+void List(measuredRows);
 
 /** Windowed lists retain one canonical true-or-absent flag. */
 export type WindowedChecks = [

@@ -103,7 +103,7 @@ pub struct Options {
     pub title: String,
     /// Native titlebar style and reserved height; defaults to the system titlebar.
     pub titlebar: Titlebar,
-    /// The app's name in the default menu bar's "Hide <name>" and "Quit <name>" items.
+    /// The app's name in the default menu bar's "Hide `<name>`" and "Quit `<name>`" items.
     pub app_name: String,
     /// Initial logical-point width; must be finite and positive.
     pub width: f32,

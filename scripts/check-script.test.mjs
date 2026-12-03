@@ -27,3 +27,19 @@ test("pnpm check runs cargo on the example's runner crate with --locked, so a st
   expect(resolving.map((words) => words[1])).toEqual(["clippy", "test"]);
   for (const words of resolving) expect(words).toContain("--locked");
 });
+
+test("pnpm check documents the workspace, private items included, so the rustdoc lints in Cargo.toml fail it on a broken doc link", () => {
+  const doc = checkCommands().filter(
+    (words) => words[0] === "cargo" && words[1] === "doc",
+  );
+  expect(doc).toEqual([
+    ["cargo", "doc", "--workspace", "--no-deps", "--document-private-items"],
+  ]);
+  const manifest = readFileSync(
+    new URL("../Cargo.toml", import.meta.url),
+    "utf8",
+  );
+  expect(manifest).toMatch(
+    /\[workspace\.lints\.rustdoc\][^[]*broken_intra_doc_links = "deny"/,
+  );
+});

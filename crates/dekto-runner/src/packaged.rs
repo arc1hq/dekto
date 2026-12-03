@@ -75,7 +75,8 @@ impl Packaged {
     /// state one, and everything else is as a run with no flags. Without `updates` the bundle
     /// is `package/bundle.js` beside it. With `updates`, `package` is the embedded update
     /// package, trusted for the settings' app and key, and the store is
-    /// [`store_location`]'s under `home`, the process's `HOME`.
+    /// `<home>/Library/Application Support/<app>/updates`, where `home` is the process's
+    /// `HOME`.
     ///
     /// # Errors
     /// Returns why `launch.json` could not be read or decoded. A `home` that names no
