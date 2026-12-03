@@ -89,6 +89,7 @@ export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "semibold", "bold"]);
 export const fontFamily = z.enum(["system", "monospace"]);
 export const fontStyle = z.enum(["normal", "italic"]);
+export const fontNumericSpacing = z.enum(["proportional", "tabular"]);
 export const textDecorationLine = z.enum([
   "none",
   "underline",
@@ -373,6 +374,7 @@ export const styleSchema = z
     font_weight: fontWeight,
     font_family: fontFamily,
     font_style: fontStyle,
+    font_numeric_spacing: fontNumericSpacing,
     line_height: nonnegative,
     text_align: textAlign,
     text_decoration_line: textDecorationLine,

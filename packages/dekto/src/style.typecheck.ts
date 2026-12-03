@@ -74,6 +74,7 @@ const textKeys: TextStyle = {
   fontWeight: "semibold",
   fontFamily: "monospace",
   fontStyle: "italic",
+  fontVariant: ["tabular-nums"],
   lineHeight: 14,
   textAlign: "center",
   textDecorationLine: "underline line-through",
@@ -104,8 +105,26 @@ const inlineView: ViewProps = {
   style: { height: 30, borderTopColor: "#000" },
 };
 const inlineText: TextProps = {
-  // @ts-expect-error: fontVariant is unsupported in an inline object.
-  style: { color: "#000", fontVariant: ["tabular-nums"] },
+  // @ts-expect-error: letterSpacing is unsupported in an inline object.
+  style: { color: "#000", letterSpacing: 1 },
+};
+// fontVariant (v62) takes the two numeric spacing members only, Text only.
+const smallCaps: TextProps = {
+  // @ts-expect-error: "small-caps" is not a supported variant.
+  style: { color: "#000", fontVariant: ["small-caps"] },
+};
+const variantString: TextProps = {
+  // @ts-expect-error: fontVariant is an array, not a string.
+  style: { color: "#000", fontVariant: "tabular-nums" },
+};
+const viewVariant: ViewProps = {
+  // @ts-expect-error: fontVariant is a text key, so View rejects it.
+  style: { height: 30, fontVariant: ["tabular-nums"] },
+};
+const frozenVariant = ["tabular-nums"] as const;
+const hoverVariant: TextProps = {
+  style: { fontVariant: [] },
+  hoverStyle: { fontVariant: frozenVariant },
 };
 // fontStyle and the decoration keys (v61) take React Native's values, Text only.
 const obliqueFace: TextProps = {
@@ -257,6 +276,10 @@ export const styleTypeChecks = [
   reported,
   inlineView,
   inlineText,
+  smallCaps,
+  variantString,
+  viewVariant,
+  hoverVariant,
   obliqueFace,
   wireLine,
   dashedLine,

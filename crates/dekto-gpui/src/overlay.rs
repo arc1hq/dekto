@@ -255,6 +255,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
         font_weight,
         font_family,
         font_style,
+        font_numeric_spacing,
         line_height,
         text_align,
         text_decoration_line,
@@ -299,6 +300,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || font_weight.is_some()
             || font_family.is_some()
             || font_style.is_some()
+            || font_numeric_spacing.is_some()
             || line_height.is_some()
             || text_align.is_some()
             || text_decoration_line.is_some()

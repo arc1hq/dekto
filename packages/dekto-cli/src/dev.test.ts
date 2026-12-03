@@ -569,7 +569,7 @@ console.log("second", boom);
     await other.event("gone");
     expect(await other.ended).toEqual({ code: 1, signal: null });
     expect(other.errorOutput).toBe(
-      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol 61 with host interface 6, but dekto 0.0.0 in ${other.app}/node_modules/dekto needs protocol 52 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.\n`,
+      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol 62 with host interface 6, but dekto 0.0.0 in ${other.app}/node_modules/dekto needs protocol 52 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.\n`,
     );
     expect(other.output).not.toContain("Loaded");
   });

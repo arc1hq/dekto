@@ -294,6 +294,32 @@ pub(super) fn emphasis() -> Vec<Vec<Op>> {
     ]]
 }
 
+/// A tabular paragraph of digits holding a proportional span and a span that inherits
+/// tabular: each run shapes with its own features under both renderers.
+pub(super) fn tabular_numbers() -> Vec<Vec<Op>> {
+    use dekto_core::FontNumericSpacing;
+    let spacing = |spacing| {
+        styled(Style {
+            font_numeric_spacing: Some(spacing),
+            ..Default::default()
+        })
+    };
+    vec![vec![
+        text(65536, spacing(FontNumericSpacing::Tabular)),
+        raw(65537, "1,101 "),
+        text(65538, spacing(FontNumericSpacing::Proportional)),
+        raw(65539, "1,101 "),
+        text(65540, Props::default()),
+        raw(65541, "1,101"),
+        append(65538, 65539),
+        append(65540, 65541),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(65536, 65540),
+        append(0, 65536),
+    ]]
+}
+
 /// Half opacity on a view, its paragraph and a nested span.
 pub(super) fn opacity_chain() -> Vec<Vec<Op>> {
     let half = || {
@@ -1066,6 +1092,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("span_styles", span_styles()),
         ("opacity_chain", opacity_chain()),
         ("emphasis", emphasis()),
+        ("tabular_numbers", tabular_numbers()),
         ("extreme 0", extreme(0.0, false)),
         ("extreme max", extreme(dekto_core::MAX_MAGNITUDE, false)),
         ("extreme 0 negative", extreme(0.0, true)),

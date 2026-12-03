@@ -639,9 +639,10 @@ pub(crate) fn margins(edges: [dekto_core::Finite; 4]) -> dekto_core::Edges<dekto
     edges.map(dekto_core::MarginEdge::from).into()
 }
 
-/// b6's fake text system, shared by the font family and text emphasis tests. GPUI's test
-/// shaper advances every glyph the same in every font; this one gives the system,
-/// monospace and italic faces different advances.
+/// b6's fake text system, shared by the font family, text emphasis and tabular number
+/// tests. GPUI's test shaper advances every glyph the same in every font; this one gives
+/// the system, monospace and italic faces different advances, and proportional digits
+/// that turn equal when the font's features turn `tnum` on.
 pub(crate) mod faces {
     use crate::style::MONOSPACE_FAMILY;
     use gpui::{
@@ -663,6 +664,15 @@ pub(crate) mod faces {
     /// The monospace family's italic face.
     pub(crate) const MONOSPACE_ITALIC: FontId = FontId(3);
 
+    /// How far each face's tabular variant sits from it in the id space.
+    const TABULAR_OFFSET: usize = 4;
+
+    /// `face` with `tnum` on: its own advances, except that every digit takes the
+    /// advance of its `0`.
+    pub(crate) const fn tabular(face: FontId) -> FontId {
+        FontId(face.0 % TABULAR_OFFSET + TABULAR_OFFSET)
+    }
+
     /// Logical width of one glyph at the protocol's default 14 pt.
     pub(crate) fn advance(font: FontId, glyph: char) -> f32 {
         14.0 * units(font, glyph) / EM
@@ -670,22 +680,32 @@ pub(crate) mod faces {
 
     /// Advance in font units: proportional for the system faces, one width for every
     /// glyph of a monospace face. Each italic is wider than its upright face, so a width
-    /// that follows the declared face proves the face reached GPUI.
+    /// that follows the declared face proves the face reached GPUI. A system face's `1`
+    /// is narrower than its other digits; its tabular variant gives every digit the `0`
+    /// advance, so a width that follows the declared spacing proves the features did.
     fn units(font: FontId, glyph: char) -> f32 {
-        match (font, glyph) {
+        let face = FontId(font.0 % TABULAR_OFFSET);
+        let glyph = if font == face || !glyph.is_ascii_digit() {
+            glyph
+        } else {
+            '0'
+        };
+        match (face, glyph) {
             (MONOSPACE, _) => 600.0,
             (MONOSPACE_ITALIC, _) => 640.0,
             (ITALIC, 'i') => 300.0,
+            (ITALIC, '1') => 350.0,
             (ITALIC, 'W') => 1000.0,
             (ITALIC, _) => 650.0,
             (_, 'i') => 250.0,
+            (_, '1') => 300.0,
             (_, 'W') => 950.0,
             _ => 600.0,
         }
     }
 
-    /// A text system that tells the two families and their italics apart by the family
-    /// name and style GPUI is given.
+    /// A text system that tells the two families, their italics and their tabular
+    /// variants apart by the family name, style and features GPUI is given.
     pub(crate) struct FamilyAdvances;
 
     impl PlatformTextSystem for FamilyAdvances {
@@ -699,12 +719,18 @@ pub(crate) mod faces {
 
         fn font_id(&self, font: &Font) -> gpui::Result<FontId> {
             let italic = font.style == FontStyle::Italic;
-            Ok(match (font.family.as_ref() == MONOSPACE_FAMILY, italic) {
+            let face = match (font.family.as_ref() == MONOSPACE_FAMILY, italic) {
                 (true, false) => MONOSPACE,
                 (true, true) => MONOSPACE_ITALIC,
                 (false, false) => SYSTEM,
                 (false, true) => ITALIC,
-            })
+            };
+            let tnum = font
+                .features
+                .tag_value_list()
+                .iter()
+                .any(|(tag, value)| tag == "tnum" && *value == 1);
+            Ok(if tnum { tabular(face) } else { face })
         }
 
         fn font_metrics(&self, font: FontId) -> FontMetrics {

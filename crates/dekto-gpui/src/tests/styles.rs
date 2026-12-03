@@ -43,6 +43,7 @@ fn style_defaults_and_families() -> TestResult {
         font_weight: Some(dekto_core::FontWeight::Bold),
         font_family: Some(dekto_core::FontFamily::Monospace),
         font_style: Some(dekto_core::FontStyle::Italic),
+        font_numeric_spacing: Some(dekto_core::FontNumericSpacing::Tabular),
         line_height: Some(number),
         text_align: Some(dekto_core::TextAlign::End),
         text_decoration_line: Some(dekto_core::TextDecorationLine::Underline),
@@ -85,6 +86,12 @@ fn style_defaults_and_families() -> TestResult {
     assert_eq!(text.font_size, Some(px(12.0).into()));
     assert_eq!(text.font_weight, Some(gpui::FontWeight::BOLD));
     assert_eq!(text.font_style, Some(gpui::FontStyle::Italic));
+    assert_eq!(
+        text.font_features
+            .as_ref()
+            .map(gpui::FontFeatures::tag_value_list),
+        Some([("tnum".to_owned(), 1)].as_slice())
+    );
     assert_eq!(text.line_height, Some(px(12.0).into()));
     assert_eq!(text.text_align, Some(gpui::TextAlign::Right));
     assert!(style::number(dekto_core::MAX_MAGNITUDE).is_finite());

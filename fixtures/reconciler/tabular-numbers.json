@@ -1,0 +1,123 @@
+{
+  "scenario": "tabular-numbers",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "font_numeric_spacing": "tabular"
+              },
+              "hover_style": {
+                "font_numeric_spacing": "proportional"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "1,101 "
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {
+              "style": {
+                "font_numeric_spacing": "proportional"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "1,101"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": " 1,101"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text_input": {
+              "style": {
+                "font_numeric_spacing": "tabular"
+              },
+              "focusable": true,
+              "default_value": "1,101"
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    }
+  ]
+}

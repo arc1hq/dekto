@@ -948,6 +948,15 @@ fn layout_styles() -> Vec<Style> {
             font_style: Some(FontStyle::Normal),
             ..Style::default()
         },
+        // Tabular digits take other advances; proportional ones are a declared value too.
+        Style {
+            font_numeric_spacing: Some(FontNumericSpacing::Tabular),
+            ..Style::default()
+        },
+        Style {
+            font_numeric_spacing: Some(FontNumericSpacing::Proportional),
+            ..Style::default()
+        },
         Style {
             line_height: Some(four),
             ..Style::default()

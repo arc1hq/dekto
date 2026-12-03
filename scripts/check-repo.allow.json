@@ -11,7 +11,7 @@
     "crates/dekto-gpui/src/tests/list.rs": 6564,
     "crates/dekto-gpui/src/tests/popover.rs": 2960,
     "crates/dekto-gpui/src/tests/reorder.rs": 2822,
-    "crates/dekto-js/src/decode.rs": 3989,
+    "crates/dekto-js/src/decode.rs": 3944,
     "crates/dekto-js/src/tests/decode.rs": 2437,
     "packages/dekto/src/controls.test.ts": 2772,
     "packages/dekto/src/date-calendar.test.ts": 2045,

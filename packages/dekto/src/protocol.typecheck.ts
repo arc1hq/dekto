@@ -320,6 +320,20 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Wire.FontNumericSpacing] extends [
+      Exact<z.infer<typeof Schema.fontNumericSpacing>>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.fontNumericSpacing>>] extends [
+      Wire.FontNumericSpacing,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
     [Wire.TextDecorationLine] extends [
       Exact<z.infer<typeof Schema.textDecorationLine>>,
     ]

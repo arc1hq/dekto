@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 61 as const;
+export const PROTOCOL_VERSION = 62 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -35,6 +35,8 @@ export type FontWeight = "normal" | "medium" | "semibold" | "bold";
 export type FontFamily = "system" | "monospace";
 /** Upright or italic face (v61); there is no oblique. */
 export type FontStyle = "normal" | "italic";
+/** Digit advances (v62): the font's own, or one for every digit (`tnum`). */
+export type FontNumericSpacing = "proportional" | "tabular";
 /** Lines under or through text (v61); `none` cancels an enclosing span's. */
 export type TextDecorationLine =
   | "none"
@@ -220,6 +222,7 @@ export interface Style {
   font_weight?: FontWeight;
   font_family?: FontFamily;
   font_style?: FontStyle;
+  font_numeric_spacing?: FontNumericSpacing;
   line_height?: number;
   text_align?: TextAlign;
   text_decoration_line?: TextDecorationLine;

@@ -51,6 +51,7 @@
                   "font_weight": "bold",
                   "font_family": "monospace",
                   "font_style": "italic",
+                  "font_numeric_spacing": "tabular",
                   "line_height": 0.0,
                   "text_align": "end",
                   "text_decoration_line": "underline_line_through",
@@ -111,6 +112,7 @@
                 "font_weight": "bold",
                 "font_family": "monospace",
                 "font_style": "italic",
+                "font_numeric_spacing": "tabular",
                 "line_height": 0.0,
                 "text_align": "end",
                 "text_decoration_line": "underline_line_through",
@@ -1359,6 +1361,49 @@
     },
     {
       "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_numeric_spacing": "proportional"
+                }
+              },
+              "hover_style": {
+                "set": {
+                  "font_numeric_spacing": "tabular"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "font_numeric_spacing": "proportional"
+              },
+              "hover_style": {
+                "font_numeric_spacing": "tabular"
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
         "version": 39,
         "ops": []
       },
@@ -1367,7 +1412,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 61
+          "expected": 62
         }
       }
     }

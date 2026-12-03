@@ -2,9 +2,9 @@
 
 This file covers three parts of Text's native rendering: line limits (`number_of_lines`,
 `ellipsize_mode`, protocol v41), the default ink of text that declares no colour
-(protocol v51), the monospace family (`font_family`, protocol v54) and italic, underline
+(protocol v51), the monospace family (`font_family`, protocol v54), italic, underline
 and strikethrough (`font_style`, `text_decoration_line`, `text_decoration_color`, protocol
-v61). Paragraph building is `dekto_gpui::paragraph` (`styled`). Shaping, the
+v61) and tabular digits (`font_numeric_spacing`, protocol v62). Paragraph building is `dekto_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
 [protocol](../../protocol.md#text-props).
@@ -177,3 +177,30 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
   app.
 - Not measured against AppKit: the 1 pt thickness and GPUI's underline position against
   an `NSTextField` with `NSUnderlineStyleSingle`.
+
+## Tabular digits
+
+- `font_numeric_spacing: "tabular"` sets the run's `gpui::Font::features` to OpenType
+  `tnum` on, in `style::font` beside the family, weight and face; `"proportional"` and no
+  value take GPUI's default (empty) features. GPUI's macOS text system applies a font's
+  features as CoreText feature settings when it loads the family
+  (`gpui_apple::open_type::apply_features_and_fallbacks`), once per family and feature
+  list, and caches the resolved face per `Font`.
+- `Font` is cloned into every run, so the tabular list is built once (`style::TABULAR`, a
+  `LazyLock`) and each run copies its `Arc`; the default list is GPUI's own shared one.
+  Building a paragraph's fonts allocates nothing (`tests::tabular_numbers` checks the
+  pointers).
+- Measurement, wrapping, truncation and paint shape the same runs, so a spacing change
+  changes a run's `Font` and remeasures like a family or face change (`Rebuild::Remeasure`;
+  `Style::same_layout` counts the field as layout). An overlay that sets it remeasures the
+  paragraph or input (`overlay::reach` counts it as text) and invalidates measured list
+  rows (`restyle_overlay`), as `font_style` does. Spans inherit it like `font_style`, so a
+  span declaring `"proportional"` cancels an enclosing `"tabular"`.
+- TextInput applies it through its one `Look` font, so caret, selection and hit testing
+  use the tabular advances paint uses.
+- Tests shape through `tests::support::faces::FamilyAdvances`, whose system faces give
+  `1` a narrower advance than other digits and whose tabular variants (a font whose
+  features hold `tnum` 1) give every digit the `0` advance.
+- Not run: that SF and SF Mono draw tabular figures through CoreText on screen (the
+  manager's desk check). The headless tests prove the feature list reaches GPUI's text
+  system, not what CoreText does with it.

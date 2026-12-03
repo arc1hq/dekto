@@ -1,8 +1,8 @@
 use super::*;
 use dekto_core::{FontStyle, Kind, Op, TextDecorationLine};
 
-/// The first batch `script` committed, after acknowledging startup.
-fn decoded(script: &str) -> Result<dekto_core::Batch, Box<dyn std::error::Error>> {
+/// The first batch `script` committed, after acknowledging startup; tx-2 shares it.
+pub(super) fn decoded(script: &str) -> Result<dekto_core::Batch, Box<dyn std::error::Error>> {
     let outputs = evaluate(&format!(
         "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{script}]}});"
     ))?;

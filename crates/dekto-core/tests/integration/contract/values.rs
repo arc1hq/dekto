@@ -1094,3 +1094,66 @@ fn style_takes_the_three_emphasis_fields_and_refuses_null() {
         }
     );
 }
+
+#[test]
+fn font_numeric_spacings_are_exactly_proportional_and_tabular() {
+    for (spacing, spelling) in [
+        (FontNumericSpacing::Proportional, "proportional"),
+        (FontNumericSpacing::Tabular, "tabular"),
+    ] {
+        assert_eq!(json!(spacing), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<FontNumericSpacing>(json!(spelling)).unwrap(),
+            spacing
+        );
+    }
+    // React Native's member names are the JS layer's; the wire takes only its own.
+    for invalid in [
+        json!("tabular-nums"),
+        json!("proportional-nums"),
+        json!(["tabular"]),
+        json!("Tabular"),
+        json!(""),
+        json!(null),
+        json!(1),
+    ] {
+        assert!(serde_json::from_value::<FontNumericSpacing>(invalid).is_err());
+    }
+}
+
+#[test]
+fn style_takes_font_numeric_spacing_and_refuses_null() {
+    let style: Style =
+        serde_json::from_value(json!({ "font_numeric_spacing": "tabular" })).unwrap();
+    assert_eq!(
+        style.font_numeric_spacing,
+        Some(FontNumericSpacing::Tabular)
+    );
+    let error =
+        serde_json::from_value::<Style>(json!({ "font_numeric_spacing": null })).unwrap_err();
+    assert!(
+        error.to_string().contains("font_numeric_spacing"),
+        "{error}"
+    );
+    // A declared proportional differs from none declared: only the declaration overrides
+    // an enclosing span's or the base style's tabular.
+    assert_ne!(
+        Style::default(),
+        Style {
+            font_numeric_spacing: Some(FontNumericSpacing::Proportional),
+            ..Style::default()
+        }
+    );
+    let mut merged = Style {
+        font_numeric_spacing: Some(FontNumericSpacing::Tabular),
+        ..Style::default()
+    };
+    merged.overlay(&Style {
+        font_numeric_spacing: Some(FontNumericSpacing::Proportional),
+        ..Style::default()
+    });
+    assert_eq!(
+        merged.font_numeric_spacing,
+        Some(FontNumericSpacing::Proportional)
+    );
+}

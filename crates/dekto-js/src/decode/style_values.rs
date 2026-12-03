@@ -2,8 +2,8 @@
 //! most 32 bytes and reports any other string as an unknown variant.
 use super::{DecodeError, Reason, fail, text};
 use dekto_core::{
-    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontStyle, FontWeight,
-    Justify, Overflow, Position, TextAlign, TextDecorationLine,
+    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontNumericSpacing,
+    FontStyle, FontWeight, Justify, Overflow, Position, TextAlign, TextDecorationLine,
 };
 use rquickjs::Value;
 
@@ -91,6 +91,14 @@ pub(super) fn font_style(value: Value<'_>) -> Result<FontStyle, DecodeError> {
     match text(value, 32)?.as_str() {
         "normal" => Ok(FontStyle::Normal),
         "italic" => Ok(FontStyle::Italic),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn font_numeric_spacing(value: Value<'_>) -> Result<FontNumericSpacing, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "proportional" => Ok(FontNumericSpacing::Proportional),
+        "tabular" => Ok(FontNumericSpacing::Tabular),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

@@ -2,7 +2,7 @@
   "format": 2,
   "app": "dev.dekto.test",
   "sequence": 1,
-  "protocol": 61,
+  "protocol": 62,
   "hostInterface": 6,
   "bundle": {
     "path": "bundle.js",

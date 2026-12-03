@@ -197,8 +197,6 @@ export interface UnsupportedStyle {
   /** Unsupported in Dekto. */
   experimental_backgroundImage?: never;
   /** Unsupported in Dekto. */
-  fontVariant?: never;
-  /** Unsupported in Dekto. */
   letterSpacing?: never;
   /** Unsupported in Dekto. */
   textShadowColor?: never;
@@ -316,6 +314,7 @@ export interface ViewStyle extends LayoutStyle {
   fontWeight?: never;
   fontFamily?: never;
   fontStyle?: never;
+  fontVariant?: never;
   lineHeight?: never;
   textAlign?: never;
   textDecorationLine?: never;
@@ -333,6 +332,12 @@ export interface TextStyle extends LayoutStyle {
   fontFamily?: "system" | "monospace";
   /** The family's italic face at the same weight; there is no "oblique". */
   fontStyle?: "normal" | "italic";
+  /**
+   * Digit spacing: "tabular-nums" gives every digit one advance, so columns of figures
+   * line up; "proportional-nums" (or none) is the font's own. Other React Native
+   * variants are unsupported. Nested Text inherits it until a span declares its own.
+   */
+  fontVariant?: readonly ("tabular-nums" | "proportional-nums")[];
   lineHeight?: number;
   textAlign?: "start" | "center" | "end";
   /**
@@ -723,6 +728,21 @@ handlers.fontStyle = (output, value, component, key) => {
   if (value !== "normal" && value !== "italic") invalid(component, key, value);
   output.font_style = value;
 };
+// A declaration is always sent, "[]" too: it overrides an enclosing span's or the base
+// style's tabular, which a style normalized once on its own cannot see.
+handlers.fontVariant = (output, value, component, key) => {
+  const spacing =
+    Array.isArray(value) && value.includes("tabular-nums")
+      ? "tabular"
+      : "proportional";
+  // Every member must name that spacing: any other variant, or both, is invalid.
+  if (
+    !Array.isArray(value) ||
+    value.some((entry) => entry !== `${spacing}-nums`)
+  )
+    invalid(component, key, value);
+  output.font_numeric_spacing = spacing;
+};
 handlers.textDecorationLine = (output, value, component, key) => {
   output.text_decoration_line =
     value === "none" || value === "underline"
@@ -823,6 +843,7 @@ const textKeys = new Set([
   "fontWeight",
   "fontFamily",
   "fontStyle",
+  "fontVariant",
   "lineHeight",
   "textAlign",
   "textDecorationLine",

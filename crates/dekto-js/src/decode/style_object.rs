@@ -1,7 +1,8 @@
 //! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
 use super::style_values::{
-    align, align_content, align_self, cursor, direction, flex_wrap, font_family, font_style,
-    font_weight, justify, overflow, position, text_align, text_decoration_line,
+    align, align_content, align_self, cursor, direction, flex_wrap, font_family,
+    font_numeric_spacing, font_style, font_weight, justify, overflow, position, text_align,
+    text_decoration_line,
 };
 use super::{
     At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, finite, nonnegative,
@@ -59,6 +60,7 @@ impl Decoder<'_> {
                 font_style,
                 text_decoration_line,
                 text_decoration_color,
+                font_numeric_spacing,
             }
         }
 
@@ -261,6 +263,12 @@ impl Decoder<'_> {
             result.text_decoration_color = Some(
                 self.color(self.get(&object, &self.keys.text_decoration_color)?)
                     .field("text_decoration_color")?,
+            );
+        }
+        if present.has(style::font_numeric_spacing) {
+            result.font_numeric_spacing = Some(
+                font_numeric_spacing(self.get(&object, &self.keys.font_numeric_spacing)?)
+                    .field("font_numeric_spacing")?,
             );
         }
         Ok(result)

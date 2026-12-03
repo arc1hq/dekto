@@ -63,6 +63,7 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     // existing padding. v60's margin edges, each points or auto, are tagged f64s: the
     // margin grows from 40 to 64. v61's `font_style` and `text_decoration_line`, a byte
     // each, and `text_decoration_color`, five, need seven bytes: the struct grows by 8.
+    // v62's `font_numeric_spacing`, one byte, fits in the eighth.
     assert_eq!(size_of::<Style>(), 496);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);

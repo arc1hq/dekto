@@ -37,6 +37,8 @@ struct Span<'a> {
     family: Option<dekto_core::FontFamily>,
     /// Inherited like `weight`; `None` is the upright face.
     face: Option<dekto_core::FontStyle>,
+    /// Inherited like `weight`; `None` is proportional digits.
+    spacing: Option<dekto_core::FontNumericSpacing>,
     /// Inherited whole, so a nested `None` line cancels its parent's.
     decoration: Option<dekto_core::TextDecorationLine>,
     /// Inherited apart from the line, before span opacity; `None` strokes in the run's colour.
@@ -85,6 +87,7 @@ pub(crate) fn styled(
         weight: gpui::FontWeight::NORMAL,
         family: None,
         face: None,
+        spacing: None,
         decoration: None,
         decoration_color: None,
         target: None,
@@ -111,6 +114,8 @@ pub(crate) fn styled(
                 let family =
                     overlay::field(props, active, |style| style.font_family).or(span.family);
                 let face = overlay::field(props, active, |style| style.font_style).or(span.face);
+                let spacing = overlay::field(props, active, |style| style.font_numeric_spacing)
+                    .or(span.spacing);
                 let decoration = overlay::field(props, active, |style| style.text_decoration_line)
                     .or(span.decoration);
                 let decoration_color =
@@ -140,6 +145,7 @@ pub(crate) fn styled(
                     weight,
                     family,
                     face,
+                    spacing,
                     decoration,
                     decoration_color,
                     target,
@@ -182,7 +188,7 @@ impl Paragraph {
         self.runs.push(TextRun {
             len: content.len(),
             color: span.color.opacity(span.opacity),
-            font: style::font(span.family, span.weight, span.face),
+            font: style::font(span.family, span.weight, span.face, span.spacing),
             background_color: None,
             underline,
             strikethrough,

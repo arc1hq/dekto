@@ -192,6 +192,18 @@ pub enum FontStyle {
     Italic,
 }
 
+/// How wide the family's digits are. React Native names these `fontVariant` members
+/// `proportional-nums` and `tabular-nums`; no other member reaches the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FontNumericSpacing {
+    /// The family's own digit advances, the default.
+    Proportional,
+    /// Every digit one advance wide (OpenType `tnum`), so columns of figures align.
+    Tabular,
+}
+
 /// The lines drawn across text. `None` is a value, not an absence: a nested span that
 /// declares it draws no line where its parent span draws one.
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
@@ -453,6 +465,8 @@ style! {
     pub font_family: Option<FontFamily> => decode_style_font_family => "decode_style_font_family",
     /// Upright or italic face; inherits, otherwise normal.
     pub font_style: Option<FontStyle> => decode_style_font_style => "decode_style_font_style",
+    /// Proportional or tabular digits; inherits, otherwise proportional.
+    pub font_numeric_spacing: Option<FontNumericSpacing> => decode_style_font_numeric_spacing => "decode_style_font_numeric_spacing",
     /// Text line height in logical points; inherits, otherwise 1.2 times font size.
     pub line_height: Option<NonNegative> => decode_style_line_height => "decode_style_line_height",
     /// Paragraph inline alignment; inherits, otherwise start.
@@ -561,6 +575,8 @@ impl Style {
             font_family,
             // Selects another face: reshapes.
             font_style,
+            // Changes digit advances: reshapes.
+            font_numeric_spacing,
             line_height,
             // Paint only: positions glyphs within lines already broken.
             text_align: _,
@@ -600,6 +616,7 @@ impl Style {
             && *font_weight == other.font_weight
             && *font_family == other.font_family
             && *font_style == other.font_style
+            && *font_numeric_spacing == other.font_numeric_spacing
             && *line_height == other.line_height
             && *overflow == other.overflow
     }

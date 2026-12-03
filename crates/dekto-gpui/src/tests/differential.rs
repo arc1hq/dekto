@@ -369,15 +369,23 @@ fn maybe<T: std::fmt::Debug>(
 fn emphasis() -> impl Strategy<
     Value = (
         Option<dekto_core::FontStyle>,
+        Option<dekto_core::FontNumericSpacing>,
         Option<dekto_core::TextDecorationLine>,
         Option<dekto_core::Color>,
     ),
 > {
-    use dekto_core::{FontStyle, TextDecorationLine};
+    use dekto_core::{FontNumericSpacing, FontStyle, TextDecorationLine};
     (
         prop::option::weighted(
             0.125,
             prop_oneof![Just(FontStyle::Normal), Just(FontStyle::Italic)],
+        ),
+        prop::option::weighted(
+            0.125,
+            prop_oneof![
+                Just(FontNumericSpacing::Proportional),
+                Just(FontNumericSpacing::Tabular)
+            ],
         ),
         prop::option::weighted(
             0.125,
@@ -503,7 +511,7 @@ fn style() -> impl Strategy<Value = Style> {
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
             (background, border_width, border_color, border_radius, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
-            (font_style, text_decoration_line, text_decoration_color),
+            (font_style, font_numeric_spacing, text_decoration_line, text_decoration_color),
         )| Style {
             direction,
             justify,
@@ -536,6 +544,7 @@ fn style() -> impl Strategy<Value = Style> {
             font_weight,
             font_family,
             font_style,
+            font_numeric_spacing,
             line_height,
             text_align,
             text_decoration_line,

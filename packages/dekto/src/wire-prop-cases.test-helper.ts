@@ -164,6 +164,16 @@ const overlay = (prop: string, extra: readonly Variant[] = []): WireCase => ({
 });
 
 /**
+ * `fontVariant` (v62) changing alone patches a Text or TextInput overlay alone: from
+ * `"proportional-nums"` to tabular, and back through an empty list, which is a
+ * declaration too and sends proportional.
+ */
+const variants: readonly (readonly [HostProps, HostProps])[] = [
+  [{ fontVariant: ["proportional-nums"] }, { fontVariant: ["tabular-nums"] }],
+  [{ fontVariant: ["tabular-nums"] }, { fontVariant: [] }],
+];
+
+/**
  * A Text style overlay: `fontStyle` and each decoration key (v61) changing alone, a
  * nested span's `"none"` included, patch the overlay alone. A `textDecorationStyle`
  * beside a changed colour sends the colour only.
@@ -172,6 +182,7 @@ const textOverlay = (prop: string): WireCase =>
   overlay(
     prop,
     fieldVariants(prop, [
+      ...variants,
       [{ fontStyle: "normal" }, { fontStyle: "italic" }],
       [{ textDecorationLine: "underline" }, { textDecorationLine: "none" }],
       [
@@ -189,7 +200,10 @@ const textOverlay = (prop: string): WireCase =>
 const inputOverlay = (prop: string): WireCase =>
   overlay(
     prop,
-    fieldVariants(prop, [[{ fontStyle: "italic" }, { fontStyle: "normal" }]]),
+    fieldVariants(prop, [
+      ...variants,
+      [{ fontStyle: "italic" }, { fontStyle: "normal" }],
+    ]),
   );
 
 /** A flag the emitter always sends as a boolean, so removal patches `false`. */

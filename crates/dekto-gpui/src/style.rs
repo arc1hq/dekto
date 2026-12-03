@@ -1,8 +1,9 @@
 use dekto_core as core;
 use gpui::{
-    Font, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
-    px, rgba,
+    Font, FontFeatures, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle, TextAlign,
+    UnderlineStyle, px, rgba,
 };
+use std::sync::{Arc, LazyLock};
 
 #[expect(
     clippy::cast_possible_truncation,
@@ -31,19 +32,25 @@ pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
 pub(crate) const MONOSPACE_FAMILY: &str = ".AppleSystemUIFontMonospaced";
 
 /// The GPUI font of a run: the system UI font unless the style names `monospace`, in
-/// its italic face when the style names `italic`. The family is a static name, so
-/// building a font allocates no string, and GPUI's text system caches the face it
-/// resolves per `Font`.
+/// its italic face when the style names `italic`, with tabular digits when it names
+/// `tabular`. The family is a static name and the tabular features one shared list, so
+/// building a font allocates nothing, and GPUI's text system caches the face it
+/// resolves per `Font` (on macOS, one family load per feature list).
 pub(crate) fn font(
     family: Option<core::FontFamily>,
     weight: FontWeight,
     face: Option<core::FontStyle>,
+    spacing: Option<core::FontNumericSpacing>,
 ) -> Font {
     let font = Font {
         weight,
         style: match face {
             None | Some(core::FontStyle::Normal) => gpui::FontStyle::Normal,
             Some(core::FontStyle::Italic) => gpui::FontStyle::Italic,
+        },
+        features: match spacing {
+            None | Some(core::FontNumericSpacing::Proportional) => FontFeatures::default(),
+            Some(core::FontNumericSpacing::Tabular) => TABULAR.clone(),
         },
         ..Font::default()
     };
@@ -56,12 +63,18 @@ pub(crate) fn font(
     }
 }
 
-/// The font of one style's text: its family, weight and face.
+/// OpenType `tnum` on: every digit takes one advance. Built once, since `Font` is
+/// cloned per run and GPUI hashes the list's contents, not its address.
+static TABULAR: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+
+/// The font of one style's text: its family, weight, face and digit spacing.
 pub(crate) fn font_of(style: &core::Style) -> Font {
     font(
         style.font_family,
         weight(style.font_weight),
         style.font_style,
+        style.font_numeric_spacing,
     )
 }
 

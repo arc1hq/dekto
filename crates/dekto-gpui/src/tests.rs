@@ -335,6 +335,8 @@ mod font_family;
 
 mod text_emphasis;
 
+mod tabular_numbers;
+
 mod kerned_truncation;
 
 mod session;

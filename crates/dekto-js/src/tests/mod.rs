@@ -291,6 +291,7 @@ mod outline_heap;
 mod regression;
 mod slider;
 mod stacks;
+mod tabular_numbers;
 mod tasks;
 mod text_emphasis;
 mod toolbar;

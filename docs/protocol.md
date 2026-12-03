@@ -1,6 +1,6 @@
-# Dekto protocol version 61
+# Dekto protocol version 62
 
-This is the wire contract between the JS bundle and the native host at protocol version 61
+This is the wire contract between the JS bundle and the native host at protocol version 62
 (`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":61}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":62}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 61,
+  "version": 62,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -869,6 +869,7 @@ is `undefined`, as an update resets it.
 | font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
 | font_family                                  | `"system"`, `"monospace"`                                                             | inherited or system                       |
 | font_style                                   | `"normal"`, `"italic"`                                                                | inherited or normal                       |
+| font_numeric_spacing                         | `"proportional"`, `"tabular"`                                                         | inherited or proportional                 |
 | line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
 | text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
 | text_decoration_line                         | `"none"`, `"underline"`, `"line_through"`, `"underline_line_through"`                 | inherited or none                         |
@@ -877,6 +878,7 @@ is `undefined`, as an update resets it.
 | cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
 
 - `font_style` and the decoration fields (v61) are text keys like `font_family`. `font_style` `"italic"` selects the family's italic face at the resolved weight (the system and the monospaced UI font both have one at every weight); there is no oblique. It is a layout change (`NodeChange::layout_style`): it reshapes and remeasures the paragraph or input. `text_decoration_line` draws a line under the text, through it, both, or none, each 1 logical point thick (a native constant snapped to device pixels; no wire number sizes it) and solid, at GPUI's underline position (the line's top padding plus ascent plus 0.618 of its descent) and strikethrough position. `text_decoration_color` colours both lines, times the span's nested opacity; without it each line takes its run's text colour. Ancestor opacity fades the lines as it fades the glyphs. Both are paint-only (`NodeChange::style` without `layout_style`): a change, a hover or a pressed overlay repaints the paragraph without remeasuring it. Nested Text inherits all three span by span, the line as a whole and the colour on its own, and a nested span that declares `"none"` draws no line where its parent draws one (React Native's model; CSS cannot cancel a parent's decoration). Adjacent runs that resolve to the same declared line colour are stroked as one line; a line without a colour is stroked once per run, so it changes colour where the text does. A wrapped run is stroked on each row it occupies, and a truncated line's ellipsis takes the line of the run it replaces. Only Text draws lines: TextInput applies `font_style` alone, and JS refuses the decoration keys on it (`TextInput style.textDecorationLine: unsupported on TextInput`). JS takes React Native's spellings, `fontStyle`, `textDecorationLine` (`"none"`, `"underline"`, `"line-through"`, `"underline line-through"`) and `textDecorationColor`; it validates `textDecorationStyle`, whose only accepted value is `"solid"`, and sends nothing for it, and throws `invalid value` for `"dashed"`, `"dotted"` or `"double"`. Decode rejects any other string with `unknown variant`, React Native's hyphenated spellings included, and a non-string with `expected string`. VoiceOver announces neither italic nor either line (macOS accessibility reports them only from text-range nodes, which a paragraph does not publish), as it does not announce bold: a strikethrough that means something, such as a done item, needs an `accessibilityLabel` or state that says so.
+- `font_numeric_spacing` (v62) is a text key like `font_style`. `"tabular"` turns the font's OpenType `tnum` feature on, so every digit takes one advance and columns of figures line up; `"proportional"` is the font's own digits, the default. The system UI font and the monospaced one both have tabular figures (the monospaced one's digits are one width already). It is a layout change (`NodeChange::layout_style`): it reshapes and remeasures the paragraph or input, including from a hover, pressed or other overlay, and from an overlay on a measured list row's text. Nested Text inherits it span by span, and a span that declares `"proportional"` cancels an enclosing span's `"tabular"`. Text and TextInput apply it; JS refuses it on a View (`View style.fontVariant: unsupported on View`). JS takes React Native's `fontVariant`, an array: `["tabular-nums"]` sends `"tabular"`, and `["proportional-nums"]` or `[]` sends `"proportional"`, since a declared list overrides what a span inherits or what the base style under an overlay declares, while an absent key sends nothing. A repeated member is accepted. Every other member (`"small-caps"`, `"oldstyle-nums"`, `"lining-nums"`, `"stylistic-one"` and the rest), `"tabular-nums"` with `"proportional-nums"`, a non-string member and a value that is not an array throw `invalid value` (`Text style.fontVariant: invalid value small-caps`). Decode rejects any other string with `unknown variant`, React Native's member names included, and a non-string with `expected string`.
 - Transition fields (v16) are ordinary Style fields, including in every overlay. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
 - Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
 - Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Each edge animates on its own, and only when it is points both before and after the change: an edge that becomes `"auto"` or stops being `"auto"` changes at once, in the same frame, while the node's other point edges keep animating (so a node with a permanent `"auto"` edge still animates its other edges). An edge in flight that becomes `"auto"` and then points again changes at once rather than animating from where it was.
@@ -3541,7 +3543,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":61,"ops":[]}`. Both fields are required.
+A Batch is `{"version":62,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3571,7 +3573,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 61,
+  "version": 62,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3771,7 +3773,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":61}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":62}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3857,7 +3859,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects, plus the six version-test fixtures. Other fixture batches state no version ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 61 run with host interface 6.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 62 run with host interface 6.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3920,3 +3922,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 59      | The chevron's optional `inactive_color` ([Chevron](#chevron))                                                                                                                                                                            | No                                                                                            |
 | 60      | `"auto"` margin edges ([Style values](#style-values))                                                                                                                                                                                    | No                                                                                            |
 | 61      | The `font_style`, `text_decoration_line` and `text_decoration_color` style fields ([Style values](#style-values))                                                                                                                        | No                                                                                            |
+| 62      | The `font_numeric_spacing` style field ([Style values](#style-values))                                                                                                                                                                   | No                                                                                            |
