@@ -144,19 +144,43 @@ function textOf(runtime: Runtime, id: number): string | undefined {
   return creates(runtime).find((op) => op.id === child)?.kind.raw;
 }
 
-test("the toolbar is the root's first child, above the card scroller", () => {
+test("the toolbar is the root's first child, directly above the card scroller", () => {
   const runtime = realm(STANDARD);
   const bar = toolbar(runtime);
-  const [first, hairline, page, ...rest] = shape(runtime).children.get(0) ?? [];
+  // No hairline View between them: the bar's bottom border is the line.
+  const [first, page, ...rest] = shape(runtime).children.get(0) ?? [];
   expect(first).toBe(bar.id);
-  expect(bar.nodes.get(hairline ?? -1)?.style).toMatchObject({
-    height: { points: 1 },
-  });
   expect(bar.nodes.get(page ?? -1)?.style).toMatchObject({ grow: 1 });
   expect(rest).toEqual([]);
   expect(raw(runtime, "Dekto gallery")).toBeGreaterThan(0);
   expect(runtime.errors).toEqual([]);
 });
+
+// The hairline under the bar is the bar's own bottom border, one point under a floor
+// one point above Toolbar's, so the content box, the items and the line keep the
+// heights and places a separate 1 pt View below the bar gave them.
+test.each([
+  ["light", "standard", [216, 210, 196, 255], 41],
+  ["dark", "standard", [69, 67, 61, 255], 41],
+  ["light", "transparent", [216, 210, 196, 255], 53],
+] as const)(
+  "in %s with a %s titlebar, the bar's bottom edge is its own 1 pt hairline under a floor one point taller",
+  (scheme, titlebar, colour, floor) => {
+    const runtime = realm(
+      titlebar === "standard" ? STANDARD : TRANSPARENT,
+      scheme,
+    );
+    const style = toolbar(runtime).props.style;
+    expect(style).toMatchObject({
+      border_width: [0, 0, 1, 0],
+      border_color: colour,
+      min_height: { points: floor },
+    });
+    expect(style).not.toHaveProperty("border_radius");
+    expect(style).not.toHaveProperty("border_style");
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("the specimen publishes one horizontal toolbar with its items in order", () => {
   const runtime = realm(STANDARD);
@@ -318,12 +342,14 @@ test("the titlebar environment sets the bar's height, inset and item size", () =
       item: count?.style?.height,
     };
   };
+  // Toolbar's floor (40 pt, or the titlebar's height) plus the gallery's 1 pt bottom
+  // border, so the content box keeps the floor's height.
   expect(layout(STANDARD)).toEqual({
-    bar: { min_height: { points: 40 }, padding: [0, 8, 0, 8] },
+    bar: { min_height: { points: 41 }, padding: [0, 8, 0, 8] },
     item: { points: 24 },
   });
   expect(layout(TRANSPARENT)).toEqual({
-    bar: { min_height: { points: 52 }, padding: [0, 8, 0, 78] },
+    bar: { min_height: { points: 53 }, padding: [0, 8, 0, 78] },
     item: { points: 36 },
   });
 });
@@ -342,7 +368,7 @@ test("full screen drops the leading inset in one batch that touches only the bar
       props: {
         style: {
           set: expect.objectContaining({
-            min_height: { points: 52 },
+            min_height: { points: 53 },
             padding: [0, 8, 0, 8],
           }),
         },

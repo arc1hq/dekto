@@ -1,6 +1,10 @@
 import { expect, test } from "vitest";
 import type { Op, Style } from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  compileGallery,
+  createGalleryRealm,
+  textInputNamed,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });
 
@@ -32,12 +36,14 @@ function realm(width: number) {
 type Runtime = ReturnType<typeof realm>;
 
 /**
- * Every node's parent, current style and scroll axis after every batch so far, and
- * the ids of raw texts (the first of each text) and of accessibility labels.
+ * Every node's parent, current style, declared hover style and scroll axis after every
+ * batch so far, and the ids of raw texts (the first of each text) and of accessibility
+ * labels.
  */
 function nodes(runtime: Runtime) {
   const parent = new Map<number, number>();
   const style = new Map<number, Style | undefined>();
+  const hover = new Map<number, Style>();
   const scroll = new Map<number, string>();
   const raw = new Map<string, number>();
   const label = new Map<string, number>();
@@ -46,7 +52,12 @@ function nodes(runtime: Runtime) {
       // The first node with a text: card 23's "Section One" button precedes its list's.
       if (op.kind.raw !== undefined && !raw.has(op.kind.raw))
         raw.set(op.kind.raw, op.id);
-      style.set(op.id, op.kind.view?.style ?? op.kind.text?.style);
+      style.set(
+        op.id,
+        op.kind.view?.style ?? op.kind.text?.style ?? op.kind.text_input?.style,
+      );
+      const hovered = op.kind.view?.hover_style ?? op.kind.text?.hover_style;
+      if (hovered !== undefined) hover.set(op.id, hovered);
       if (op.kind.view?.scroll) scroll.set(op.id, op.kind.view.scroll);
       const named = op.kind.view?.accessibility?.label;
       if (named !== undefined) label.set(named, op.id);
@@ -59,7 +70,7 @@ function nodes(runtime: Runtime) {
         style.set(op.id, patch.set);
     }
   }
-  return { parent, style, scroll, raw, label };
+  return { parent, style, hover, scroll, raw, label };
 }
 
 /** The three column Views and the View that lays them out. */
@@ -209,18 +220,35 @@ function children(runtime: Runtime, owner: number): number[] {
     .map((op) => ("child" in op ? op.child : -1));
 }
 
-/** The node after the Text whose first raw text is `caption`, among its card's children. */
-function captioned(runtime: Runtime, title: string, caption: string) {
-  const { parent, style, raw } = nodes(runtime);
+/**
+ * The node after the Text whose first raw text is `caption`, among its card's children,
+ * or, for a caption that sits `"below"` its demo, the node before it.
+ */
+function captioned(
+  runtime: Runtime,
+  title: string,
+  caption: string,
+  place: "above" | "below" = "above",
+) {
+  const { parent, style, hover, raw } = nodes(runtime);
   const owner = card(runtime, title);
   const text = parent.get(raw.get(caption) ?? -1);
   expect(parent.get(text ?? -1)).toBe(owner);
   const siblings = children(runtime, owner);
-  const demo = siblings[siblings.indexOf(text ?? -1) + 1];
-  if (demo === undefined) throw new Error(`Nothing follows ${caption}`);
+  const demo =
+    siblings[siblings.indexOf(text ?? -1) + (place === "above" ? 1 : -1)];
+  if (demo === undefined) throw new Error(`No demo beside ${caption}`);
+  const stylesBelow = (id: number) =>
+    children(runtime, id).map((child) => style.get(child));
   return {
     style: style.get(demo),
-    children: children(runtime, demo).map((child) => style.get(child)),
+    children: stylesBelow(demo),
+    /** The demo's children's ids, in order. */
+    ids: children(runtime, demo),
+    /** The children's styles of the node `id`. */
+    stylesBelow,
+    /** The hover style the node `id` declared at creation. */
+    hoverOf: (id: number) => hover.get(id),
   };
 }
 
@@ -402,6 +430,100 @@ test("2 · Box: a column child with an auto left margin declares no width in a s
   expect(own?.margin).toEqual([0, 0, 0, "auto"]);
   expect(own?.width ?? "auto").toBe("auto");
   expect(own).not.toHaveProperty("align_self");
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+const TEXT_CARD = "6 · Text: runs, sizes, wrapping, alignment";
+const EMPHASIS_CAPTION =
+  "fontStyle and textDecorationLine on spans; the link underlines on hover";
+const TABULAR_CAPTION =
+  'fontVariant: ["tabular-nums"] gives every digit one width';
+const BORDERS_CAPTION = "bottom only · top corners · sides 1, 3, 6, 3 · dashed";
+
+test("6 · Text: one paragraph's spans declare italic, underline, strikethrough, a coloured underline and a link that underlines on hover", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, TEXT_CARD, EMPHASIS_CAPTION);
+  // The paragraph itself declares no emphasis, so each span draws only its own.
+  expect(demo.style).not.toHaveProperty("font_style");
+  expect(demo.style).not.toHaveProperty("text_decoration_line");
+  const spans = demo.ids.flatMap((id, index) => {
+    const style = demo.children[index];
+    return style === undefined ? [] : [{ id, style }];
+  });
+  expect(
+    spans.map(({ style }) => [
+      style.font_style,
+      style.text_decoration_line,
+      style.text_decoration_color,
+    ]),
+  ).toEqual([
+    ["italic", undefined, undefined],
+    [undefined, "underline", undefined],
+    [undefined, "line_through", undefined],
+    [undefined, "underline", [224, 49, 49, 255]],
+    [undefined, undefined, undefined],
+  ]);
+  const link = spans.at(-1);
+  expect(link?.style).toMatchObject({ cursor: "pointer" });
+  expect(demo.hoverOf(link?.id ?? -1)).toEqual({
+    text_decoration_line: "underline",
+  });
+  for (const { id } of spans.slice(0, -1))
+    expect(demo.hoverOf(id)).toBeUndefined();
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test.each([1280, 300])(
+  "6 · Text: of two right-aligned columns of the same figures only the second declares tabular digits, beside a tabular field, at %i pt",
+  (width) => {
+    const runtime = realm(width);
+    const demo = captioned(runtime, TEXT_CARD, TABULAR_CAPTION);
+    expect(demo.style).toMatchObject({ direction: "row" });
+    expect(demo.ids).toHaveLength(3);
+    const [proportional, tabular] = demo.ids;
+    expect(demo.children.slice(0, 2)).toEqual([
+      expect.objectContaining({ align: "end" }),
+      expect.objectContaining({ align: "end" }),
+    ]);
+    const [proportionalHeader, ...proportionalFigures] = demo.stylesBelow(
+      proportional ?? -1,
+    );
+    const [tabularHeader, ...tabularFigures] = demo.stylesBelow(tabular ?? -1);
+    expect(proportionalFigures).toHaveLength(3);
+    expect(tabularFigures).toHaveLength(3);
+    for (const plain of [
+      proportionalHeader,
+      tabularHeader,
+      ...proportionalFigures,
+    ])
+      expect(plain).not.toHaveProperty("font_numeric_spacing");
+    for (const figure of tabularFigures)
+      expect(figure?.font_numeric_spacing).toBe("tabular");
+    // The third child is a TextInput, whose typed digits are tabular too.
+    expect(demo.ids[2]).toBe(
+      textInputNamed(runtime.realm.batches, "Tabular amount"),
+    );
+    expect(demo.children[2]?.font_numeric_spacing).toBe("tabular");
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
+
+test("4 · Paint: a row declares a bottom-only border, top-only corners, unequal sides on a rounded box and a dashed border", () => {
+  const runtime = realm(1280);
+  const demo = captioned(runtime, FIRST_CARDS[1], BORDERS_CAPTION, "below");
+  expect(demo.style).toMatchObject({ direction: "row" });
+  const [separator, tab, keycap, dropZone, ...rest] = demo.children;
+  expect(rest).toEqual([]);
+  expect(separator?.border_width).toEqual([0, 0, 2, 0]);
+  expect(separator).not.toHaveProperty("border_radius");
+  expect(tab?.border_radius).toEqual([14, 14, 0, 0]);
+  expect(tab).not.toHaveProperty("border_width");
+  expect(keycap?.border_width).toEqual([1, 3, 6, 3]);
+  expect(keycap?.border_radius).toBe(10);
+  expect(dropZone?.border_width).toBe(2);
+  expect(dropZone?.border_style).toBe("dashed");
+  for (const solid of [separator, tab, keycap])
+    expect(solid).not.toHaveProperty("border_style");
   expect(runtime.realm.errors).toEqual([]);
 });
 
