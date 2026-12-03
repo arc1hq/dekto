@@ -26,11 +26,12 @@ import {
   type Multiline,
   PROTOCOL_VERSION,
 } from "./protocol.js";
-import type {
-  ChildNode,
-  Node,
-  RootNode,
-  SplitPaneState,
+import {
+  type ChildNode,
+  declaredHidden,
+  type Node,
+  type RootNode,
+  type SplitPaneState,
 } from "./shadow-tree.js";
 import {
   type StyleInput,
@@ -61,7 +62,11 @@ function hiddenTarget(instance: ChildNode): boolean {
     ancestor && ancestor.type !== "Root";
     ancestor = ancestor.parent
   )
-    if (ancestor.hidden || (ancestor.type !== "Raw" && ancestor.props.hidden))
+    if (
+      ancestor.hidden ||
+      (ancestor.type !== "Raw" &&
+        declaredHidden(ancestor.props, ancestor.style))
+    )
       return true;
   return false;
 }

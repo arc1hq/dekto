@@ -1,0 +1,95 @@
+{
+  "scenario": "display-none",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                }
+              },
+              "press": true,
+              "hidden": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

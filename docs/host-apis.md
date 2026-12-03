@@ -144,6 +144,11 @@ stable behind a memoized boundary. **Rows that subscribe to dimensions request t
 own rerenders**; avoid that pattern for large lists. Appearance subscriptions have
 the same boundary considerations.
 
+`StyleSheet.hairlineWidth` is the constant 1 point, not `1 / scale`: a window's
+`scale` changes as it moves between displays, while a `StyleSheet.create` style is
+normalized once, so a value derived from the startup sample would stay wrong on the
+other display. One point is a macOS separator's width.
+
 ## Updates
 
 ```ts

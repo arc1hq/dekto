@@ -261,7 +261,15 @@ export interface HostProps
 }
 
 import { MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES } from "./protocol.js";
-import { normalizeOverlay, normalizeStyle } from "./style.js";
+import { displayNone, normalizeOverlay, normalizeStyle } from "./style.js";
+
+/**
+ * Whether an element's declaration hides it: the `hidden` prop or `display: "none"` in
+ * `style`, its normalized base style.
+ */
+export function declaredHidden(props: HostProps, style: Style): boolean {
+  return Boolean(props.hidden) || displayNone(style);
+}
 
 interface Children {
   first: ChildNode | null;

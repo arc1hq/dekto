@@ -37,12 +37,19 @@ const viewKeys: ViewStyle = {
   marginRight: 1,
   marginBottom: 1,
   marginLeft: 1,
+  marginStart: "auto",
+  marginEnd: -1,
+  paddingStart: 1,
+  paddingEnd: 1,
   position: "absolute",
   inset: 0,
   top: "10%",
   right: -2,
   bottom: "auto",
   left: 3,
+  start: "5%",
+  end: "auto",
+  display: "none",
   width: 4,
   height: "50%",
   minWidth: "auto",
@@ -156,8 +163,8 @@ const autoPadding: ViewProps = {
   style: { padding: "auto" },
 };
 const spreadView: ViewProps = {
-  // @ts-expect-error: marginStart is unsupported inside a spread conditional.
-  style: { ...(raised ? { marginStart: 4 } : {}), height: 30 },
+  // @ts-expect-error: marginInline is unsupported inside a spread conditional.
+  style: { ...(raised ? { marginInline: 4 } : {}), height: 30 },
 };
 const spreadText: TextProps = {
   // @ts-expect-error: letterSpacing is unsupported inside a spread conditional.
@@ -224,6 +231,22 @@ const stringGap: ViewProps = {
   // @ts-expect-error: rowGap is a number of points, not a string.
   style: { height: 30, rowGap: "4" },
 };
+// `display` takes "none" and "flex" on every kind; logical edges are LTR aliases.
+const displayText: TextProps = { style: { color: "#000", display: "flex" } };
+const displayInput: TextInputProps = { style: { height: 30, display: "none" } };
+const displayGrid: ViewProps = {
+  // @ts-expect-error: display takes "none" or "flex" only.
+  style: { height: 30, display: "grid" },
+};
+const autoPaddingStart: ViewProps = {
+  // @ts-expect-error: paddingStart takes points only, as every padding key does.
+  style: { paddingStart: "auto" },
+};
+const percentMarginEnd: ViewProps = {
+  // @ts-expect-error: marginEnd takes points or "auto", never a percentage.
+  style: { marginEnd: "50%" },
+};
+const hairline: number = StyleSheet.hairlineWidth;
 
 export const styleTypeChecks = [
   viewKeys,
@@ -267,6 +290,12 @@ export const styleTypeChecks = [
   linesInput,
   normalContent,
   stringGap,
+  displayText,
+  displayInput,
+  displayGrid,
+  autoPaddingStart,
+  percentMarginEnd,
+  hairline,
 ];
 
 // Every unsupported key, not only one per group, in the shapes above. `Accepted`

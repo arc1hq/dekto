@@ -1376,13 +1376,13 @@ test("every golden has a scenario", () => {
   // stepper.test.ts; table-mount and table-sort-resize by table.test.ts;
   // combobox-open-commit by combo-box.test.ts; date-picker by date-picker.test.ts;
   // date-picker-overlay and date-calendar-edge-page by date-calendar.test.ts; toolbar
-  // and toolbar-squeeze by toolbar.test.ts, and toolbar-overflow-menu by
-  // toolbar-overflow.test.ts; text-emphasis by text-emphasis.test.ts.
+  // and toolbar-squeeze by toolbar.test.ts, toolbar-overflow-menu by toolbar-overflow.test.ts;
+  // text-emphasis by text-emphasis.test.ts; display-none by display-style.test.ts.
   expect(
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(74);
+  ).toHaveLength(75);
 });
 
 test("dependency probe folding preserves application globals", async () => {

@@ -25,6 +25,10 @@ interface EdgesStyle {
   paddingRight?: number;
   paddingBottom?: number;
   paddingLeft?: number;
+  /** Left-to-right alias of `paddingLeft`, which it overrides whatever the key order. */
+  paddingStart?: number;
+  /** Left-to-right alias of `paddingRight`, which it overrides whatever the key order. */
+  paddingEnd?: number;
   /** Points, or `"auto"` for an equal share of the free space left after growth. */
   margin?: number | "auto";
   marginHorizontal?: number | "auto";
@@ -33,6 +37,10 @@ interface EdgesStyle {
   marginRight?: number | "auto";
   marginBottom?: number | "auto";
   marginLeft?: number | "auto";
+  /** Left-to-right alias of `marginLeft`, which it overrides whatever the key order. */
+  marginStart?: number | "auto";
+  /** Left-to-right alias of `marginRight`, which it overrides whatever the key order. */
+  marginEnd?: number | "auto";
 }
 /**
  * React Native style keys that Dekto rejects at commit. Declaring them `never` makes a
@@ -98,18 +106,6 @@ export interface UnsupportedStyle {
   borderStyle?: never;
   /** Unsupported in Dekto: borders are solid. */
   borderCurve?: never;
-  /** Unsupported in Dekto: edges are physical; use the `Left` and `Right` keys. */
-  marginStart?: never;
-  /** Unsupported in Dekto: edges are physical; use the `Left` and `Right` keys. */
-  marginEnd?: never;
-  /** Unsupported in Dekto: edges are physical; use the `Left` and `Right` keys. */
-  paddingStart?: never;
-  /** Unsupported in Dekto: edges are physical; use the `Left` and `Right` keys. */
-  paddingEnd?: never;
-  /** Unsupported in Dekto: offsets are physical; use `left` and `right`. */
-  start?: never;
-  /** Unsupported in Dekto: offsets are physical; use `left` and `right`. */
-  end?: never;
   /** Unsupported in Dekto: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
   marginBlock?: never;
   /** Unsupported in Dekto: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
@@ -146,8 +142,6 @@ export interface UnsupportedStyle {
   insetInlineStart?: never;
   /** Unsupported in Dekto: offsets are physical; use `top`, `right`, `bottom` and `left`. */
   insetInlineEnd?: never;
-  /** Unsupported in Dekto: use the `hidden` prop. */
-  display?: never;
   /** Unsupported in Dekto: paint and hit order are tree order. */
   zIndex?: never;
   /** Unsupported in Dekto: paint and hit order are tree order. */
@@ -242,6 +236,15 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   right?: Offset;
   bottom?: Offset;
   left?: Offset;
+  /** Left-to-right alias of `left`, which it overrides whatever the key order. */
+  start?: Offset;
+  /** Left-to-right alias of `right`, which it overrides whatever the key order. */
+  end?: Offset;
+  /**
+   * "none" hides the node as the `hidden` prop does (either one hides it); "flex" or no
+   * key leaves it shown. Not in an overlay: hover, press or focus cannot hide a node.
+   */
+  display?: "none" | "flex";
   flexDirection?: "row" | "column";
   justifyContent?:
     | "flex-start"
@@ -355,6 +358,13 @@ export type StyleInput<T> =
   | 0
   | "";
 export const StyleSheet = {
+  /**
+   * One point, the width of a macOS separator line. React Native derives it from the
+   * screen's scale once at startup; a Dekto window's scale changes as it moves between
+   * displays, and a `StyleSheet.create` style is normalized once, so no scale-derived
+   * constant could stay right.
+   */
+  hairlineWidth: 1,
   create<T extends Record<string, ViewStyle | TextStyle>>(styles: T): T {
     for (const style of Object.values(styles)) {
       registered.add(style);
@@ -537,6 +547,10 @@ type Handler = (
 const handlers: Record<string, Handler> = Object.create(null);
 const registered = new WeakSet<object>();
 const cached = new WeakMap<object, Map<string, Style>>();
+// `display` sets the element's `hidden` and is no wire field: each normalized style
+// that declares it maps here to whether it is "none". Keyed by the result, the entry
+// is shared by every user of a cached registered style.
+const displays = new WeakMap<Style, boolean>();
 // Most host nodes have no overlays; share their immutable empty declaration.
 const emptyStyle: Style = Object.freeze({});
 handlers.gap = (output, value, component, key) => {
@@ -830,8 +844,20 @@ const edgeKeys = new Set([
   "marginRight",
   "marginBottom",
   "marginLeft",
+  "paddingStart",
+  "paddingEnd",
+  "marginStart",
+  "marginEnd",
 ]);
-const insetKeys = new Set(["inset", "top", "right", "bottom", "left"]);
+const insetKeys = new Set([
+  "inset",
+  "top",
+  "right",
+  "bottom",
+  "left",
+  "start",
+  "end",
+]);
 /** The props that take a style; errors name the prop that held the bad value. */
 export type StyleProp =
   | "style"
@@ -914,6 +940,12 @@ function normalizeUncached(
       insets[key] = length(value, component, label, true);
       continue;
     }
+    if (key === "display") {
+      if (value !== "none" && value !== "flex")
+        invalid(component, label, value);
+      displays.set(output, value === "none");
+      continue;
+    }
     const handler = handlers[key];
     if (!handler) unsupported(component, label, "style key");
     if (
@@ -931,26 +963,21 @@ function normalizeUncached(
     output.shrink ??= flex > 0 ? 1 : 0;
     output.basis ??= flex > 0 ? { points: 0 } : "auto";
   }
-  if (Object.keys(edges).length) {
+  const declaredEdges = Object.keys(edges);
+  if (declaredEdges.length) {
     for (const family of edgeFamilies) {
-      if (
-        edges[family] === undefined &&
-        edges[`${family}Horizontal`] === undefined &&
-        edges[`${family}Vertical`] === undefined &&
-        edges[`${family}Top`] === undefined &&
-        edges[`${family}Right`] === undefined &&
-        edges[`${family}Bottom`] === undefined &&
-        edges[`${family}Left`] === undefined
-      )
-        continue;
+      // `edges` holds only declared keys, each named after its family.
+      if (!declaredEdges.some((key) => key.startsWith(family))) continue;
       // A write through the family key takes only what both fields take. Only margin
-      // keys parse "auto", so each tuple fits the field it is written to.
+      // keys parse "auto", so each tuple fits the field it is written to. Start and End
+      // are Left and Right (left to right), and win over them as in Yoga.
       output[family] = [
         edges[`${family}Top`] ??
           edges[`${family}Vertical`] ??
           edges[family] ??
           0,
-        edges[`${family}Right`] ??
+        edges[`${family}End`] ??
+          edges[`${family}Right`] ??
           edges[`${family}Horizontal`] ??
           edges[family] ??
           0,
@@ -958,30 +985,31 @@ function normalizeUncached(
           edges[`${family}Vertical`] ??
           edges[family] ??
           0,
-        edges[`${family}Left`] ??
+        edges[`${family}Start`] ??
+          edges[`${family}Left`] ??
           edges[`${family}Horizontal`] ??
           edges[family] ??
           0,
       ] as Edges;
     }
   }
-  // Like the edge families, one side completes the whole wire tuple.
-  if (
-    insets.inset !== undefined ||
-    insets.top !== undefined ||
-    insets.right !== undefined ||
-    insets.bottom !== undefined ||
-    insets.left !== undefined
-  )
+  // Like the edge families, one side completes the whole wire tuple; `insets` holds
+  // only declared keys.
+  if (Object.keys(insets).length)
     output.inset = [
       insets.top ?? insets.inset ?? "auto",
-      insets.right ?? insets.inset ?? "auto",
+      insets.end ?? insets.right ?? insets.inset ?? "auto",
       insets.bottom ?? insets.inset ?? "auto",
-      insets.left ?? insets.inset ?? "auto",
+      insets.start ?? insets.left ?? insets.inset ?? "auto",
     ];
   return output;
 }
 const edgeFamilies = ["padding", "margin"] as const;
+
+/** Whether `style`, a `normalizeStyle` result, declared `display: "none"`. */
+export function displayNone(style: Style): boolean {
+  return displays.get(style) === true;
+}
 
 /**
  * Normalizes a hover or pressed overlay that native applies over `base`, field by wire
@@ -996,6 +1024,10 @@ export function normalizeOverlay(
   prop: Exclude<StyleProp, "style">,
 ): Style {
   const own = normalizeStyle(overlay, component, prop);
+  // Checked on the overlay's own result: the merge below carries the base's display,
+  // and a registered overlay may come from a cache filled for a base style.
+  if (displays.has(own))
+    unsupported(component, `${prop}.display`, `in ${prop}`);
   if (
     own.padding === undefined &&
     own.margin === undefined &&

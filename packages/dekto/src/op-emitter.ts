@@ -40,6 +40,7 @@ import type {
 import {
   type ChildNode,
   clampStepper,
+  declaredHidden,
   type ElementNode,
   inactiveOverlay,
   initialNative,
@@ -1021,7 +1022,8 @@ export function createEmitter(
             props.drop_style = current.dropStyle;
         }
         if (current.props.onContextMenu) props.context_menu = true;
-        if (current.hidden || current.props.hidden) props.hidden = true;
+        if (current.hidden || declaredHidden(current.props, current.style))
+          props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
         if (current.props.split) props.split = current.props.split;
@@ -1264,7 +1266,11 @@ export function createEmitter(
       ops.push({
         op: "patch",
         id: nativeId(instance),
-        props: { hidden: { set: hidden || Boolean(instance.props.hidden) } },
+        props: {
+          hidden: {
+            set: hidden || declaredHidden(instance.props, instance.style),
+          },
+        },
       });
   }
   function update(
@@ -1431,8 +1437,9 @@ export function createEmitter(
       Boolean(props.selectable) !== Boolean(instance.props.selectable);
     const contextMenuChanged =
       Boolean(props.onContextMenu) !== Boolean(instance.props.onContextMenu);
+    const hidden = declaredHidden(props, style);
     const hiddenChanged =
-      Boolean(props.hidden) !== Boolean(instance.props.hidden);
+      hidden !== declaredHidden(instance.props, instance.style);
     const scroll = props.scroll ?? "none";
     const list = props.list;
     const previousList = instance.props.list;
@@ -1724,8 +1731,7 @@ export function createEmitter(
         patch.selectable = props.selectable ? { set: true } : "reset";
       if (contextMenuChanged)
         patch.context_menu = props.onContextMenu ? { set: true } : "reset";
-      if (hiddenChanged)
-        patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
+      if (hiddenChanged) patch.hidden = { set: instance.hidden || hidden };
       if (listChanged) patch.list = list ? { set: list } : "reset";
       if (splitChanged)
         patch.split = props.split ? { set: props.split } : "reset";

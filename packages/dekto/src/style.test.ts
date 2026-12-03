@@ -103,6 +103,12 @@ test("edge specificity overrides axes and all, regardless of object order", () =
     ).toEqual({ [family]: [3, 2, 3, 2] });
   }
 });
+test("StyleSheet.hairlineWidth is one point, the width of a macOS separator", () => {
+  expect(StyleSheet.hairlineWidth).toBe(1);
+  expect(
+    normalizeStyle({ borderWidth: StyleSheet.hairlineWidth }, "View"),
+  ).toEqual({ border_width: 1 });
+});
 test("arrays flatten with later keys winning; identity helper preserves reference", () => {
   const styles = { box: { gap: 2 } };
   expect(StyleSheet.create(styles)).toBe(styles);
@@ -542,9 +548,7 @@ const unsupportedKeys = [
   "boxShadow",
   "boxSizing",
   "direction",
-  "display",
   "elevation",
-  "end",
   "experimental_backgroundImage",
   "filter",
   "fontVariant",
@@ -560,11 +564,9 @@ const unsupportedKeys = [
   "marginBlock",
   "marginBlockEnd",
   "marginBlockStart",
-  "marginEnd",
   "marginInline",
   "marginInlineEnd",
   "marginInlineStart",
-  "marginStart",
   "mixBlendMode",
   "objectFit",
   "outlineColor",
@@ -575,11 +577,9 @@ const unsupportedKeys = [
   "paddingBlock",
   "paddingBlockEnd",
   "paddingBlockStart",
-  "paddingEnd",
   "paddingInline",
   "paddingInlineEnd",
   "paddingInlineStart",
-  "paddingStart",
   "pointerEvents",
   "resizeMode",
   "rotation",
@@ -589,7 +589,6 @@ const unsupportedKeys = [
   "shadowOffset",
   "shadowOpacity",
   "shadowRadius",
-  "start",
   "textAlignVertical",
   "textShadowColor",
   "textShadowOffset",
@@ -685,12 +684,19 @@ const supportedValues = {
   marginRight: 1,
   marginBottom: 1,
   marginLeft: 1,
+  marginStart: 1,
+  marginEnd: 1,
+  paddingStart: 1,
+  paddingEnd: 1,
   position: "absolute",
   inset: 0,
   top: 1,
   right: 1,
   bottom: 1,
   left: 1,
+  start: 1,
+  end: 1,
+  display: "none",
   width: 1,
   height: 1,
   minWidth: 1,
