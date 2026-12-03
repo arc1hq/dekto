@@ -5,7 +5,7 @@ and expansion (`dekto_core::OutlineRow`). JS owns rows and expansion. Native dra
 indent and disclosure triangles, turns keys, presses and accessibility actions into
 ordered `disclosure` intents, and never changes rows or expansion itself. Declarations
 are cached in `dekto_gpui::retained::outline` (`OutlineRows`, `press_disclosure`);
-chrome is `retained::paint::record_disclosure` and
+chrome is `retained::paint::native::record_disclosure` and
 `retained::layout::outline_gutter_style`; accessibility is in `retained::a11y::lists`
 and `retained::a11y::actions`. Selection is the List's
 ([list selection](list-selection.md)).

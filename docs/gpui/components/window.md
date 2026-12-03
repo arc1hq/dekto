@@ -449,10 +449,10 @@ reads are current. It reads each root child once (`Counters::layer_order_reads`)
 root without layers clears the list and reads nothing.
 
 A frame tests `root_layers.is_empty()`; a surface without root layers never enters
-`queue_layers`. With layers, the cold `paint::queue_layers` truncates the root's slot
+`queue_layers`. With layers, the cold `paint::layers::queue_layers` truncates the root's slot
 list to its ordinary prefix (a length store), queues every layer in order
 (`Visit::Layer` for a popover or sheet, `Visit::Enter` for a modal) behind the root
-visit, and `paint::restore_layers` appends the tail back after the walk into the
+visit, and `paint::layers::restore_layers` appends the tail back after the walk into the
 capacity the truncate left, so it never allocates. That is O(layers) per frame, with no
 per-root-child work; a `debug_assert!` checks that the stored tail matches the slot
 list. Every root layer kind takes this path. Hit order follows paint order because the

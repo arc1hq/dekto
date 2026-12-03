@@ -3,8 +3,8 @@
 TextInput is the native editable field, single-line or multiline. Editing state and
 commands live in `dekto_core::editing`. Shaping, look and paint are `retained::input`
 (multiline rows in `retained::input_lines`), the insertion point's ink and blink are
-`retained::input_caret`, and the focus ring is drawn by `retained::paint` (`field_ring`,
-`record_field_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
+`retained::input_caret`, and the focus ring is drawn by `retained::paint::decoration`
+(`field_ring`, `record_field_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
 grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
 row kept flush with the content box bottom), keys and their benchmarks are in
 [workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the

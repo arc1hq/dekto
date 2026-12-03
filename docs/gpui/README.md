@@ -101,8 +101,8 @@ window without the feature pays one container `is_empty` or one `Option::is_none
 Its fields are private to the module unless another module reads or writes them
 (then `pub(super)`, or `pub(in crate::retained)` for a struct in a submodule such as
 `list/state.rs`). Add a method only when it removes duplicated logic or holds an
-invariant. `paint.rs` destructures `Renderer` in `record_frame` and
-`paint_reorder_preview`; a field paint needs keeps its binding name through a nested
+invariant. `paint.rs` destructures `Renderer` in `record_frame` and `paint/preview.rs`
+in `paint_reorder_preview`; a field paint needs keeps its binding name through a nested
 pattern (`splits: super::split::Splits { split_layouts, .. }`).
 
 ## Pin and citation convention

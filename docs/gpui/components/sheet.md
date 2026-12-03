@@ -5,7 +5,7 @@ centred over a grey wash, as macOS 26 draws an alert sheet. It is not an AppKit 
 The JS component is `packages/dekto/src/sheet.ts`. Native placement and the backdrop
 are `dekto_gpui::retained::sheet` (`place`, `clip`, `backdrop`, `SHEET_MARGIN`), the
 size cap `retained::layout::sheet_style`, the cold paint path
-`retained::paint::place_sheet`, and motion `retained::animation`. Native AppKit alerts
+`retained::paint::layers::place_sheet`, and motion `retained::animation`. Native AppKit alerts
 are a separate component ([alert](alert.md)).
 
 ## Lifecycle and blocking

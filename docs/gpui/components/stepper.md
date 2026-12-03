@@ -4,7 +4,7 @@ The numeric Stepper: an arrows-only control drawn like `NSStepper`, with native 
 repeat, keys and accessibility actions. Core holds its props and value
 (`dekto_core::StepperProps`, `Tree::adjust_stepper`). The renderer side is
 `retained/stepper.rs` (hold, geometry, chrome; chevron shapes in `retained/chevron.rs`), `layout::stepper_intrinsic`,
-`paint::record_stepper` and `selection_colors::StepperColors`. A Stepper with `date`
+`paint::native::record_stepper` and `selection_colors::StepperColors`. A Stepper with `date`
 set is a date field ([date picker](date-picker.md)); it shares the hold, chrome and
 colours below.
 

@@ -5,7 +5,7 @@ A List with row metadata (`stickyHeaderIndices` in `packages/dekto/src/list.ts`,
 when the next section arrives. The interval index is `retained/list_sticky.rs`
 (`StickyIndex`, `StickyState`, `StickyPlacement`, `sticky_origin`); selection and reveal
 are in `retained/list.rs` (`sticky_placement`, `Renderer::sticky_reveal`,
-`Renderer::sticky_aligned`), paint in `retained/paint.rs` (`queue_sticky`,
+`Renderer::sticky_aligned`), paint in `retained/paint/sticky.rs` (`queue_sticky`,
 `record_sticky`), input in `retained/hit.rs` (`HitIndex::occlude_sticky`), accessibility
 in `retained/a11y/lists.rs`. Budgets and the placement memo: [list](list.md).
 

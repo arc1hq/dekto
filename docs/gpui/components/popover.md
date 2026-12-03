@@ -5,7 +5,7 @@ point), a side, an alignment, an offset, `match_width`, a `navigation` mode (`"m
 `"tab"` or `"none"`) and an optional `initial_focus`. Rust places it, blocks or passes
 input around it, scopes focus and Escape to it, and publishes it to accessibility.
 Native code lives in `crates/dekto-gpui/src/retained/popover.rs` (validity, placement,
-passive dismissal), `retained/paint.rs` `place_popover`, `retained/hit.rs` (dismiss, box
+passive dismissal), `retained/paint/layers.rs` `place_popover`, `retained/hit.rs` (dismiss, box
 and passive regions), `retained/focus.rs` (scope and initial focus) and
 `retained/a11y/popovers.rs`. The JS components are `Popover`
 (`packages/dekto/src/popover.ts`), [Menu](menu.md), [Picker](picker.md) and

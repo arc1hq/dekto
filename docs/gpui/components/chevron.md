@@ -8,7 +8,7 @@ declare an `inactive_color` drawn while the window is not key.
 `dekto_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
 all from one stroke builder (`chevron::Stroke`);
-`retained::paint::record_chevron` records them.
+`retained::paint::native::record_chevron` records them.
 
 ## Measured targets
 

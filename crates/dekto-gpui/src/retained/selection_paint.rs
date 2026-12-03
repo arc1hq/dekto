@@ -249,7 +249,7 @@ pub(super) fn record(
                 let (_, bounds) = context.parent.place(highlight.placement, traversal.scale);
                 let mut quad = template.clone();
                 quad.bounds = bounds;
-                quad.corner_radii = super::radii(&decoration, bounds);
+                quad.corner_radii = super::decoration::radii(&decoration, bounds);
                 scratch.quad(ClippedQuad {
                     quad,
                     clip: context.clip,
